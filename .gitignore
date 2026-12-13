@@ -1,0 +1,17 @@
+__pycache__/
+.ruff_cache/
+.venv/
+node_modules/
+*.log
+*.pid
+*.pyc
+*.png
+*.mp4
+*.csv
+*.jsonl
+.env*
+active.txt
+cpu.txt
+sensor-error.txt
+libraries.json
+studio_config.json

@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+  <meta charset="UTF-8" /><meta
+    name="viewport"
+    content="width=device-width,initial-scale=1"
+  /><title>Tela Canvas · 创作画布</title
+  ><link rel="stylesheet" href="style.css" />
+  <script src="icons.js"></script>
+  <header>
+    <b class="logo"
+      ><svg width="28" height="28" viewBox="0 0 28 28">
+        <rect width="28" height="28" rx="8" fill="#111111" />
+        <path
+          d="M6 9h17M10 13h10M15 10l-4 11"
+          stroke="white"
+          stroke-width="2.8"
+        /></svg
+      >Tela</b
+    ><span class="sep"></span
+    ><button title="全局设置" onclick="preferences()">
+      <i data-lucide="settings"></i></button
+    ><button id="boards"></button
+    ><button title="素材库" onclick="openLib()">
+      <i data-lucide="folder-open"></i>素材库</button
+    ><small id="saved">本地保存</small>
+    <div class="sp"></div>
+    <button id="stats">正在读取设备…</button><span class="sep"></span
+    ><button onclick="historyPanel()"><i data-lucide="history"></i>历史</button
+    ><button onclick="services()" id="health">服务</button>
+  </header>
+  <main id="view">
+    <div id="world">
+      <svg id="lines"></svg>
+      <div id="cards"></div>
+    </div>
+  </main>
+  <nav aria-label="画布工具栏">
+    <button class="dark" title="添加节点" onclick="menu()">
+      <i data-lucide="plus"></i></button
+    ><button title="导入素材" onclick="add('file')">
+      <i data-lucide="image-plus"></i></button
+    ><button title="添加提示词" onclick="add('text')">
+      <i data-lucide="type"></i>
+    </button>
+    <hr />
+    <button title="撤销" onclick="undo()"><i data-lucide="undo-2"></i></button
+    ><button title="整理画布" onclick="layout()">
+      <i data-lucide="layout-dashboard"></i>
+    </button>
+    <hr />
+    <button
+      id="dock"
+      title="工具栏位置"
+      aria-label="工具栏位置"
+      aria-expanded="false"
+    >
+      <i data-lucide="settings-2"></i>
+    </button>
+    <div id="positions" hidden>
+      <small>工具栏位置</small>
+      <button data-side="top">上方</button>
+      <button data-side="bottom">下方</button>
+      <button data-side="left">左侧</button>
+      <button data-side="right">右侧</button>
+    </div>
+  </nav>
+  <footer>
+    <button onclick="zoom(0.85)">−</button><span id="scale"></span
+    ><button onclick="zoom(1.18)">＋</button
+    ><button title="适应画布" onclick="fit()">
+      <i data-lucide="maximize"></i>
+    </button>
+  </footer>
+  <div id="hint">
+    双击左键或单击右键添加节点　·　拖动画布平移　·　拖出圆点连接
+  </div>
+  <aside hidden></aside>
+  <aside id="vault" class="library" hidden></aside>
+  <dialog id="preferences"></dialog>
+  <dialog id="native"></dialog>
+  <dialog id="writer"></dialog>
+  <dialog id="memory"></dialog>
+  <div id="choices" hidden></div>
+  <div id="toast" hidden></div>
+  <input hidden type="file" multiple id="picker" accept="image/*,video/*,audio/*" />
+  <script src="ui.js"></script>
+</html>
