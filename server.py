@@ -8,6 +8,7 @@ import os
 import re
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 from aiohttp import ClientError, ClientSession, ClientTimeout, web
 from PIL import UnidentifiedImageError
@@ -470,6 +471,11 @@ class CanvasHost:
                     raise ValueError("无效视频")
                 file_path = self.workspace.resolve_movie_file(parts[0], parts[1])
                 return web.FileResponse(file_path)
+            if sub.startswith("/frame/"):
+                frame = await asyncio.to_thread(
+                    self.workspace.resolve_frame_file, sub[len("/frame/") :]
+                )
+                return web.FileResponse(frame)
             if request.method != "POST":
                 raise ValueError("无效操作")
             payload = await request.json()
@@ -478,6 +484,25 @@ class CanvasHost:
             if sub == "/trash":
                 return web.json_response(
                     await asyncio.to_thread(self.workspace.archive_or_restore, payload)
+                )
+            if sub == "/frame":
+                src = await asyncio.to_thread(
+                    self.workspace.resolve_generated_source,
+                    str(payload.get("path") or ""),
+                    exists=True,
+                )
+                raw_at = payload.get("at")
+                at = 0.98
+                if raw_at is not None:
+                    try:
+                        at = float(raw_at)
+                    except (TypeError, ValueError):
+                        raise ValueError("抽帧位置无效")
+                dst = self.workspace.frame_dest(src, at, payload.get("name"))
+                if not dst.is_file():
+                    await asyncio.to_thread(self.cli.export_frame, src, at, dst)
+                return web.json_response(
+                    {"path": str(dst), "url": "/prod/frame/" + quote(dst.name, safe="")}
                 )
             if sub == "/cpu":
                 self.supervisor.launch_cpu_sensor()

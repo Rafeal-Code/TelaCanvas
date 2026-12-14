@@ -40,6 +40,8 @@ class FakeMediaCLI(MediaCLI):
         super().__init__()
         self.probe_ok = probe_ok
         self.sample_ok = sample_ok
+        self.calls: list[list[str]] = []
+        self.frame_ok = True
 
     def probe_has_stream(self, path: Path | str) -> bool:
         return self.probe_ok
@@ -49,6 +51,14 @@ class FakeMediaCLI(MediaCLI):
 
     def sample_frames(self, path: Path | str, fractions=(0.12, 0.5, 0.88)) -> list[str]:
         return ["ZmFrZQ=="] * 3 if self.sample_ok else ["", "", ""]
+
+    def exec_tool(self, args, timeout: float = 60.0) -> bytes:
+        self.calls.append([str(a) for a in args])
+        dst = Path(str(args[-1]))
+        if self.frame_ok:
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            dst.write_bytes(b"png")
+        return b""
 
 
 class MediaWorkspaceTests(unittest.TestCase):
@@ -178,6 +188,66 @@ class MediaWorkspaceTests(unittest.TestCase):
         self.cli.probe_ok = False
         with self.assertRaises(ValueError):
             self.ws.stage_media(str(in_out))
+
+    def test_export_frame_clamps_ratio_and_writes_png(self) -> None:
+        dst = self.ws.frames_dir / "nested" / "frame_tail.png"
+        out = self.cli.export_frame("shot.mp4", 0.98, dst)
+        self.assertEqual(out, dst)
+        self.assertTrue(dst.is_file())
+        args = self.cli.calls[-1]
+        self.assertEqual(args[0], "ffmpeg")
+        self.assertIn("-frames:v", args)
+        self.assertEqual(args[args.index("-frames:v") + 1], "1")
+        self.assertEqual(args[args.index("-ss") + 1], "3.920")
+        self.assertEqual(args[-1], str(dst))
+
+        # at > 1 is clamped to duration - 0.05 so ffmpeg still finds a frame.
+        self.cli.export_frame("shot.mp4", 2.0, self.ws.frames_dir / "frame_over.png")
+        self.assertEqual(self.cli.calls[-1][self.cli.calls[-1].index("-ss") + 1], "3.950")
+
+        # Negative ratio clamps to the first frame.
+        self.cli.export_frame("shot.mp4", -1.0, self.ws.frames_dir / "frame_first.png")
+        self.assertEqual(self.cli.calls[-1][self.cli.calls[-1].index("-ss") + 1], "0.000")
+
+        with self.assertRaises(ValueError):
+            self.cli.export_frame("shot.mp4", float("nan"), self.ws.frames_dir / "frame_nan.png")
+
+        # ffmpeg exiting without writing a file surfaces a clear error.
+        self.cli.frame_ok = False
+        with self.assertRaises(ValueError):
+            self.cli.export_frame("shot.mp4", 0.98, self.ws.frames_dir / "frame_missing.png")
+
+    def test_frames_dir_sits_under_outputs_and_frame_names_stay_contained(self) -> None:
+        self.assertEqual(self.ws.frames_dir, (self.tela / "outputs" / "frames").resolve())
+        self.assertTrue(self.ws.frames_dir.is_relative_to(self.ws.outputs_dir))
+
+        vid = self.tela / "outputs" / "videos" / "shot.mp4"
+        vid.write_bytes(b"mp4")
+        same = self.ws.frame_dest(vid.resolve(), 0.98)
+        self.assertEqual(same.parent, self.ws.frames_dir)
+        self.assertRegex(same.name, r"^frame_[0-9a-f]{12}\.png$")
+        self.assertEqual(same, self.ws.frame_dest(vid.resolve(), 0.98))
+        self.assertNotEqual(same, self.ws.frame_dest(vid.resolve(), 0.5))
+
+        # frames/ is covered by outputs_dir, so stage_media copies it into ASCII uploads.
+        frame = self.ws.frame_dest(vid.resolve(), 0.98)
+        make_rgba_png(frame)
+        self.assertEqual(self.ws.resolve_frame_file(frame.name), frame.resolve())
+        staged = Path(self.ws.stage_media(str(frame)))
+        self.assertEqual(staged.parent, (self.tela / "outputs" / "uploads").resolve())
+        self.assertTrue(staged.name.startswith("canvas_"))
+
+        for bad in ("..\\evil.png", "../evil.png", "/etc/evil.png", "evil.jpg"):
+            with self.assertRaises(ValueError):
+                self.ws.resolve_frame_file(bad)
+            with self.assertRaises(ValueError):
+                self.ws.frame_dest(vid.resolve(), 0.98, bad)
+        # A blank name falls back to the content-hash name instead of failing.
+        self.assertRegex(
+            self.ws.frame_dest(vid.resolve(), 0.98, "").name, r"^frame_[0-9a-f]{12}\.png$"
+        )
+        with self.assertRaises(ResourceNotFoundError):
+            self.ws.resolve_frame_file("frame_000000000000.png")
 
     def test_trash_archive_restore_and_mie_mp4_only(self) -> None:
         vid = self.tela / "outputs" / "videos" / "shot1.mp4"

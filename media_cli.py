@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import shutil
 import subprocess
 import uuid
@@ -133,6 +134,40 @@ class MediaCLI:
             )
             frames.append(base64.b64encode(data).decode())
         return frames
+
+    def export_frame(self, path: Path | str, at: float, dst: Path) -> Path:
+        """Write the frame at ratio `at` (0..1, 1.0 = last frame) as PNG to dst."""
+        try:
+            ratio = float(at)
+        except (TypeError, ValueError):
+            raise ValueError("抽帧位置无效")
+        if not math.isfinite(ratio):
+            raise ValueError("抽帧位置无效")
+        length = self.probe_video(path).duration
+        seconds = max(0.0, min(length * ratio, max(0.0, length - 0.05)))
+        dst = Path(dst)
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        self.exec_tool(
+            [
+                "ffmpeg",
+                "-loglevel",
+                "error",
+                "-ss",
+                f"{seconds:.3f}",
+                "-i",
+                str(path),
+                "-frames:v",
+                "1",
+                "-f",
+                "image2",
+                "-y",
+                str(dst),
+            ],
+            timeout=60.0,
+        )
+        if not dst.is_file():
+            raise ValueError("抽帧失败，未生成图片")
+        return dst
 
     def run_ffmpeg(self, args: Sequence[str | Path], timeout: float = 3600.0) -> bytes:
         return self.exec_tool(args, timeout=timeout)

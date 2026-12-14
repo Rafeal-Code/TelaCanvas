@@ -45,6 +45,11 @@ class MockCLI(MediaCLI):
         Path(args[-1]).write_bytes(b"mp4")
         return b""
 
+    def export_frame(self, path, at, dst):
+        Path(dst).parent.mkdir(parents=True, exist_ok=True)
+        _write_png(Path(dst))
+        return Path(dst)
+
     def build_blender_scene(self, boxes, scenes_dir):
         scenes_dir.mkdir(parents=True, exist_ok=True)
         out = scenes_dir / "scene_test.blend"
@@ -408,6 +413,72 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(r_sc.status, 200)
         self.assertTrue((await r_sc.json())["file"].endswith(".blend"))
+
+    async def test_prod_frame_export_is_idempotent_and_contained(self) -> None:
+        vid = self.tela / "outputs" / "videos" / "v1.mp4"
+        vid.write_bytes(b"mp4")
+
+        r_ok = await self.main_client.post(
+            "/prod/frame", json={"path": str(vid)}, headers=self._post_headers()
+        )
+        self.assertEqual(r_ok.status, 200)
+        body = await r_ok.json()
+        frame = Path(body["path"])
+        self.assertEqual(frame.parent, (self.tela / "outputs" / "frames").resolve())
+        self.assertRegex(frame.name, r"^frame_[0-9a-f]{12}\.png$")
+        self.assertEqual(body["url"], "/prod/frame/" + frame.name)
+        self.assertTrue(frame.is_file())
+
+        # Same source + same ratio reuses the file instead of re-exporting.
+        r_again = await self.main_client.post(
+            "/prod/frame", json={"path": str(vid)}, headers=self._post_headers()
+        )
+        self.assertEqual((await r_again.json())["path"], body["path"])
+
+        # A different ratio gets its own frame.
+        r_at = await self.main_client.post(
+            "/prod/frame", json={"path": str(vid), "at": 0.5}, headers=self._post_headers()
+        )
+        self.assertEqual(r_at.status, 200)
+        self.assertNotEqual((await r_at.json())["path"], body["path"])
+
+        r_png = await self.main_client.get(body["url"])
+        self.assertEqual(r_png.status, 200)
+        self.assertEqual(r_png.content_type, "image/png")
+        self.assertTrue((await r_png.read()).startswith(b"\x89PNG"))
+
+        # Sources outside the generated roots are rejected.
+        for bad in ("..\\evil.png", "../evil.png", "/tmp/evil.mp4", str(self.root / "outside.mp4")):
+            r_bad = await self.main_client.post(
+                "/prod/frame", json={"path": bad}, headers=self._post_headers()
+            )
+            self.assertEqual(r_bad.status, 400, bad)
+        r_nofile = await self.main_client.post(
+            "/prod/frame",
+            json={"path": str(self.tela / "outputs" / "videos" / "missing.mp4")},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_nofile.status, 400)
+
+        # Explicit names must stay inside frames/ and be PNG.
+        for bad_name in ("..\\evil.png", "../evil.png", "evil.jpg"):
+            r_bad_name = await self.main_client.post(
+                "/prod/frame",
+                json={"path": str(vid), "name": bad_name},
+                headers=self._post_headers(),
+            )
+            self.assertEqual(r_bad_name.status, 400, bad_name)
+        r_bad_at = await self.main_client.post(
+            "/prod/frame", json={"path": str(vid), "at": "tail"}, headers=self._post_headers()
+        )
+        self.assertEqual(r_bad_at.status, 400)
+
+        # GET stays contained.
+        for bad_url in ("/prod/frame/..%5Cevil.png", "/prod/frame/evil.jpg"):
+            r_trav = await self.main_client.get(bad_url)
+            self.assertEqual(r_trav.status, 400, bad_url)
+        r_missing = await self.main_client.get("/prod/frame/frame_000000000000.png")
+        self.assertEqual(r_missing.status, 404)
 
     async def test_native_iframe_proxy_injects_theme_modal_and_csp(self) -> None:
         r = await self.native_client.get("/native?mode=models&theme=dark")

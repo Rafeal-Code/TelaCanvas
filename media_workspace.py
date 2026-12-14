@@ -38,6 +38,8 @@ GENERATED_SUFFIXES = frozenset(
     {".png", ".jpg", ".jpeg", ".webp", ".mp4", ".webm", ".mov", ".mkv"}
 )
 
+FRAME_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.png")
+
 HIDDEN_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _INVALID_FOLDER_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
 
@@ -138,6 +140,7 @@ class MediaWorkspace:
         self.tela_dir = Path(tela_dir).resolve() if tela_dir else resolve_tela_dir(self.root)
         self.outputs_dir = (self.tela_dir / "outputs").resolve()
         self.exports_dir = self.outputs_dir / "edits"
+        self.frames_dir = self.outputs_dir / "frames"
         self.seed_dir = (self.root / "SeedVR2").resolve()
         self.seed_input_dir = self.seed_dir / "input"
         self.seed_output_dir = self.seed_dir / "output" / "seedvr2"
@@ -652,6 +655,29 @@ class MediaWorkspace:
         if not path.is_file():
             raise ResourceNotFoundError("视频文件不存在")
         return path
+
+    @staticmethod
+    def _frame_name(name: object) -> str:
+        clean = str(name or "")
+        if not FRAME_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean:
+            raise ValueError("无效帧文件名")
+        return clean
+
+    def frame_dest(self, src: Path, at: float, name: str | None = None) -> Path:
+        """Deterministic PNG path under frames_dir, reused for the same source and ratio."""
+        if name:
+            clean = self._frame_name(name)
+        else:
+            digest = hashlib.sha1(f"{src}|{at:.6f}".encode("utf8")).hexdigest()[:12]
+            clean = f"frame_{digest}.png"
+        return self.frames_dir / clean
+
+    def resolve_frame_file(self, filename: str) -> Path:
+        clean = self._frame_name(filename)
+        resolved = (self.frames_dir / clean).resolve()
+        if resolved.parent != self.frames_dir or not resolved.is_file():
+            raise ResourceNotFoundError("帧文件不存在")
+        return resolved
 
     # ---------- Trash Archive & Production Catalog ----------
 
