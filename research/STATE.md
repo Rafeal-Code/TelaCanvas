@@ -2,7 +2,7 @@
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
 - **status**：round-1 完成（叙事规划方向；2 个方法已落地并通过测试）
-- **updated_at**：2026-12-15T01:05+08:00
+- **updated_at**：2026-12-15T00:53+08:00
 - **基线**：main `276168b`；调研分支 `explore/long-video`，worktree `/workspace/explore-longvideo`
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
 - **本轮方法提交**：`c99f5b1`（时长预算规划）、`145b655`（分层节拍大纲）
