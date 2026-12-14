@@ -334,3 +334,84 @@
 - **未验证** Windows 专属链路：`piper-phonemize` 的 Windows wheel、发行版 ffmpeg 是否带 libass、系统 CJK 字体（微软雅黑）在 `force_style` 下的匹配、SAPI `Word` 事件在写文件模式下的时间可得性。
 - **未验证** 中文语速的单一权威值：央视口径 160–300 字/分、GF 0025—2021 给 200–240 字/分；本轮按 **4.0–4.5 字/秒（240–270 字/分）** 做规划启发式，并明确它不是引擎保证。
 - **未验证** 逐句合成在长对白中的韵律连续性；报告只证明「时间可控」，听感仍需人工试听。
+
+---
+
+# 第 5 轮：交互与可编辑性
+
+> 本轮检索 18 次（英文 9 / 中文 9），另抓取 9 个一手页面。原则：官方规范/官方文档/官方仓库优先；行业实践与教程只作工程旁证，并标注可信度。所有「能被外部 NLE 导入」的判断都区分「格式规范存在」与「本仓库产物真能导入」，后者本轮**无法验证**（本环境没有 Resolve/FCP/Premiere）。
+> 起点 HEAD `66eb815`（round-4 服务端音频链路之后）；本轮只做调研与 proposal，不改业务代码。
+
+## 搜索记录（round-5）
+
+| # | 时间 | 轮次 | 查询词 | URL | 来源类型 | 一句话摘要 | 可信度 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 181 | 03:20 | round-5 | OpenTimelineIO timeline interchange format OTIO documentation GitHub 2026 | https://opentimelineio.readthedocs.io/en/latest/ | 官方文档 | OTIO 自述为「现代 EDL + 读写 API」，带 adapter/medialinker 插件体系；`.otio` 是原生 JSON | 高 |
+| 182 | 03:20 | round-5 | 同上 | https://github.com/AcademySoftwareFoundation/OpenTimelineIO | 官方仓库（ASWF） | 核心 C++ + Python 绑定；v0.16 之后 PyPI 包只含核心与原生格式，完整 adapter 需 `OpenTimelineIO-Plugins` | 高（决定成本的关键事实） |
+| 183 | 03:21 | round-5 | 同上 | https://docs.blender.org/manual/en/latest/video_editing/interchange/opentimelineio.html | 官方文档（Blender 5.3 手册） | VSE 支持 `.otio` 导入/导出；OTIO 只存剪辑结构，不内嵌媒体文件 | 高 |
+| 184 | 03:23 | round-5 | CMX3600 EDL format specification official SMPTE edit decision list | https://helpx.adobe.com/premiere/desktop/render-and-export/export-files/export-a-project-as-an-edl-file.html | 官方帮助（Adobe） | EDL 导出为 CMX 3600；最适合「一条视频轨、两条立体声、无嵌套」的简单项目；可选 32 字符名 | 高 |
+| 185 | 03:23 | round-5 | 同上 | https://download.autodesk.com/us/systemdocs/help/2009/smoke/files/WS1a9193826455f5ff1dbc2985116285e2cb47541.htm | 厂商文档（Autodesk Smoke） | DLEDL 基于 CMX 3600，flag 顺序固定：clip name / start TC / file path / video / audio1 | 中高（老版本文档，仅作格式佐证） |
+| 186 | 03:25 | round-5 | FCPXML Apple developer documentation final cut pro xml format reference | https://developer.apple.com/documentation/professional-video-applications/describing-final-cut-pro-items-in-fcpxml | 官方文档（Apple） | 示例含 `resources`(format/asset/media-rep) → `project/sequence/spine` → `asset-clip`(ref/offset/start/duration) + `marker`/`chapter-marker` + `keyword`/`rating`；官方明确 FCPXML **不替代**原生工程数据 | 高 |
+| 187 | 03:26 | round-5 | 同上 | https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac | 官方用户指南 | Final Cut Pro 用 XML 在 App 之间传递资料库/事件/项目/片段，细节见开发者文档 | 高 |
+| 188 | 03:28 | round-5 | DaVinci Resolve take selector clip versions official manual | https://mixinglight.com/color-grading-tutorials/using-take-selector-davinci-resolve/ | 教程（二手） | 剪辑页的 Take Selector 管理同一镜的多个版本（VFX comp），换 take 不必复制调色；可 slip 带 handles 的 take | 中（与 Blackmagic 手册 Take Selector 章节交叉，未核对原 PDF 页码） |
+| 189 | 03:28 | round-5 | 同上 | https://device.report/m/3d17711fc52e85328bec060973bc5eb95e196ff76242c5434edf49ab7a5d957e | 官方手册镜像（Resolve 17） | 引用官方手册：剪辑页可用 Clip > Take Selector 试看多个 take 而不替换当前 take | 中（镜像站点，未取到原 PDF） |
+| 190 | 03:30 | round-5 | node graph versus timeline hybrid editing compositing Nuke timeline environment official docs | https://learn.foundry.com/nuke/13.1/content/getting_started/using_interface/nuke_studio_environments.html | 官方文档（Foundry） | Nuke Studio 分 Compositing 与 Timeline 两个环境；面板分 linked group 自动联动；Curve Editor/Dope Sheet/Properties 为共享面板 | 高 |
+| 191 | 03:31 | round-5 | 同上 | https://learn.foundry.com/nuke/13.1/content/timeline_environment/create_comp/create_comp.html | 官方文档（Foundry） | 可在时间线为某个 shot 创建 Nuke Comp，并在同一会话打开节点图继续做合成 | 高 |
+| 192 | 03:33 | round-5 | Aegisub subtitle editor audio waveform timing official documentation karaoke typesetting | https://aegisub.org/docs/latest/audio/ | 官方文档 | 波形/频谱两种显示；FFMS2 解码；**只支持单声道**并自动降混；压缩音频需解码缓存（25 分钟 48k 约 137 MB，给出公式） | 高 |
+| 193 | 03:33 | round-5 | 同上 | https://aegisub.org/docs/latest/commands/ | 官方文档 | `audio/commit/*` 命令：提交打轴改动并跳到下一行；交互模型是「改动未提交前不落盘」 | 高 |
+| 194 | 03:35 | round-5 | OpenTimelineIO OTIO 时间线 交换格式 剪辑 交接 中文 | https://docs.blender.org/manual/pt/5.4/video_editing/interchange/opentimelineio.html | 官方文档（多语言） | 中文检索未命中中文一手资料，只返回 Blender 手册的多语言版本 —— OTIO 的中文一手材料稀缺 | 中（同时记入「未找到」） |
+| 195 | 03:35 | round-5 | 同上 | https://sequence.film/docs/exporting/opentimelineio | 产品文档（二手） | 商业工具把 OTIO 作为时间线包默认导出格式，可直接在 Resolve 打开 | 中 |
+| 196 | 03:37 | round-5 | 剪映 draft_content.json 草稿 数据结构 时间线 解析 | https://timaxthu.github.io/2022/02/09/jianyingpro.html | 个人博客（逆向） | 字幕在 `materials->texts`，`content` 存文本，时间通过 `id` 与轨道条目关联 | 低-中 |
+| 197 | 03:37 | round-5 | 同上 | https://aicoding.juejin.cn/post/7341288829684318260 | 中文技术社区 | 给出 `materials.videos[].id` 等字段，并用 FFmpeg 无损导出轨道片段 | 低（无官方文档） |
+| 198 | 03:38 | round-5 | 同上 | http://m.toutiao.com/group/7691317887990055487/ | 中文自媒体 | 明确「剪映草稿没有官方文档」，哪些字段必填未知，填错会拒绝加载 | 低-中（交叉印证「无官方文档」） |
+| 199 | 03:40 | round-5 | 影视 分场表 场记单 场景管理 剪辑 场号 工业化流程 | http://www.tup.tsinghua.edu.cn/upload/books/yz/089989-01.pdf | 教材 PDF（清华社） | 场记单表头：磁带编号/镜头序号/拍摄方法/内容概要/时间码/声音/备注 | 中高（教材，二手汇总） |
+| 200 | 03:40 | round-5 | 同上 | https://cinehello.com/morning/downloads/264760?client_id=625108 | 行业社区（影视工业网） | 场记三要素：场次、镜头、次数（take）；有分镜本时按分镜镜号记录 | 中（行业实践） |
+| 201 | 03:41 | round-5 | 同上 | https://www.cceachina.com/m/index/detail/id/34/type/1.html | 行业规范参考 | 声音场记单需含场镜次与「OK 条（Circle Take）」，建议电子场记单 ALE/CSV/PDF | 中 |
+| 202 | 03:43 | round-5 | 达芬奇 Resolve 时间线 多版本 对比 版本管理 官方 手册 | https://tryuncle.com/learn/davinci-resolve/how-to-compare-two-timelines-in-davinci-resolve | 教程（二手） | Resolve 支持 Compare With Current Timeline / 与 Timeline Backup 对比，差异高亮 | 中（未核版本号与菜单名） |
+| 203 | 03:43 | round-5 | 同上 | https://documents.blackmagicdesign.com/UserManuals/DaVinci_Resolve_15_Reference_Manual.pdf | 官方手册 PDF | 官方手册：Timeline 一次只开一条，分音频/视频轨，可从其它系统导入序列；本次未逐章核对「时间线对比」章节 | 中高（PDF 未全抓取） |
+| 204 | 03:45 | round-5 | Adobe Premiere Pro previews smart rendering partial re-render official help | https://helpx.adobe.com/premiere-pro/using/smart-rendering.html | 官方帮助 | Smart Rendering 要求源与导出的编码/尺寸/帧率/码率一致才跳过重压；支持 MXF/QuickTime 若干编码 | 高 |
+| 205 | 03:45 | round-5 | 同上 | https://helpx.adobe.com/premiere/desktop/render-and-export/render-sequences-for-playback/render-a-section-of-a-sequence.html | 官方帮助 | 可用 In/Out 只渲染区间内有红条的片段（Render Effects In to Out） | 高 |
+| 206 | 03:46 | round-5 | 同上 | https://workflow.frame.io/guide/smart-rendering | 教程（二手） | 「用预览文件」+ 相同编码 = 导出近似拷贝；个案 60 s → <1 s | 中（个案数字） |
+| 207 | 03:48 | round-5 | AI 视频生成 逐镜 重跑 挑选 take 工作流 角色一致性 节点 | https://arxiv.org/pdf/2512.22536.pdf | 论文（arXiv） | CoAgent 把生成建成 plan→synthesize→verify→edit 闭环；verifier 打分低于阈值触发 **selective regeneration**，末尾还有 pacing-aware editor | 高 |
+| 208 | 03:49 | round-5 | 同上 | https://docs.volcengine.com/docs/drama-creation/remake-workshop?lang=zh | 官方产品文档（火山引擎） | 剧创「重制工坊」把原片切成分镜片段、按镜重制并输出分镜提示词 | 中高（产品文档，字段级细节有限） |
+| 209 | 03:50 | round-5 | 同上 | https://36kr.com/p/3938739303192452 | 中文媒体 | Higgsfield 用「空间地图」逐镜锁站位与光线，每镜先拍一帧定基准 | 中（媒体转述，不当论文用） |
+| 210 | 03:52 | round-5 | 字幕 打轴 工具 波形 逐句 调整 时间轴 Subtitle Edit 官方 | https://subtitleedit.github.io/subtitleedit/features/audio-visualizer.html | 官方文档 | 波形/频谱；Ctrl+Shift 设起点并整体偏移、拖边缘改起止、拖正文整体移动；单击动作可配置 | 高 |
+| 211 | 03:53 | round-5 | 同上 | https://nikse.dk/se/ | 官方 FAQ（作者站） | 「Beautify time codes」可按帧取整，并可吸附到镜头切换点（切换点由 ffmpeg 生成） | 中高 |
+| 212 | 03:53 | round-5 | 同上 | https://subtitleedit.org/ | 第三方下载站 | 称集成 Whisper 本地转写与波形拖动；纯二手，仅作生态佐证 | 低 |
+| 213 | 03:55 | round-5 | open source web timeline editor library javascript non-linear editing OTIO adapter 2026 | https://www.51cto.com/article/862994.html | 中文技术媒体 | 检索**未命中**可嵌入原生 ESM 的时间线组件；返回的是动画编辑器文章，说明「现成 Web NLE 时间线」不是成熟品类 | 低（同时记入「未找到」） |
+| 214 | 03:57 | round-5 | OpenTimelineIO adapters supported formats FCPXML AAF EDL official documentation | https://opentimelineio.readthedocs.io/en/latest/tutorials/adapters.html | 官方文档 | core 包只有 `otio_json`/`otiod`/`otioz`；AAF/ale/cmx_3600/fcp_xml/svg 等在 `OpenTimelineIO-Plugins`，`fcpx_xml` 另属社区包 | 高（决定「手写还是引包」） |
+| 215 | 03:58 | round-5 | 同上 | https://opentimelineio.readthedocs.io/en/latest/tutorials/architecture.html | 官方文档 | `Timeline → tracks(Stack) → Track → Clip/Gap/Transition`；Clip 有 `media_reference` 与 `source_range`；时间用 `RationalTime(value, rate)`；Stack/Track 实现可变序列 API | 高 |
+| 216 | 04:00 | round-5 | RFC 6902 JSON Patch IETF specification operations | https://www.rfc-editor.org/rfc/rfc6902 | 标准（IETF） | 定义 add/remove/replace/move/copy/test 六操作与 JSON Pointer 路径；媒体类型 `application/json-patch+json` | 高 |
+| 217 | 04:02 | round-5 | 回套 conform 流程 EDL XML 精剪 交接 调色 剪辑 中文 | https://cinehello.com/m/mstream/132720 | 中文行业社区 | Turnover 是剪辑组发给声音/特效/调色的交付包；EDL 可含源文件名、卷号、时间线 TC、变速、marker、CDL、基础转场 | 中高（行业实践） |
+| 218 | 04:03 | round-5 | 同上 | https://m.bilibili.com/opus/761763607532797960 | 中文教程（B 站） | FCPX→XML→达芬奇→XML 回批三段式；调色后再导 XML 回剪辑 | 中（教程，未实机） |
+| 219 | 04:03 | round-5 | 同上 | https://www.dongbaqu.net/news_info_1799.html | 中文厂商博客 | 强调 XML 把时间线重新链接到原始素材；代理素材与原始素材的映射是回套关键 | 中 |
+| 220 | 04:05 | round-5 | Autodesk Flow Production Tracking versions review notes official documentation shot | https://help.autodesk.com/cloudhelp/ENU/SG-Tutorials/files/SG_Tutorials_tu_tracking_statuses_html.html | 官方帮助 | Version 带 Status 列表（N/A / Pending Review / …），用于跟踪审阅与批准 | 高 |
+| 221 | 04:06 | round-5 | 同上 | https://blogs.autodesk.com/media-and-entertainment/2026/06/29/new-review-and-collaboration-tools-in-flow-production-tracking/ | 官方博客 | Review 支持 Hold/Ghost/Compare 三种版本对比模式与逐帧批注，并可从 Review 打开相关 Version/Playlist/Cut | 中高（官方博客） |
+| 222 | 04:06 | round-5 | 同上 | https://help.autodesk.com/cloudhelp/ENU/SG-Supervisor-Artist/files/sa-review-approval/SG_Supervisor_Artist_sa_review_approval_sa_submitting_work_html.html | 官方帮助 | 每个上传媒体生成一个 Version，Version 关联 Shot/Asset 与 Task，再进入审阅/批准流程 | 高 |
+
+## 抓取/交叉验证记录（round-5）
+
+| 时间 | 动作 | URL | 结果 |
+| --- | --- | --- | --- |
+| 03:21 | WebFetch 官方架构文档 | https://opentimelineio.readthedocs.io/en/latest/tutorials/architecture.html | 成功：确认 `Timeline→tracks(Stack)→Track→Clip/Gap/Stack/Track/Transition`、`media_reference`/`source_range`、`RationalTime(value,rate)`、Stack/Track 可变序列 API |
+| 03:24 | WebFetch 官方帮助 | https://helpx.adobe.com/premiere/desktop/render-and-export/export-files/export-a-project-as-an-edl-file.html | 成功：确认 CMX 3600 导出、单视频轨/两轨音频/无嵌套的适用边界、32 字符名选项、merged clip 会拆成独立 clip |
+| 03:26 | WebFetch 官方文档 | https://developer.apple.com/documentation/professional-video-applications/describing-final-cut-pro-items-in-fcpxml | 成功：确认 `resources`/`spine`/`asset-clip(offset,start,duration)`、`marker|chapter-marker`、`keyword|rating`、自定义 metadata；官方 caveat「FCPXML 不描述所有数据、不是原生工程的替代」 |
+| 03:31 | WebFetch 官方文档 | https://learn.foundry.com/nuke/13.1/content/getting_started/using_interface/nuke_studio_environments.html | 成功：确认双环境、linked group（Timeline 组 / Compositing 组）、共享面板（Curve Editor、Dope Sheet、Pixel Analyzer、Scopes） |
+| 03:34 | WebFetch 官方文档 | https://aegisub.org/docs/latest/audio/ | 成功：确认波形/频谱、FFMS2、单声道降混、缓存内存公式（25 min/48k ≈ 137 MB） |
+| 03:46 | WebFetch 官方帮助 | https://helpx.adobe.com/premiere-pro/using/smart-rendering.html | 成功：确认「源编码/尺寸/帧率/码率与导出一致才可 smart render」；支持格式清单（MXF/QuickTime 系列） |
+| 03:54 | WebFetch 官方文档 | https://subtitleedit.github.io/subtitleedit/features/audio-visualizer.html | 成功：确认鼠标映射（Ctrl+Shift 设起点并整体偏移、拖边缘改起止、拖正文整体移动）与可配置单击/双击动作 |
+| 03:58 | WebFetch 官方文档 | https://opentimelineio.readthedocs.io/en/latest/tutorials/adapters.html | 成功：确认 core 仅 `otio_json`/`otiod`/`otioz`；`cmx_3600`/`fcp_xml`/AAF 在 `OpenTimelineIO-Plugins`；`fcpx_xml` 是社区包 |
+| 04:01 | WebFetch 标准原文 | https://www.rfc-editor.org/rfc/rfc6902 | 成功：确认六操作与 JSON Pointer 语义（remove 时数组元素左移等） |
+| 03:21 | WebFetch 官方手册（噪声大但成功） | https://docs.blender.org/manual/en/latest/video_editing/interchange/opentimelineio.html | 成功但正文被捐赠横幅挤压：确认 VSE 支持 `.otio` 导入/导出，且「媒体文件不内嵌」 |
+
+## 未找到 / 局限（round-5）
+
+- **未找到** OTIO 的中文一手文档或官方中文教程；中文检索只返回 Blender 多语言手册与商业产品页（#194/#195），因此本轮的 OTIO 结论全部基于英文官方文档。
+- **未找到**可在浏览器原生 ESM 里直接用的一手「时间线组件」库；OTIO 官方实现是 C++/Python，没有官方 JS 运行时（#213）。这意味着时间线视图只能自研。
+- **未验证**外部 NLE 对我们产物的真实导入行为：本环境无 Resolve / Final Cut Pro / Premiere，FCPXML/EDL/OTIO 只能按规范与官方示例构造，**不能声称「已验证可导入」**。
+- **未验证** Windows 路径在 `file://` URL（FCPXML `src`）与 OTIO `media_reference.target_url` 里的语义：盘符、中文、空格与反斜杠转换均未实测。
+- **未验证** AI 片段「无源时码」在 EDL 里的可接受度：Premiere 文档只说明 EDL 适合简单项目，没有谈「全部从 00:00:00:00 起」的素材；行业实践（#217）也强调卷号/TC 是回套前提。
+- **未找到** FCPXML 1.10 与 1.11 的字段差异清单（只拿到 1.10 DTD 说明），所以 proposal 里把 FCPXML 判为观望。
+- **未验证** Resolve 的 Take Selector / 时间线对比的具体菜单路径：只拿到二手教程与官方手册镜像（#188/#189/#202），未逐页核对 Blackmagic 原 PDF。
+- **未采纳**剪映草稿格式：三篇来源都指向「无官方文档、字段必填项未知」（#196–#198），与「不编造未验证契约」冲突。
+- **未做**任何真实剪辑交接实验：本轮没有生成 `.otio`/`.edl`/`.fcpxml` 样本，也没有在任何 NLE 里打开；这些列在下轮「待实机」。

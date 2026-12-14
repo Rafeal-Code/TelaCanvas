@@ -1,6 +1,7 @@
-# ledger · 长篇 AI 视频方法清单（第 1–3 轮）
+# ledger · 长篇 AI 视频方法清单（第 1–5 轮）
 
-> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。
+> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。第 4 轮（L37–L47）：音频/对白/口型/字幕。第 5 轮（L48–L61）：交互与可编辑性。
+> 第 5 轮行号全部按 HEAD `66eb815` 实测；链接里的 worktree 路径沿用前几轮写法（`/workspace/explore-longvideo`），实际文件与行号以本仓库 HEAD 为准。
 
 评分口径：适配性 5 = 现有模块可直接承接、零外部依赖；1 = 需改模型/换引擎/推翻数据结构。
 结论四档：采纳（本轮落地）、试验（下轮做小样）、观望（条件不成熟）、放弃（与本仓库边界冲突）。
@@ -629,3 +630,185 @@
 - **落地成本**：中-高（独立环境 + 模型 + 语言/噪声调参）。
 - **风险局限**：音乐/噪声/口音会让对齐漂移；aeneas 对中文支持有限；WhisperX 的说话人分离还需 pyannote 授权；对齐错误会直接体现在字幕上。
 - **结论**：**观望**（不作为 MVP；若未来支持「整段外部旁白」再评估 aeneas/WhisperX 的外部调用）。
+
+---
+
+## L48 OpenTimelineIO：时间线的可交换数据模型
+
+- **名称/出处/年份**：OpenTimelineIO（ASWF 官方项目，[文档](https://opentimelineio.readthedocs.io/en/latest/) 0.19 dev，2026-12 抓取；[架构文档](https://opentimelineio.readthedocs.io/en/latest/tutorials/architecture.html)；[GitHub](https://github.com/AcademySoftwareFoundation/OpenTimelineIO)）。
+- **解决的问题**：长篇成片需要被外部精剪/调色/声音接手，或把「剪好的时间线」拿回本工具继续改；现在只有 mp4 成品和画布内部结构，没有任何可交换的剪辑描述。
+- **核心思路**：用 `Timeline → tracks(Stack) → Track → Clip/Gap/Transition` 的层级描述剪辑；Clip 用 `media_reference` 指向素材、用 `source_range` 表示入出点；时间用 `RationalTime(value, rate)` 表示；序列化推荐 `otio_json`，其它格式经 adapter 转换且大多有损。
+- **依赖**：无（`.otio` 是 JSON，可手写）。**关键成本事实**：core 包只带 `otio_json/otiod/otioz`；`cmx_3600`/`fcp_xml`/AAF 在 `OpenTimelineIO-Plugins`，`fcpx_xml` 是社区包（#214）。
+- **对本仓库适配性**：**4**。`clipList`（[js/board-graph.js L432-L434](file:///workspace/explore-longvideo/js/board-graph.js#L432-L434)）已经是 `{id, start, end}` 的雏形，`build_render_plan` 已产出「每段 path/入出点/吸附后时长」（[render_planner.py L109-L178](file:///workspace/explore-longvideo/render_planner.py#L109-L178)），`RenderPlan.duration` 记录总长（L177）；缺的只是「轨道/片段层级 + 按帧的时间表示 + 序列化」。扣 1 分是因为没有官方 JS 运行时，导入侧只能自写。
+- **落地成本**：低（新增一个纯函数导出器 + 前端下载；也可挂在 `/prod` 下加一个只写文件的 POST）。
+- **风险局限**：只导出不导入会变成一次性功能；OTIO 没有「生成参数/节点 id」的语义位，只能塞 `metadata`；AI 片段没有源时码，外部 NLE 的重链（relink）可能失败；行号与字段名随 OTIO 版本漂移。
+- **结论**：**采纳**（先做「导出 `.otio` 子集」，不做导入；与 L57 的清单一起交付）。
+
+---
+
+## L49 CMX 3600 EDL：老流程的最小公约数
+
+- **名称/出处/年份**：CMX 3600 EDL（Adobe Premiere 官方帮助 [导出 EDL](https://helpx.adobe.com/premiere/desktop/render-and-export/export-files/export-a-project-as-an-edl-file.html)，2026-01 更新，2026-12 抓取；Autodesk Smoke DLEDL 结构文档；OTIO `cmx_3600` 社区 adapter）。
+- **解决的问题**：调色/声音/老剪辑系统只认 EDL；它是跨系统交接的最低成本格式。
+- **核心思路**：纯文本事件列表，每条 event 含卷号、源时码、记录时码与片段名；官方明说「最适合一条视频轨、两条立体声、无嵌套」的简单项目。
+- **依赖**：无；但需要「卷号 + 时间码」约定。
+- **对本仓库适配性**：**3**。`clipList` 的 `start/end` 是秒（board-graph L432-L434），需按 24 fps 帧化；AI 产物从 0 开始、没有卷号，只能约定 `reel = 项目缩写`、TC 从 `00:00:00:00` 起。`render_planner` 的 `FRAME_RATE=24`（L19）给了唯一时间基准。
+- **落地成本**：低-中（格式化 + 帧化 + 中文名/32 字符名处理）。
+- **风险局限**：不支持多轨/嵌套/转场细节；中文文件名易被截断；很多播放器/工具对「无源时码素材」的 EDL 会报错；EDL 不携带字幕与 take 信息。
+- **结论**：**试验**（与 L48 同批实现，作为「老流程降级格式」；默认导出 OTIO，EDL 作为可选）。
+
+---
+
+## L50 FCPXML：Final Cut Pro 的交换格式
+
+- **名称/出处/年份**：FCPXML（Apple 官方 [Describing Final Cut Pro Items in FCPXML](https://developer.apple.com/documentation/professional-video-applications/describing-final-cut-pro-items-in-fcpxml)，2026-12 抓取；[Final Cut Pro 用户指南·XML 传输](https://support.apple.com/guide/final-cut-pro/verdbd66ae/mac)）。
+- **解决的问题**：FCP 用户希望把时间线拿回 Final Cut 继续剪、加字幕或做多版本。
+- **核心思路**：`resources`（`format`/`asset`/`media-rep`）+ `project/sequence/spine` 里的 `asset-clip`（`ref`/`offset`/`start`/`duration`）；可挂 `marker`/`chapter-marker`/`keyword`/`rating` 与自定义 metadata。
+- **依赖**：手写 XML（无 Python 依赖）；若要转格式可经 OTIO 的社区 `fcpx_xml` adapter（core 不含）。
+- **对本仓库适配性**：**2**。属性语义多（`offset` 是时间线位置、`start` 是素材内位置）、版本 1.10/1.11 有差异、每条 clip 需要 `asset` 的 duration/format（要 probe 去重）；Apple 自己写明「FCPXML 不描述所有数据，不是原生工程的替代」。本环境没有 FCP，无法验证导入。
+- **落地成本**：中-高。
+- **风险局限**：字段错一个就整体导入失败（Apple 文档明确「不符合 DTD 会完全拒绝」）；中文/空格路径的 `file://` URL 未验证；收益只覆盖 FCP 用户。
+- **结论**：**观望**（优先让用户走 OTIO → Resolve/FCP；只有出现明确 FCP 需求再做，且用 OTIO adapter 转换而不是手写）。
+
+---
+
+## L51 双环境（Timeline + Compositing）而不是混合画布
+
+- **名称/出处/年份**：Foundry Nuke Studio 官方文档 [Nuke Studio Environments](https://learn.foundry.com/nuke/13.1/content/getting_started/using_interface/nuke_studio_environments.html) 与 [Create Comp](https://learn.foundry.com/nuke/13.1/content/timeline_environment/create_comp/create_comp.html)（13.1，2026-12 抓取）。
+- **解决的问题**：节点画布擅长「编排与生成」，时间线擅长「修剪与顺序」；把两者硬塞进一个视图，会同时牺牲两者的操作效率。
+- **核心思路**：保留两个环境：Timeline 组（时间线/表格/查看器）与 Compositing 组（节点图/属性/工具栏），用 **linked group** 联动；Curve Editor、Dope Sheet、Properties 等做成共享面板；从时间线可对某个 shot「创建 comp」并同会话打开节点图。
+- **依赖**：无。
+- **对本仓库适配性**：**4**。`cut` 节点已经是一个「迷你时间线」（[js/app.js L876-L889](file:///workspace/explore-longvideo/js/app.js#L876-L889)：按时长分配宽度的 timeline 条 + 入出点输入 + 移动/删除），画布上的 `video` 节点就是「comp」；侧栏 `show()`（[js/app.js L433-L440](file:///workspace/explore-longvideo/js/app.js#L433-L440)）已能承载新视图。缺的是「时间线视图 + 共享选择/播放头」。
+- **落地成本**：中（纯前端；不做拖拽剪辑，先做只读+跳转）。
+- **风险局限**：双视图状态不同步会让人迷失；`app.js` 已 4006 行，继续加视图要先把时间线逻辑拆成独立模块；移动端/小屏体验更差。
+- **结论**：**采纳**（MVP：只读时间线视图 + 点击定位镜头 + 显示场号/take；拖拽与多轨不做）。
+
+---
+
+## L52 Take / 版本栈：重跑不覆盖上一版
+
+- **名称/出处/年份**：DaVinci Resolve **Take Selector**（MixingLight 教程，访问于 2026-12；与 Resolve 17 官方手册镜像交叉，原 PDF 未逐页核对）；Autodesk Flow Production Tracking 的 **Version + Status** 与 Review 的 Hold/Ghost/Compare（[官方帮助](https://help.autodesk.com/cloudhelp/ENU/SG-Tutorials/files/SG_Tutorials_tu_tracking_statuses_html.html)、[官方博客 2026-06](https://blogs.autodesk.com/media-and-entertainment/2026/06/29/new-review-and-collaboration-tools-in-flow-production-tracking/)）。
+- **解决的问题**：现在重跑一镜会**覆盖**上一版。任务完成时 `poll` 直接写 `n.url`/`n.path` 并 `store.undoStack.clear()`（[js/app.js L1694-L1704](file:///workspace/explore-longvideo/js/app.js#L1694-L1704)），旧产物只剩 Studio 历史面板；而「复原为新画布」是**新建一块画布**（[js/app.js L3085-L3114](file:///workspace/explore-longvideo/js/app.js#L3085-L3114)），不是原节点的第 N 个 take。
+- **核心思路**：节点上保留 `takes: [{path, url, at, seed, verdict, time}]` 与 `take: index`；重跑只 append；剪辑台引用「节点 + take」而不是裸 path；审片 verdict 挂在 take 上。
+- **依赖**：无。
+- **对本仓库适配性**：**5**。纯前端字段；`renderCut` 取片段时从 `get(id).path` 改为 `takes[take].path` 即可（[js/app.js L3342-L3351](file:///workspace/explore-longvideo/js/app.js#L3342-L3351)）；`clipList`（board-graph L432-L434）已经支持 `trims[id]` 这种附加字段，可同样加 `take[id]`。
+- **落地成本**：低。
+- **风险局限**：画布 JSON 变大（只存 path/url，不存媒体，可接受）；磁盘旧产物需清理策略；`Object.assign(n, result)` 的写回路径要防止把 `takes` 覆盖；`completed` 语义要区分「该节点有产物」与「当前 take 有产物」。
+- **结论**：**采纳**（take 栈 + 剪辑台按 take 引用；不做跨工程版本库）。
+
+---
+
+## L53 幕/场分组与场景浏览器
+
+- **名称/出处/年份**：分场表/场记单规范（清华社教材 PDF 场记单表样；影视工业网场记单条目；CCEA 录音部门交互规范：场镜次 + OK 条）；Apple FCPXML 的 `keyword-collection`/`smart-collection`；Flow Production Tracking 的 Version↔Shot 关联。
+- **解决的问题**：长篇 120 镜在画布上是扁平的一列，无法「只看第 3 场」「把第 2 幕整体重跑」「按场交付」。
+- **核心思路**：以**场号**为主键分组（场号已在镜头文本与场景卡里），侧栏场景浏览器树形展示「幕 → 场 → 镜 → take 状态」；支持按场筛选、批量勾选、只渲染该场。
+- **依赖**：无。
+- **对本仓库适配性**：**4**。`storyNode.shots` 是扁平 id 数组（[js/director.js L426、L469](file:///workspace/explore-longvideo/js/director.js#L426)），但每镜已经写了 `s.sceneId`（[L458](file:///workspace/explore-longvideo/js/director.js#L458)），`parseScenes`/`detectSceneId`/`findScene` 已就绪（[js/consistency.js L126-L156、L199-L229](file:///workspace/explore-longvideo/js/consistency.js#L126-L156)）。缺的只是聚合与 UI。
+- **落地成本**：低-中。
+- **风险局限**：场号识别依赖文本显式写场号，漏写会落到「未分场」；中文剧本场号格式不统一（`场1`/`1-1`/`第一场`）；幕信息目前只在大纲 `parseBeats` 里有，镜头层没有 `act` 字段。
+- **结论**：**采纳**（先做「场」一级分组 + 筛选；「幕」作为可选聚合，缺 `act` 时按大纲推断或留空）。
+
+---
+
+## L54 字幕/配音编辑台：波形打轴
+
+- **名称/出处/年份**：Aegisub 官方文档 [Working with Audio](https://aegisub.org/docs/latest/audio/) 与 [Commands](https://aegisub.org/docs/latest/commands/)；Subtitle Edit 官方 [Audio Visualizer](https://subtitleedit.github.io/subtitleedit/features/audio-visualizer.html) 与作者站 FAQ（`Beautify time codes` 按帧取整、吸附镜头切换）。
+- **解决的问题**：round-4 已能生成逐句音频与 SRT，但没有任何「听一遍、改一句、挪 0.2 秒」的界面；改字幕只能改 JSON 再重跑合成。
+- **核心思路**：编辑台 = cue 表格（起止/说话人/文本）+ 逐句试听 + 只读波形（WebAudio `decodeAudioData` + canvas）+ 键盘提交语义（Aegisub 的 `audio/commit` 模型：改动未提交前不落盘）；拖动边缘打轴作为第二阶段。
+- **依赖**：浏览器 WebAudio/Canvas；无新依赖。
+- **对本仓库适配性**：**4**。`POST /prod/subtitle`（[server.py L580-L583](file:///workspace/explore-longvideo/server.py#L580-L583)）与 `GET /prod/audio/<name>`（[L548-L556](file:///workspace/explore-longvideo/server.py#L548-L556)）已就绪，`resolve_audio_file` 有名字白名单（[media_workspace.py L720-L725](file:///workspace/explore-longvideo/media_workspace.py#L720-L725)）；缺前端 cue 表、试听与波形。
+- **落地成本**：中。
+- **风险局限**：10 分钟音频解码到内存约 100+ MB（Aegisub 给的同口径公式：25 min/48k ≈ 137 MB），需降采样或分段解码；波形与 24 fps 吸附要对齐（`snap_duration`，render_planner L54-L58）；中文换行与行宽规则要重做（Netflix 规则不适用）。
+- **结论**：**采纳**（MVP：表格 + 试听 + 只读波形 + SRT 导出；拖动打轴列**试验**）。
+
+---
+
+## L55 逐段缓存重渲：改一镜只重渲一段
+
+- **名称/出处/年份**：Adobe Premiere 官方 [Smart Rendering](https://helpx.adobe.com/premiere-pro/using/smart-rendering.html)（源与导出编码/尺寸/帧率/码率一致才跳过重压）与 [Render sequence sections](https://helpx.adobe.com/premiere/desktop/render-and-export/render-sequences-for-playback/render-a-section-of-a-sequence.html)（按 In/Out 只渲红条段）；Frame.io 工作流指南（用预览文件导出≈拷贝）。
+- **解决的问题**：改一个镜的入点就会让全部中间片失效。`_session_dir` 的 key 是对**整份 clips** 做 sha1（[render_planner.py L303-L321](file:///workspace/explore-longvideo/render_planner.py#L303-L321)），且成功后 `rmtree`（[L215](file:///workspace/explore-longvideo/render_planner.py#L215)），所以「只改第 7 镜」也要整片重渲。
+- **核心思路**：把缓存键从「整份 clips」下沉到「单段 (path,start,end,编码参数)」，manifest 逐段记录；汇编仍按顺序 concat；<32 段的单批路径也能复用。
+- **依赖**：无。
+- **对本仓库适配性**：**4**。`_render_batches` 已有「done + 文件存在 + probe 签名」三重命中（[L418-L424](file:///workspace/explore-longvideo/render_planner.py#L418-L424)），只是键粒度太粗；`manifest.json` 已记录 `clips`/`batches`（[L405-L412](file:///workspace/explore-longvideo/render_planner.py#L405-L412)）。
+- **落地成本**：中（改 key 结构 + 清理策略 + 测试覆盖续跑与失效）。
+- **风险局限**：缓存目录长期占盘（需要上限/LRU）；片段被替换但路径与大小不变时会误命中（需 mtime 或内容哈希）；与 round-3 的「成功即清空会话目录」语义冲突，需要新的清理时机。
+- **结论**：**试验**（先在 >32 段路径上做「按段键」小样，验证命中率与磁盘增长，再决定是否替换现有批级 manifest）。
+
+---
+
+## L56 工程文件（JSON 导出/导入）与 JSON Patch 差异
+
+- **名称/出处/年份**：IETF RFC 6902 [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902)（2013，六操作 + JSON Pointer）；本仓库现状（`localStorage.telaBoards`）。
+- **解决的问题**：画布只存在浏览器 `localStorage`（[js/app.js L145](file:///workspace/explore-longvideo/js/app.js#L145) 读取、[L161-L165](file:///workspace/explore-longvideo/js/app.js#L161-L165) 写入），换机器/清缓存即全丢；撤销只有 40 份**全量快照**（[js/board-graph.js L649-L672](file:///workspace/explore-longvideo/js/board-graph.js#L649-L672)），无法「回到昨天」。
+- **核心思路**：先把 `store.db` 导出为带版本号的 `project.json`（节点、`trims`、`takes`、场号、参考备注），导入时校验版本并全量 `esc`；差异/补丁（RFC 6902）作为后续可选优化，不引第三方库。
+- **依赖**：无（导出/导入）；patch 需要自写或引库（不引）。
+- **对本仓库适配性**：**4**（导出/导入）/ **2**（patch）。`BoardStore` 的 `db` 已是纯 JSON（board-graph L674-L730），`persistBoard` 已经在 `JSON.stringify`，导出成本极低。
+- **落地成本**：低（导出/导入）/ 中（patch + 冲突合并）。
+- **风险局限**：工程文件里是绝对路径，换机器会失效（需要「缺失素材」提示而不是静默）；`localStorage` 容量上限；导入是新的攻击面（节点文本会进 DOM，必须全量转义）；patch 对单人本地编辑收益有限。
+- **结论**：**采纳**（只做「工程 JSON 导出/导入 + 版本号 + 缺失素材清单」；JSON Patch **观望**）。
+
+---
+
+## L57 剪辑交接（Turnover / conform 回套）
+
+- **名称/出处/年份**：影视工业网《剪辑组与其他组的交接》（中文行业实践）；B 站 FCPX-达芬奇-XML 回批教程；《滇梦》4K 后期流程（XML 回套）；Adobe EDL 官方帮助（卷号/时码要求）。
+- **解决的问题**：把片子交给调色/声音/特效时，「交接包里必须有什么」决定了交换格式里必须写哪些字段。
+- **核心思路**：turnover = 时间线 + 素材清单 + 参考片 + 说明；回套（conform）依赖稳定 ID 与源时码，代理素材必须有「代理→原始」的映射。
+- **依赖**：无。
+- **对本仓库适配性**：**3**。我们没有源时码、没有卷号、没有多轨；能交的只有「片段路径 + 入出点 + 场号 + take + 生成参数」。`production_catalog`（[media_workspace.py L775-L794](file:///workspace/explore-longvideo/media_workspace.py#L775-L794)）只列两个目录的一层 mp4，正好可以作为「素材清单」的来源，但没有时长/场号。
+- **落地成本**：低（导出 OTIO 时附一份 `manifest.csv`）。
+- **风险局限**：外部部门无法理解「AI 生成的 5 秒素材」的命名与版本；没有源时码的回套可能直接失败；CSV 的字符集与 Excel 中文兼容问题。
+- **结论**：**试验**（导出时附 `manifest.csv`：场号/镜号/take/路径/时长/入出点；不做 ALE 正式规范）。
+
+---
+
+## L58 审片触发的选择性重生成（selective regeneration）
+
+- **名称/出处/年份**：CoAgent 论文（arXiv:2512.22536，2025-12，plan→synthesize→verify→edit 闭环，verifier 低于阈值才重生成）；火山引擎「剧创·重制工坊」官方文档（按镜切分、逐段重制，2026）。
+- **解决的问题**：全片重跑太贵，但「哪一镜该重跑」现在完全靠人点单镜按钮（[js/director.js L802-L812](file:///workspace/explore-longvideo/js/director.js#L802-L812)）。
+- **核心思路**：审片 verdict 不通过 → 只对该镜 append 一个新 take 并保留旧 take；设次数上限与人工确认闸门；由人决定是否把时间线切到新 take。
+- **依赖**：现有多模态审片（[js/director.js L1002-L1017](file:///workspace/explore-longvideo/js/director.js#L1002-L1017)）；无新依赖（VLM 走 `/prod/ai`）。
+- **对本仓库适配性**：**3**。审片已返回 `status`（通过/返工/复用/待审）与 `reason`，但没有 take 概念（依赖 L52），也没有「重跑预算」。
+- **落地成本**：低-中（在 batch 的 review 分支里加「失败 → 标红 + 追加 take」）。
+- **风险局限**：VLM 判断不稳定会反复重跑烧时间/额度；需要次数上限、冷却与人工闸门；「返工」原因要回写进提示词才有意义。
+- **结论**：**试验**（先做「失败标红 + 一键重跑该镜并保留旧 take + 最多 N 次」，不做全自动闭环）。
+
+---
+
+## L59 消费级草稿格式（剪映 `draft_content.json`）
+
+- **名称/出处/年份**：剪映草稿逆向分析（个人博客、掘金、头条，访问于 2026-12）；**无官方文档**。
+- **解决的问题**：用户可能想在本工具排好后拿到剪映里加花字/音乐/贴纸。
+- **核心思路**：`materials` + `tracks[].segments[]`，毫秒时间基准，`material_id` 关联素材；字幕在 `materials.texts`。
+- **依赖**：无，但格式无版本承诺。
+- **对本仓库适配性**：**2**。字段必填项未知、版本一变就废；三篇来源都指向「没有官方文档」（#196–#198）；与「不编造未验证契约」直接冲突。
+- **落地成本**：中（逆向 + 回归 + 版本跟踪）。
+- **风险局限**：随时失效；法律/ToS 灰区；用户版本不一致时静默失败。
+- **结论**：**观望**（不碰私有格式；有需求就让用户走 OTIO/FCPXML）。
+
+---
+
+## L60 时间基准：帧整数 / 毫秒 / 有理数
+
+- **名称/出处/年份**：OTIO `RationalTime(value, rate)` 与 `TimeRange`（[官方架构文档](https://opentimelineio.readthedocs.io/en/latest/tutorials/architecture.html)）；FCPXML 用 `1000/30000s` 这类有理数（Apple 官方示例）；剪映用毫秒（逆向 #196–#198）；本仓库现状（秒 float + 24 fps 吸附）。
+- **解决的问题**：现在同一段时间有三套基准：时间线是 float 秒（`clipList` 的 `start/end`、`n.trims`），渲染侧固定 `fps=24` 并 `snap_duration`，字幕侧是毫秒（`_prod_subtitle` 的 SRT 时间码）。长片里浮点累积与三处取整会漂。
+- **核心思路**：约定「时间线内部以**帧整数 @ 项目帧率**为主，秒是派生值」；只在导入导出边界换算（OTIO `RationalTime`、EDL 时码、SRT 毫秒）。
+- **依赖**：无。
+- **对本仓库适配性**：**5**。`snap_duration`（[render_planner.py L54-L58](file:///workspace/explore-longvideo/render_planner.py#L54-L58)）已经是同一思想；`clipList` 只是导出时换算，不必改现有字段与既有测试；`FRAME_RATE=24`（render_planner L19）是唯一基准。
+- **落地成本**：低（先写约定 + 导出器统一换算，不改现有数据结构）。
+- **风险局限**：与现有 float 字段并存期容易双写不一致；固定 24 fps 会限制 25/30 fps 项目（需要后续把帧率提到项目级）。
+- **结论**：**采纳**（写进 ARCH 的「时间线数据模型」约定与导出器；暂不改 `clipList`/`trims` 字段）。
+
+---
+
+## L61 多人实时协同 / 完整多轨 NLE
+
+- **名称/出处/年份**：本轮检索未找到与「本地单机 AI 画布」相关的一手协同编辑规范；CRDT/OT 属通用技术，与产品定位冲突。
+- **解决的问题**：若要做「团队同时剪一条时间线」，需要协同数据模型与冲突合并。
+- **核心思路**：CRDT/OT + presence + 服务端权威副本。
+- **依赖**：服务端会话、鉴权、冲突合并、快照存储；仓库目前都没有（画布只在 `localStorage`，宿主无账号体系）。
+- **对本仓库适配性**：**1**。单进程本地宿主 + 浏览器存储 + 「不引重依赖」三条同时冲突；引入后会吃掉本轮所有编辑功能的预算。
+- **落地成本**：高。
+- **风险局限**：范围膨胀、离线/在线双份真值、冲突导致的素材错位；与「Windows 本地运行」的隐私定位冲突。
+- **结论**：**放弃**（明确不做；多人需求用「工程 JSON + 版本快照 + 交接清单」替代）。

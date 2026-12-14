@@ -1,11 +1,11 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-4 完成「音频 / 对白 / 口型 / 字幕」调研与 proposal，并落地**服务端 MVP**（`probe_audio`、`outputs/audio|subtitles`、`/prod/tts|audio|subtitle|mix`、独立 `mix_gate`）。前端配音表/字幕台未做；edge/piper、硬字幕按约定延期。Python 67 例 / 65 通过（2 项基线失败），JS 54/54，Linux 真实 ffmpeg 冒烟通过。
-- **updated_at**：2026-12-15T03:21+08:00
-- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `a73bd38`（round-4 调研收口），实现提交：父 `a73bd38`（hash 见 `git log`）
+- **status**：round-5 完成「交互与可编辑性」调研与 4 份 proposal，**未写业务代码**。核心结论：长篇的编辑能力缺口集中在「重跑即覆盖（无 take）」「场号已有字段但无聚合视图」「剪辑台只是节点内一行按钮」「产物不可交付（只有 mp4）」「工程只在 localStorage」「改一镜整片重渲」六处；已判定 7 个方法采纳、4 个试验、2 个观望、1 个放弃。**注意**：本轮另有一个音频前端实现任务在并行进行，本文件只记录调研结论，实现状态由协调方合并后补写。
+- **updated_at**：2026-12-15T04:25+08:00
+- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `66eb815`（round-4 服务端音频链路）
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
-- **本轮提交**：`1c2fd34`（调研 + proposal）、`a73bd38`（调研收口）、服务端音频链路（父 `a73bd38`，hash 见 `git log`）
+- **本轮提交**：`[round-5] research: 交互与可编辑性方向调研`（hash 见 `git log`；只改 `research/`）
 
 ## 0. 恢复与去重
 
@@ -14,6 +14,7 @@
 - 恢复方式：`git clone <bundle> /workspace/TelaCanvas` → 主仓库切回 `main` → `git worktree add /workspace/explore-longvideo explore/long-video` → 把共享盘 `research/` 覆盖进 worktree。
 - STATE 第 2 轮曾记录起点 `cfb8f71`，但 bundle 实际已含 round-3 的 `746e0fb`/`52b0825`/`778a54b`/`69ec8db`；本轮按**实际 HEAD `69ec8db`** 记录，不 reset、不重写历史。
 - 上一轮 STATE 标记 round-3 已完成（status 为完成态），本轮未 skip，从方向池 #4「音频/对白/口型」开始；未重复 L27–L36。
+- **round-5 恢复记录**：`git clone <bundle> /workspace/TelaCanvas` 后直接位于 `explore/long-video`（HEAD `66eb815`），`origin/main` 仍为 `276168b`；把共享盘 `research/` 覆盖进仓库后 `git status` 干净，说明快照与提交一致。本轮**未建 worktree**（只改 `research/`，单分支即可），`main` 未动、未 push。
 
 ## 1. 方向池与覆盖情况
 
@@ -25,10 +26,10 @@
 | 4 | 音频/对白/口型 | **已覆盖（第 4 轮调研）** | 19 次检索（英 9/中 10）+ 7 组本机实测；L37–L47（采纳 4 / 试验 3 / 观望 3 / 放弃 1）；2 份 proposal；未写业务代码。核心结论：先逐句 TTS 测时长再定分镜，字幕/混音用现有 ffmpeg 零依赖即可，口型默认不做 |
 | 5 | 评估与审片 | 部分覆盖 | 有 AI 抽帧审片（`DirectorEngine` L1002-L1017）；客观指标本轮判为观望 |
 | 6 | 引擎能力适配 | 未覆盖 | `shots` 多镜头参数存在但 schema 未知；`video.p.seconds` 未探测 |
-| 7 | 交互与可编辑性 | 未覆盖 | 剪辑台仅顺序+入出点；缺幕/场分组、局部重跑、版本对比 |
+| 7 | 交互与可编辑性 | **已覆盖（第 5 轮调研）** | 18 次检索（英 9 / 中 9）；L48–L61（采纳 7 / 试验 4 / 观望 2 / 放弃 1）；4 份 proposal；未写业务代码。核心结论：先做 take 栈、场分组、字幕台与 OTIO 导出，都不需要新依赖；逐段缓存与 EDL 先试验；FCPXML 与剪映草稿观望 |
 | 8 | 成本与资源预算 | 未覆盖 | 批量重跑、超分与分段合成的磁盘/显存/耗时模型 |
 
-## 2. 完成事项（历史留档 + 第 3/4 轮）
+## 2. 完成事项（历史留档 + 第 3/4/5 轮）
 
 1. `MediaCLI.export_frame(path, at, dst)`：`ffprobe` 取 `duration`，把 `at` 夹紧到 `[0, duration-0.05]`，用 `ffmpeg -frames:v 1 -f image2` 写 PNG，父目录自动创建；非有限 `at` 与「ffmpeg 退出但没写文件」都给出明确错误（`media_cli.py` L138-L170）。
 2. `MediaWorkspace.frames_dir = outputs_dir / "frames"`，落盘时按需创建；新增 `frame_dest()`（内容哈希命名 + 显式名校验）与 `resolve_frame_file()`（GET 白名单 + 落地目录校验），`_media_allowed_roots()`/`stage_media()` 无需改动即覆盖 `frames/`（`media_workspace.py` L141-L143、L562-L603、L659-L680）。
@@ -117,6 +118,19 @@
 6. 与 proposal 的最小偏差：TTS 哈希输入是**文件内容**（external 无 text/voice/rate）；新增 `resolve_audio_source` 避免二次 `stage_media` 复制；未加 `tts_gate`；mix 未加 `alimiter`，有旁白/BGM 时原片段音轨不保留。
 7. 未改前端、未新增 Python 依赖、未删除既有文件、未提交素材/密钥/大文件。
 
+### 2.8 第 5 轮调研（交互与可编辑性）
+
+1. 从共享盘 `repo.bundle` 克隆，`explore/long-video` 已在 `66eb815`；把共享盘 `research/` 覆盖进仓库，`git status` 干净（快照与提交一致）。未建 worktree（本轮单分支、只改 `research/`）。
+2. `research/search-log.md` 新增 **18 次检索**（英 9 / 中 9）、**42 条来源记录**、9 个一手页面抓取；覆盖 OTIO/EDL/FCPXML/JSON Patch 官方规范、Nuke Studio 双环境、Aegisub/Subtitle Edit 打轴、Premiere Smart Rendering、Resolve Take Selector、Flow Production Tracking、分场表/场记单与中文回套流程。
+3. `research/ledger.md` 新增 **L48–L61 共 14 个方法**：
+   - 采纳 7：L48 OTIO 导出、L51 双环境、L52 take 栈、L53 场分组、L54 字幕配音台、L56 工程文件、L60 帧整数时间基准；
+   - 试验 4：L49 EDL、L55 逐段缓存、L57 交接清单、L58 审片触发的选择性重生成；
+   - 观望 2：L50 FCPXML、L59 剪映草稿；
+   - 放弃 1：L61 多人实时协同/完整多轨 NLE。
+4. 新增 4 份 proposal：`镜头版本与逐段重渲.md`（L52+L55）、`时间线视图与场景浏览器.md`（L51+L53）、`字幕配音编辑台.md`（L54）、`工程文件与时间线导出.md`（L48+L56+L60）。
+5. `research/ARCH.md` 按 `66eb815` 复核第 1/2/3/4/7/8 节受 round-4 改动影响的行号（`server.py` 的 `/prod` seam、`media_workspace` 目录/目录清单、`media_cli` 的 probe、`render_planner` 的汇编），新增第 9 节「交互与可编辑性专章」。
+6. **未改任何业务源码**、未新增依赖、未删除既有文件、未提交素材/密钥/大文件；`main` 未动。
+
 ## 3. 验证结果
 
 ### 3.1 第 2 轮（留档）
@@ -171,7 +185,18 @@
 | 契约与隔离 | `/prod/render`、`/prod/frame` 未改；前端未改；`main` 未改；未新增依赖；未提交素材/密钥 |
 | Windows 实机 | **仍未验证**（TTS 适配器、libass/字体、`-c:v copy` + `mov_text` 的目标播放器行为） |
 
-### 3.5 未验证项（累计）
+### 3.5 第 5 轮（交互调研，无代码改动）
+
+| 项 | 结果 |
+| --- | --- |
+| 检索与来源 | 18 次（英 9 / 中 9）、42 条来源、9 个一手页面抓取；论文 1 篇（CoAgent）、官方规范/文档 12 个、行业实践与教程 6 个 |
+| JS 测试 `node --test tests/js/*.test.mjs` | **54/54 通过**（Node v22.23.4；本轮未改前端） |
+| Python 全量 `python -m unittest discover -s tests/py` | **67 例，65 通过，2 失败**；失败与基线完全一致（`test_media_workspace` 的 Windows junction 语义、`test_canvas_host` 的 mie-template `Workbench(config)` 签名漂移）；本轮未改 Python |
+| 行号复核 | 已按 `66eb815` 修正 ARCH 第 1/2/3/4/7/8 节：`/prod` seam L523-L636、`/prod/render` L620-L621、`ai_gate` L612-L628、`media_cli.probe_video` L104-L134、`probe_audio` L136-L161、`production_catalog` L775-L794、`prepare_story_material` L798-L848、`_assemble` L481-L513 等 |
+| 外部 NLE 验证 | **未做**：本环境无 Resolve / Final Cut Pro / Premiere，`.otio`/`.edl`/`.fcpxml` 均未生成样本，也未曾导入；所有「可导入」判断都只是规范符合性推理 |
+| 本机实测 | 本轮无 ffmpeg 实验；未新增 `outputs/` 产物 |
+
+### 3.6 未验证项（累计）
 
 - **Windows 实机（round-3 新增）**：`-f concat -safe 0` 对盘符、中文/空格路径与 UTF-8 清单的行为；杀软/索引器占用时 `rename`；`psutil.virtual_memory().available` 口径；真实 Studio VFR 素材与 `snap_duration` 的配合；两代编码（中间片 crf 16 + 终片）的主观画质未对比。
 - **长渲染占锁（round-3 新增）**：`/prod/render` 与 `/prod/ai` 共用 `ai_gate`，10 分钟片渲染期间创作接口不可用；本轮未改，见待决策第 7 项。
@@ -182,6 +207,10 @@
 - **一致性效果本身**：锚点、按镜选图与接镜是否真的提升「同一个人」的观感，需要 Windows + Studio 真实生成后人工打分（Linux 无法调用 17860）。
 - **AI 审片带锚点**：只在单测里核对了指令内容（`本镜锚点`/`规则检查` 已拼入），未跑真实多模态审片；外部模型不可用。
 - **L14/L15 前端剩余项**：无；接镜 UI、`chainMode`、`pickShotRefs`/`refBudget`、`/prod/frame` 调用均已落地。
+- **外部 NLE 导入（round-5 新增）**：`.otio`/`.edl`/`.fcpxml` 均未生成样本、未在任何 NLE 里打开；本环境无 Resolve/FCP/Premiere，「导出即可回套」不能当结论。
+- **Windows 路径编码（round-5 新增）**：`file:///C:/…` 的盘符、空格、中文百分号编码未实测（影响 OTIO `target_url` 与 FCPXML `media-rep src`）。
+- **无源时码素材的 EDL 行为（round-5 新增）**：AI 片段从 0 开始、无卷号；Premiere 文档只说明 EDL 适合简单项目，没说这种素材会被接受。
+- **FCPXML 版本差异（round-5 新增）**：只拿到 1.10 DTD 说明，1.11 的字段变化未核对，故判观望。
 
 ## 4. 关键结论（沿用第 2 轮调研）
 
@@ -210,13 +239,27 @@
 
 
 
+## 4.3 关键结论（第 5 轮，交互与可编辑性）
+
+- **「可编辑性」的第一个断点不是界面，是产物写回**：任务完成时 `n.url/n.path` 被覆盖、`undoStack` 被清空（`app.js` L1694-L1718），所以「上一版」在数据层就不存在；先补 take 栈（L52），后面的版本对比、选择性重跑、时间线按 take 引用才有地基。
+- **场号已经在数据里，缺的是视图**：`s.sceneId` 在拆镜时就写了（`director.js` L458），`parseScenes`/`detectSceneId` 也早就有（`consistency.js` L126-L229），所以「场景浏览器」几乎零数据结构成本，属于本文档里性价比最高的一项。
+- **画布与时间线应当是并列双视图，而不是混合**：Nuke Studio 的官方做法就是 Compositing 与 Timeline 两个环境 + linked panel groups（官方文档），而本仓库的剪辑台已经是「节点内嵌迷你时间线」（`app.js` L876-L889）；沿双视图扩展比推倒画布风险低得多。
+- **交换格式要分层**：OTIO 是唯一「现代 EDL + API」且被 Blender/Resolve/Premiere 生态接受的一手格式，但 core 包不含 `cmx_3600`/`fcp_xml` adapter（官方 adapters 页），所以最省的做法是**手写 `.otio` JSON 子集**而不是引包；EDL 是降级格式（单轨、无嵌套），FCPXML 属性多、无实机不可验证，判观望。
+- **时间基准必须收敛到帧整数**：现在秒（`clipList`）、毫秒（字幕）、24 fps 吸附（`snap_duration`）三套并存；长片里取整差会累积，OTIO 的 `RationalTime`/FCPXML 的有理数都在提醒这一点。约定「内部帧整数、边界换算」即可，不需要改现有字段。
+- **逐段缓存是「逐镜重跑」的真正成本项**：`_session_dir` 的键是整份 clips 的 sha1（`render_planner` L303-L321），改一镜即全片失效；但现有 manifest 的三重命中已经证明机制可行，下沉到段级属于中等风险改造（L55 判试验）。
+- **「外部精剪交接」在本仓库先天受限**：没有源时码、没有卷号、没有多轨；能交的只有剪辑描述与清单，不搬素材。任何「导出即可回套」的说法都必须等实机验证（本轮未做）。
+- **多人协同与完整多轨 NLE 明确不做**：与「单进程本地宿主 + localStorage + 轻依赖」三条定位直接冲突，且会吃掉本轮所有编辑功能的预算（L61 放弃）。
+
+
+
 ## 5. 下轮方向
 
-1. **音频 MVP 前端（首选，服务端已完成）**：创作节点「配音表」折叠区、`parseVoiceLines`/`voiceTimeline`、逐镜 `v.p.seconds` 回写、剪辑台字幕表格与「导出 SRT / 混音」按钮。服务端已提供 `/prod/tts`（仅 external）、`/prod/audio/<name>`、`/prod/subtitle`、`/prod/mix`，前端只需接契约；edge/piper 与硬字幕仍待决策。
-2. **引擎能力探测（需实机，方向池 #6）**：抓 Studio `/t/api/schema` 与一条含 `audio_file`/`shots` 的成功任务，确认 `audio_mode` 语义与 `video.p.seconds` 的取值/帧对齐；结果回填 `ARCH.md`、L42 与 L24。
-3. **评估与审片（方向池 #5）**：把 L19 代理指标做成可选报告；L36 接缝自检复用分段渲染的 `manifest.batches[].duration` 作为预期切点表；人脸指标仍观望。
-4. **转场与长镜头（L33/L34）**：xfade 需前后端一起改，隐藏剪辑只需提示词与一条检查规则。
-5. **交互与可编辑性（方向池 #7）**：幕/场分组、局部重跑、版本对比；与第 2 轮角色卡/场景卡、本轮配音表按场索引的需求相连。
+1. **落地本轮采纳项（首选，需协调排期）**：①take 栈（L52）+ 剪辑台按 take 引用；②场分组与场景浏览器（L53）＋只读时间线视图（L51）；③字幕配音编辑台（L54）；④工程文件与 `.otio`/CSV 导出（L48+L56+L60）。四项都不需要新依赖，服务端只有 L55 会动 `render_planner`。
+2. **音频前端（并行任务已在进行）**：配音表/字幕台与 L54 有重叠，需与协调方合并时去重；edge/piper、硬字幕仍待人类决策。
+3. **引擎能力探测（方向池 #6，需实机）**：抓 Studio `/t/api/schema` 与一条含 `audio_file`/`shots` 的成功任务；结果回填 ARCH、L42 与 L24。
+4. **评估与审片（方向池 #5）**：把 L19 代理指标做成可选报告；L36 接缝自检复用分段渲染的 `manifest.batches[].duration`；L58 的「审片失败 → 追加 take」依赖 L52 先落地。
+5. **成本与资源预算（方向池 #8）**：批量重跑（含 take 保留）、超分、段级缓存三者的磁盘/显存/耗时模型；本轮 L55 只给了缓存上限的思路，没有数字。
+6. **外部 NLE 实机验证（本轮欠账）**：在 Windows 上用 Resolve 导入一次 `.otio`、用 Premiere 导入一次 `.edl`，确认片段数/顺序/时长/路径重链；这是 FCPXML（L50）与 EDL（L49）从「观望/试验」升级的唯一依据。
 
 ## 6. 待人类决策（已暂停，未自行决定）
 
@@ -234,6 +277,11 @@
 12. **目标响度口径**：网络 -16 LUFS 还是广播 -23 LUFS；现有前端没有响度配置，L46 默认 `null`（不做 loudnorm）。
 13. **`/prod/mix` 契约与 `render_gate`**：新路由是否与 `/prod/render` 同级独立锁；若继续共用 `ai_gate`，10 分钟硬字幕/混音会挡住创作接口。属架构改动。
 14. **音频引用是否参与 12 份预算**：当前音频不进 `frameCount` 但占 `mediaRefs.length`；长篇配音表 + 角色卡 + 场景卡很容易触顶，需产品确认是否放宽或把音频单列。
+15. **take 保留策略**（round-5 新增）：每个生成节点默认保留几版？超过上限自动删还是只标「已归档」？磁盘与 `localStorage` 谁先到顶？
+16. **时间线视图的产品定位**（round-5 新增）：只读预览（本轮建议）还是最终要能拖拽 trim/重排？若要做可编辑，`app.js` 需先拆模块，属架构改动。
+17. **导出范围与「回套」期望**（round-5 新增）：`.otio` 只导出剪辑描述（不搬素材）是否能满足外部精剪？是否需要 EDL（老流程）/FCPXML（FCP 用户）？后两者都要实机验证。
+18. **工程文件是否允许绝对路径**（round-5 新增）：换机器必然失效；是否要求「相对 Tela 根目录」并在导入时重链？
+19. **段级渲染缓存上限**（round-5 新增）：缓存跨次保留会长期占盘（128 GB 盘的 5%？固定 8 GB？）；与「成功即清理」的既有行为需要产品拍一次。
 
 ## 7. 本轮 proposal 与实现状态
 
@@ -245,15 +293,18 @@
 | `proposals/分段渲染与长片合成.md` | L27 + L28 + L29 + L30 + L31 | 服务端与媒体工程师 | **已实现**（`746e0fb`）：分批清单与续跑、批大小自适应、整帧吸附、参数闸门、终混一次重编码；Linux 冒烟通过，Windows 待复验 |
 | `proposals/音频先行与逐句配音.md` | L37 + L38 | 前端画布工程师 + 服务端与媒体工程师 | **服务端已实现**（父 `a73bd38`）：`probe_audio`、`outputs/audio`、`/prod/tts` external、`/prod/audio/<name>`；**前端配音表待做**；edge/piper 延期 |
 | `proposals/字幕与混音链路.md` | L45 + L46 | 服务端与媒体工程师 + 前端画布工程师 | **服务端已实现**（父 `a73bd38`）：SRT/ASS、`/prod/subtitle`、`/prod/mix`（软字幕/ducking/可选 loudnorm、独立 `mix_gate`）；**前端字幕台与 burn 待做** |
+| `proposals/镜头版本与逐段重渲.md` | L52 + L55 | 前端画布工程师 + 服务端与媒体工程师 | **调研完成，未实现**（round-5）：节点 take 栈 + 剪辑台按 take 引用（低风险）；段级渲染缓存列为试验 |
+| `proposals/时间线视图与场景浏览器.md` | L51 + L53 | 前端画布工程师 | **调研完成，未实现**（round-5）：只读时间线 + 按场分组；纯前端，无服务端改动 |
+| `proposals/字幕配音编辑台.md` | L54 | 前端画布工程师 | **调研完成，未实现**（round-5）：cue 表 + 试听 + 只读波形 + SRT/混音按钮；服务端契约已存在；拖动打轴为试验 |
+| `proposals/工程文件与时间线导出.md` | L48 + L56 + L60 | 前端画布工程师 | **调研完成，未实现**（round-5）：`project.json`、`.otio` 子集、`manifest.csv`、帧整数约定；不引 OTIO 依赖 |
 
 ## 8. 复现命令
 
 ```bash
-git -C /workspace/TelaCanvas worktree list
-cd /workspace/explore-longvideo
-node --test tests/js/*.test.mjs
+cd /workspace/TelaCanvas            # round-5 直接在克隆目录工作，未建 worktree
+node --test tests/js/*.test.mjs     # 本轮：54/54
 python3 -m venv .venv-test && .venv-test/bin/pip install -r requirements.txt
-.venv-test/bin/python -m unittest discover -s tests/py
+.venv-test/bin/python -m unittest discover -s tests/py   # 本轮：67 例 / 65 通过 / 2 基线失败
 .venv-test/bin/python server.py   # 浏览器打开 http://127.0.0.1:17888
 # 单帧导出契约（需 ffmpeg/ffprobe 在 PATH）
 curl -X POST http://127.0.0.1:17888/prod/frame -H 'Content-Type: application/json' \
@@ -329,3 +380,14 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 真实冒烟：`/tmp/audio-smoke/smoke.py` 以 aiohttp TestServer 起真实 `CanvasHost` + `MediaCLI`，6 秒成片经 TTS external → SRT → mix，输出 6.000000 s / aac 48k 双声道 / `mov_text` 字幕流；脚本与素材**不入库**。
 - 未做：前端配音表与字幕台、edge/piper、硬字幕、`tts_gate`、`alimiter`、Windows 实机验证。
 - 回退：删除 5 个路由分支与对应 workspace/CLI 方法即可；旧 `/prod/render`、`/prod/frame` 与前端不受影响，`outputs/audio|subtitles` 为纯新增目录。
+
+### 9.6 第 5 轮调研（round-5，本提交）
+
+- 起点 HEAD：`66eb815`（round-4 服务端音频链路）；本提交只改 `research/`，**未改 `main`、未 push**。
+- 改动文件：`research/search-log.md`（+18 次检索/42 条来源/9 个抓取）、`research/ledger.md`（新增 L48–L61，头部轮次说明）、`research/ARCH.md`（复核第 1/2/3/4/7/8 节行号 + 新增第 9 节）、`research/proposals/镜头版本与逐段重渲.md`（新增）、`research/proposals/时间线视图与场景浏览器.md`（新增）、`research/proposals/字幕配音编辑台.md`（新增）、`research/proposals/工程文件与时间线导出.md`（新增）、`research/STATE.md`。
+- 检索：18 次（英 9 / 中 9）；一手规范/文档 12 个、论文 1 篇（CoAgent arXiv:2512.22536）、行业实践与教程 6 个、产品文档 2 个。
+- ledger 结论：采纳 7（L48/L51/L52/L53/L54/L56/L60）、试验 4（L49/L55/L57/L58）、观望 2（L50/L59）、放弃 1（L61）。
+- proposal：4 份，均含 MVP 边界、改动点（真实文件/函数）、数据结构、验证方式、实现角色、风险与回退；**未写任何业务代码**。
+- 测试：JS 54/54；Python 67 例 / 65 通过 / 2 基线失败（与 round-3/4 完全一致）。`.venv-test/` 为临时环境，**不入库**。
+- 未验证：外部 NLE 导入（无 Resolve/FCP/Premiere）、Windows `file:///C:/` 路径编码、AI 片段无源时码的 EDL 行为、FCPXML 1.10/1.11 字段差异。
+- 并行任务：本轮另有一个「音频前端实现」任务在进行，其代码与本文件的调研结论互不影响；实现状态由协调方合并后补写，本文件不代记。
