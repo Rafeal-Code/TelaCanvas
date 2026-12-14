@@ -83,7 +83,7 @@
 - 其中 `随镜参考与首帧链接镜.md` 第 6 节（单帧导出）**服务端已实现**：`MediaCLI.export_frame`（`media_cli.py` L138-L170）、`MediaWorkspace.frames_dir`/`frame_dest`/`resolve_frame_file`（`media_workspace.py` L143、L659-L680）、`POST|GET /prod/frame`（`server.py` L474-L506）。
 - 待人类决策：Studio `shots` schema、是否引入人脸 embedding 指标、是否允许外部/云模型。
 
-## 7. 渲染与媒体链路专章（第 3 轮新增，按 `cfb8f71` 复核）
+## 7. 渲染与媒体链路专章（第 3 轮新增；行号按实现后 `746e0fb` 更新）
 
 ### 7.1 真实调用链与行号
 
@@ -92,9 +92,9 @@
 | 前端剪辑清单 | [js/board-graph.js L432-L447](file:///workspace/explore-longvideo/js/board-graph.js#L432-L447) | `clipList` 只产出 `{id, start, end?}`，**没有转场/淡入淡出字段**；`validateClipEdits` 只校验索引、有限数、`end > start` |
 | 前端提交 | [js/app.js L3342-L3351](file:///workspace/explore-longvideo/js/app.js#L3342-L3351) | 请求体 `{clips}`；响应被 `Object.assign(n, result)` 写回画布节点，**响应多一个字段就会污染节点** |
 | 路由 | [server.py L518-L519](file:///workspace/explore-longvideo/server.py#L518-L519) | 一行转发 `payload["clips"]`；无独立超时，整段持有 `ai_gate`（L510-L512），渲染期间 `/prod/ai`、`/prod/scene` 会被「已有创作任务」挡住 |
-| 规划 | [render_planner.py L58-L118](file:///workspace/explore-longvideo/render_planner.py#L58-L118) | 1..32 段校验（L65-L66）；首段定 width/height 并向下取偶（L79-L83）；每段 `-ss/-t`（L84-L89）；视频链 `scale/pad/setsar=1/fps=24/format=yuv420p/setpts`（L90-L94）；无音轨补 `anullsrc`（L95-L104）；音频链 `aformat 48k stereo/apad/atrim/asetpts`（L105-L108）；最后 `concat=n=N:v=1:a=1`（L112） |
-| 执行 | [render_planner.py L142-L188](file:///workspace/explore-longvideo/render_planner.py#L142-L188) | 1..32 二次校验（L143-L144）；固定 1 GB 磁盘闸门（L14、L147-L148）；临时名 `.<name>`（L156）；`libx264/veryfast/threads 4/aac/+faststart`（L166-L178）；`probe` 后 `rename`（L181-L182）；`finally` 删临时文件（L183-L184） |
-| CLI | [media_cli.py L82-L106](file:///workspace/explore-longvideo/media_cli.py#L82-L106) | `probe_video` 只返回 `VideoInfo(duration, has_audio, width, height)`（L19-L23），**没有 fps/pix_fmt/采样率**，无法做参数一致性闸门 |
+| 规划 | [render_planner.py L109-L179](file:///workspace/explore-longvideo/render_planner.py#L109-L179) | 单批 1..32 段校验（L117-L118）；首段定 width/height 并向下取偶，或用 `size=` 统一多批画幅；每段 `-ss/-t`，时长经 `snap_duration` 吸附整帧并拒绝越界；视频链 `scale/pad/setsar=1/fps=24/format=yuv420p/setpts`；无音轨补 `anullsrc`；音频链 `aformat 48k stereo/apad/atrim/asetpts`；最后 `concat=n=N:v=1:a=1`；`RenderPlan.duration` 记录吸附后总长 |
+| 执行 | [render_planner.py L200-L517](file:///workspace/explore-longvideo/render_planner.py#L200-L517) | `render`（L200）先校验 1..10000 段（L223-L231）并按片长估算磁盘（L233-L244）；≤32 段走 `_render_single`（L274-L300，命令/命名/画质与旧版一致）；>32 段由 `_render_batches`（L371）写 `seg_XX.mp4` + `manifest.json`，再 `_assemble`（L481）用 `-f concat -safe 0` 顺序读并一次重编码；临时名 `.<name>`，`probe` 后 `rename`，`finally` 清理 |
+| CLI | [media_cli.py L96-L126](file:///workspace/explore-longvideo/media_cli.py#L96-L126) | `probe_video` 返回 `VideoInfo`（L20-L28）：duration/has_audio/width/height + `fps/pix_fmt/sample_rate/channels`（带默认值），供批级签名闸门；仍只调用一次 ffprobe |
 | 输出位置 | [media_workspace.py L141-L143、L192-L197、L715-L729](file:///workspace/explore-longvideo/media_workspace.py#L141-L143) | 成片在 `outputs/edits`；`edits` 属于 `generated_roots`；`production_catalog` 只列该目录一层的 `*.mp4` 且跳过点开头 |
 
 ### 7.2 `/prod/render` 契约（外部，不得破坏）
@@ -102,7 +102,7 @@
 ```http
 POST /prod/render  { "clips": [ {"path": "...", "start": 1.2, "end": 4.8 } ] }
 200 { "path": ".../outputs/edits/cut_<hex12>.mp4", "url": "/prod/movie/剪辑成片/cut_<hex12>.mp4" }
-400 { "detail": "一次合成 1–32 段" | "磁盘不足 1 GB" | "<ffmpeg stderr 末 300 字>" }
+400 { "detail": "一次合成最多 10000 段" | "磁盘不足，需要约 N GB" | "第 N 批参数不一致（字段差异）" | "<ffmpeg stderr 末 300 字>" }
 ```
 
 - `start` 可省略（默认 0），`end` 可省略（默认源片长），两者都是秒；`end` 必须 `> start` 且 `<= 片长+0.04`。
@@ -117,10 +117,12 @@ POST /prod/render  { "clips": [ {"path": "...", "start": 1.2, "end": 4.8 } ] }
 
 ### 7.4 可扩展点（按侵入性排序）
 
-1. **分批 + 中间片 + 顺序汇编（低风险，**建议先做**）**：只改 `render_planner.py`；`build_render_plan` 已保证参数一致，中间片放 `outputs/edits/.segments/` 不会进素材列表。见 `proposals/分段渲染与长片合成.md`。
-2. **时长吸附（极低风险）**：`build_render_plan` L88 一处；`RenderPlan` 需加 `duration` 才能回报真实总长。
-3. **参数闸门（低风险）**：`VideoInfo` 扩 `fps/pix_fmt/sample_rate/channels`（带默认值，测试用位置参数不受影响），在每批 `probe` 后比对。
-4. **断点续渲（中风险）**：`edits/.segments/<key>/manifest.json`，key = 规范化 clips + 编码参数的哈希；命中即复用，成功后删目录。
+> 第 1–4 项已在 `746e0fb` 落地（分批、整帧吸附、参数闸门、续跑清单）；以下保留原始评估，第 5–8 项仍待后续轮次或人类决策。
+
+1. **分批 + 中间片 + 顺序汇编（低风险，已实现）**：只改 `render_planner.py`；`build_render_plan` 已保证参数一致，中间片放 `outputs/edits/.segments/` 不会进素材列表。见 `proposals/分段渲染与长片合成.md`。
+2. **时长吸附（极低风险，已实现）**：`snap_duration` + `build_render_plan` 的时长计算已落地；`RenderPlan.duration` 已记录吸附后总长。
+3. **参数闸门（低风险，已实现）**：`VideoInfo` 扩 `fps/pix_fmt/sample_rate/channels`（带默认值，测试用位置参数不受影响），在每批 `probe` 后比对。
+4. **断点续渲（中风险，已实现）**：`edits/.segments/<key>/manifest.json`，key = 规范化 clips + 编码参数的哈希；命中即复用，成功后删目录。
 5. **转场（中高风险）**：`clipList` 没有转场字段、`RenderPlan` 没有总时长语义，需要前后端一起改；且转场必须重编码，会失去「内存与段数无关」的优势。
 6. **响度（中风险）**：`build_render_plan` 音频链可插 `loudnorm`，但需两遍（先测后放）且输出必须 `aresample=48000`（实测会被留在 96 kHz）；仓库没有目标响度配置。
 7. **进度与续跑可见性（需契约变更）**：清单已经是进度真相，但 `/prod/render` 是同步阻塞调用，要暴露进度就得加轮询接口——属外部契约变更，需产品确认。
