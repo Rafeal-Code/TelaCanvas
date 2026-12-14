@@ -615,3 +615,46 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - **光敏安全（BT.1702）未实现**：逐帧 `signalstats` 落盘实测 22.5 s + 12.2 MB，2 fps 抽帧又抓不到 >3 Hz 闪烁，MVP 只在报告里显式声明「未做」。
 - **Windows 实机未验证**：`blackdetect`/`freezedetect`/`ebur128` 只在 Linux ffmpeg 7.1.5 跑过；中文路径与 Windows 构建的滤镜可用性未知。
 - **未改任何业务源码/测试/依赖**；素材与脚本在 `/tmp/r7/`，**不入库**；`main` 未动、未 push。
+## 12. 第 7 轮实现（成本预算预检，round-7）
+
+> 本节只记录本轮实现事实；头部全局状态由协调方收口，本文不改写。
+
+### 12.1 恢复与分支
+
+- `git clone /trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/repo.bundle /workspace/TelaCanvas`：HEAD `e810764`（`[round-6] research: 收口第 6 轮状态`），克隆后位于 `explore/long-video`，`git status` 干净。
+- 新建分支 `round7/impl-budget` 工作；`main`/`explore/long-video` 未改，未 push。
+
+### 12.2 改动文件
+
+- `render_planner.py`（+406/−17）：新增预算常数 `BUDGET_MODEL_VERSION` / `BPP_TABLE` / `BPP_RESOLUTION_FACTOR` / `TIME_PER_SECOND` / `PRESET_FACTOR` / `PRESET_SIZE_FACTOR` / `PROBE_SECONDS_PER_CLIP` / `PLAN_SECONDS_BASE` / `INTERMEDIATE_CRF_TIME_FACTOR` / `ASSEMBLE_REENCODE_PER_SECOND` / `ASSEMBLE_COPY_PER_SECOND` / `CONTENT_CLASS_FACTOR` / `CONTENT_BPP_SPLIT` / `DISK_HEADROOM`；纯函数 `estimate_cost` / `measure_content_bpp` / `source_bytes_of`；方法 `estimate_budget` / `_measure_clips` / `_probe_cache` / `_required_disk_bytes`；`_ensure_disk` 改字节化；`render`/`_render_single`/`_render_batches`/`_target_size` 接收 per-render probe 缓存。
+- `server.py`（+4）：`/prod` 内新增只读 `POST /prod/budget`（在 `ai_gate` 之前，不占创作锁）。`/prod/render` 与 `/prod/capabilities` 未改。
+- `tests/py/test_budget.py`（新增 388 行，17 例）；`tests/py/test_setup_and_render.py`（磁盘闸门用例按字节语义重写，+10/−3）。
+- `research/proposals/成本预算与预检估算.md`（状态行 + 第 8 节实现记录）、本文件。
+- 删除失效常量 `BYTES_PER_SECOND_ESTIMATE`（旧「段数 × 8 s × 1 MB/s × 2.5」公式专用）。未改前端、未新增依赖、未动 `media_cli.py`/`media_workspace.py`。
+
+### 12.3 接口契约
+
+- `POST /prod/budget`，请求 `{"clips": [{"path","start?","end?"}], "crf"?: 23, "preset"?: "veryfast", "size"?: [w,h]}`。
+- 200 响应：`{model_version, clips, duration, batches, batched, content_class, content_bpp, source_bytes, final_bytes, intermediate_bytes, seconds, disk_free_bytes, degraded}`；`seconds` 含编码 + 汇编 + 预检（ffprobe）三段。
+- 空 clips / 非法 size / 未知 preset / CRF 越界 → 400 `{"detail": "..."}`；文件缺失或 probe 失败 → 200 且 `degraded: true`（1080p 兜底）。
+- `/prod/capabilities` 仍为 `{"story_refs": true, "busy": <bool>}`；`/prod/render` 请求/响应逐字段不变。
+
+### 12.4 测试
+
+- `python -m unittest discover -s tests/py`：**84 例 / 82 通过 / 2 基线失败**（`test_media_workspace` 的 Windows junction、`test_canvas_host` 的 mie-template `Workbench(config)` 签名漂移，与 round-6 完全一致）。新增 `test_budget.py` 17 例全通过；`test_setup_and_render.py` 17 例全通过。
+- 覆盖点：分辨率体积比（720p/480p/2160p 对 1080p = 0.45/0.25/3.5，±20%）、CRF 每 +6 减半（±25%，5 组）、preset 只换时间、`batched` 批数=3 且时间 ≥ 汇编下限、内容三档、源字节按文件去重、11 类非法输入、纯函数不触盘（不存在的路径也能出数）、字节化闸门（2 GB 稀疏源片必需 2.2 GB + 1 GB 保底）、闸门与 build_render_plan 共用 probe（6 段同源只 probe 1 次）、路由 200/400/降级、capabilities 既有契约。
+
+### 12.5 真实 ffmpeg 冒烟（`/tmp/cost-r7`，不入库）
+
+- 素材：1080p24 testsrc2 + gblur（两档内容，源 bpp 0.0201 / 0.0168），40×2 s 与 12×2 s；脚本 `smoke_budget.py` 用真实 `MediaCLI` + `RenderPlanner.render` 计时。
+- 12×2 s 单批（AI 档）：预测 2.84 MB / 7.04 s，实测 2.64 MB / 6.79 s → 字节 **+7.6%**、耗时 **+3.7%**。
+- 12×2 s 单批（更平内容）：预测 2.84 MB / 7.04 s，实测 2.27 MB / 6.77 s → 字节 +25.1%、耗时 +4.0%。
+- 40×2 s 三批+汇编：预测 9.46 MB（中间 21.2 MB）/ 37.15 s，实测 7.51 MB（中间 14.8 MB）/ 36.26 s → 终片 +25.9%、中间片 +43.4%、耗时 **+2.5%**。
+- 分相实测：filter_complex 渲染本身 0.194 s/s（与单文件编码 0.196 一致），额外开销主要来自 **ffprobe 171 ms/段**；`-c copy` 汇编 0.004 s/s 与重编码 0.16 s/s 常量沿用 round-6。
+- 结论：耗时误差 ≤4%；字节误差在 AI 档内容（源 bpp≈0.019）≤8%，内容更平时高估约 25%（先验偏保守，不会低估磁盘）。
+
+### 12.6 未做与回退
+
+- 未做：前端预检卡片与「空间不足」按钮文案、VMAF/两遍编码、`-c copy` 直拼档、Windows 实机常数校准（`model_version` 仍为 1）。
+- 风险：高噪点素材（bpp 1.47）受 6× 上限保护仍低估约 13×；`PROBE_SECONDS_PER_CLIP=0.17` 是本机 ffprobe 数字，Windows 上会高估预检耗时；10000 段上限下 preflight 未优化。
+- 回退：删除 `estimate_*` / `measure_content_bpp` / `source_bytes_of` / `estimate_budget` 与 `/prod/budget` 分支，`_ensure_disk` 恢复「段数 × 8 s × 1 MB/s × 2.5」，删除 `tests/py/test_budget.py` 并把磁盘闸门用例还原；无数据迁移、无契约破坏（`/prod/render` 未动）。
