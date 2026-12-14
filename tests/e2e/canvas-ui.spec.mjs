@@ -246,6 +246,97 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(after.panel, true, "细节面板打开");
   });
 
+  await caseRun("拖动节点后撤销回原位", async (page) => {
+    const band = await page.locator("#v1 .dragBand").boundingBox();
+    const before = await page.evaluate(() => window.telaCanvas.getNode("v1").x);
+    await page.mouse.move(band.x + band.width / 2, band.y + band.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(band.x + band.width / 2 + 90, band.y + band.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const moved = await page.evaluate(() => window.telaCanvas.getNode("v1").x);
+    ok(moved > before + 40, `拖动改变位置 (${before} → ${moved})`);
+    await page.locator('nav [data-action="undo"]').click();
+    await page.waitForTimeout(250);
+    const restored = await page.evaluate(() => window.telaCanvas.getNode("v1").x);
+    close(restored, before, 0.6, "撤销回到原位");
+  });
+
+  await caseRun("端口拖线建立连接", async (page) => {
+    const id = await page.evaluate(() => {
+      const n = window.telaCanvas.createNode("text", 120, 690, []);
+      window.telaCanvas.getBoard().nodes.push(n);
+      window.telaCanvas.draw();
+      return n.id;
+    });
+    await page.waitForTimeout(250);
+    const port = await page.locator(`[id="${id}"] .port.out`).boundingBox();
+    const target = await page.locator("#v1").boundingBox();
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const linked = await page.evaluate((id) => window.telaCanvas.getNode("v1").links.includes(id), id);
+    eq(linked, true, "新节点连到视频节点");
+  });
+
+  await caseRun("切换与新建画布", async (page) => {
+    await page.locator("#boards").click();
+    await page.locator('[data-action="create-board"][data-arg="video"]').click();
+    await page.waitForTimeout(250);
+    const created = await page.locator("#boards").textContent();
+    ok(created.includes("Tela 视频"), `新画布标题 (${created.trim()})`);
+    await page.locator("#boards").click();
+    await page.locator('[data-action="change-board"][data-arg="0"]').click();
+    await page.waitForTimeout(250);
+    const back = await page.locator("#boards").textContent();
+    ok(back.includes("咖啡馆"), "切回原画布");
+  });
+
+  await caseRun("参数编辑写回节点", async (page) => {
+    const input = page.locator('#v1 input[data-field-key="seconds"]');
+    await input.fill("8");
+    await input.blur();
+    await page.waitForTimeout(250);
+    const seconds = await page.evaluate(() => window.telaCanvas.getNode("v1").p.seconds);
+    eq(Number(seconds), 8, "时长写回");
+  });
+
+  await caseRun("键盘焦点可见", async (page) => {
+    await page.keyboard.press("Tab");
+    const v = await page.evaluate(() => {
+      const el = document.activeElement;
+      const cs = getComputedStyle(el);
+      return { tag: el.tagName, outline: cs.outlineStyle, width: cs.outlineWidth };
+    });
+    ok(v.outline === "solid", `焦点描边可见 (${v.tag} ${v.outline})`);
+    ok(parseFloat(v.width) >= 1.5, "描边宽度足够");
+  });
+
+  await caseRun("旧皮肤与明暗切换保持可用", async (page) => {
+    const v = await page.evaluate(async () => {
+      window.telaCanvas.applyPalette("press");
+      window.telaCanvas.setTheme("light");
+      await new Promise((r) => setTimeout(r, 120));
+      const card = getComputedStyle(document.querySelector("#cards article.video"));
+      const run = document.querySelector("#v1 .run");
+      window.telaCanvas.setTheme("dark");
+      return {
+        palette: document.documentElement.dataset.palette,
+        theme: document.documentElement.dataset.theme,
+        card: card.backgroundColor,
+        runText: run.textContent.trim(),
+        stored: localStorage.canvasPalette,
+      };
+    });
+    eq(v.palette, "press", "皮肤切换生效");
+    eq(v.theme, "dark", "明暗切换生效");
+    eq(v.stored, "press", "皮肤写入本地设置");
+    ok(v.card !== "rgba(0, 0, 0, 0)", "卡片仍有底色");
+    ok(v.runText.length > 0, "主按钮仍有文案");
+  });
+
   await caseRun("工具栏换边后按钮仍在视口内", async (page) => {
     await page.locator("#dock").click();
     await page.locator('#positions [data-side="right"]').click();
