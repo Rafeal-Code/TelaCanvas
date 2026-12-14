@@ -68,6 +68,8 @@ import {
   shotSource,
 } from "./director.js";
 import {
+  auditLine,
+  auditShots,
   parseCast,
   parseScenes,
 } from "./consistency.js";
@@ -763,6 +765,21 @@ function longPlanHtml(n, id) {
   return `<label class="longPlan">长篇目标 / 分钟<input type="number" min="1" max="240" step="1" value="${esc(n.targetMinutes ?? "")}" placeholder="如 10" data-input="node-prop" data-node="${id}" data-prop="targetMinutes"></label>${plan ? `<small class="longPlanNote">${esc(storyboardBriefing(plan))}</small>` : ""}`;
 }
 
+function storyAudit(n) {
+  return auditShots({
+    shots: parseShots(shotSource(n) || ""),
+    cast: parseCast(n.cast),
+    scenes: parseScenes(n.scenes),
+    sceneId: n.sceneId,
+  });
+}
+
+function shotNodeFor(n, number) {
+  return (n.shots || [])
+    .map((id) => get(id))
+    .find((s) => s && s.shot === `镜头 ${number}`);
+}
+
 function castPanelHtml(n, id) {
   const filled = Boolean(n.cast || n.scenes);
   return `<details class="castPanel" ${filled ? "open" : ""}><summary>角色卡 / 场景卡${filled ? " · 已填" : ""}</summary>
@@ -772,9 +789,23 @@ function castPanelHtml(n, id) {
   </details>`;
 }
 
+// 检查结果默认收起，点按钮展开；只存节点 id，避免写入画布数据
+const openAudits = new Set();
+
+function auditPanelHtml(n, audit) {
+  const rows = audit.issues
+    .map((issue) => {
+      const shot = shotNodeFor(n, issue.shot);
+      return `<li class="auditRow ${esc(issue.level)}"><span>${esc(auditLine(issue))}</span>${shot ? actionBtn("jump", "定位", "crosshair", { node: shot.id }) : ""}</li>`;
+    })
+    .join("");
+  return `<details class="auditPanel" open><summary>规则检查 · ${audit.summary.errors} 硬错误 / ${audit.summary.warnings} 提示 · 共 ${audit.summary.checked} 镜</summary><ul>${rows || "<li>未发现可判定的连续性问题</li>"}</ul></details>`;
+}
+
 function prepWorkspaceHtml(n, b, area) {
   const tab = n.prepTab || (parseShots(n.md).length ? "md" : "script");
   const id = n.id;
+  const audit = storyAudit(n);
   const tips = {
     script: "剧本会显示在这里，可以直接改写。",
     outline: "每行「幕-节拍｜地点·时段｜秒数｜可见变化」，点「分幕大纲」按三幕生成。",
@@ -800,9 +831,10 @@ function prepWorkspaceHtml(n, b, area) {
     ${area("feedback", "回答问题，或输入修改意见…", 2)}
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
-    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}<div class="sp"></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
-    <label class="loadMD">读入 MD<input hidden type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>`;
+    <label class="loadMD">读入 MD<input hidden type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
+    ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
 }
 
 function workCardHtml(n) {
@@ -3312,6 +3344,22 @@ async function renderCut(n, check) {
 }
 
 function splitShotsOnCanvas(n) {
+  const audit = storyAudit(n);
+  if (audit.summary.errors) {
+    const detail = audit.issues
+      .filter((i) => i.level === "error")
+      .slice(0, 4)
+      .map(auditLine)
+      .join("\n");
+    if (
+      !confirm(
+        `本稿有 ${audit.summary.errors} 处硬性问题：\n${detail}\n\n仍要拆为镜头吗？`,
+      )
+    ) {
+      openAudits.add(n.id);
+      throw Error("已取消拆分，请先修正硬性问题");
+    }
+  }
   snapshot();
   const { pairs, existing } = createShotNodes(store.current, n, get, uid);
   draw();
@@ -3626,6 +3674,13 @@ document.addEventListener("click", (e) => {
       return;
     case "jump": return jump(get(nodeId));
     case "work": return director.execute(nodeId, workAct, arg);
+    case "story-audit": {
+      const n = get(nodeId);
+      if (!n) return;
+      if (openAudits.has(n.id)) openAudits.delete(n.id);
+      else openAudits.add(n.id);
+      return draw();
+    }
     case "tab-prep": {
       const n = get(nodeId);
       if (!n) return;

@@ -2201,7 +2201,8 @@ aside.historyView > .title {
 .castPanel {
   margin: 8px 0 12px;
 }
-.castPanel summary {
+.castPanel summary,
+.auditPanel summary {
   color: var(--key);
   font-size: 0.92em;
 }
@@ -2220,6 +2221,36 @@ aside.historyView > .title {
   margin-top: 6px;
   color: var(--mut);
   line-height: 1.5;
+}
+.auditPanel {
+  margin-top: 10px;
+}
+.auditPanel ul {
+  list-style: none;
+  margin: 6px 0 0;
+  padding: 0;
+}
+.auditRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border-top: 1px solid var(--edge);
+  font-size: 0.86em;
+}
+.auditRow > span {
+  flex: 1;
+  min-width: 0;
+}
+.auditRow.error {
+  color: var(--key);
+  font-weight: 600;
+}
+.auditRow.warn {
+  color: var(--mut);
+}
+.auditRow button {
+  padding: 4px 8px;
 }
 :root[data-palette="signal"] body .story > .title:before {
   content: "";

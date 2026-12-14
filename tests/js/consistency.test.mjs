@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import {
   ANCHOR_LIMIT,
   ANCHOR_PREFIX,
+  AUDIT_CODES,
+  auditLine,
+  auditShots,
   castBrief,
   detectSceneId,
   normalizeText,
@@ -14,11 +17,13 @@ import {
 } from "../../js/consistency.js";
 import { createNode } from "../../js/board-graph.js";
 import {
+  DirectorEngine,
   STORY_SKILL,
   createShotNodes,
   parseMarkdownImport,
   parseShots,
   prepExport,
+  rememberStoryboard,
   shotSource,
 } from "../../js/director.js";
 
@@ -134,6 +139,105 @@ test("shotAnchorLine matches the scene card and truncates long cards", () => {
   );
 });
 
+test("auditShots flags banned reference words as error", () => {
+  const cast = parseCast("林默｜28｜黑短发｜深灰长风衣、白手套｜主角");
+  const scenes = parseScenes("S1 站台·夜｜顶灯冷白｜铁栅栏、长椅｜东侧");
+  const r = auditShots({
+    shots: [{ number: 1, text: "同上，林默站在站台，顶灯冷白，深灰长风衣" }],
+    cast,
+    scenes,
+  });
+  assert.equal(
+    r.issues.find((i) => i.code === AUDIT_CODES.BANNED_REF)?.level,
+    "error",
+  );
+  assert.equal(r.summary.errors, 1);
+  assert.equal(r.summary.checked, 1);
+  assert.match(auditLine(r.issues[0]), /^镜头 1：出现「同上」/);
+});
+
+test("auditShots warns when a character appears without wardrobe", () => {
+  const cast = parseCast("林默｜28｜黑短发｜深灰长风衣、白手套｜主角");
+  const scenes = parseScenes("S1 站台·夜｜顶灯冷白｜铁栅栏、长椅｜东侧");
+  const r = auditShots({
+    shots: [{ number: 1, text: "林默走进站台，顶灯冷白，铁栅栏在右侧" }],
+    cast,
+    scenes,
+  });
+  const hit = r.issues.find((i) => i.code === AUDIT_CODES.NO_WARDROBE);
+  assert.equal(hit?.shot, 1);
+  assert.equal(hit.level, "warn");
+  assert.match(hit.message, /未写服装（角色卡：深灰长风衣、白手套）/);
+  assert.equal(r.summary.errors, 0);
+
+  // 写了任一件服装就不再提示
+  const ok = auditShots({
+    shots: [{ number: 1, text: "林默走进站台，深灰长风衣下摆滴水，顶灯冷白" }],
+    cast,
+    scenes,
+  });
+  assert.equal(ok.issues.some((i) => i.code === AUDIT_CODES.NO_WARDROBE), false);
+});
+
+test("auditShots reports duplicate consecutive shots", () => {
+  const cast = parseCast("林默｜28｜黑短发｜深灰长风衣、白手套｜主角");
+  const scenes = parseScenes("S1 站台·夜｜顶灯冷白｜铁栅栏、长椅｜东侧");
+  const text = "林默站在站台边，深灰长风衣被风吹起，顶灯冷白";
+  const r = auditShots({
+    shots: [
+      { number: 1, text },
+      { number: 2, text },
+    ],
+    cast,
+    scenes,
+  });
+  const dup = r.issues.find((i) => i.code === AUDIT_CODES.DUPLICATE);
+  assert.equal(dup?.shot, 2);
+  assert.equal(dup.level, "error");
+  assert.match(dup.message, /与镜头 1/);
+
+  // 前 16 字相同即判定，标点与空白不计
+  const head = "林默站在站台边，深灰长风衣被风吹起，顶灯冷白，列车尚未进站";
+  const head2 = "林默站在站台边, 深灰长风衣被风吹起, 顶灯冷白, 广播响了两次";
+  const near = auditShots({
+    shots: [
+      { number: 1, text: head },
+      { number: 2, text: head2 },
+    ],
+    cast,
+    scenes,
+  });
+  assert.ok(near.issues.some((i) => i.code === AUDIT_CODES.DUPLICATE));
+});
+
+test("auditShots is silent for a well-formed empty shot with no cast", () => {
+  const cast = parseCast("林默｜28｜黑短发｜深灰长风衣、白手套｜主角");
+  const scenes = parseScenes("S1 站台·夜｜顶灯冷白｜铁栅栏、长椅｜东侧");
+  const r = auditShots({
+    shots: [{ number: 1, text: "空镜：雨点打在铁轨上，站台顶灯在积水里拉出长条反光" }],
+    cast,
+    scenes,
+  });
+  assert.equal(r.summary.errors, 0);
+  assert.equal(r.issues.some((i) => i.code === AUDIT_CODES.NO_SCENE), false);
+  assert.equal(r.issues.some((i) => i.code === AUDIT_CODES.NO_LIGHT), false);
+  assert.ok(r.issues.some((i) => i.code === AUDIT_CODES.NO_CAST));
+});
+
+test("auditShots reports missing scene, missing light and too-short bodies", () => {
+  const scenes = parseScenes("S1 站台·夜｜顶灯冷白｜铁栅栏、长椅｜东侧");
+  const r = auditShots({
+    shots: [{ number: 7, text: "他走过来" }],
+    scenes,
+  });
+  const codes = r.issues.map((i) => i.code);
+  assert.ok(codes.includes(AUDIT_CODES.NO_SCENE));
+  assert.ok(codes.includes(AUDIT_CODES.NO_LIGHT));
+  assert.ok(codes.includes(AUDIT_CODES.TOO_SHORT));
+  assert.equal(r.summary.errors, 0);
+  assert.deepEqual(auditShots({}), { issues: [], summary: { errors: 0, warnings: 0, checked: 0 } });
+});
+
 test("cast/scene cards survive the Markdown export → import roundtrip", () => {
   const doc = createNode("story", 0, 0);
   doc.script = "S1";
@@ -196,9 +300,92 @@ test("createShotNodes never throws on malformed cards", () => {
   assert.equal(pairs[0][0].text, "有人推门");
 });
 
+test("rememberStoryboard stores the audit summary without blocking the save", () => {
+  const n = createNode("story", 0, 0);
+  n.cast = "林默｜28｜黑短发｜深灰长风衣｜主角";
+  n.scenes = "S1 站台·夜｜顶灯冷白｜铁栅栏｜东侧";
+  rememberStoryboard(n, "## 镜头 1\n同上，林默站在站台，顶灯冷白");
+  assert.match(n.md, /同上/);
+  assert.equal(n.audit.errors, 1);
+  assert.equal(n.audit.checked, 1);
+  assert.ok(n.audit.issues.some((i) => i.code === AUDIT_CODES.BANNED_REF));
+
+  // 纯空镜不产生硬错误，保存照旧
+  rememberStoryboard(n, "## 镜头 1\n空镜：雨落在铁轨上，站台顶灯拉出长条反光");
+  assert.equal(n.audit.errors, 0);
+  assert.equal(n.audit.checked, 1);
+});
+
 test("normalizeText folds width and drops punctuation for comparisons", () => {
   assert.equal(normalizeText("Ｓ１ 站台·夜，"), "s1站台夜");
   assert.equal(normalizeText(null), "");
   assert.equal(parseShots("## 镜头 1\nA").length, 1);
   assert.equal(shotSource(createNode("story", 0, 0)), undefined);
+});
+
+test("review instruction carries this shot's anchor and rule findings", async () => {
+  const story = createNode("story", 0, 0);
+  story.cast = "林默｜28｜黑短发｜深灰长风衣｜主角";
+  story.scenes = "S1 站台·夜｜顶灯冷白｜铁栅栏｜东侧";
+  const shot = createNode("text", 100, 0, [story.id]);
+  shot.text = "【锚点】林默：28 岁，黑短发\n林默站在 S1 站台，顶灯冷白";
+  shot.shot = "镜头 3";
+  const vid = createNode("video", 300, 0, [shot.id]);
+  shot.video = vid.id;
+  vid.path = "out/a.mp4";
+  vid.completed = true;
+  const board = { nodes: [story, shot, vid] };
+  const instructions = [];
+  const engine = new DirectorEngine({
+    getBoard: () => board,
+    uid: () => "r1",
+    hasAnyBatchOrJob: () => false,
+    hasRunningJobs: () => false,
+    confirm: () => true,
+    toast: () => {},
+    setNote: (n, t) => {
+      n.note = t;
+    },
+    draw: () => {},
+    save: () => {},
+    lines: () => {},
+    jump: () => {},
+    monitorBatch: () => {},
+    updateNodeStatus: () => {},
+    askDirector: async (instruction) => {
+      instructions.push(instruction);
+      return JSON.stringify({ status: "通过", reason: "同一人" });
+    },
+    splitShots: () => {},
+    runNode: async () => {},
+    renderCut: async (cut) => {
+      cut.path = "edits/final.mp4";
+    },
+    focusNodes: () => {},
+    downloadMarkdown: () => {},
+    createSceneFromBrief: () => {},
+    exportScene: async () => ({ file: "a.blend" }),
+    suggestCutEdits: async () => {},
+    sleep: async () => {},
+    pollIntervalMs: 1,
+  });
+
+  story.batch = {
+    phase: "review",
+    queue: [shot.id],
+    index: 0,
+    output: vid.id,
+    done: [],
+    audit: [],
+    review: true,
+    shotGate: false,
+    cutGate: false,
+  };
+  await engine.execute(story.id, "continue");
+  assert.equal(instructions.length, 1);
+  assert.match(instructions[0], /本镜锚点/);
+  assert.match(instructions[0], /林默：28 岁/);
+  assert.match(instructions[0], /规则检查/);
+  assert.match(instructions[0], /镜头 3：林默出场但未写服装/);
+  assert.equal(vid.audit, "通过 · 同一人");
 });

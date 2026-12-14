@@ -3,6 +3,8 @@
 
 import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
 import {
+  auditLine,
+  auditShots,
   parseCast,
   parseScenes,
   shotAnchorLine,
@@ -238,6 +240,13 @@ export function rememberStoryboard(n, rawText) {
   }
   delete n.rawReply;
   setPrepResult(n, "md", md);
+  const audit = auditShots({
+    shots,
+    cast: parseCast(n.cast),
+    scenes: parseScenes(n.scenes),
+    sceneId: n.sceneId,
+  });
+  n.audit = { ...audit.summary, issues: audit.issues };
 }
 
 export function parseBeats(source = "") {
@@ -411,8 +420,8 @@ export function placeShotPairs(storyNode, pairs, existing, measure) {
   }
 }
 
-// 审片前把本镜锚点交给模型，让「是否同一人 / 同一场景」有比对基准。
-function reviewInstruction(n, shotText) {
+// 审片前把本镜锚点与规则检查交给模型，让「是否同一人 / 同一场景」有比对基准。
+function reviewInstruction(n, shotText, number = 1) {
   const cast = parseCast(n.cast);
   const scenes = parseScenes(n.scenes);
   const anchor = shotAnchorLine({
@@ -421,9 +430,16 @@ function reviewInstruction(n, shotText) {
     shot: shotText,
     sceneId: n.sceneId,
   });
+  const { issues } = auditShots({
+    shots: [{ number, text: shotText }],
+    cast,
+    scenes,
+    sceneId: n.sceneId,
+  });
   return [
     '检查三张按时间排序的抽帧。返回 JSON {"status":"通过或返工或复用或待审","reason":"依据"}。不能确认则待审。',
     anchor ? `本镜锚点（比对是否同一人、同一场景）：${anchor}` : "",
+    issues.length ? `规则检查：${issues.map(auditLine).join("；")}` : "",
   ]
     .filter(Boolean)
     .join("\n");
@@ -813,7 +829,15 @@ export class DirectorEngine {
                 const shotText =
                   v.last?.prompt || getNode(s.source || s.id)?.text || "检查画面";
                 const r = jsonAnswer(
-                  await ai(reviewInstruction(n, shotText), shotText, target.path),
+                  await ai(
+                    reviewInstruction(
+                      n,
+                      shotText,
+                      Number(String(s.shot || "").match(/\d+/)?.[0]) || 1,
+                    ),
+                    shotText,
+                    target.path,
+                  ),
                 );
                 if (typeof r.reason !== "string" || !r.reason.trim()) throw Error("缺少意见");
                 verdict = r;

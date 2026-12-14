@@ -1,4 +1,4 @@
-// Zero-dependency continuity helpers: cast / scene cards and per-shot anchors.
+// Zero-dependency continuity helpers: cast / scene cards, per-shot anchors and rule audit.
 // Pure functions only: no DOM, no network, never throws (they run inside the split flow).
 
 const PIPE = /[｜|]/;
@@ -183,4 +183,122 @@ export function shotAnchorLine(input = {}) {
   ].filter(Boolean);
   if (!parts.length) return "";
   return clip(`${ANCHOR_PREFIX}${parts.join("。")}。`, ANCHOR_LIMIT);
+}
+
+export const AUDIT_CODES = {
+  BANNED_REF: "banned-ref",
+  DUPLICATE: "duplicate",
+  NO_CAST: "no-cast",
+  NO_WARDROBE: "no-wardrobe",
+  NO_SCENE: "no-scene",
+  NO_LIGHT: "no-light",
+  TOO_SHORT: "too-short",
+};
+
+const BANNED_REFS = ["同上", "如前", "见上", "参照上镜", "同前"];
+const LIGHT_WORDS = [
+  "夜", "日", "晨", "昏", "灯", "光", "影", "黎明", "清晨", "傍晚",
+  "白天", "午后", "阳光", "月光", "星光", "火光", "烛光", "暮", "亮", "暗",
+];
+const DUP_HEAD = 16;
+const MIN_CHARS = 20;
+
+function tokens(text) {
+  return asText(text)
+    .split(/[、,，/／;；\s]+/)
+    .map(normalizeText)
+    .filter((x) => x.length >= 2);
+}
+
+function wardrobeHit(norm, wardrobe) {
+  return tokens(wardrobe).some((t) => norm.includes(t));
+}
+
+function sceneHit(norm, scene) {
+  return [scene.place, ...asText(scene.props).split(/[、,，/／;；]+/)]
+    .map(normalizeText)
+    .filter((w) => w.length >= 2)
+    .some((w) => norm.includes(w));
+}
+
+export function auditShots({ shots = [], cast = [], scenes = [], sceneId = "" } = {}) {
+  const list = (Array.isArray(shots) ? shots : []).map((s, i) => ({
+    number: Number(s?.number) || i + 1,
+    text: asText(s?.text),
+  }));
+  const castEntries = (Array.isArray(cast) ? cast : []).filter(
+    (e) => e && normalizeText(e.name),
+  );
+  const sceneEntries = (Array.isArray(scenes) ? scenes : []).filter(Boolean);
+  const target = sceneId ? findScene(sceneEntries, sceneId) : null;
+  const pool = target ? [target] : sceneEntries;
+  const issues = [];
+  const push = (shot, code, level, message, evidence) =>
+    issues.push({ shot, code, level, message: asText(message), evidence: asText(evidence) });
+
+  list.forEach((shot, i) => {
+    const norm = normalizeText(shot.text);
+    const banned = BANNED_REFS.find((w) => norm.includes(normalizeText(w)));
+    if (banned) {
+      push(shot.number, AUDIT_CODES.BANNED_REF, "error", `出现「${banned}」，请写出具体画面`, banned);
+    }
+    if (i > 0) {
+      const prev = normalizeText(list[i - 1].text);
+      const prevNo = list[i - 1].number;
+      if (prev && prev === norm) {
+        push(shot.number, AUDIT_CODES.DUPLICATE, "error", `与镜头 ${prevNo} 完全相同，疑似复制`, norm.slice(0, DUP_HEAD));
+      } else if (
+        prev.length >= DUP_HEAD &&
+        norm.length >= DUP_HEAD &&
+        prev.slice(0, DUP_HEAD) === norm.slice(0, DUP_HEAD)
+      ) {
+        push(shot.number, AUDIT_CODES.DUPLICATE, "error", `与镜头 ${prevNo} 前 ${DUP_HEAD} 字相同，疑似复制`, norm.slice(0, DUP_HEAD));
+      }
+    }
+    const present = castEntries.filter((e) => {
+      const key = normalizeText(e.name);
+      return key && norm.includes(key);
+    });
+    if (castEntries.length && !present.length) {
+      push(shot.number, AUDIT_CODES.NO_CAST, "warn", "未提到任何角色（若是空镜可忽略）");
+    }
+    const clothed = present.filter((e) => normalizeText(e.wardrobe));
+    if (clothed.length && !clothed.some((e) => wardrobeHit(norm, e.wardrobe))) {
+      push(
+        shot.number,
+        AUDIT_CODES.NO_WARDROBE,
+        "warn",
+        `${clothed.map((e) => e.name).join("、")}出场但未写服装（角色卡：${clothed[0].wardrobe}）`,
+        clothed[0].wardrobe,
+      );
+    }
+    if (pool.length && !pool.some((s) => sceneHit(norm, s))) {
+      const sample = target || pool[0];
+      push(
+        shot.number,
+        AUDIT_CODES.NO_SCENE,
+        "warn",
+        `未命中场景卡「${sceneLabel(sample)}」的地点或陈设`,
+        sceneLabel(sample),
+      );
+    }
+    if (!LIGHT_WORDS.some((w) => norm.includes(w))) {
+      push(shot.number, AUDIT_CODES.NO_LIGHT, "warn", "未写光向或时段", "");
+    }
+    if (norm.length < MIN_CHARS) {
+      push(shot.number, AUDIT_CODES.TOO_SHORT, "warn", `正文仅 ${norm.length} 字，太短，难以承载动作与光线`, String(norm.length));
+    }
+  });
+
+  const summary = {
+    errors: issues.filter((i) => i.level === "error").length,
+    warnings: issues.filter((i) => i.level === "warn").length,
+    checked: list.length,
+  };
+  return { issues, summary };
+}
+
+export function auditLine(issue) {
+  const shot = Number(issue?.shot) || 0;
+  return `镜头 ${shot}：${asText(issue?.message)}`;
 }
