@@ -1,7 +1,7 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-3 完成「时长扩展与分段渲染」调研与 proposal（**未改代码**）。16 次检索（英 8/中 8）+ 9 组本机 ffmpeg 实测；ledger 新增 L27–L36（采纳 5 / 试验 4 / 观望 1）；新增 `proposals/分段渲染与长片合成.md`；`ARCH.md` 新增渲染专章。
+- **status**：round-3 完成「时长扩展与分段渲染」调研与 proposal，并落地 MVP（`746e0fb`）。16 次检索（英 8/中 8）+ 9 组本机 ffmpeg 实测；ledger 新增 L27–L36（采纳 5 / 试验 4 / 观望 1）；新增 `proposals/分段渲染与长片合成.md`；`ARCH.md` 新增渲染专章。
 - **updated_at**：2026-12-15T02:25+08:00
 - **基线**：main `276168b`；调研分支 `explore/long-video`，本轮起点 HEAD `cfb8f71`（round-2 前端收口）
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
@@ -79,7 +79,8 @@
 
 | 项 | 结果 |
 | --- | --- |
-| Python 单测 `python -m unittest discover -s tests/py` | 本轮未改 Python、未重跑（本沙箱未安装 aiohttp）；沿用上轮 **36 例，34 通过，2 失败**，失败与基线一致（Windows junction 语义、mie-template `Workbench(config)` 签名漂移） |
+| Python 单测 `python -m unittest discover -s tests/py` | round-3 实现后 **46 例，44 通过，2 失败**：基线 36 例 34 通过未回归，新增 10 例全部通过；失败与基线一致（Windows junction 语义、mie-template `Workbench(config)` 签名漂移） |
+| 真实 ffmpeg 冒烟（round-3 实现，Linux，ffmpeg 7.1.5） | 40 段混合素材（24/30 fps、有无音轨、44.1k 单声道、4 种画幅）→ 3 批（14/13/13）+ 1 次汇编：成片 **752 帧 = Σround(d×24)**，`avg_frame_rate=24/1`，视频 31.333333 s / 音频 31.367 s，差 **33.67 ms（0.81 帧）**；失败注入后重跑只重渲第 2/3 批（第 1 批命中清单），成功后会话目录清空；脚本 `/tmp/rt_smoke.py` 不入库 |
 | JS 单测 `node --test tests/js/*.test.mjs` | **54/54 通过**（基线 45 + 本 proposal 新增 9） |
 | 新增 JS 测试 | `tests/js/carry.test.mjs` 9 例：`normalizeCarry(true)`、`pickShotRefs` 角色/场号、空镜与通用、`refBudget` 排序截断、`createShotNodes` 每镜 3 张与 `s.refs`、拆镜通知、接镜成功（第 2/3 镜首帧为 file + `fl2va`）、取帧失败回退 `multiref`、换场首镜不继承 |
 | headless Chrome 端到端（mock `/prod/ai` 3 镜 + mock `/prod/frame`，Linux） | **通过**：①「随镜头」旁 4 个下拉可写对象，视角「侧」生效；②接镜开关勾选且提示含「会锁死镜头运动，且与角色表多参考互斥」；③拆镜后 3 镜为 `multiref/fl2va/fl2va`，提示「本镜参考：角色 1、场景 1，按 3 张预算截断 0 张」；④托管后第 2/3 镜各有一个 `msg:"上一镜尾帧"` 的 `file` 首帧节点并 `fl2va`，第 1 镜无；`/prod/frame` 调用 2 次、`at=0.98`；⑤`/prod/frame` 返回 500 时该镜回退 `multiref` 并提示「取尾帧失败…退回多参考」，整批继续完成；⑥`pageerror` 为空 |
@@ -136,7 +137,7 @@
 | `proposals/角色卡与场景卡.md` | L12 + L13 | 前端画布工程师 | **已实现**（`5a02cf3`）：字段、提示词注入、逐镜锚点、UI 折叠区、MD 导出/导入 |
 | `proposals/随镜参考与首帧链接镜.md` | L14 + L15 | 前端画布工程师 + 服务端与媒体工程师 | **前端已实现**（本提交）：`normalizeCarry`/`pickShotRefs`/`refBudget`、角色/视角下拉、`chainMode` 取帧连线与回退；第 6 节服务端 `cef290e` |
 | `proposals/分镜一致性检查清单.md` | L16 | 前端画布工程师 | **已实现**（`e08bd22`）：7 条规则、按钮与折叠列表、定位、拆镜确认、审片指令 |
-| `proposals/分段渲染与长片合成.md` | L27 + L28 + L29 + L30 + L31 | 服务端与媒体工程师 | **仅设计**（round-3）：分批清单与续跑、批大小、整帧吸附、参数闸门、终混一次重编码 |
+| `proposals/分段渲染与长片合成.md` | L27 + L28 + L29 + L30 + L31 | 服务端与媒体工程师 | **已实现**（`746e0fb`）：分批清单与续跑、批大小自适应、整帧吸附、参数闸门、终混一次重编码；Linux 冒烟通过，Windows 待复验 |
 
 ## 8. 复现命令
 
@@ -174,3 +175,15 @@ node /tmp/e2e-chain.mjs
 - proposal：`proposals/分段渲染与长片合成.md`（MVP 边界：不改前端、不改 `/prod/render` 契约、不新增依赖）。
 - ARCH：新增第 7 节「渲染与媒体链路专章」，修正 `/prod` seam 与 `board-graph.js` 的行号引用。
 - 本机实测脚本在 `/tmp/smoke/`（`concat_probe.py`、`scale_probe.py`），**不入库**；venv 在 worktree 的 `.venv-test/`，同样不入库。
+
+### 9.2 第 3 轮实现（round-3，分段渲染 MVP）
+
+- commit：`746e0fb`（`[round-3] 分段渲染: 分批渲染、清单续跑与长片汇编`），起点 `ef4e835`；只改代码与测试，未动 `server.py`。
+- 改动文件与函数：
+  - `render_planner.py`：新增常量 `FRAME_RATE` / `AUDIO_RATE` / `MAX_SEGMENTS_PER_PASS` / `MAX_TOTAL_CLIPS=10_000` / `BATCH_SEGMENTS=16` / `MIN_BATCH_SEGMENTS=4` / `INTERMEDIATE_CRF="16"` / `SEGMENT_DIR=".segments"`；新增纯函数 `snap_duration`、`plan_render_batches`；`RenderPlan.duration` 记录吸附后总时长；`build_render_plan` 对每段 `snap_duration` 并新增「吸附后超出片长」拒绝、可选 `size=` 统一多批画幅；`RenderPlanner.render` 拆为 `_validate_clips` / `_ensure_disk`（`len(clips)×8 s×1 MB/s×2.5`，下限 1 GB）/ `_target_size` / `_batch_size`（可用内存 < `批大小×200 MB+1 GB` 则减半）/ `_render_single`（≤32 段旧路径，命令/命名/画质不变）/ `_render_batches`（`seg_XX.mp4` + `manifest.json` + done/文件/签名三重命中复用）/ `_assemble`（`list.txt` = `ffconcat version 1.0` + 绝对路径，`-f concat -safe 0`，`.<dest>`→probe→rename，终混无 `-crf`）/ `_probe_signature` / `_session_dir`（sha1(clips+编码参数+batch_size)[:12]）。
+  - `media_cli.py`：`VideoInfo` 末尾追加 `fps` / `pix_fmt` / `sample_rate` / `channels`（默认值，位置参数兼容）；`probe_video` 从同一份 JSON 读取，`fps` 取 `r_frame_rate` 优先、`avg_frame_rate` 兜底，不新增进程调用。
+  - `tests/py/test_setup_and_render.py`：新增 `SegmentRenderTests` 10 例（吸附、40/33 均分切批、≤32 单次零回归、40 段 3 批+1 汇编、失败保留、续跑、参数不一致、磁盘闸门、非法输入），沿用 FakeCLI 风格。
+- 与 proposal 的 4 处最小偏差：切批数 `round_half_up(N/batch_size)`（同时满足 40→14/13/13、33→17/16）；吸附越界容差收紧为 `+0.04` 使闸门可达；`fps` 用 `r_frame_rate` 优先（实测中间片 avg≈24.093，会误报参数不一致）；多批按首段分辨率统一 `size`（否则混合画幅第 2 批起必然闸门报错）。
+- 测试数字：全量 46 例 / 44 通过 / 2 基线失败（同前）；`test_setup_and_render` 17 例全通过。真实 ffmpeg 小样：40 段混合素材 → 3 批（14/13/13）+ 汇编，成片 752 帧（=Σround(d×24)）、`avg_frame_rate=24/1`、音画差 33.67 ms（0.81 帧）、失败注入后续跑只重渲第 2/3 批、会话目录成功后清空。
+- 未验证（Windows 实机）：`-f concat -safe 0` 对盘符与中文路径、杀软/索引器占用时 `rename`、`psutil.virtual_memory().available` 口径、真实 Studio VFR 素材与 `snap_duration` 的配合。
+- 回退：把 `render` 恢复为 `_render_single` 的实现、忽略 `outputs/edits/.segments/` 即可；无数据迁移、无接口与前端改动。
