@@ -1,11 +1,11 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-6 完成「成本与资源预算」调研（L62–L73，采纳 9 / 试验 1 / 观望 2，4 份 proposal），并落地 **L52 take 栈前端 MVP**（节点多版产物、剪辑台 `take i/N` 切换、审片结论归属、导出按 take 取 path）。JS 76/76、headless Chrome mock 端到端通过；Python 未改，沿用 67 例 / 65 通过（2 项基线失败）。
-- **updated_at**：2026-12-15T05:22+08:00
-- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `2391afe`（round-5 收口）
+- **status**：round-7 完成「评估与审片」调研（L74–L89，采纳 9 / 试验 1 / 观望 4 / 放弃 2，3 份 proposal），并落地 **L62+L63+L64 成本预算预检服务端 MVP**（`estimate_cost`/`estimate_budget`、字节化 `_ensure_disk`、只读 `POST /prod/budget`）。JS 76/76；Python **84 例 / 82 通过 / 2 项基线失败**。
+- **updated_at**：2026-12-15T06:19+08:00
+- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `e810764`（round-6 收口）
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
-- **本轮提交**：`bac01ad`（调研）、`fc0523f`（take 栈前端）、`4b20c9f`（合并）；收口 commit 以 `git log` 为准
+- **本轮提交**：`cf589d8`（调研）、`148a3d4`（成本预检）、`bfa18b6` + `a302680`（合并）；收口 commit 以 `git log` 为准
 
 ## 0. 恢复与去重
 
@@ -36,12 +36,12 @@
 | 2 | **角色与场景一致性** | **已覆盖（第 2 轮调研）+ L12–L16 全部落地** | 13 次检索；5 个方法采纳、4 试验、4 观望、2 放弃；3 份 proposal；已落地 L15 单帧导出接口、L12/L13 角色卡与场景卡、L16 规则检查清单、L14 按镜选图与 L15 接镜模式 |
 | 3 | 时长扩展与分段渲染 | **已覆盖（第 3 轮调研 + MVP 落地）** | 16 次检索 + 9 组本机实测；L27–L36（采纳 5 / 试验 4 / 观望 1）；`render_planner.py` 已支持 >32 段分批、清单续跑与参数闸门；Python 46/44、JS 54/54、Linux ffmpeg 冒烟通过。核心结论：32 段是内存闸门不是语法上限 |
 | 4 | 音频/对白/口型 | **已覆盖（第 4 轮调研 + 第 5 轮前端落地）** | 19 次检索（英 9/中 10）+ 7 组本机实测；L37–L47（采纳 4 / 试验 3 / 观望 3 / 放弃 1）；2 份 proposal；服务端 round-4、前端 round-5 已落地（配音表、逐句测时长、字幕表、SRT/混音入口）。核心结论：先逐句 TTS 测时长再定分镜，字幕/混音用现有 ffmpeg 零依赖即可，口型默认不做 |
-| 5 | 评估与审片 | 部分覆盖 | 有 AI 抽帧审片（`DirectorEngine` L1002-L1017）；客观指标本轮判为观望 |
+| 5 | **评估与审片** | **已覆盖（第 7 轮调研）** | 17 次检索（英 12/中 5）+ 6 组本机实测；L74–L89（采纳 9 / 试验 1 / 观望 4 / 放弃 2）；3 份 proposal；未写业务代码。核心结论：先便宜后昂贵、ffmpeg 零依赖覆盖技术缺陷、重模型指标只能外置、`verdict` 语义需统一 |
 | 6 | 引擎能力适配 | 未覆盖 | `shots` 多镜头参数存在但 schema 未知；`video.p.seconds` 未探测 |
 | 7 | 交互与可编辑性 | **已覆盖（第 5 轮调研）** | 18 次检索（英 9 / 中 9）；L48–L61（采纳 7 / 试验 4 / 观望 2 / 放弃 1）；4 份 proposal；未写业务代码。核心结论：先做 take 栈、场分组、字幕台与 OTIO 导出，都不需要新依赖；逐段缓存与 EDL 先试验；FCPXML 与剪映草稿观望 |
 | 8 | **成本与资源预算** | **已覆盖（第 6 轮调研）** | 19 次检索（英 10/中 9）+ 6 组本机实测；L62–L73（采纳 9 / 试验 1 / 观望 2）；4 份 proposal；未写业务代码。核心结论：内容复杂度是码率第一变量、段缓存省不掉汇编、预览代理很便宜、NVENC/SeedVR2 待实机 |
 
-## 2. 完成事项（历史留档 + 第 3/4/5/6 轮）
+## 2. 完成事项（历史留档 + 第 3–7 轮）
 
 1. `MediaCLI.export_frame(path, at, dst)`：`ffprobe` 取 `duration`，把 `at` 夹紧到 `[0, duration-0.05]`，用 `ffmpeg -frames:v 1 -f image2` 写 PNG，父目录自动创建；非有限 `at` 与「ffmpeg 退出但没写文件」都给出明确错误（`media_cli.py` L138-L170）。
 2. `MediaWorkspace.frames_dir = outputs_dir / "frames"`，落盘时按需创建；新增 `frame_dest()`（内容哈希命名 + 显式名校验）与 `resolve_frame_file()`（GET 白名单 + 落地目录校验），`_media_allowed_roots()`/`stage_media()` 无需改动即覆盖 `frames/`（`media_workspace.py` L141-L143、L562-L603、L659-L680）。
@@ -282,6 +282,17 @@
 | 契约与隔离 | `clipList` 形状与 `/prod/render` 请求/响应未变；Python 未改；`main` 未动、未 push；无新增依赖 |
 | Python | 本轮未改，未重跑；沿用 67/65（2 项基线失败） |
 
+### 3.10 第 7 轮（评估与审片调研 + 成本预检实现 + 合并）
+
+| 项 | 结果 |
+| --- | --- |
+| 调研检索 | 17 次（英 12 / 中 5）、39 条来源、3 次抓取（2 成功 1 不完整）、6 组本机实测 |
+| JS `node --test tests/js/*.test.mjs` | **76/76 通过**（未改前端） |
+| Python 全量 | **84 例 / 82 通过 / 2 失败**（Windows junction、mie-template 签名漂移，与基线一致）；新增 `test_budget.py` 17/17 |
+| 预算冒烟（真实 ffprobe） | workspace 内 2 s 片段：`content_bpp=0.131`、`source_bytes=180981`、`final_bytes=33620`、`degraded=false`；空 clips 报「一次合成 1–10000 段」 |
+| 契约 | `POST /prod/budget` 只读、锁外；`/prod/render` 与 `/prod/capabilities` 逐字段不变 |
+| 未验证 | Windows 滤镜可用性与常数、集级阈值标定、云端 VLM rubric、`disk_free_bytes` 在新装目录为 null |
+
 ## 4. 关键结论（沿用第 2 轮调研）
 
 - **在「编排层、不改模型、不训练」约束下，真正能提升跨镜一致性的是三件事**：①把身份/场景写成固定资产并每镜复述；②把正确的图按镜连进去（而不是全量连）；③把上一镜尾帧接成下一镜首帧。三者都不需要新依赖。
@@ -333,9 +344,9 @@
 
 ## 5. 下轮方向
 
-1. **落地成本护栏（首选）**：L62+L63+L64 的 bpp 预算与只读预检（`/prod/capabilities` 字段 + 前端提示）、L68 两级磁盘水位、L72 重试预算/断路器；均不新增依赖、不改 `/prod/render` 响应。建议服务端与媒体工程师 + 前端画布工程师。
-2. **段缓存与配额（L66+L67+L73，依赖 L55）**：段键缓存 + GDSF/配额清理 + v2 manifest；服务端先行，前端只显示配额。
-3. **评估与审片（方向池 #5 下一轮调研）**：L19 代理指标、L36 接缝自检（复用 manifest 段时长）、L58 审片失败追加 take，做成「审片→重跑」闭环；与成本护栏配套。
+1. **零依赖审片闭环（首选）**：L78+L79+L80+L81 的 `/prod/check`（ffmpeg 原生滤镜 + dHash/MAD + 帧数对账）与 `js/review.js` 评分卡/报告；两份 proposal 文件无交集，可并行。顺带补成本预检前端卡片（`/prod/budget` 展示、空间不足文案）与 `disk_free_bytes` 的目录缺失兜底。
+2. **统一 `verdict` 数据模型**（L76+L83+L84+L85）：三档结论 + 离散等级 + 缺陷码 + 证据，先兼容旧自由文本，再让 take 选择与集级离群检测可用。
+3. **段缓存与配额（L66+L67+L73，依赖 L55）**：段键缓存 + GDSF/配额清理 + v2 manifest；服务端先行，前端只显示配额。
 4. **预览代理（L69）**：480p 预览 + 终渲回原片，验证浏览器播放与「预览不交付」约束。
 5. **引擎能力探测（方向池 #6，需实机）**：仍缺 Windows 机器与 Studio `/t/api/schema`；拿到样本再回填 L42/L24。
 6. **round-5 剩余**：场分组/场景浏览器（L53）、工程文件与 OTIO/CSV 导出（L48/L56/L60）、字幕台试听；均已有 proposal，可按排期插入。
@@ -368,6 +379,10 @@
 24. **take 保留上限**（round-6，承 L52）：每节点默认 5 版？超限是拒绝新 take 还是自动归档最旧？与磁盘配额联动还是各自独立？
 25. **重试预算阈值**（round-6）：托管批量失败默认重试 3 次 + 断路器，还是只标红等人点？预算按任务还是按天？
 26. **硬件编码/超分**（round-6）：需要目标机 GPU 型号与 NVENC/QSV 实测；SeedVR2 的 2.2–3.2 s/帧为二手，是否值得在消费级显卡上做一次基准？
+27. **响度目标口径**（round-7，承 #12）：QC 报告在未定口径时输出 `undecided`；产品需在 -16（网络）/ -23（广播）/ -27 LUFS 间选默认。
+28. **集级门禁是否自动拦停**（round-7，L88 试验）：评分离群时只提示，还是阻止导出？±1.5 阈值来自二手页面，需真实评分分布标定。
+29. **是否允许成片抽帧送云端 VLM 做 rubric**（round-7）：涉及素材外发、费用与隐私；宿主内只做 ffmpeg/代理量，rubric 依赖 `/prod/ai` 的本地或已配置模型。
+30. **评分卡维度与 `verdict` 迁移**（round-7）：`take.verdict` 现为自由文本，统一为「三档 + 5–6 维离散等级 + 缺陷码」是否需要迁移旧数据？维度与权重需产品确认。
 
 ## 7. 本轮 proposal 与实现状态
 
@@ -383,10 +398,13 @@
 | `proposals/时间线视图与场景浏览器.md` | L51 + L53 | 前端画布工程师 | **调研完成，未实现**（round-5）：只读时间线 + 按场分组；纯前端，无服务端改动 |
 | `proposals/字幕配音编辑台.md` | L54 | 前端画布工程师 | **部分实现**（round-5，`2f919a7`）：cue 表、编辑、SRT/混音入口；试听/只读波形/拖动打轴未做 |
 | `proposals/工程文件与时间线导出.md` | L48 + L56 + L60 | 前端画布工程师 | **调研完成，未实现**（round-5）：`project.json`、`.otio` 子集、`manifest.csv`、帧整数约定；不引 OTIO 依赖 |
-| `proposals/成本预算与预检估算.md` | L62 + L63 + L64 + L65 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：bpp 预算、preset 曲线、汇编下限、只读预检 |
+| `proposals/成本预算与预检估算.md` | L62 + L63 + L64 + L65 | 服务端与媒体工程师 + 前端画布工程师 | **服务端已实现**（round-7，`148a3d4`）：`estimate_cost`/`estimate_budget`、字节化 `_ensure_disk`、`POST /prod/budget`、17 例；**前端卡片待做** |
 | `proposals/段缓存与缓存配额.md` | L66 + L67 + L73 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：段键 + GDSF 配额；依赖 L52（已实现）与 L55 |
 | `proposals/预览代理与终渲档位.md` | L69 + L70 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：480p 预览→终渲；NVENC 观望 |
 | `proposals/磁盘水位与重试预算.md` | L68 + L72 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：两级水位、重试预算/断路器 |
+| `proposals/审片评分卡与复核台.md` | L76 + L83 + L84 + L85 | 前端画布工程师 | **调研完成，未实现**（round-7）：评分卡、复核队列、take 选择 |
+| `proposals/成片缺陷自检与接缝对账.md` | L78 + L79 + L80 + L81 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-7）：`/prod/check` 零依赖闭环；需保留 manifest 摘要 |
+| `proposals/QC 清单与交付审片报告.md` | L86 | 前端画布工程师 | **调研完成，未实现**（round-7）：QC 清单与报告导出 |
 
 ## 8. 复现命令
 
@@ -658,3 +676,11 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 未做：前端预检卡片与「空间不足」按钮文案、VMAF/两遍编码、`-c copy` 直拼档、Windows 实机常数校准（`model_version` 仍为 1）。
 - 风险：高噪点素材（bpp 1.47）受 6× 上限保护仍低估约 13×；`PROBE_SECONDS_PER_CLIP=0.17` 是本机 ffprobe 数字，Windows 上会高估预检耗时；10000 段上限下 preflight 未优化。
 - 回退：删除 `estimate_*` / `measure_content_bpp` / `source_bytes_of` / `estimate_budget` 与 `/prod/budget` 分支，`_ensure_disk` 恢复「段数 × 8 s × 1 MB/s × 2.5」，删除 `tests/py/test_budget.py` 并把磁盘闸门用例还原；无数据迁移、无契约破坏（`/prod/render` 未动）。
+
+## 13. 第 7 轮收口
+
+- 合并：调研 `cf589d8` 与实现 `148a3d4` 同父 `e810764`；`bfa18b6` 合并调研，`a302680` 合并实现（STATE 冲突因双方末尾追加，按「第 11 节在前、第 12 节在后」保留两节），无其他冲突。
+- 协调侧验证：JS **76/76**；Python **84 例 / 82 通过 / 2 基线失败**；`test_budget` 17/17。真实冒烟：workspace 内 2 s 片段估算 `degraded=false`、`source_bytes=180981`、`final_bytes=33620`；空 clips 明确报错。
+- 契约：`POST /prod/budget` 只读且在 `ai_gate` 之前；`/prod/render`、`/prod/capabilities` 未改；未新增依赖、未改前端。
+- 已知限制：`disk_free_bytes` 在 `outputs/edits` 不存在（新装）时为 `null`，下轮前端与 `_get_free_bytes` 一起兜底；高噪点素材受 6× 上限仍低估约 13×；`model_version=1` 未按 Windows 校准。
+- 共享盘：`repo.bundle`（`--all`）与 `research/` 已回写；`main` 仍 `276168b`，未 push。
