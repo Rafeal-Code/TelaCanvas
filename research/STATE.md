@@ -684,3 +684,52 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 契约：`POST /prod/budget` 只读且在 `ai_gate` 之前；`/prod/render`、`/prod/capabilities` 未改；未新增依赖、未改前端。
 - 已知限制：`disk_free_bytes` 在 `outputs/edits` 不存在（新装）时为 `null`，下轮前端与 `_get_free_bytes` 一起兜底；高噪点素材受 6× 上限仍低估约 13×；`model_version=1` 未按 Windows 校准。
 - 共享盘：`repo.bundle`（`--all`）与 `research/` 已回写；`main` 仍 `276168b`，未 push。
+
+## 14. 第 8 轮调研（传统影视方法论，round-8）
+
+> 本节只记录本轮调研事实；头部全局状态、方向池表、下轮与待决策由协调方收口，本文不改写。
+
+### 14.1 恢复与分支
+
+- `git clone /trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/repo.bundle /workspace/TelaCanvas`：克隆后直接位于 `explore/long-video`，HEAD `7ed97e2`（`[round-7] research: 收口第 7 轮状态`），`origin/main` = `276168b`。
+- 把共享盘 `research/` 覆盖进仓库后 `git status` 干净（快照与提交一致）。新建分支 `round8/research-filmcraft` 工作；**未建 worktree**，`main` 未动、未 push。
+- 基线复核：`node --test tests/js/*.test.mjs` **76/76 通过**。Python 侧**未能复跑**：本轮沙箱缺 `aiohttp`/`psutil`/`Pillow`，`pip install` 被 PEP 668 拒绝；沿用 round-7 基线（84 例 / 82 通过 / 2 项已知失败）。
+
+### 14.2 检索统计
+
+- **19 次检索（英 11 / 中 8）**，来源记录 **62 条（#307–#368）**，一手页面抓取 3 次（全部成功：OSU 教材、Yale 课程页、WH/T 105-2024 官方平台与央广网交叉验证），本机实测 **3 组（A–C）**。
+- 来源分布：教材/开放课程 9 条（Oklahoma 州立 OER ×2、Yale Film Analysis、CSUN 讲义、SJSU 讲义、Into Film ×2、Pearson BTEC 考纲、InformIT 教材样章）；语言/剪辑论文 4 条（Attentional Theory ×2 镜像、SGNet、LWSRNet）；官方文档/标准 5 条（Adobe Premiere J/L cut、Apple FCP、Adobe Animatics、Autodesk Previs、WH/T 105-2024）；产业手册/机构 6 条（BFI 声音设计手册、CGW、Production Designers Collective、北电 Previs、上交 ICCI、北大邱章红）；GitHub/格式 2 条（Fountain 官方站、Go 解析器包文档）；中文高校教学 7 条（川师大、石油大学、马鞍山师专、国家智慧教育平台、武大、影视工业网、汉典）。
+- 英文检索覆盖：轴线/视线、景别与覆盖、30° 规则与跳切、色彩脚本、animatic/previs、场记与场记板、声音分层与 J/L cut、Fountain 格式、自动镜头分类。中文覆盖：景别、轴线与越轴、场面调度、色彩脚本、动态分镜与 WH/T 标准、场记、ASL 与节奏曲线。
+
+### 14.3 ledger 新增与结论分布
+
+- `research/ledger.md` 新增 **L90–L102 共 13 条**，每条都附「与既有条目的区别」。
+- 结论分布：**采纳 6**（L90 景别与覆盖、L91 轴线/视线、L94 场/序列预算、L96 节奏曲线、L97 色彩脚本、L100 场记字段）；**试验 5**（L92 30°/跳切、L93 动作匹配、L98 声音层次、L99 animatic、L102 纵深调度）；**观望 1**（L95 转场语法，因 `/prod/render` 只有 `concat` 硬切且契约冻结）；**放弃 1**（L101 自动景别/运镜识别，需 GPU+权重）。
+- 与既有条目的边界：L6 是提示词层的「五维约束 + 自校验」，L16 是 7 条文本规则，L36 是成片接缝检测，L85 是 circle take，L37–L47 是对白链路——本轮新增的是**景别/覆盖、可判定的轴线、场/序列预算、镜头长度分布、全片色彩表、场记字段、非对白声音层、预演**，均不与上述同题。
+
+### 14.4 ARCH 与 proposal
+
+- `research/ARCH.md` 新增**第 12 节「传统影视方法论专章」**：15 行现有能力盘点（全部按 `7ed97e2` 核对行号）、10 项 10 分钟缺口、按五类归口的扩展点（导演提示词 / 分镜格式 / 一致性规则 / 审片 rubric / 前端字段）、4 组建议数据结构、与既有专章的关系。
+- 关键盘点结论：**提示词里懂电影，数据结构里不懂电影**——`STORY_SKILL.board` 已写「轴线、视线、运动方向、落点」（`js/director.js` L29-L31），但 `AUDIT_CODES` 的 7 条规则没有一条能判它（`js/consistency.js` L252-L260）；`STORYBOARD_FORMAT` 只有一段英文提示词（L60-L61）；场景卡的「可用机位」列被解析（L132/L151）但无规则消费。
+- 新增 2 份 proposal：`proposals/镜头语法与节奏检查.md`（L90/L91/L94/L96/L100）、`proposals/色彩脚本与光影连续性.md`（L97）。两份都**不新增依赖、不改 `/prod/render` 契约、不改 `clipList` 形状**，并给出文件/函数级改动点、数据结构、单测清单、实现角色与回退方案。
+- 关键取舍：**不改分镜 Markdown 格式**。若要给每镜加景别元数据，`createShotNodes` 会把它原样写进视频提示词（L442-L455），污染生成；MVP 改用英文关键词推断景别，元数据行留到第二阶段并加 `@@` 前缀剥离。
+
+### 14.5 关键结论
+
+1. **传统方法论在 AI 长片里最先能落地的不是「运镜」，而是「结构」**：覆盖、场/序列、节奏、场记都是文本层可算、零依赖、可单测的；轴线次之（需要场景卡配合）；转场与自动景别识别受渲染契约与算力限制，短期做不了。**（代码核对 + 本机实测）**
+2. **ASL 不能当节奏指标，只能当规划常数**：Tsivian 明确指出 ASL 只适合影片间比较、看不到片内起伏（#364）；本轮 8 段实验里 ASL 4.69 s、中位 4.5 s、极差 7.5 s，平均值完全掩盖了 1.5 s 到 9 s 的分布。**（文献 + 本机实测）**
+3. **「按 8 镜分批」在 10 分钟片上会与「按场组织」打架**：按 48 秒/场（北大样本，#366）估算，10 分钟约 12.5 场、每场 9–10 镜，刚好超过 `STORYBOARD_SHOT_LIMIT=8`；分批单位应改为「场」，而不是机械数 8 镜。**（文献 + 代码常量）**
+4. **帧差不能判连贯性**：match cut 与 jump cut 的切点 MAD 都是 0.57，换景别的才是 22.44；只有质心位移（30 px vs 0 px）能区分。任何「用帧差自动抓跳切」的方案都应放弃，改走文本配对 + 人工首尾帧。**（本机实测）**
+5. **转场不是特效问题，是数据结构问题**：`build_render_plan` 只有 `concat=n=N:v=1:a=1`（`render_planner.py` L424），音视频同段同长，J/L cut 在当前 `{id,start,end,path}` 里无从表达；淡入淡出虽能被 4 fps 亮度曲线廉价检出（实验 B），但宿主生成不了。**（代码核对 + 本机实测）**
+6. **场记字段是「低成本高复用」的典型**：`take` 已有 `{path,url,at,seed,verdict}`（`js/takes.js` L59-L74），加 `slate/size/side/eyeline/props/note/pickup` 即可支撑按场检索、返工与交付清单，不需要新存储、不动渲染契约。**（代码核对）**
+
+### 14.6 局限与未验证
+
+- **没有 AI 生成样片**：所有「适配性」判断都基于代码结构与教材定义，不是效果对比；模型对「wide/medium/close」「5600K」这类指令的遵从度完全未测。
+- **未读到 WH/T 105-2024 正文**：只确认标准号、名称、发布/实施日期与归口单位（#358–#360），「预演分几阶段、每阶段交付什么」的细则未验证。
+- **未找到 AI 长片的方法论适配研究**：现有来源全是真人电影/动画的教材与产业实践；「单镜 5 秒、不可重拍」条件下的覆盖/轴线/转场没有现成答案。
+- **中文色彩脚本来源薄弱**：只找到转载与商业博客（#352），结论依赖 Pixar 官方课程（#322）与产业报道（#323/#324）。
+- **节奏曲线只有规划值**：前端拿不到逐段实测时长（`/prod/budget` 只回聚合 `duration`），`spans` 字段只是建议，未实现。
+- **48 秒/场是单部影片统计**（#366），不是规范；AI 片镜头更短，场长分布必然不同。
+- **Python 基线未复跑**：本轮沙箱缺 `aiohttp`/`psutil`/`Pillow`，`pip` 被 PEP 668 拒绝；JS 76/76 已复跑。
+- **未改任何业务源码/测试/依赖**；实验脚本与素材在 `/tmp/r8/`，**不入库**；`main` 未动、未 push。
