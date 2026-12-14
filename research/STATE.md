@@ -733,3 +733,41 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - **48 秒/场是单部影片统计**（#366），不是规范；AI 片镜头更短，场长分布必然不同。
 - **Python 基线未复跑**：本轮沙箱缺 `aiohttp`/`psutil`/`Pillow`，`pip` 被 PEP 668 拒绝；JS 76/76 已复跑。
 - **未改任何业务源码/测试/依赖**；实验脚本与素材在 `/tmp/r8/`，**不入库**；`main` 未动、未 push。
+## 15. 第 8 轮实现（成片缺陷自检，round-8）
+
+> 本节只记录本轮实现事实；头部全局状态、方向池、下轮与待决策由协调方收口，本文不改写。设计见 `research/proposals/成片缺陷自检与接缝对账.md`（状态已改「已实现」，偏差与实测数字在该文第 9 节）。
+
+### 15.1 改动文件
+
+- `media_cli.py`（+701/−1）：新增 `exec_capture`（与 `exec_tool` 并存，非零返回码不抛）；`scan_defects` / `count_frames` / `stream_durations` / `hash_probe` 与 `_scan_filter` / `_expect_frames`；私有解析器 `_parse_blackdetect` / `_parse_freezedetect` / `_parse_silencedetect` / `_parse_ebur128`；常量 `CHECK_VERSION=check-v1`、`CHECK_NAMES`、四个滤镜串、`BLACK_SUPPRESS_RATIO=0.8`、`SEAM_WINDOW=0.3`、`SYNC_LIMIT_MS=40`、`CHECK_TIMEOUTS`；`VideoInfo` 末尾加 `video_duration`/`audio_duration`（默认 `0.0`），`probe_video` 从同一份 `-show_streams` JSON 填值（不多起进程）。
+- `server.py`（+56/−1）：`from media_cli import CHECK_NAMES`；`handle_prod` 内 `/check` 分支位于 `/prod/frame` 之后、`/cpu` 与 `ai_gate` 之前（锁外）；新增 `_prod_check`（path 复用 `resolve_generated_source(exists=True)`、checks 白名单去重、`expect.cuts` 递增与 `expect.fps` 校验）。
+- `tests/py/test_check.py`（新增 25 例）；`research/proposals/成片缺陷自检与接缝对账.md`（状态行 + 第 9 节）、本文件。
+- 未改前端、`media_workspace.py`、`render_planner.py`、`requirements.txt`；零新依赖。
+
+### 15.2 接口契约
+
+- `POST /prod/check`（只读、锁外、不占 `ai_gate`）：`{"path": "<outputs/... .mp4>", "checks"?: ["black","freeze","silence","loudness","sync","frames","hash"], "expect"?: {"cuts":[递增秒], "fps":24, "duration":11.0}}`。`checks` 缺省 = 七项全开。
+- 200 响应：`{path, version:"check-v1", elapsed, probe:{duration,video_duration,audio_duration,width,height,fps,has_audio}, frames, defects:[{code,start,end,severity,detail}], checks:{black:{ok,count,elapsed}, freeze:{ok,count,suppressed,elapsed}, silence:{ok,count,elapsed}, loudness:{ok:null,i,lra,true_peak,target:null,detail,elapsed}, sync:{ok,delta_ms,limit_ms}, frames:{ok,got,want}, hash:{ok:null,sampled,min_mad,min_hash,duplicate_pairs,detail}}, expect:{cuts_checked,cuts_missing,cuts_extra}}`。
+- 400：path 不在生成目录 / 非 mp4 / 不存在（沿用 `只支持生成目录内的成品`、`文件不存在或已经移入回收区`）；`expect.cuts` 非递增含 NaN → `预期切点必须递增`；未知 check → `未知检查项：<name>`；`checks` 空/非数组 → `检查项必须为非空数组`；`expect` 非对象 → `expect 必须为 JSON 对象`；`fps` 越界 → `帧率无效`。
+- 单项超时/解析失败**不整体 400**：该项 `{"ok": null, "detail": "超时"}`；整体不可解码时 `probe: null` 且 `checks.probe = {"ok": false, "detail": "<stderr 末 300 字>"}`，仍 200。
+- 判定口径：黑场 `d=0.1:pic_th=0.98:pix_th=0.10`；冻帧 `n=0.001:d=0.5` 且被黑场覆盖 ≥80% 丢弃并计 `suppressed`；静音 `n=-50dB:d=1.0`（`info`，不 gate）；响度 `ebur128=peak=true`（`ok:null`，仅报告）；同步 40 ms；帧数 `|got-Σround(d×24)| ≥ fps` 才报「少/多 N 段」；`hash` 恒 `ok:null`，与 freeze 结论不一致时 detail 改「待复核」。
+- `/prod/render`、`/prod/capabilities`、`/prod/frame` 逐字段未变。
+
+### 15.3 测试
+
+- `python -m unittest discover -s tests/py`：**109 例 / 107 通过 / 2 基线失败**（`test_media_workspace` Windows junction、`test_canvas_host` mie-template `Workbench` 签名漂移，与 round-7 完全一致）。新增 `test_check.py` **25/25**。
+- `node --test tests/js/*.test.mjs`：**76/76**（JS 未改，确认无回归）。
+- 覆盖点：四个解析器（多段/跨行/`silence_start: 0`/未闭合尾段/`freeze_end` 由 duration 推/ebur128 只取 Summary 段与 `-inf`→null）；黑场抑制（`suppressed:1`、只留 6.542–8.042）；帧数差 24 帧 → `少 1 段`；无 `cuts` 时帧数只报不判；接缝 `cuts_extra`/`cuts_missing` 双向与 `empty_segment`；响度 `ok:null` 不 gate；同步 34 ms 通过 / 120 ms 报缺陷；无音频片三项 `ok:null`；单项超时只坏一项；probe 失败结构化返回；hash 与 freeze 不一致 → 「待复核」；`hash_probe` 临时目录在异常路径也删除（`mock` 断言目录已消失）；路由 200/400 全表、`ai_gate` 被占用时仍 200、`/prod/capabilities` 与 `/prod/render` 契约未变。
+
+### 15.4 真实 ffmpeg 冒烟（`/tmp/r8/`，素材与脚本不入库）
+
+- 片 A（11 s / 640×360 / 24 fps，黑场 3.041–3.541、冻帧 6.541–8.041、静音 3.013–3.521）：`/prod/check` 200，`elapsed 1.86 s`；黑场命中 **3.042–3.542**（0.500 s），冻帧命中 **6.542–8.042**（1.500 s）且 `suppressed:1`；`frames 264/264`；`hash sampled 22 / duplicate_pairs 2`（落在冻帧段，与 freeze 一致）。
+- 静音 **未命中**：0.508 s < `silencedetect d=1.0`，`silence count 0`。把静音延长到 3.013–4.521 的片 B 则命中 `3.029–4.523 / 1.493 s`，标 `info`「接缝处静音」，`cuts_extra=[6.5, 8.041]`、`cuts_missing=[]`。这说明 proposal 4.1 示例的 0.5 s 级静音窗与 4.5 的 `d=1.0` 自相矛盾，本轮按 4.5 执行。
+- 10 分钟 / 640×360（14400 帧）：全项 **34.3 s**（black 4.75 / freeze 4.37 / silence 4.24 / loudness 4.76 / `-count_frames` 9.2 / 2 fps 抽帧 6.69 s·1200 帧 / probe 0.15），`frames 14400/14400`，无假缺陷，全部 `ok` 或 `null`。
+
+### 15.5 未做 / 风险 / 回退
+
+- 未做：前端审片面板与预期切点纯函数（proposal 3.2 仍待前端）、响应里的阈值回显（4.1 schema 无该字段）、逐帧 `signalstats`、自动返工、manifest 长期存档、`/prod/mix` 后按 mtime 复用 `black`/`freeze`/`frames`。
+- 风险：`d=1.0` 漏 0.5 s 级接缝静音（需人类决定是否降到 0.5 或分档）；1080p 10 分钟未采样（640×360 已 34 s，按像素线性估计到分钟级，单项超时已留 30–60× 余量）；Windows 上 `-count_frames`、中文路径、滤镜可用性未验证；`hash` 与 `freeze` 同源失效（纯静帧素材两者一起沉默）；`expect.frames` 被忽略，只认 `cuts`+`duration`。
+- 回退：删 `handle_prod` 的 `/check` 分支与 `_prod_check`、删 `media_cli` 的五个方法与四个解析器与相关常量、删 `tests/py/test_check.py`；`VideoInfo` 两个默认字段保留亦无副作用。前端从未调用 `prod("check")`，无数据迁移、无契约破坏。
+

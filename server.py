@@ -24,7 +24,7 @@ from engine_adapters import (
     StudioGateway,
     has_unsafe_path_tokens,
 )
-from media_cli import MediaCLI
+from media_cli import CHECK_NAMES, MediaCLI
 from media_workspace import (
     MediaWorkspace,
     PathSecurityError,
@@ -610,6 +610,8 @@ class CanvasHost:
                 return web.json_response(
                     {"path": str(dst), "url": "/prod/frame/" + quote(dst.name, safe="")}
                 )
+            if sub == "/check":
+                return web.json_response(await asyncio.to_thread(self._prod_check, payload))
             if sub == "/cpu":
                 self.supervisor.launch_cpu_sensor()
                 return web.json_response({})
@@ -638,6 +640,58 @@ class CanvasHost:
             return web.json_response(
                 {"detail": str(exc) or "服务超时或格式错误"}, status=400
             )
+
+    # ---------- Defect self-check (round-8, L78-L81) ----------
+
+    def _prod_check(self, payload: dict[str, Any]) -> dict[str, Any]:
+        src = self.workspace.resolve_generated_source(
+            str(payload.get("path") or ""), exists=True
+        )
+        raw_checks = payload.get("checks")
+        if raw_checks is None:
+            checks = list(CHECK_NAMES)
+        else:
+            if not isinstance(raw_checks, list) or not raw_checks:
+                raise ValueError("检查项必须为非空数组")
+            checks = []
+            for item in raw_checks:
+                name = str(item or "").strip().lower()
+                if name not in CHECK_NAMES:
+                    raise ValueError(f"未知检查项：{name}")
+                if name not in checks:
+                    checks.append(name)
+        raw_expect = payload.get("expect")
+        if raw_expect is None:
+            expect: dict[str, Any] = {}
+        elif isinstance(raw_expect, dict):
+            expect = dict(raw_expect)
+        else:
+            raise ValueError("expect 必须为 JSON 对象")
+        raw_cuts = expect.get("cuts")
+        cuts: list[float] = []
+        if raw_cuts is not None:
+            if not isinstance(raw_cuts, list):
+                raise ValueError("预期切点必须递增")
+            previous: float | None = None
+            for item in raw_cuts:
+                try:
+                    cut = float(item)
+                except (TypeError, ValueError):
+                    raise ValueError("预期切点必须递增")
+                if not math.isfinite(cut) or cut < 0 or (previous is not None and cut <= previous):
+                    raise ValueError("预期切点必须递增")
+                previous = cut
+                cuts.append(round(cut, 3))
+        expect["cuts"] = cuts
+        raw_fps = expect.get("fps", 24)
+        try:
+            fps = int(raw_fps)
+        except (TypeError, ValueError):
+            raise ValueError("帧率无效")
+        if fps <= 0 or fps > 240:
+            raise ValueError("帧率无效")
+        expect["fps"] = fps
+        return self.cli.scan_defects(src, checks=checks, expect=expect, fps=fps)
 
     # ---------- Audio / Subtitle / Mix (round-4 MVP) ----------
 
