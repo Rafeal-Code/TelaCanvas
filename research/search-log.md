@@ -507,3 +507,91 @@
 - **未取到** AV1 数据：SVT-AV1 2.3.0 在本沙箱初始化后退出；不影响 x264 结论。
 - **未实测** take 栈/逐段缓存的真实磁盘增长：本轮只能按实测码率外推（见 ledger L73），没有在 Studio 生成 120 镜 ×N 版。
 - **未实测**「预览代理→终渲」的主观收益：本机没有浏览器播放 10 分钟 1080p 时间线的场景，只有编码侧数字。
+
+---
+
+# 第 7 轮（round-7）· 评估与审片
+
+- 轮次：7
+- 方向：方向池 #5「评估与审片」——长篇（≥10 分钟）AI 视频的自动/半自动质量评估、缺陷检测、评分卡、take 选择与人工复核、传统影视 QC。
+- 边界（评分硬约束）：单进程轻宿主、不训练、不引入重模型、复用现有 `/prod/ai` 多模态审片；零/低依赖优先，重模型一律外置到 Studio/ComfyUI 或 GPU 服务。
+- 规范：同前六轮；一手来源优先，二手交叉验证；未找到也记录；不凭记忆断言论文/产品存在。
+- 时间：2026-12-15 05:48–06:06（Asia/Shanghai，分钟级近似）；检索 **17 次（英 12 / 中 5）**，来源记录 **39 条**，一手页面抓取 **3 次（2 成功 1 不完整）**，本机实测 **6 组（A–F）**。
+
+## 搜索记录
+
+| # | 时间 | 轮次 | 查询词 | URL | 来源类型 | 一句话摘要 | 可信度 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 268 | 05:48 | round-7 | VBench comprehensive benchmark video generative models dimensions | https://arxiv.org/pdf/2311.17982.pdf | 论文（CVPR 2024） | 把「视频生成质量」拆成 16 个分层解耦维度（主体一致性、背景一致性、运动平滑、时序闪烁、空间关系等），每维配专用 prompt 与评测方法，并给人工偏好标注以验证对齐 | 高（原文 PDF 摘要与维度列表） |
+| 269 | 05:48 | round-7 | 同上 | https://github.com/Vchitect/VBench | 官方仓库（README） | 安装需 `torch/torchvision`（cu118）与 `detectron2`（仅 CUDA 12.1/11.x），PyPI 包 `vbench`；支持对自定义视频评 6 个维度 | 高（README 实抓，见抓取记录） |
+| 270 | 05:48 | round-7 | 同上 | https://www.shlab.org.cn/news/5443928 | 机构解读（中文） | 上海 AI Lab 自述 16 维「分层解耦」评测体系，代码与提示词全面开源 | 中高（一手机构，二手表述） |
+| 271 | 05:50 | round-7 | VideoScore video quality assessment MLLM benchmark | https://arxiv.org/pdf/2406.15252v3.pdf | 论文 | 用多模态大模型模拟人类细粒度反馈，覆盖 5 个方面；在 VIDEOFEEDBACK-test 上平均较 GPT-4o 基线提升 54.1 | 中高（PDF 结果段） |
+| 272 | 05:50 | round-7 | 同上 | https://arxiv.org/html/2503.09949v3/ | 论文（UVE） | VideoScore-v1.1 是 Mantis-Idefics2-8B 的微调版，用 1–4 分五维（视觉质量/时序一致/动态程度/文本对齐/事实一致）拟合人工评分 | 中高（二手引述具体模型与量纲） |
+| 273 | 05:51 | round-7 | Q-Align assessing visual quality multimodal LLM | https://arxiv.org/html/2312.17090 | 论文 | 人类评分只学「离散文本等级」，故用文本定义的等级（而非直接分数）教 LMM，统一 IQA/IAA/VQA 为 OneAlign | 高（方法原文） |
+| 274 | 05:51 | round-7 | 同上 | https://arxiv.org/pdf/2503.02357.pdf | 论文（Q-Eval-100K） | 把「视觉质量」与「文本对齐」解耦成两个任务，用单模型 Q-Eval-Score 同时输出 | 中（摘要与架构段） |
+| 275 | 05:52 | round-7 | ffmpeg filters blackdetect freezedetect signalstats silencedetect documentation | https://www.ffmpeg.org/ffmpeg-filters.html | 官方文档 | `silencedetect` 用 `n/-50dB:d=5` 检测静音；`blackdetect` 的 `d`（最短黑场时长，默认 2.0）与 `pic_th`（黑像素比例阈值） | 高（官方 filters 文档） |
+| 276 | 05:52 | round-7 | 同上 | https://manpages.ubuntu.com/manpages/xenial/man1/ffmpeg-filters.1.html | 发行版手册 | `blackframe` 逐帧输出帧号、黑像素百分比、文件位置与时间戳，需 `-loglevel info` | 高（发行版手册镜像） |
+| 277 | 05:53 | round-7 | Netflix delivery specifications sound mix loudness QC | https://partnerhelp.netflixstudios.com/hc/en-us/articles/360001794307-Netflix-Sound-Mix-Specifications-Best-Practices-v1-6 | 官方交付规范 | 近场混音平均响度 -27 LKFS ±2 LU（dialog-gated，按 ITU-R BS.1770-1 全片测量），真峰不得超过 -2 dBTP | 高（官方 Partner Help） |
+| 278 | 05:53 | round-7 | 同上 | https://partnerhelp.netflixstudios.com/hc/en-us/articles/7357416307603 | 官方交付规范 | 配音/无障碍交付同样要求 -27 LKFS ±2 LU 与 -2 dBFS 真峰，建议限幅器设在 -2.3 以下 | 高（官方 Partner Help） |
+| 279 | 05:54 | round-7 | SyncNet lip sync evaluation LSE-C LSE-D implementation | https://pypi.org/project/syncnet-python/ | 开源包页 | 封装 SyncNet + S3FD：给定视频输出音画偏移（帧）、LSE-C（越大越同步）、LSE-D（越小越同步） | 中高（包页，未安装验证） |
+| 280 | 05:54 | round-7 | 同上 | https://dl.acm.org/doi/pdf/10.1145/3536221.3556621 | 论文 | LSE-D 通过滑移音视频偏移计算距离，LSE-C 为对应置信度，二者已成口型评测事实标准 | 中高（ACM 论文 PDF） |
+| 281 | 05:55 | round-7 | LLM as judge rubric fine-grained aspect evaluation | https://arxiv.org/pdf/2505.12795v2 | 论文（FRABench/GenEval） | 提出 112 个细粒度 aspect 的层级分类，用 60.4k 成对样本元评测 LMM judge；核心论点是「显式、细粒度维度」才能兼顾泛化与客观 | 中（预印本，方法段） |
+| 282 | 05:55 | round-7 | G-Eval NLG evaluation GPT-4 | https://arxiv.org/pdf/2303.16634v3.pdf | 论文 | G-Eval = 评价标准 prompt + 自动 CoT + 表单式打分，摘要任务与人类 Spearman 0.514 | 高（原文） |
+| 283 | 05:55 | round-7 | 同上 | https://aclanthology.org/anthology-files/anthology-files/pdf/emnlp/2023.emnlp-main.153.pdf | 论文（EMNLP 2023 正式版） | 给出可复用的三段式结构：指标定义（1–5 分口径）→ Evaluation Steps → 逐项打分；并指出直接整数打分方差低、用 token 概率加权更稳 | 高（正式发表版） |
+| 284 | 05:57 | round-7 | PySceneDetect detect-content adaptive hash detector official docs | https://www.scenedetect.com/docs/latest/cli.html | 官方文档 | `detect-hash` 取相邻帧感知哈希的汉明距离并按哈希尺寸平方归一；`detect-content` 用 HSL 差异给 0–255 分，超阈值即切点 | 高（官方文档） |
+| 285 | 05:57 | round-7 | 同上 | https://www.scenedetect.com/docs/0.6.5/api/detectors.html | 官方文档 | `AdaptiveDetector` 用相邻帧变化的滚动平均做阈值，缓解快速摇移误报 | 高（官方文档） |
+| 286 | 05:58 | round-7 | ITU-R BT.1702 photosensitive epilepsy flashing images | https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-2-201910-S!!PDF-E.pdf | 国际标准（ITU-R） | 面向光敏癫痫观众的闪烁内容防护指南，属推荐性（recommends），附 5 个 Annex 给判据细节 | 高（标准原文） |
+| 287 | 05:58 | round-7 | 同上 | https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1702-1-201807-S!!PDF-C.pdf | 国际标准（中文版） | 孤立 1–3 次闪烁可容许；当闪烁组合面积超过屏幕 1/4 等条件同时成立时不可许可 | 高（标准中文版） |
+| 288 | 05:59 | round-7 | script supervisor circle takes shot log best take selection | https://www.prodslate.com/blog/circle-takes-explained | 行业博客 | circled take 是导演/摄影指导现场标记的「首选条」（源自胶片时代的 print take） | 中（行业经验） |
+| 289 | 05:59 | round-7 | 同上 | https://scriptease.app/templates/script-supervisor/ | 行业模板 | 场记单逐条记录 take；circle take / editor notes 表把「用哪条、备选哪条、为何」交给剪辑 | 中（模板产品页） |
+| 290 | 05:59 | round-7 | 同上 | https://www.adobe.com/ph_fil/creativecloud/video/discover/shooting-script.html | 厂商文档（Adobe） | 场记负责连续性，并记录「哪条 take 的台词最好」「哪些镜头需要补拍以接上一条」 | 中高（厂商科普文档） |
+| 291 | 06:00 | round-7 | EBU R128 loudness QC true peak | https://qc.ebu.io/items/0084B/ | 标准条目库（EBU QC） | 条目 0084B「Audio Peaks (TP)」：制作线性音频上限 -1 dBTP，码率压缩分发可放宽到 -3 dBTP | 高（EBU 官方条目） |
+| 292 | 06:00 | round-7 | 同上 | https://qc.ebu.io/ | 标准条目库（EBU QC） | EBU QC 公开条目库共 356 项、模板 2 套（CC-BY 4.0），可作为 QC 清单的分类骨架 | 高（首页实抓） |
+| 293 | 06:01 | round-7 | AI 生成视频 质量评估 指标 VBench 一致性 综述 | https://arxiv.org/pdf/2508.00144 | 论文（World Consistency Score） | 系统对比 PSNR/SSIM、FVD、CLIPScore、VBench/EvalCrafter/LOVE；明确指出 **FVD 是集合级指标**，不能判定单条视频内部是否自洽 | 中高（综述段详实，含引用编号） |
+| 294 | 06:01 | round-7 | 同上 | https://hub.baai.ac.cn/view/44300 | 社区（智源） | VMBench：面向运动质量的开源评测基准，强调与人类感知对齐 | 中（二手解读） |
+| 295 | 06:01 | round-7 | 同上 | https://cloud.tencent.com.cn/developer/article/2382915 | 社区（腾讯云） | VBench 的工程化介绍与「一键安装」流程，印证其重依赖属性 | 中 |
+| 296 | 06:02 | round-7 | 影视 技术审查 技审 流程 QC 视频质量检测 | http://news.qq.com/rain/a/20260818A0D8CX00 | 媒体 | 院线技审只查 DCP 母版、音轨字幕规范、大面积坏帧、音画不同步、能否正常解码，**不评判画面质感与审美** | 中（媒体转述行业流程） |
+| 297 | 06:02 | round-7 | 同上 | https://www.ln.gov.cn/web/zwgkx/lnsrmzfgb/2025n/qk/2025n_dssq96/bmwj/2025071516063522231/index.shtml | 政府公开文件（辽宁省广电局） | 电视节目技术质量评定含「切换点质量」（画面被卡/声音被卡/漏彩底/画面不稳/切换杂波）与主观综合评定 | 中高（政府文件原文） |
+| 298 | 06:02 | round-7 | 同上 | https://cloud.tencent.cn/developer/article/2329729 | 厂商技术博客 | 媒体质检分三部分：格式诊断、内容质检、无参考打分 | 中高（厂商技术文） |
+| 299 | 06:03 | round-7 | 无参考 视频质量评价 方法 综述 | https://developer.aliyun.com/article/1787401 | 社区（阿里云） | NR-VQA 是 UGC/流媒体主流范式；BRISQUE 基于自然场景统计，深度 NR 模型跨域泛化更好 | 中 |
+| 300 | 06:03 | round-7 | 同上 | https://arxiv.org/pdf/2204.14047 | 论文（ACM MM'22） | 手工 NR-IQA 逐帧打分再时序池化 vs 端到端 NR-VQA（VSFA/TLVQM/RAPIQUE 等），需大规模 MOS 数据训练 | 中高（方法综述段） |
+| 301 | 06:04 | round-7 | AI 短剧 智能审片 自动打分 返工 流程 | https://www.qbitai.com/2026/09/494043.html | 媒体（量子位，厂商稿） | SkyProduction 上线「短剧质检」：上传成片与字幕，按字幕、音画、内容底线三个维度逐集跑，输出可下载、可回填的质检报告 | 中（厂商稿，功能未亲验） |
+| 302 | 06:04 | round-7 | 同上 | https://qireai.com/ | 产品页 | 「逐步 AI 评审」每道工序产出先审后放行；「整集门禁」看整集各段评分波动，超过 ±1.5 整集拦下返工 | 低-中（产品自述，无技术细节） |
+| 303 | 06:04 | round-7 | 同上 | https://developer.aliyun.com/article/1785390 | 社区（阿里云） | ComfyUI 自动质检流水线：FFmpeg 抽帧 → 人脸/肢体关键点 → Qwen-VL 对照分镜 prompt → 打分 JSON → 按风险类型移动文件 | 中（含管线描述与截图） |
+| 304 | 06:05 | round-7 | 视频 冻帧 黑场 静帧 检测 ffmpeg 自动化质检 | https://www.eet-china.com/info/72061.html | 行业媒体 | `blackdetect=d=8:pic_th=1.00` 的参数含义：d 为最短黑场秒数，pic_th 为黑像素占比阈值 | 中 |
+| 305 | 06:05 | round-7 | 同上 | https://tvtech.cctv.cn/tuijian20250603/index.html | 行业技术（央视） | 赛事转播信号质控：黑场用 HSV+光流联合判定（黑场概率高且运动量小），静帧用 3D-ResNet 融合时序特征，指出单帧特征易误判 | 中高（行业技术文，有方法细节） |
+| 306 | 06:05 | round-7 | 同上 | https://blog.csdn.net/ternence_hsu/article/details/89885439 | 社区博客 | blackdetect 输出黑场起止与时长；`d` 默认 2.0，`pic_th` 为黑像素/总像素比例 | 中 |
+
+## 抓取/交叉验证记录（round-7）
+
+| 时间 | 动作 | URL | 结果 |
+| --- | --- | --- | --- |
+| 05:49 | WebFetch 官方仓库 README | https://github.com/Vchitect/VBench | 成功：确认安装需 `torch torchvision --index-url .../cu118` + `pip install vbench`，部分维度另需 `detectron2`（CUDA 12.1/11.x）；自定义视频仅支持 6 个维度（subject/background consistency、motion smoothness、dynamic degree、aesthetic quality、imaging quality） |
+| 06:00 | WebFetch 条目库首页 | https://qc.ebu.io/ | 成功：确认「QC Items 356」「QC Templates 2」、Release v4.77.0、条目以 CC-BY 4.0 发布 |
+| 06:01 | WebFetch 条目列表页 | https://qc.ebu.io/items/ | **不完整**：页面为前端模板渲染（`{{ item.qc_id }}` 等占位），未取到 356 条明细；仅用于确认条目库存在，清单细节只引用 #291 单条 |
+
+## 本机实测（round-7，Linux + ffmpeg 7.1.5 + Pillow 13.0.0，非提交内容）
+
+> 目的：验证「零依赖审片闭环」到底是几分钟、几个 MB、能不能真的抓到缺陷。素材为合成片（`testsrc2` + 正弦音），脚本与产物在 `/tmp/r7/`，**不入库**。
+> 测试机：5 vCPU / 9 GB / 无 GPU。合成 11 s 短片 = 3 s 正常 + 0.5 s 纯黑 + 3 s 正常 + 1.5 s 冻帧（单帧循环）+ 3 s 正常；另合成 600 s 长片用于量耗时。
+
+| # | 实验 | 命令要点 | 结果 |
+| --- | --- | --- | --- |
+| A | 缺陷滤镜能否准确定位（11 s 片） | `blackdetect=d=0.1:pic_th=0.98`、`freezedetect=n=0.001:d=0.5`、`silencedetect=n=-45dB:d=0.3` | 黑场 **3.041–3.541**（0.5 s）；冻帧 **3.041–3.541** 与 **6.541–8.041**（1.5 s，与设计 6.5–8.0 一致）；静音 **3.013–3.521**。**注意：纯黑段同时被判为冻帧**，需要「黑场抑制」规则去重 |
+| B | scene 分数能否替代接缝检测 | `select='gt(scene,T)',metadata=print`，T=0.25/0.1/0.05 | T=0.25 与 0.1 都只报 3.041/3.541 两个切点；T=0.05 才多报 **8.041（score 0.0516）**；6.5 的切点（正常→冻帧）**完全检不到**。结论：scene 分数幅值强依赖内容，**不能单独当接缝判据** |
+| C | Pillow 代理指标的分辨率下限 | 2 fps 抽帧，8×8 dHash@160px vs 16×16 dHash@320px + 灰度 MAD | 160px/8×8：非黑帧 **全部 0 位差**（完全失效）；320px/16×16：正常帧 9–19 位、黑场切点 **42–43 位**、冻帧 **0 位**；灰度 MAD 正常 **4.5–5.6**、黑场 **126**、冻帧 **0.000–0.005**。**8×8 哈希在低纹理/小尺寸下不可用** |
+| D | 10 分钟片的检测耗时（640×360） | 分别跑 blackdetect / freezedetect / blackframe / `signalstats,metadata=print` | blackdetect **4.1 s**、freezedetect **3.8 s**、blackframe **4.5 s**；`signalstats` 逐帧落盘 **22.5 s 且输出 12.2 MB 文本**——**不适合长片默认开启** |
+| E | 10 分钟片抽帧 + 分析成本 | `fps=2,scale=320:-2` → 1200 张 PNG；Pillow 缩到 32×18 算 MAD | 抽帧 **5.4 s**、产物 **29 MB**、逐帧分析 **1.02 s**（1200 帧）；可作为「代理指标」默认档，但需临时目录与清理 |
+| F | 音频/结构类零依赖检查 | `ebur128=peak=true`、`silencedetect=n=-50dB:d=1.0`、`ffprobe -count_frames` | ebur128 **1.85 s（359×实时）**，输出 I/TPK；silencedetect **0.62 s**；`-count_frames` **8.9 s → 14400 帧 = 600 s×24**；音/视频流时长同为 **600.000 s**（合成片无外溢，真实汇编片 round-3 实测 +33.67 ms） |
+
+- 关键结论（供 ledger/ARCH 引用，均为本机实测，不外推到 Studio 素材）：①黑帧/冻帧/静音/响度/帧数都能在**零新依赖**下 10 分钟内跑完，总耗时量级 **≈15 s**；②scene 分数与 dHash 都必须**校准分辨率和阈值**，否则会全 0 或漏检；③纯黑段天然触发冻帧，规则要去重；④逐帧 `signalstats` 文本是唯一的「太重」项。
+
+## 未找到 / 局限（round-7）
+
+- **未验证** VBench/VideoScore/Q-Align 的实际跑分：本环境无 GPU、无权重下载，全部结论只基于论文与官方安装说明，属「依赖门槛」判断而非效果比较。
+- **未找到** 面向「≥10 分钟单条 AI 长片」的端到端评估论文：现有基准都是**模型级/集合级**（VBench 每条视频单独评但仍是短片段，FVD 明确是集合级）；「长片审片」没有现成学术口径。
+- **未找到** 中文院线/平台技审的公开量化阈值：只有「坏帧/音画不同步/可解码」这类定性口径（#296）与省级广电的评分表（#297），没有逐项数值门限。
+- **未验证** 奇热 AI「整集评分波动 ±1.5 返工」的统计口径（是分制、方差还是极差），产品页无技术细节，只能作为「集级门禁」这一**思想**的二手证据。
+- **未实测** AI 生成素材（含人脸、快速运镜、溶解转场）上的误报率：本轮全部用合成片，`testsrc2` 的纹理与真实 AIGC 差异很大；D 组的耗时只代表 640×360，1080p 会显著变慢。
+- **未实测** SyncNet/ArcFace/CLIP 类模型的显存与秒/帧：未安装、未下载权重，只引用官方/论文口径。
+- **未验证** Windows 实机的滤镜可用性与中文路径：`blackdetect`/`freezedetect`/`ebur128`/`subtitles` 均只在 Linux ffmpeg 7.1.5 上跑过；Windows 构建是否带 `libass`/`freetype` 未知（round-4 已列为遗留）。

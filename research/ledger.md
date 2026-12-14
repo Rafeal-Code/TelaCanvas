@@ -1,7 +1,7 @@
 # ledger · 长篇 AI 视频方法清单（第 1–6 轮）
 
-> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。第 4 轮（L37–L47）：音频/对白/口型/字幕。第 5 轮（L48–L61）：交互与可编辑性。第 6 轮（L62–L73）：成本与资源预算。
-> 第 5 轮行号按 HEAD `66eb815`；**第 6 轮行号按 HEAD `2391afe` 实测**（round-5 只改前端与 research，Python 行号与 `66eb815` 一致）。链接里的 worktree 路径沿用前几轮写法（`/workspace/explore-longvideo`），实际文件与行号以本仓库 HEAD 为准。
+> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。第 4 轮（L37–L47）：音频/对白/口型/字幕。第 5 轮（L48–L61）：交互与可编辑性。第 6 轮（L62–L73）：成本与资源预算。第 7 轮（L74–L89）：评估与审片。
+> 第 5 轮行号按 HEAD `66eb815`；第 6 轮行号按 HEAD `2391afe` 实测；**第 7 轮行号按 HEAD `e810764`（含 take 栈）实测**。链接里的 worktree 路径沿用前几轮写法（`/workspace/explore-longvideo`），实际文件与行号以本仓库 HEAD 为准。
 
 评分口径：适配性 5 = 现有模块可直接承接、零外部依赖；1 = 需改模型/换引擎/推翻数据结构。
 结论四档：采纳（本轮落地）、试验（下轮做小样）、观望（条件不成熟）、放弃（与本仓库边界冲突）。
@@ -968,3 +968,217 @@
 - **落地成本**：低（配额常量 + UI 显示「已用/上限」；take 清理策略在 L52 proposal 里已有字段）。
 - **风险局限**：真实 Studio 产物的码率可能远高于测试素材（高细节 1080p 可达 10–20 Mbps），预算要按「源片 probe 码率」而不是常数；`回收区`（[media_workspace.py L154](file:///workspace/explore-longvideo/media_workspace.py#L154)、L744-L773）只**移动不删除**，会额外占用配额，必须一起算。
 - **结论**：**采纳**（配额按字节 + 按源片码率估算；take 默认保留 2 版、超限只归档不静默删除；段缓存上限按 L67）。
+
+---
+
+# 第 7 轮：评估与审片
+
+> 行号按 **HEAD `e810764`**（round-6 收口，含 take 栈）实测。评分口径同前：5 = 现有模块可直接承接、零外部依赖；1 = 需改模型/换引擎/推翻数据结构。
+> **前置条目只引用、不重复立条**：L19（无依赖一致性代理指标）、L36（成片接缝自检）、L58（审片触发的选择性重生成）。本轮新增的是它们没覆盖的部分：**结构化评分卡、技术缺陷检测、音画同步、叙事/整片级评审、take 选择方法与 QC 报告**。
+> 硬约束：不训练、不引入重模型；重模型指标（ArcFace/CLIP/DINO/SyncNet/VLM 权重）一律判「外置」，宿主内只做能复用 `/prod/ai` 或 ffmpeg/Pillow 的部分。
+
+## L74 VBench 16 维评测体系（作为评分卡词表）
+
+- **名称/出处/年份**：VBench（arXiv:2311.17982，CVPR 2024；扩展版 VBench++ arXiv:2411.13503）；官方仓库 https://github.com/Vchitect/VBench 。
+- **解决的问题**：给「视频生成质量」一个可拆解、可对齐人类感知的维度表，避免用单一分数掩盖具体短板。
+- **核心思路**：把质量拆成 16 个分层维度（主体一致性、背景一致性、运动平滑、时序闪烁、空间关系、美学/成像质量等），每维配专用 prompt 套件与自动评测方法，并用人工偏好标注验证对齐。
+- **依赖**：官方安装需 `torch/torchvision`（cu118）+ `vbench`，部分维度另需 `detectron2`；即 GPU 推理栈 + 多套预训练权重。
+- **对本仓库适配性**：**2**。词表可直接借用——`reviewInstruction`（[js/director.js L509-L531](file:///workspace/explore-longvideo/js/director.js#L509-L531)）现在只让模型自由给「通过/返工/理由」，没有固定维度；但指标本体与「单进程轻宿主」冲突：`requirements.txt` 只有 aiohttp/psutil/Pillow，`media_cli.sample_frames`（[media_cli.py L163-L191](file:///workspace/explore-longvideo/media_cli.py#L163-L191)）一次只给 3 张 512px JPEG，做不了帧级特征。
+- **落地成本**：指标侧高（GPU + 权重 + 数百 MB 依赖）；词表侧极低（写进 rubric 常量）。
+- **风险局限**：VBench 评的是「模型在基准 prompt 上的能力」，不是「这条片能不能交付」；16 维里有 6 维官方才支持自定义视频（抓取记录已核实），其余需要基准 prompt 套件，对审片场景不对口。
+- **结论**：**观望**。只借维度**命名**做评分卡字段（见 L83），不引入 VBench 代码与权重。
+
+---
+
+## L75 VideoScore / MLLM 拟人打分
+
+- **名称/出处/年份**：VideoScore（arXiv:2406.15252，2024）；后续 VideoScore-v1.1 基于 Mantis-Idefics2-8B（据 UVE 论文 arXiv:2503.09949 引述）。
+- **解决的问题**：人工打分贵、传统指标与人的观感不一致，希望用多模态大模型直接给出接近人的细粒度分数。
+- **核心思路**：在人工细粒度反馈数据集上微调 MLLM，让它对视觉质量、时序一致、动态程度、文本对齐、事实一致五个方面输出 1–4 分，再用该分数替代人工 MOS。
+- **依赖**：约 8B 参数的多模态模型（权重 + 推理显存/内存），或对应云 API。
+- **对本仓库适配性**：**2**。`/prod/ai` 已经把多模态审片外置给 Studio（[engine_adapters.py L289-L325](file:///workspace/explore-longvideo/engine_adapters.py#L289-L325)），宿主不装模型；但 VideoScore 是**本地权重方案**，装进宿主即违背边界，做成外部服务又要新增部署与许可证审核。
+- **落地成本**：宿主内不可行；外部服务中高（模型部署 + 每镜一次推理）。
+- **风险局限**：分数与人评的相关性只在基准集上验证过；对 AI 视频的「崩坏」（多手指、面部扭曲）敏感度未知；每镜一次 8B 推理，120 镜的成本远高于抽帧审片。
+- **结论**：**观望**。若未来 Studio 侧提供「质量打分」节点再评估；宿主内改用现有 `/prod/ai` + rubric（L83）。
+
+---
+
+## L76 Q-Align 式「离散文本等级」评分协议
+
+- **名称/出处/年份**：Q-Align（arXiv:2312.17090，2023/2024）；同源思路见 Q-Eval-100K（arXiv:2503.02357）。G-Eval（arXiv:2303.16634）在文本侧给出更完整的「标准 + CoT + 表单打分」结构。
+- **解决的问题**：让模型直接输出连续分数会出现「分数挤在 3 分」、整数化、方差低的问题；人类评分本身也是按「差/较差/一般/好/优秀」这类离散等级打。
+- **核心思路**：用**文本定义的离散等级**（如 1–5，每级写明判据）替代裸分数；模型先按判据逐条对齐，再选等级；Q-Align 进一步用等级词的概率加权得到连续分。
+- **依赖**：任意可对话的多模态模型；不需要训练（Q-Align 的训练部分本仓库不复刻）。
+- **对本仓库适配性**：**4**。现有审片链路已经是一次「图 + 文本 → JSON」调用（[js/director.js L995-L1034](file:///workspace/explore-longvideo/js/director.js#L995-L1034)），把 `reviewInstruction` 的「返回 status/reason」扩成「按 5 个维度各给 1–5 级 + 一句依据」即可，服务端零改动。扣 1 分：`/prod/ai` 只回文本，拿不到 token 概率，做不了 Q-Align 的概率加权，只能取等级本身。
+- **落地成本**：低（提示词 + JSON 校验 + 前端展示）。
+- **风险局限**：等级自评有位置偏差（同一模型偏爱 3–4 级），需固定判据文字与少样本示例；不同引擎/模型之间分数不可比，只能同片内比较。
+- **结论**：**采纳**。作为评分卡的**量纲**（离散 1–5 + 文本判据），见 `proposals/审片评分卡与复核台.md`。
+
+---
+
+## L77 无参考技术质量分（BRISQUE / NIQE 类 NSS）
+
+- **名称/出处/年份**：BRISQUE（Mittal et al., IEEE TIP 2012）、NIQE（2013）；中文综述见阿里云开发者《视频质量评估方法综述》与 ACM MM'22 的 NR-VQA 综述（arXiv:2204.14047）。
+- **解决的问题**：没有原始参考视频时，仍想量化「模糊、块效应、噪声、压缩损伤」等低级失真。
+- **核心思路**：用自然场景统计（NSS）特征（MSCN 系数分布等）拟合质量分数；NIQE 无需训练，BRISQUE 需在 MOS 数据上回归；视频侧再叠加时序池化或深度 NR-VQA。
+- **依赖**：OpenCV/scikit-image 级图像统计，或预训练 NR-VQA 模型；深度方案还需 GPU。
+- **对本仓库适配性**：**1**。宿主只有 Pillow，`MediaWorkspace.encode_jpeg_white`（[media_workspace.py L117-L127](file:///workspace/explore-longvideo/media_workspace.py#L117-L127)）只做缩放与 JPEG 编码，没有 NSS 特征；引入 OpenCV 即新增二进制依赖。更关键的是**失真类型不对口**：这些指标针对压缩/传输失真，对 AI 视频的「结构崩坏、身份漂移」几乎无感。
+- **落地成本**：中（新依赖）到高（训练/权重）。
+- **风险局限**：分数绝对值不可解释；对生成式伪影的敏感性缺乏验证；跨内容不可比。
+- **结论**：**放弃**（宿主内）。需要技术质量分时走外部引擎节点，不进宿主。
+
+---
+
+## L78 ffmpeg 原生缺陷三件套（黑场 / 冻帧 / 黑帧）
+
+- **名称/出处/年份**：FFmpeg Filters 官方文档 `blackdetect`、`blackframe`、`freezedetect`、`silencedetect`（ffmpeg 7.1.5 可用）；实践口径见央视技术文（HSV+光流联合判黑场、3D-ResNet 判静帧）与多篇工程博客。
+- **解决的问题**：10 分钟成片里「黑场、冻帧、静音段」是最常见也最致命的交付缺陷，人工逐段看成本极高。
+- **核心思路**：`blackdetect(d, pic_th)` 按黑像素比例与最短时长报黑场区间；`freezedetect(n, d)` 按帧间噪声阈值与最短时长报冻帧；`silencedetect` 报静音区间；三者都只输出 stderr 文本，零新依赖。
+- **依赖**：ffmpeg（已在 PATH，`MediaCLI.exec_tool` [media_cli.py L72-L83](file:///workspace/explore-longvideo/media_cli.py#L72-L83) 统一封装）。
+- **对本仓库适配性**：**5**。一条 `exec_tool` 就能跑；解析 stderr 的 `black_start/black_end/freeze_start/silence_start` 即可产出结构化缺陷。本机实测 11 s 片能精确命中设计的黑场 3.041–3.541 与冻帧 6.541–8.041。
+- **落地成本**：低（一个解析函数 + 一个只读接口）。
+- **风险局限**：**纯黑段会同时被判为冻帧**（实测），必须做「黑场抑制」去重；阈值随内容漂移（`blackdetect` 默认 d=2.0 对 0.5 s 黑场不会报，必须显式调小）；快速摇移/闪光会误报冻帧。
+- **结论**：**采纳**。见 `proposals/成片缺陷自检与接缝对账.md`。
+
+---
+
+## L79 帧间感知哈希 + 灰度 MAD 的重复/冻帧自检
+
+- **名称/出处/年份**：PySceneDetect `HashDetector`（官方文档：相邻帧感知哈希汉明距离，按哈希尺寸平方归一）；本机实测（round-7 C 组）给出可用分辨率下限。
+- **解决的问题**：`freezedetect` 只按像素噪声判冻，遇到「几乎不动但每帧有轻微噪声」的 AI 输出会漏；需要第二个独立视角，同时还能发现「同一帧被重复插入」。
+- **核心思路**：按固定间隔抽帧，计算 16×16 dHash 与缩略灰度图的平均绝对差（MAD）；相邻帧哈希位差 ≈0 且 MAD ≈0 判为重复/冻帧，位差突然放大判为切点或异常。
+- **依赖**：Pillow（已在 `requirements.txt`）+ ffmpeg 抽帧。
+- **对本仓库适配性**：**5**。`media_cli.export_frame`（[media_cli.py L193-L225](file:///workspace/explore-longvideo/media_cli.py#L193-L225)）已能落 PNG、`frames_dir` 与命名白名单也已就绪（[media_workspace.py L147](file:///workspace/explore-longvideo/media_workspace.py#L147)、L672-L686），新增纯 Pillow 函数即可。
+- **落地成本**：低（抽帧 + 两个纯函数）。
+- **风险局限**：**8×8 dHash 在 160px 缩略图上会全 0**（实测，非黑帧也判不出差异），必须 ≥320px 输入、16×16 网格，并用 MAD 兜底；10 分钟 2 fps 抽帧产物约 29 MB，需要临时目录与清理。
+- **结论**：**采纳**。作为 L78 的交叉校验（两者结论不一致时只报「待复核」）。
+
+---
+
+## L80 接缝音画对账（manifest 预期边界 + 静音窗 + 帧数）
+
+- **名称/出处/年份**：本仓库既有 manifest 机制（`render_planner.py`）+ FFmpeg `silencedetect`/`-count_frames`；边界缺陷口径参考广电「切换点质量」（画面被卡/声音被卡/彩底）。
+- **解决的问题**：拼接片最容易坏在接缝：少一段、多一段、吸附错位、接缝处爆音或静音。现在 manifest 记了每批 `duration`，但成功后 `rmtree` 直接删掉（[render_planner.py L215](file:///workspace/explore-longvideo/render_planner.py#L215)），没有任何对账。
+- **核心思路**：把「预期切点表」= clips 的累计吸附时长（`RenderPlan.duration`，[render_planner.py L51](file:///workspace/explore-longvideo/render_planner.py#L51)、`snap_duration` L54-L58）与实际检测（`silencedetect` 的静音窗、`ffprobe -count_frames` 的总帧数）比对：总帧数 ≠ Σround(d×24) → 少/多段；预期边界附近出现 >0.3 s 静音窗 → 疑似接缝掉音；边界两侧都静音 → 疑似空段。
+- **依赖**：ffmpeg/ffprobe；无需 PySceneDetect。
+- **对本仓库适配性**：**3**。数据都在，但**入口缺**：`/prod/render` 只回 `{path,url}`（[server.py L620-L621](file:///workspace/explore-longvideo/server.py#L620-L621)），调用方拿不到预期切点；且 `/prod/render` 契约不得改。可行路径是新增只读自检接口，把「预期切点」作为入参传进去。
+- **落地成本**：中（新只读接口 + 对账纯函数 + 报告结构）。
+- **风险局限**：`-count_frames` 在 10 分钟片上实测 **8.9 s**（640×360），1080p 更慢；静音窗在「本来就该静音」的段落会误报，需要白名单；AI 片段常有环境音，静音判据要按节目类型分档。
+- **结论**：**采纳**（作为缺陷自检的一个检查项，不做全自动判定）。
+
+---
+
+## L81 音画同步的粗粒度客观度量（流时长差 + 首尾帧对齐）
+
+- **名称/出处/年份**：本仓库 round-3 实测（音频比视频长 33.67 ms）；FFmpeg concat/AAC priming 文档；影视技审口径「音画不同步」为硬缺陷（媒体与政府文件口径）。
+- **解决的问题**：「音画不同步」在长片里是渐进式的（每段 +20 ms 累积），肉眼在单段上看不出来，到第 40 段就明显。
+- **核心思路**：读每条流的 `duration`（`probe_video` 已经一次性拿到 `-show_streams` JSON，只是当前只取 `format.duration`，[media_cli.py L104-L134](file:///workspace/explore-longvideo/media_cli.py#L104-L134)），比对视频流与音频流时长差；再在成片首/中/尾各取一帧，与「预期画面」做人工抽检。差 > 40 ms 报「疑似不同步」。
+- **依赖**：ffprobe（已有）；无模型。
+- **对本仓库适配性**：**4**。`VideoInfo` 加 `video_duration`/`audio_duration` 只改解析、不加进程；`render_planner._probe_signature`（L332-L341）已经在用 `probe_video`。扣 1 分：流时长差只能发现「整体偏移」，发现不了「中间某段错位」，后者仍需人眼或 SyncNet。
+- **落地成本**：极低（两个字段 + 一个比较）。
+- **风险局限**：AAC priming 会让音频流天然长几十毫秒，阈值必须按编码器标定；容器 `duration` 与听感有毫秒级差；VFR 素材下差值不可靠。
+- **结论**：**采纳**（作为 QC 报告的一个字段，不做自动返工依据）。
+
+---
+
+## L82 SyncNet / LSE-C / LSE-D 口型一致性
+
+- **名称/出处/年份**：SyncNet（Chung & Zisserman, 2016）；LSE-C/LSE-D 口径见 ACM 论文 10.1145/3536221.3556621 与 `syncnet-python` 包页。
+- **解决的问题**：一旦做说话特写，口型与配音是否同步需要一个与内容无关的客观量，否则只能人耳人眼。
+- **核心思路**：用 SyncNet 音视频联合编码器，在多个音画偏移上算特征距离，最小距离为 LSE-D（越小越好），对应置信度为 LSE-C（越大越好）。
+- **依赖**：SyncNet 权重 + S3FD 人脸检测 + PyTorch；CPU 可跑但慢。
+- **对本仓库适配性**：**2**。与 L21 同理：宿主不装模型；且本仓库默认路线是「只做旁白、不拍说话特写」（round-4 结论），没有口型就没有可测对象。真要做得放到外部 GPU 服务（SeedVR2 8192 模式）或 Studio 侧。
+- **落地成本**：高（权重 + 推理栈 + 人脸检测）。
+- **风险局限**：侧脸/遮挡/多人会失败；对「非说话镜头」无意义；跨数据集不可比。
+- **结论**：**观望**。等口型路线（待决策第 11 项）有结论再评估。
+
+---
+
+## L83 VLM-as-judge 的结构化评分卡（rubric + JSON 契约）
+
+- **名称/出处/年份**：G-Eval（arXiv:2303.16634，EMNLP 2023：标准定义 + 自动 CoT + 表单打分）；FRABench/GenEval（arXiv:2505.12795：112 个细粒度 aspect 的层级分类）；行业侧 SkyProduction 短剧质检（字幕/音画/内容底线三维 + 可下载报告）与 ComfyUI「抽帧→VL 对照分镜 prompt→打分 JSON」流水线。
+- **解决的问题**：现有 AI 审片只回一句自由文本（`target.audit = "通过 · 理由"`，[js/director.js L1023-L1027](file:///workspace/explore-longvideo/js/director.js#L1023-L1027)），无法比较、无法统计、无法跨镜汇总；单节点审片甚至把整段自由文本写进 `take.verdict`（[js/app.js L3825-L3826](file:///workspace/explore-longvideo/js/app.js#L3825-L3826)），与批量路径的 `status` 词汇不一致。
+- **核心思路**：把审片指令固定成「维度表 + 每维 1–5 级判据 + 必填证据 + 机器可读 JSON」，一次调用返回 `{status, scores:{...}, defects:[...], reason}`；前端只做校验、汇总与展示，不重训模型。
+- **依赖**：现有 `/prod/ai`（Studio 多模态）+ 前端纯函数；零新依赖。
+- **对本仓库适配性**：**5**。`reviewInstruction`（[js/director.js L509-L531](file:///workspace/explore-longvideo/js/director.js#L509-L531)）与 `DirectorEngine` 的审片分支（L995-L1034）就是接入点；`jsonAnswer` 已经在解析 JSON，`setTakeVerdict`（[js/takes.js L87-L97](file:///workspace/explore-longvideo/js/takes.js#L87-L97)）已经能把结论写到具体 take。
+- **落地成本**：低（提示词 + 校验器 + 展示）。
+- **风险局限**：模型可能编造分数（要求「证据必须指向三帧之一」可压制）；JSON 解析失败要退化成「待审」而不是抛错；同片跨模型不可比。
+- **结论**：**采纳**。见 `proposals/审片评分卡与复核台.md`。
+
+---
+
+## L84 叙事连贯性 rubric（场/幕/因果/角色弧）
+
+- **名称/出处/年份**：G-Eval 的评分标准范式；FRABench 的细粒度 aspect 分类；VBench-2.0 的「内在忠实度」七项（物体存在/属性正确/动作准确/空间关系/时序关系等，据 WCS 论文 arXiv:2508.00144 综述段引述）；本仓库 `STORY_SKILL`/`parseBeats`/`auditShots` 已有骨架。
+- **解决的问题**：画面单镜都合格，连起来「不成立」——跳场、因果断裂、角色动机突变。逐镜审片永远发现不了这类问题。
+- **核心思路**：对**文本层**（剧本/分镜/场号/节拍）做 rubric 评审：每场是否推进冲突、上一场结束状态是否被下一场承接、角色目标是否连续、有无「同上/如前」式省略；用 LLM 按场打分并给证据句。
+- **依赖**：任意 LLM（走 `/prod/ai` 文本模式）；零新依赖。
+- **对本仓库适配性**：**5**。场号已在数据里（`s.sceneId`，[js/director.js L459](file:///workspace/explore-longvideo/js/director.js#L459)），节拍有 `parseBeats`（L258-L286），规则检查有 `auditShots`（[js/consistency.js L288-L363](file:///workspace/explore-longvideo/js/consistency.js#L288-L363)）；缺的只是「跨场/整片」这一层。
+- **落地成本**：低（纯文本 rubric + 汇总视图）。
+- **风险局限**：文本层合格不等于画面成立；LLM 对「节奏」的判断主观且不稳；长剧本要分段喂，跨段上下文会丢。
+- **结论**：**采纳**。与 L83 同一份 proposal。
+
+---
+
+## L85 Circle take / 场记单式的 take 选择
+
+- **名称/出处/年份**：影视场记方法（circled take / print take；场记单逐条记录 take，circle take & editor notes 表告诉剪辑用哪条）；Adobe  shooting script 文档与行业模板（scriptease、SceneMatch）交叉一致。
+- **解决的问题**：批量生成后每镜有 N 版，现在只有 `take i/N` 下拉与一句 verdict（[js/app.js L1113-L1124](file:///workspace/explore-longvideo/js/app.js#L1113-L1124)），没有「为什么选它」「备选是谁」「是否要补拍」。
+- **核心思路**：把 take 元数据补成场记单字段：`verdict`（通过/待审/返工）、`score`、`defects`、`note`、`pick`（首选/备选）、`pickReason`；剪辑台按「首选优先」排序，返工项进复核队列。
+- **依赖**：无（`takes.js` 已有 `pushTake`/`setTakeVerdict`）。
+- **对本仓库适配性**：**5**。字段都挂在 take 上即可，`clipListWithTakes`（[js/takes.js L105-L125](file:///workspace/explore-longvideo/js/takes.js#L105-L125)）已经在按 take 解析 path；不需要改 `/prod/render`。
+- **落地成本**：低（字段 + 排序 + UI）。
+- **风险局限**：AI 分数不稳定时「首选」会被误导；人工标记要可覆盖；旧画布 take 没有这些字段，需兜底。
+- **结论**：**采纳**。同上 proposal。
+
+---
+
+## L86 传统 QC 清单与交付报告（EBU QC / 平台交付规范 / 技审口径）
+
+- **名称/出处/年份**：EBU QC 条目库（356 项，CC-BY 4.0；条目 0084B 音频真峰 -1/-3 dBTP）；Netflix Sound Mix Specifications v1.6（-27 LKFS ±2 LU dialog-gated，真峰 ≤ -2 dBTP）；院线技审口径（DCP、音轨字幕规范、大面积坏帧、音画不同步、可解码）；辽宁省广电技术质量评定表（切换点质量 + 主观综合）；SkyProduction 短剧质检三维度。
+- **解决的问题**：现在「审片」只有艺术判断，没有交付级检查；成片能不能播、字幕在不在、响度对不对，全靠人记得。
+- **核心思路**：把 QC 拆成可判定的检查项，每项给「通过/警告/失败 + 实测值 + 阈值来源」，输出一份可下载报告（JSON/MD），失败项直接映射到返工动作。
+- **依赖**：ffprobe/ffmpeg（已有）；响度用 `ebur128`（实测 10 分钟 1.85 s）。
+- **对本仓库适配性**：**4**。`production_catalog`（[media_workspace.py L775-L794](file:///workspace/explore-longvideo/media_workspace.py#L775-L794)）已能列成片，`/prod/mix` 已能带字幕轨；缺的是「检查项表 + 报告产物 + 展示位」。扣 1 分：EBU 356 项里大部分（色域、HDR、AFD、杜比）与本地 MP4 交付无关，只能取子集。
+- **落地成本**：中（检查项表 + 报告生成 + UI）。
+- **风险局限**：阈值必须标来源与版本，否则会变成「假标准」；响度目标有 -16/-23/-27 三种口径（待决策第 12 项），默认值不能替产品拍板；本地 MP4 与广播交付不是一回事，报告要写明「仅本地交付自检」。
+- **结论**：**采纳**（子集 + 报告），见 `proposals/QC 清单与交付审片报告.md`。
+
+---
+
+## L87 光敏闪烁安全（ITU-R BT.1702）
+
+- **名称/出处/年份**：ITU-R BT.1702-2（2019-10）与中文版 BT.1702-1（2018-07）：孤立 1–3 次闪烁可容许；当闪烁组合面积超过屏幕 1/4 等条件同时成立时不可许可。
+- **解决的问题**：AI 生成的高对比闪烁/频闪镜头可能触发光敏性癫痫，平台与广播有合规风险。
+- **核心思路**：按帧统计亮度变化与「变化区域面积」，在 1 s 窗口内计闪烁次数，超阈值即告警（Harding 类判据）。
+- **依赖**：逐帧亮度 + 区域统计；ffmpeg `signalstats` 或抽帧 + Pillow。
+- **对本仓库适配性**：**2**。判据需要**逐帧**亮度与面积，而逐帧 `signalstats` 落盘实测 10 分钟要 **22.5 s + 12.2 MB 文本**（D 组），2 fps 抽帧又抓不到 >3 Hz 闪烁；要做得写一个专门的低分辨率逐帧扫描器，成本与收益不匹配。
+- **落地成本**：中高（专用扫描 + 判据实现 + 标定）。
+- **风险局限**：判据细节（面积加权、红闪）复杂，实现不对会给出假安全感；AI 素材的闪烁多为短促高光，误报率高。
+- **结论**：**观望**。MVP 只在报告里保留「未做光敏安全检测」的显式声明，不假装已覆盖。
+
+---
+
+## L88 集级门禁与评分波动阈值
+
+- **名称/出处/年份**：奇热 AI 产品页自述（「整集门禁」：各段评分波动超过 ±1.5 整集拦下返工）；行业侧「逐工序 AI 评审、合格才放行」的做法（SkyProduction、ComfyUI QC 流水线）。
+- **解决的问题**：单镜都过线，整集却「忽好忽坏」；需要一条整片级的一致性门禁，而不是逐镜独立判断。
+- **核心思路**：对同一集内各镜的评分做分布统计（极差/标准差/低于均值 N 分的镜头数），超过阈值就整集标记「需复核」，并列出离群镜头。
+- **依赖**：需要 L83 的结构化分数与 L85 的 take 元数据；无新依赖。
+- **对本仓库适配性**：**4**。批量托管已有 `job.audit` 数组（[js/director.js L1025](file:///workspace/explore-longvideo/js/director.js#L1025)）与 `pause` 闸门（L1030-L1033），把「逐镜审计文本」换成结构化分数即可做集级统计。
+- **落地成本**：低（统计纯函数 + 提示）。
+- **风险局限**：±1.5 的原始口径未知（分制/方差/极差都不明），**不能照抄**；模型自评分本身有系统性偏差，波动可能来自模型而非画面；阈值必须用真实样片标定后才可用。
+- **结论**：**试验**。先只做「离群镜头列表 + 人工确认」，不自动拦停。
+
+---
+
+## L89 FVD / FVMD 等分布距离指标
+
+- **名称/出处/年份**：FVD（Fréchet Video Distance，I3D 特征）；FVMD（Fréchet Video Motion Distance）；综述见 WCS（arXiv:2508.00144）对 FVD/CLIPScore/VBench/EvalCrafter/LOVE 的对比。
+- **解决的问题**：想用一个数字衡量「生成分布与真实分布的差距」。
+- **核心思路**：用预训练 3D CNN（I3D）提特征，计算生成集与真实集特征分布的 Fréchet 距离。
+- **依赖**：I3D 权重 + 真实参考集 + GPU；每指标需要一批视频而非单条。
+- **对本仓库适配性**：**1**。WCS 综述明确指出 **FVD 是集合级指标，不能评估单条视频的内部一致性**；本仓库审的是「这一条片」，且没有真实参考集与 GPU。
+- **落地成本**：不可行（宿主内）。
+- **风险局限**：小样本上方差极大；对单条长片无意义；容易被「统计上合理但内部矛盾」的样本骗过。
+- **结论**：**放弃**。不进入任何审片路径。
