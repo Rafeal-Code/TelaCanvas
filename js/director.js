@@ -5,8 +5,14 @@ import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
 import {
   auditLine,
   auditShots,
+  castNames,
+  detectSceneId,
+  normalizeCarry,
+  normalizeText,
   parseCast,
   parseScenes,
+  pickShotRefs,
+  refBudget,
   shotAnchorLine,
 } from "./consistency.js";
 import { planLongVideo, storyboardBriefing, storyboardBudgetClause } from "./story-plan.js";
@@ -351,6 +357,48 @@ export function childrenOf(n, getNode) {
     .filter((s) => s && getNode(s.video));
 }
 
+const REF_BUDGET = 3;
+
+function fileBase(path) {
+  return String(path || "")
+    .replaceAll("\\", "/")
+    .split("/")
+    .at(-1)
+    .replace(/\.[^.]+$/, "");
+}
+
+// 把 carry 条目与角色卡/场景卡/备注对齐，得到 pickShotRefs 可用的显式名字。
+function carriedRefs(storyNode, getNode, cast, scenes) {
+  const refs = [];
+  for (const id of storyNode.links || []) {
+    const node = getNode(id);
+    if (!isPic(node)) continue;
+    const carry = normalizeCarry(storyNode.carry?.[id]);
+    if (!carry) continue;
+    const note = String(storyNode.notes?.[id] || "").trim();
+    const hay = normalizeText(`${note} ${fileBase(node.path)}`);
+    const ref = { id, carry, names: [] };
+    if (carry.role === "角色") {
+      ref.names = castNames(cast).filter((name) => hay.includes(normalizeText(name)));
+      if (!ref.names.length && cast.length === 1) ref.names = [cast[0].name];
+    } else if (carry.role === "场景") {
+      const hit =
+        scenes.find(
+          (s) =>
+            (s.id && hay.includes(normalizeText(s.id))) ||
+            (s.place && hay.includes(normalizeText(s.place))),
+        ) || (scenes.length === 1 ? scenes[0] : null);
+      ref.sceneId = hit?.id || "";
+      ref.place = hit?.place || "";
+      ref.names = hit ? [hit.id, hit.place].filter(Boolean) : [];
+    } else if (carry.role === "道具") {
+      ref.names = [...new Set([note, ...note.split(/[、,，/／;；\s]+/)])].filter(Boolean);
+    }
+    refs.push(ref);
+  }
+  return refs;
+}
+
 export function createShotNodes(board, storyNode, getNode, idGen) {
   const source = shotSource(storyNode);
   const shots = parseShots(source);
@@ -366,16 +414,35 @@ export function createShotNodes(board, storyNode, getNode, idGen) {
   }
   const cast = parseCast(storyNode.cast);
   const scenes = parseScenes(storyNode.scenes);
+  const carried = carriedRefs(storyNode, getNode, cast, scenes);
+  const summary = {
+    shots: shots.length,
+    roles: { 角色: 0, 场景: 0, 道具: 0, 通用: 0 },
+    truncated: 0,
+    refs: 0,
+    perShot: [],
+  };
   storyNode.splitText = source;
   storyNode.shots = [];
   const existing = board.nodes.slice();
   const pairs = shots.map(({ number, text }) => {
     const s = createNode("text", 0, 0, [storyNode.id], idGen);
+    const sceneId =
+      storyNode.sceneId ||
+      detectSceneId(scenes, text) ||
+      (scenes.length === 1 ? scenes[0].id : "");
+    const all = pickShotRefs({
+      shot: text,
+      sceneId,
+      carry: storyNode.carry,
+      refs: carried,
+    });
+    const picked = refBudget(all, REF_BUDGET);
     const v = createNode(
       "video",
       0,
       0,
-      [s.id, ...(storyNode.links || []).filter((id) => storyNode.carry?.[id] && isPic(getNode(id)))],
+      [s.id, ...picked.map((r) => r.id)],
       idGen,
     );
     const anchor =
@@ -387,12 +454,29 @@ export function createShotNodes(board, storyNode, getNode, idGen) {
     s.shot = "镜头 " + number;
     s.owner = storyNode.id;
     s.video = v.id;
+    s.refs = picked.map((r) => r.id);
+    s.sceneId = sceneId;
+    const shotRoles = { 角色: 0, 场景: 0, 道具: 0, 通用: 0 };
+    for (const ref of picked) {
+      shotRoles[ref.role] = (shotRoles[ref.role] || 0) + 1;
+      summary.roles[ref.role] = (summary.roles[ref.role] || 0) + 1;
+    }
+    const cut = all.length - picked.length;
+    summary.truncated += cut;
+    summary.refs += picked.length;
+    summary.perShot.push({ roles: shotRoles, truncated: cut });
     v.owner = storyNode.id;
     storyNode.shots.push(s.id);
     board.nodes.push(s, v);
     return [s, v];
   });
-  return { pairs, existing };
+  if (storyNode.chainMode) {
+    pairs.forEach(([s, v], i) => {
+      v.p.video_submode =
+        i === 0 ? (s.refs.length ? "multiref" : "standard") : "fl2va";
+    });
+  }
+  return { pairs, existing, summary };
 }
 
 export function placeShotPairs(storyNode, pairs, existing, measure) {
@@ -499,6 +583,63 @@ export class DirectorEngine {
               ?.video === nodeId,
         ),
     );
+  }
+
+  // 接镜：取上一镜尾帧 → 建 file 节点 → 放在 video.links 首位（images[0] 即首帧）。
+  async attachChainFrame({ board, n, job, shot, video, getNode, p, label }) {
+    const textId = shot.source || shot.id;
+    const refs = (shot.refs || []).filter((id) => isPic(getNode(id)));
+    const manual = (video.links || []).filter(
+      (id) =>
+        id !== textId &&
+        !refs.includes(id) &&
+        isPic(getNode(id)) &&
+        getNode(id)?.msg !== "上一镜尾帧",
+    );
+    const fallback = (reason) => {
+      video.links = [textId, ...refs, ...manual];
+      video.p.video_submode = refs.length + manual.length ? "multiref" : "standard";
+      const msg = `${reason}，已退回${refs.length + manual.length ? "多参考" : "标准模式"}`;
+      p.setNote(n, `${label} ${msg}`);
+      return msg;
+    };
+    const scene = (x) => normalizeText(x?.sceneId);
+    const prevShot = job.index > 0 ? getNode(job.queue[job.index - 1]) : null;
+    if (scene(shot) && scene(prevShot) && scene(shot) !== scene(prevShot)) {
+      return fallback(`换场首镜（${shot.sceneId}）不继承上一镜尾帧`);
+    }
+    const prev = getNode(job.done.at(-1));
+    if (!prev?.path || !prev.completed) {
+      return fallback("上一镜未完成，无法取尾帧");
+    }
+    if (!p.extractFrame) {
+      return fallback("未配置取帧接口");
+    }
+    let frame;
+    try {
+      frame = await p.extractFrame(prev.path, 0.98);
+    } catch (e) {
+      return fallback(`取尾帧失败（${e.message}）`);
+    }
+    if (!frame?.path) {
+      return fallback("取尾帧失败（无输出）");
+    }
+    let node = board.nodes.find(
+      (x) => x.k === "file" && x.path === frame.path && x.msg === "上一镜尾帧",
+    );
+    if (!node) {
+      node = createNode("file", video.x - 180, video.y + 300, [], p.uid);
+      board.nodes.push(node);
+    }
+    Object.assign(node, {
+      path: frame.path,
+      url: frame.url || node.url || "",
+      msg: "上一镜尾帧",
+    });
+    video.links = [node.id, textId];
+    video.p.video_submode = "fl2va";
+    p.setNote(n, `${label} 已接上一镜尾帧作为首帧`);
+    return "已接上一镜尾帧";
   }
 
   async execute(id, action, arg) {
@@ -637,10 +778,15 @@ export class DirectorEngine {
           }
           rememberStoryboard(n, await plan("board", boardTask()));
         }
-        p.splitShots(n);
+        const summary = p.splitShots(n) || {};
         const first = getNode(n.shots[0]);
         p.focusNodes([n.id], [n, first, getNode(first.video)].filter(Boolean));
-        p.setNote(n, `已创建 ${n.shots.length} 个新镜头，旧节点保留。勾选后可托管。`);
+        const firstShot = summary.perShot?.[0] || {};
+        const roles = firstShot.roles || {};
+        p.setNote(
+          n,
+          `已创建 ${n.shots.length} 个新镜头，旧节点保留。本镜参考：角色 ${roles["角色"] || 0}、场景 ${roles["场景"] || 0}，按 ${REF_BUDGET} 张预算截断 ${firstShot.truncated || 0} 张。勾选后可托管。`,
+        );
         return;
       }
       if (action === "suggest") {
@@ -813,7 +959,35 @@ export class DirectorEngine {
           const label = `${s.shot} · ${job.index + 1}/${job.queue.length}`;
           if (job.phase === "video") {
             job.output = v.id;
-            p.setNote(n, label + " 正在生成");
+            if (n.chainMode) {
+              const manual = v.links.filter(
+                (id) =>
+                  id !== (s.source || s.id) &&
+                  !(s.refs || []).includes(id) &&
+                  isPic(getNode(id)),
+              );
+              if (job.index > 0) {
+                const chainMsg = await this.attachChainFrame({
+                  board,
+                  n,
+                  job,
+                  shot: s,
+                  video: v,
+                  getNode,
+                  p,
+                  label,
+                });
+                check();
+                p.setNote(n, `${label} 正在生成 · ${chainMsg}`);
+              } else {
+                if (!manual.length) {
+                  v.p.video_submode = (s.refs || []).length ? "multiref" : "standard";
+                }
+                p.setNote(n, label + " 正在生成");
+              }
+            } else {
+              p.setNote(n, label + " 正在生成");
+            }
             await runStageNode(v);
             job.output = v.id;
             job.phase = "review";

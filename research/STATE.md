@@ -1,25 +1,25 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-2 前端 P1（角色卡与场景卡）与 P3（分镜一致性检查清单）已实现并通过单测与 headless 端到端；`随镜参考与首帧链接镜` 的第 6 节服务端已实现，L14 前端筛选、L15 接镜 UI/`chainMode` 仍未实现
-- **updated_at**：2026-12-15T02:40+08:00
-- **基线**：main `276168b`；调研分支 `explore/long-video`，本轮起点 HEAD `86d59fd`（round-2 服务端实现 + 留档）
+- **status**：round-2 前端四项（角色卡与场景卡、分镜一致性检查清单、随镜参考 L14、首帧接镜 L15）均已实现并通过单测与 headless 端到端；服务端 `/prod/frame` 已实现。前端本轮收口。
+- **updated_at**：2026-12-15T03:30+08:00
+- **基线**：main `276168b`；调研分支 `explore/long-video`，本轮起点 HEAD `a3832d3`（round-2 前端 P1/P3 + 留档）
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
-- **本轮方法提交**：`[round-2] 角色卡与场景卡: 创作节点资产与逐镜锚点提示`（`5a02cf3`）、`[round-2] 分镜一致性检查清单: 零依赖规则检查与定位`（`e08bd22`）
+- **本轮方法提交**：`[round-2] 角色卡与场景卡: 创作节点资产与逐镜锚点提示`（`5a02cf3`）、`[round-2] 分镜一致性检查清单: 零依赖规则检查与定位`（`e08bd22`）、`[round-2] 随镜参考与首帧链接镜(前端): 按镜选图与接镜模式`（本提交）
 
 ## 0. 恢复与去重
 
-- 共享盘可用：`repo.bundle`（`86d59fd`）与 `research/` 快照，均为 02:0x。
-- 按 bundle 克隆后核对：`origin/explore/long-video` = `86d59fd`（round-2 服务端实现 + 留档），与快照一致；工作区干净。
+- 共享盘可用：`repo.bundle`（`a3832d3`）与 `research/` 快照，均为本轮起点。
+- 按 bundle 克隆后核对：`origin/explore/long-video` = `a3832d3`（round-2 前端 P1/P3 + 留档），与快照一致；工作区干净。
 - 恢复方式：`git clone <bundle> /workspace/TelaCanvas` → 主仓库切回 `main` → `git worktree add /workspace/explore-longvideo explore/long-video` → 把共享盘 `research/` 复制进 worktree（与已提交内容一致，无差异）。
-- 上一轮状态为「round-2 服务端已实现」，本轮只做两份前端 proposal（`角色卡与场景卡`、`分镜一致性检查清单`），未 skip 任何步骤。
+- 上一轮状态为「P1/P3 已实现、L14/L15 前端未实现」，本轮只做 `随镜参考与首帧链接镜` 的前端部分，未 skip 任何步骤。
 
 ## 1. 方向池与覆盖情况
 
 | # | 方向 | 状态 | 说明 |
 | --- | --- | --- | --- |
 | 1 | 叙事规划（长片结构/分镜/拆解） | **已覆盖（第 1 轮）** | 11 次检索；2 个方法已落地 |
-| 2 | **角色与场景一致性** | **已覆盖（第 2 轮调研）+ 服务端已实现 + 前端 P1/P3 已实现** | 13 次检索；5 个方法采纳、4 试验、4 观望、2 放弃；3 份 proposal；已落地 L15 单帧导出接口、L12/L13 角色卡与场景卡、L16 规则检查清单；剩 L14 筛选与接镜 UI |
+| 2 | **角色与场景一致性** | **已覆盖（第 2 轮调研）+ L12–L16 全部落地** | 13 次检索；5 个方法采纳、4 试验、4 观望、2 放弃；3 份 proposal；已落地 L15 单帧导出接口、L12/L13 角色卡与场景卡、L16 规则检查清单、L14 按镜选图与 L15 接镜模式 |
 | 3 | 时长扩展与分段渲染 | 未覆盖 | `render_planner.py` 仍单次 ≤32 段（`build_render_plan` L64-L66、`render` L142-L144） |
 | 4 | 音频/对白/口型 | 未覆盖 | 仓库只读音频备注，无 TTS/对白对齐 |
 | 5 | 评估与审片 | 部分覆盖 | 有 AI 抽帧审片（`DirectorEngine` L763-L782）；客观指标本轮判为观望 |
@@ -27,7 +27,7 @@
 | 7 | 交互与可编辑性 | 未覆盖 | 剪辑台仅顺序+入出点；缺幕/场分组、局部重跑、版本对比 |
 | 8 | 成本与资源预算 | 未覆盖 | 批量重跑、超分与分段合成的磁盘/显存/耗时模型 |
 
-## 2. 本轮完成事项（服务端留档 + 前端实现）
+## 2. 完成事项（服务端留档 + 本轮前端实现）
 
 1. `MediaCLI.export_frame(path, at, dst)`：`ffprobe` 取 `duration`，把 `at` 夹紧到 `[0, duration-0.05]`，用 `ffmpeg -frames:v 1 -f image2` 写 PNG，父目录自动创建；非有限 `at` 与「ffmpeg 退出但没写文件」都给出明确错误（`media_cli.py` L138-L170）。
 2. `MediaWorkspace.frames_dir = outputs_dir / "frames"`，落盘时按需创建；新增 `frame_dest()`（内容哈希命名 + 显式名校验）与 `resolve_frame_file()`（GET 白名单 + 落地目录校验），`_media_allowed_roots()`/`stage_media()` 无需改动即覆盖 `frames/`（`media_workspace.py` L141-L143、L562-L603、L659-L680）。
@@ -35,7 +35,7 @@
    - `POST /prod/frame {path, at?, name?} -> {path, url}`：`path` 走 `resolve_generated_source(raw, exists=True)`；`at` 默认 `0.98`；输出名 `frame_<sha1[:12]>.png`，同源同 `at` 幂等复用。
    - `GET /prod/frame/<name>`：名字仅允许 `[A-Za-z0-9_.-]+\.png` 且 `Path(name).name == name`，解析后父目录必须是 `frames_dir`；非法名 400，文件不存在 404。
 4. `tests/py` 新增 3 个测试（不新增依赖，复用 `FakeMediaCLI`）：`export_frame` 的夹紧与 ffmpeg 参数、`frames_dir` 位置与 `stage_media` 兼容、路由的越界与合法读取。
-5. `research/proposals/随镜参考与首帧链接镜.md` 第 6 节标注「服务端已实现」，并按 HEAD 实测校正受影响行号；未改前端、未实现 `chainMode`/L14 筛选。
+5. `research/proposals/随镜参考与首帧链接镜.md` 第 6 节标注「服务端已实现」，并按 HEAD 实测校正受影响行号；该任务未改前端、未实现 `chainMode`/L14 筛选（本轮已补齐，见 2.4）。
 
 ### 2.1 API 契约（已实现）
 
@@ -65,26 +65,37 @@
 5. `tests/js/consistency.test.mjs`：18 例（解析容错、锚点作用域、空结果、截断、导出/导入往返、去重、7 条规则、`rememberStoryboard` 归档、review 指令、`createShotNodes` 幂等）。
 6. 未改 Python、未新增依赖、未删除既有文件，`carry`/`pickShotRefs`/`refBudget`/`chainMode`/`/prod/frame` 前端调用均未触碰。
 
+### 2.4 前端实现（本轮，L14 + L15）
+
+1. `js/consistency.js` 新增 `normalizeCarry`（旧布尔 `true → {role:"通用",view:""}`，对象只留合法角色/视角）、`pickShotRefs`（按角色/道具显式名字与场景场号/地点匹配，`通用` 总入选，空镜不命中角色/场景图）、`refBudget`（角色 > 场景 > 道具 > 通用，默认 3 张）。
+2. `js/director.js`：`carriedRefs` 把 carry 与角色卡/场景卡/参考备注/文件名对齐；`createShotNodes` 每镜走 `refBudget(pickShotRefs(...))`，连线 `[文本, ...选中图]`，写 `s.refs`/`s.sceneId` 并返回 `summary`；拆镜提示「本镜参考：角色 x、场景 y，按 3 张预算截断 z 张」（首镜计数）。
+3. `chainMode`：拆镜时首镜 `multiref`/`standard`、其余 `fl2va`；托管循环在 `runStageNode` 前取上一镜尾帧（`POST /prod/frame {path, at:0.98}`），新建/复用 `file` 节点（`msg:"上一镜尾帧"`），`video.links = [帧节点, 文本节点]` 并置 `fl2va`。取帧失败/上一镜未完成/换场首镜都退回 `multiref`（无参考则 `standard`）并 `setNote`，不中断整批。
+4. `js/app.js`：参考面板「随镜头」旁新增参考类型（角色/场景/道具/通用）与视角（正/四分之三/侧/背/特写/空）下拉，`data-change="carry-ref"` 写对象；`ref-note` 仍自由文本。创作节点「托管与审核」新增「接镜模式」开关（默认关），旁注「会锁死镜头运动，且与角色表多参考互斥」。`DirectorEngine` 新增 `extractFrame` 端口，`splitShotsOnCanvas` 返回 summary。
+5. `style.css`：`.prepRef .carryMeta`、`.chainMode`，只用 `--edge`/`--input`/`--ink`/`--mut`，三套皮肤与明暗模式自动继承。
+6. `tests/js/carry.test.mjs` 9 例：旧布尔归一、按角色/场号筛选、空镜、通用兜底、预算排序截断、`createShotNodes` 预算与 `s.refs`、拆镜通知、接镜成功、取帧失败回退、换场首镜。
+7. 未改 Python、未新增依赖、未删除既有文件；12 帧/12 份多参考预算逻辑未改。
+
 ## 3. 验证结果
 
 | 项 | 结果 |
 | --- | --- |
-| Python 单测 `python -m unittest discover -s tests/py` | **36 例，34 通过，2 失败**；失败与基线完全一致（`test_path_containment_blocks_traversal_unc_ads_and_junctions` 的 Windows junction 语义、`test_mie_graph_..._template_guard` 的 `Workbench(config)` 签名漂移），**本轮未改 Python、未新增失败** |
-| JS 单测 `node --test tests/js/*.test.mjs` | **45/45 通过**（基线 27 + 本轮新增 18；分两个 commit 落地时分别为 38/38 与 45/45） |
-| 新增 JS 测试 | `tests/js/consistency.test.mjs` 18 例：解析容错/去重、锚点作用域、空结果、≤120 字截断、导出导入往返、7 条规则（含 `BANNED_REF` 为 error）、`rememberStoryboard` 归档、review 指令、`createShotNodes` 幂等与不污染原节点 |
-| headless Chrome 端到端（mock `/prod/ai`，Linux） | **通过**：①角色卡/场景卡折叠区可填；②「生成分镜」请求 `text` 含「角色卡」「林默」「场景卡」，`instruction` 含「不得改写卡面事实」；③按钮显示「一致性检查 · 2」，详情含「同上」与「周岚出场但未写服装」；④拆镜弹「本稿有 1 处硬性问题」，取消不建节点，确认后两镜首行均为「【锚点】」且只含本镜角色；⑤「定位」跳到对应文本节点；⑥导出 MD 含 `# 角色卡`/`# 场景卡`，导入新创作节点后两字段原样还原；⑦`pageerror` 为空 |
+| Python 单测 `python -m unittest discover -s tests/py` | 本轮未改 Python、未重跑（本沙箱未安装 aiohttp）；沿用上轮 **36 例，34 通过，2 失败**，失败与基线一致（Windows junction 语义、mie-template `Workbench(config)` 签名漂移） |
+| JS 单测 `node --test tests/js/*.test.mjs` | **54/54 通过**（基线 45 + 本 proposal 新增 9） |
+| 新增 JS 测试 | `tests/js/carry.test.mjs` 9 例：`normalizeCarry(true)`、`pickShotRefs` 角色/场号、空镜与通用、`refBudget` 排序截断、`createShotNodes` 每镜 3 张与 `s.refs`、拆镜通知、接镜成功（第 2/3 镜首帧为 file + `fl2va`）、取帧失败回退 `multiref`、换场首镜不继承 |
+| headless Chrome 端到端（mock `/prod/ai` 3 镜 + mock `/prod/frame`，Linux） | **通过**：①「随镜头」旁 4 个下拉可写对象，视角「侧」生效；②接镜开关勾选且提示含「会锁死镜头运动，且与角色表多参考互斥」；③拆镜后 3 镜为 `multiref/fl2va/fl2va`，提示「本镜参考：角色 1、场景 1，按 3 张预算截断 0 张」；④托管后第 2/3 镜各有一个 `msg:"上一镜尾帧"` 的 `file` 首帧节点并 `fl2va`，第 1 镜无；`/prod/frame` 调用 2 次、`at=0.98`；⑤`/prod/frame` 返回 500 时该镜回退 `multiref` 并提示「取尾帧失败…退回多参考」，整批继续完成；⑥`pageerror` 为空 |
 | 真实 ffmpeg 冒烟（上轮，Linux，非提交内容） | 2 秒 320×180 测试片：`at=0.98` 与 `at=2.0` 均夹紧到 1.95s（同一帧），`at=-1.0` 与 `at=0.0` 取首帧，输出均为合法 PNG（`89 50 4e 47`） |
-| 行号复核 | 本轮改动使 `prepBrief`、`createShotNodes`、`rememberStoryboard`、`prepWorkspaceHtml`、`workCardHtml` 等行号位移，两份 proposal 的引用已按 `e08bd22` 实测更新 |
+| 行号复核 | 本轮再次改动 `createShotNodes`、`DirectorEngine.execute`、`referencePanelHtml`、`workCardHtml`，`随镜参考与首帧链接镜.md` 的实现记录按当前 HEAD 写成，未保留过期行号 |
 | Windows 专属链路 | **仍未验证**（见下） |
 
 ### 3.1 未验证项
 
-- **Windows 实机**：`ffmpeg`/`ffprobe` 的路径与 `-ss` 参数转义、`CREATE_NO_WINDOW` 下的抽帧行为均未在 Windows 上跑过（本环境为 Linux）。`\` 分隔路径只通过 `Path` 语义与正则拦截做了单测，未做真实调用。
-- **Studio/Mie 侧**：`fl2va` 双帧的真实接受度、首帧图经 `/tools/stage` 进入 `ref_items` 后的顺序语义，需实机确认（外部服务 17860/17870/8191/8192 不可用）。
-- **帧文件清理**：proposal 第 10 节提到「清理未被引用的 `frames/*.png`」，本轮未实现；不同 `at` 会各留一帧。
-- **一致性效果本身**：锚点是否真的提升「同一个人」的观感，规则检查是否误报过多，都需要 Windows + Studio 真实生成后人工打分（Linux 无法调用 17860）。
+- **Windows 实机**：`ffmpeg`/`ffprobe` 的路径与 `-ss` 参数转义、`CREATE_NO_WINDOW` 下的抽帧行为均未在 Windows 上跑过（本环境为 Linux）。端到端里的 `/prod/frame` 是 mock，真实的「尾帧 PNG 经 stage 进 Studio」链路未验证。
+- **Studio/Mie 侧**：`fl2va` 双帧的真实接受度、首帧图经 `/tools/stage` 进入 `ref_items` 后的顺序语义、接镜串行的实际耗时，需实机确认（外部服务 17860/17870/8191/8192 不可用）。
+- **帧文件清理**：proposal 第 10 节提到「清理未被引用的 `frames/*.png`」，本轮未实现；被替换的旧尾帧节点也会留在画布上。
+- **名称/场号匹配**：只做显式名字与场号，角色图必须在备注或文件名里写角色名（单角色卡兜底）；无法验证真实剧本里漏写名字时的体验。
+- **一致性效果本身**：锚点、按镜选图与接镜是否真的提升「同一个人」的观感，需要 Windows + Studio 真实生成后人工打分（Linux 无法调用 17860）。
 - **AI 审片带锚点**：只在单测里核对了指令内容（`本镜锚点`/`规则检查` 已拼入），未跑真实多模态审片；外部模型不可用。
-- **前端剩余项**：接镜 UI、`chainMode`、L14 的 `pickShotRefs`/`refBudget`、`/prod/frame` 前端调用完全未动（下个任务）。
+- **L14/L15 前端剩余项**：无；接镜 UI、`chainMode`、`pickShotRefs`/`refBudget`、`/prod/frame` 调用均已落地。
 
 ## 4. 关键结论（沿用第 2 轮调研）
 
@@ -107,14 +118,14 @@
 3. **是否允许接镜模式默认开启**：首帧链效果强但锁死镜头运动、且与角色表 multiref 互斥，需产品取舍。
 4. **画布是否扩展「幕/场」分组**（第 1 轮遗留）：角色卡/场景卡按场索引会放大这个需求。
 5. **付费/云模型范围**：Kling 4.0 Omni Reference、Seedance 2.5 等原生一致性能力涉及素材外发与费用。
-6. **实现排期**：服务端单帧导出（P2 第 6 节）、P1（角色卡与场景卡）、P3（分镜一致性检查清单）已完成；剩余 P2 第 7 节接镜 UI、L14 前端筛选与 `chainMode` 待指派前端画布工程师。
+6. **实现排期**：服务端单帧导出（P2 第 6 节）、P1（角色卡与场景卡）、P3（分镜一致性检查清单）、P2 第 7 节接镜 UI 与 L14 前端筛选均已完成；round-2 前端收口，剩余项均为实机验证或后续轮次方向。
 
 ## 7. 本轮 proposal 与实现状态
 
 | proposal | 覆盖 | 建议实现角色 | 状态 |
 | --- | --- | --- | --- |
 | `proposals/角色卡与场景卡.md` | L12 + L13 | 前端画布工程师 | **已实现**（`5a02cf3`）：字段、提示词注入、逐镜锚点、UI 折叠区、MD 导出/导入 |
-| `proposals/随镜参考与首帧链接镜.md` | L14 + L15 | 前端画布工程师 + 服务端与媒体工程师 | **第 6 节服务端已实现**（`cef290e`）；L14 筛选、第 7 节接镜 UI 未实现 |
+| `proposals/随镜参考与首帧链接镜.md` | L14 + L15 | 前端画布工程师 + 服务端与媒体工程师 | **前端已实现**（本提交）：`normalizeCarry`/`pickShotRefs`/`refBudget`、角色/视角下拉、`chainMode` 取帧连线与回退；第 6 节服务端 `cef290e` |
 | `proposals/分镜一致性检查清单.md` | L16 | 前端画布工程师 | **已实现**（`e08bd22`）：7 条规则、按钮与折叠列表、定位、拆镜确认、审片指令 |
 
 ## 8. 复现命令
@@ -129,17 +140,18 @@ python3 -m venv .venv-test && .venv-test/bin/pip install -r requirements.txt
 # 单帧导出契约（需 ffmpeg/ffprobe 在 PATH）
 curl -X POST http://127.0.0.1:17888/prod/frame -H 'Content-Type: application/json' \
   -d '{"path":"<Tela>/outputs/videos/<clip>.mp4","at":0.98}'
-# 前端端到端（需全局 playwright-core 与 Chrome；脚本不入库）
-NODE_PATH=$(npm root -g) node /tmp/e2e-consistency.cjs
+# 前端端到端（本环境用 Node 内置 WebSocket + Chrome CDP；脚本不入库）
+# /tmp/e2e-chain.mjs 会自起静态服务与 headless Chrome，mock /prod/ai 与 /prod/frame
+node /tmp/e2e-chain.mjs
 ```
 
 ## 9. 实现记录
 
-- 起点 HEAD：`86d59fd`（`[round-2] research: 记录服务端实现状态与 /prod/frame 契约`）。
-- 本轮前端 commit：
+- 起点 HEAD：`a3832d3`（`[round-2] research: 记录前端实现状态`）。
+- round-2 前端 commit：
   - `5a02cf3`（`[round-2] 角色卡与场景卡: 创作节点资产与逐镜锚点提示`）
   - `e08bd22`（`[round-2] 分镜一致性检查清单: 零依赖规则检查与定位`）
-  - research 状态 commit：本提交（`[round-2] research: 记录前端实现状态`，父提交为 `e08bd22`）
-- 上一轮服务端 commit（留档）：`cef290e6cc6202eed3147b1677ced373739e71f5`（`[round-2] 随镜参考与首帧链接镜(服务端): 新增尾帧导出与 /prod/frame 路由`）。
-- 本轮改动文件：`js/consistency.js`（新增）、`js/director.js`、`js/app.js`、`style.css`、`tests/js/consistency.test.mjs`（新增）、`research/STATE.md`、两份 proposal。
-- 未改 Python；未删除任何既有文件；未提交模型权重、素材或生成记录；无新增依赖（端到端用临时目录里的 `playwright-core` + 系统 Chrome，不入库）。
+  - `[round-2] 随镜参考与首帧链接镜(前端): 按镜选图与接镜模式`（本提交）：L14 + L15 前端
+- 服务端 commit（留档）：`cef290e6cc6202eed3147b1677ced373739e71f5`（`[round-2] 随镜参考与首帧链接镜(服务端): 新增尾帧导出与 /prod/frame 路由`）。
+- 本提交改动文件：`js/consistency.js`、`js/director.js`、`js/app.js`、`style.css`、`tests/js/carry.test.mjs`（新增）、`research/STATE.md`、`research/proposals/随镜参考与首帧链接镜.md`。
+- 未改 Python；未删除任何既有文件；未提交模型权重、素材或生成记录；无新增依赖（端到端用 Node 内置 WebSocket + 系统 `/opt/google/chrome/chrome`，脚本在 `/tmp` 不入库）。

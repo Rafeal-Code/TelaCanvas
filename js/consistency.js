@@ -22,6 +22,70 @@ export function normalizeText(value) {
     .toLowerCase();
 }
 
+export const CARRY_ROLES = ["角色", "场景", "道具", "通用"];
+export const CARRY_VIEWS = ["正", "四分之三", "侧", "背", "特写", ""];
+const CARRY_RANK = { 角色: 0, 场景: 1, 道具: 2, 通用: 3 };
+
+// 旧画布 carry[id] === true 视为通用参考；对象只保留合法角色与视角。
+export function normalizeCarry(value) {
+  if (value === true) return { role: "通用", view: "" };
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  return {
+    role: CARRY_ROLES.includes(value.role) ? value.role : "通用",
+    view: CARRY_VIEWS.includes(value.view) ? value.view : "",
+  };
+}
+
+function refNames(ref) {
+  return [ref?.name, ref?.label, ...(Array.isArray(ref?.names) ? ref.names : [])]
+    .map((x) => asText(x).trim())
+    .filter(Boolean);
+}
+
+function containsAny(flat, values) {
+  return values
+    .map(normalizeText)
+    .filter(Boolean)
+    .some((key) => flat.includes(key));
+}
+
+// 按显式名字/场号匹配：角色与道具看图名是否出现在本镜文本，场景看场号或地点；通用总入选。
+export function pickShotRefs(input = {}) {
+  const { shot = "", sceneId = "", carry = null, refs = [] } = input || {};
+  const flat = normalizeText(shot);
+  const out = [];
+  for (const ref of Array.isArray(refs) ? refs : []) {
+    if (!ref || !ref.id) continue;
+    const info = normalizeCarry(ref.carry ?? carry?.[ref.id]);
+    if (!info) continue;
+    let hit = info.role === "通用";
+    if (!hit && info.role === "场景") {
+      const key = asText(ref.sceneId).trim();
+      hit =
+        (Boolean(sceneId && key) &&
+          normalizeText(sceneId) === normalizeText(key)) ||
+        containsAny(flat, [ref.place, ...refNames(ref)]);
+    } else if (!hit) {
+      hit = containsAny(flat, refNames(ref));
+    }
+    if (hit) {
+      out.push({ id: ref.id, role: info.role, view: info.view, name: refNames(ref)[0] || "" });
+    }
+  }
+  return out;
+}
+
+// 超预算时按 角色 > 场景 > 道具 > 通用 截断，同级保持原顺序。
+export function refBudget(refs, limit = 3) {
+  const cap = Number.isFinite(Number(limit)) ? Math.max(0, Math.floor(Number(limit))) : 3;
+  return (Array.isArray(refs) ? refs : [])
+    .filter((ref) => ref && ref.id)
+    .map((ref, i) => ({ ref, i, rank: CARRY_RANK[ref.role] ?? 3 }))
+    .sort((a, b) => a.rank - b.rank || a.i - b.i)
+    .slice(0, cap)
+    .map((item) => item.ref);
+}
+
 function rows(text) {
   return asText(text)
     .split(/\r?\n/)

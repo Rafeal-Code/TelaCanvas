@@ -2162,6 +2162,20 @@ aside.historyView > .title {
   padding: 7px;
   font-size: inherit;
 }
+.prepRef .carryMeta {
+  display: inline-flex;
+  gap: 4px;
+}
+.prepRef .carryMeta select {
+  width: auto;
+  max-width: 5.6em;
+  padding: 1px 3px;
+  font-size: 0.92em;
+  border: 1px solid var(--edge);
+  border-radius: 5px;
+  background: var(--input);
+  color: var(--ink);
+}
 .prepManuscript [data-prep] textarea {
   height: 246px;
   line-height: 1.75;
@@ -2221,6 +2235,24 @@ aside.historyView > .title {
   margin-top: 6px;
   color: var(--mut);
   line-height: 1.5;
+}
+.chainMode {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 2px 0 8px;
+  font-size: 0.88em;
+}
+.chainMode label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+}
+.chainMode small {
+  color: var(--mut);
+  line-height: 1.45;
 }
 .auditPanel {
   margin-top: 10px;

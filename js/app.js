@@ -70,6 +70,7 @@ import {
 import {
   auditLine,
   auditShots,
+  normalizeCarry,
   parseCast,
   parseScenes,
 } from "./consistency.js";
@@ -744,16 +745,21 @@ function referencePanelHtml(n) {
   return `<section class="prepSources"><div class="prepHeading"><strong>参考素材 · ${refs.length}</strong><div class="sp"></div>${actionBtn("pick", "添加", "plus", { node: id })}</div>
     <div class="prepRefs">${
       refs
-        .map(
-          (ref, i) => `<div class="prepRef">
+        .map((ref, i) => {
+          const carry = normalizeCarry(n.carry?.[ref.id]);
+          return `<div class="prepRef">
           <button class="prepThumb" title="定位原节点" data-action="jump" data-node="${ref.id}">${ref.url ? (ref.kind === "视频" ? `<video src="${esc(ref.url)}" muted preload="metadata"></video>` : ref.kind === "图片" ? `<img src="${esc(ref.url)}">` : icon("music")) : icon("type")}</button>
-          <div><div class="prepHeading"><b>${String(i + 1).padStart(2, "0")}　${ref.kind}</b><div class="sp"></div>${ref.kind === "图片" ? `<label title="拆分时也将本图连入各个新视频节点"><input type="checkbox" ${n.carry?.[ref.id] ? "checked" : ""} data-change="carry-ref" data-node="${id}" data-ref="${ref.id}">随镜头</label>` : ""}<button title="断开参考" data-action="unref-story" data-node="${id}" data-ref="${ref.id}">${icon("x")}</button></div>
-          <input maxlength="500" value="${esc(ref.note)}" placeholder="${ref.kind === "音频" ? "仅备注，如轻快钢琴" : "用途，如只参考发型"}" data-input="ref-note" data-node="${id}" data-ref="${ref.id}"></div></div>`,
-        )
+          <div><div class="prepHeading"><b>${String(i + 1).padStart(2, "0")}　${ref.kind}</b><div class="sp"></div>${
+            ref.kind === "图片"
+              ? `<label title="拆分时按角色/场景/道具把本图连入匹配的镜头"><input type="checkbox" ${carry ? "checked" : ""} data-change="carry-ref" data-node="${id}" data-ref="${ref.id}">随镜头</label><span class="carryMeta"><select title="参考类型" data-change="carry-ref" data-prop="role" data-node="${id}" data-ref="${ref.id}">${optionsHtml({ 角色: "角色", 场景: "场景", 道具: "道具", 通用: "通用" }, carry?.role || "通用")}</select><select title="视角（可选）" data-change="carry-ref" data-prop="view" data-node="${id}" data-ref="${ref.id}">${optionsHtml({ "": "空", 正: "正", 四分之三: "四分之三", 侧: "侧", 背: "背", 特写: "特写" }, carry?.view ?? "")}</select></span>`
+              : ""
+          }<button title="断开参考" data-action="unref-story" data-node="${id}" data-ref="${ref.id}">${icon("x")}</button></div>
+          <input maxlength="500" value="${esc(ref.note)}" placeholder="${ref.kind === "音频" ? "仅备注，如轻快钢琴" : "用途，如林默 · 正面"}" data-input="ref-note" data-node="${id}" data-ref="${ref.id}"></div></div>`;
+        })
         .join("") ||
       `<button class="refEmpty" data-action="pick" data-node="${id}">${icon("image-plus")}拖入素材或点击添加<small>也可以从节点圆点连入</small></button>`
     }</div>
-    <small>图片看全图，视频取 3 帧，音频只读备注。勾选「随镜头」可将图片接入新分镜。</small>
+    <small>图片看全图，视频取 3 帧，音频只读备注。勾选「随镜头」并标角色/视角后，拆镜时按本镜匹配，每镜最多 3 张（角色 &gt; 场景 &gt; 道具 &gt; 通用）。</small>
     </section>`;
 }
 
@@ -855,6 +861,7 @@ function workCardHtml(n) {
       `${n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""}
       <details ${shots.length || n.batch ? "open" : ""}><summary>托管与审核 · ${shots.length} 镜</summary>
       <div class="workBtns">${check("scriptGate", "剧本确认", true)}${check("shotGate", "逐镜确认", true)}${check("reviewAI", "AI 抽帧审片")}${check("hd", "SeedVR2 超分")}${check("cutGate", "导出前确认", true)}</div>
+      <div class="chainMode">${check("chainMode", "接镜模式")}<small>会锁死镜头运动，且与角色表多参考互斥</small></div>
       ${shots
         .map(
           (a, i) =>
@@ -3361,7 +3368,7 @@ function splitShotsOnCanvas(n) {
     }
   }
   snapshot();
-  const { pairs, existing } = createShotNodes(store.current, n, get, uid);
+  const { pairs, existing, summary } = createShotNodes(store.current, n, get, uid);
   draw();
   const measure = (node) => ({
     width: el(node)?.offsetWidth || 320,
@@ -3379,6 +3386,7 @@ function splitShotsOnCanvas(n) {
   }
   lines();
   save();
+  return summary;
 }
 
 const director = new DirectorEngine({
@@ -3396,6 +3404,7 @@ const director = new DirectorEngine({
   monitorBatch,
   updateNodeStatus: status,
   askDirector,
+  extractFrame: (path, at) => prod("frame", { path, at }),
   runNode: (id) => runNode(id),
   renderCut,
   splitShots: splitShotsOnCanvas,
@@ -3777,11 +3786,22 @@ document.addEventListener("change", async (e) => {
     }
     case "carry-ref": {
       const n = get(nodeId);
-      if (n) {
-        n.carry ??= {};
-        n.carry[ref] = target.checked;
-        save();
+      if (!n) return;
+      n.carry ??= {};
+      if (prop === "role" || prop === "view") {
+        n.carry[ref] = {
+          ...(normalizeCarry(n.carry[ref]) || { role: "通用", view: "" }),
+          [prop]: target.value,
+        };
+        const row = target.closest(".prepRef");
+        const box = row?.querySelector('input[type="checkbox"][data-change="carry-ref"]');
+        if (box) box.checked = true;
+      } else if (target.checked) {
+        n.carry[ref] = normalizeCarry(n.carry[ref]) || { role: "通用", view: "" };
+      } else {
+        delete n.carry[ref];
       }
+      save();
       return;
     }
     case "shot-skip": {
