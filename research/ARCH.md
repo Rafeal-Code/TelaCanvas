@@ -69,14 +69,15 @@
 1. **纯函数层（低风险）**：新增 `js/consistency.js`（零 DOM、零依赖），承载 `parseCast`/`castBrief`/`auditShots`/`shotAnchors`，可被 `node:test` 直接覆盖。与第 1 轮 `story-plan.js` 同一路径。
 2. **字段与提示词（低风险）**：`cast`/`scenes` 字段 + `prepBrief` 注入 + `STORY_SKILL.board` 增加「按角色卡复述」子句；UI 挂在 `prepWorkspaceHtml` 左栏（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L772-L773)）。
 3. **carry 升级（中低风险）**：布尔 → `{role, view}`，`createShotNodes` 按镜筛选；需兼容旧画布（`true` 视为通用）。
-4. **首帧链（中风险）**：新增 `/prod/frame` 导出单帧（走 `handle_prod`，[server.py](file:///workspace/explore-longvideo/server.py#L473-L499)）；前端在拆分后按「接镜模式」建 file 节点并连到下一镜 `video`，同时把该节点 `video_submode` 置 `fl2va`。
+4. **首帧链（中风险）**：新增 `/prod/frame` 导出单帧（走 `handle_prod`，[server.py](file:///workspace/explore-longvideo/server.py#L454-L534)，路由块 L474-L506；**服务端已实现**，见 STATE 第 2 节）；前端在拆分后按「接镜模式」建 file 节点并连到下一镜 `video`，同时把该节点 `video_submode` 置 `fl2va`。
 5. **审片增强（中风险）**：review 指令带上角色卡与场景卡（当前只传提示词 + 三帧，L767-L770），让 AI 按卡核对而不是自由发挥。
 6. **引擎侧（高风险/需实机）**：Studio `shots`（多镜头 JSON）参数的 schema 未知，`video_submode` 枚举含 `shots`（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L2796)）、参数标签为「多镜头 JSON」（L2688），但适配层误把它当参考图容器（[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L320-L321)）。**未验证前不改**。
 
 ## 6. 本轮改造落点
 
-- 本轮为调研轮，**不改业务源码**；产出 3 份 proposal：
+- 第 2 轮调研产出 3 份 proposal：
   - `proposals/角色卡与场景卡.md`（L12 + L13）
   - `proposals/随镜参考与首帧链接镜.md`（L14 + L15）
   - `proposals/分镜一致性检查清单.md`（L16）
+- 其中 `随镜参考与首帧链接镜.md` 第 6 节（单帧导出）**服务端已实现**：`MediaCLI.export_frame`（`media_cli.py` L138-L170）、`MediaWorkspace.frames_dir`/`frame_dest`/`resolve_frame_file`（`media_workspace.py` L143、L659-L680）、`POST|GET /prod/frame`（`server.py` L474-L506）。
 - 待人类决策：Studio `shots` schema、是否引入人脸 embedding 指标、是否允许外部/云模型。
