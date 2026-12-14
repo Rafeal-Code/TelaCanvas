@@ -2,6 +2,11 @@
 // Unifies story-skill rules, output contracts, shot parsing, prep validation & batch orchestration.
 
 import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
+import {
+  parseCast,
+  parseScenes,
+  shotAnchorLine,
+} from "./consistency.js";
 import { planLongVideo, storyboardBriefing, storyboardBudgetClause } from "./story-plan.js";
 
 export const STORY_SKILL = {
@@ -14,7 +19,8 @@ export const STORY_SKILL = {
   assets: `素材 · 按场号反查人物造型、环境、关键道具、声音和特殊效果。已有素材写编号、可用场次、可见特征和限制，缺口按必需或可选去重，标清用途和替代方案。区分抽帧与连续运动，未见素材不得编造编号、内容或可用性。`,
   board: `分镜 · 按已确认剧本和时长分配镜头，优先保留动作因果、信息揭示和反应。用景别变化引导注意，切点落在动作或视线变化处。近似节拍可合并，不把多个场景硬塞入一镜。
 每镜独立可生成，复述必要的角色外形和服饰，描述起始构图、主体位置、一个关键动作、动机明确的运镜或固定机位、光源和结束状态。用具体视觉语言，避免“同上”、场号、分析、参数表和无关风格词。不要把对白渲染成字幕。
-逐镜核对轴线、视线、运动方向、左右手、持物状态、光向和时间。上一镜的落点要能接下一镜起点。例：前镜右手将钥匙推向画面右侧，后镜从画面左侧接入同一把钥匙。不要照抄示例。`,
+逐镜核对轴线、视线、运动方向、左右手、持物状态、光向和时间。上一镜的落点要能接下一镜起点。例：前镜右手将钥匙推向画面右侧，后镜从画面左侧接入同一把钥匙。不要照抄示例。
+每镜必须按角色卡复述出场角色的外形与服装，按场景卡写光向与陈设；不得改写卡面事实。`,
 };
 
 export const PREP_TABS = {
@@ -25,6 +31,19 @@ export const PREP_TABS = {
   missing: "待生成素材",
   questions: "问答",
 };
+
+// 与创作方向同级的资产卡，不进 PREP_TABS（避免页签与导入正则的连锁改动）
+const CARD_SECTIONS = {
+  cast: "角色卡",
+  scenes: "场景卡",
+};
+
+const SECTION_LABELS = { ...PREP_TABS, ...CARD_SECTIONS };
+
+const SECTION_PATTERN = new RegExp(
+  `^# (${Object.values(SECTION_LABELS).join("|")})\\s*$`,
+  "gm",
+);
 
 const PREP_INSTRUCTION =
   "只返回合法 JSON 对象，不要围栏。字段 script 是中文完整短片剧本，inventory 是逐项核对参考编号、可用细节与限制的中文清单，missing 是待生成素材清单（角色、道具、场景等，含用途、优先级和建议英文生成提示词），没有缺口就写无需补充。字段均用字符串，不要混在一起。";
@@ -81,7 +100,7 @@ export function parseShots(source = "", numbered = true) {
   }));
 }
 
-function shotSource(n) {
+export function shotSource(n) {
   if (n.md?.trim()) return n.md;
   return [n.script, n.idea].find((t) => parseShots(t, false).length);
 }
@@ -89,6 +108,8 @@ function shotSource(n) {
 function prepBrief(n) {
   return [
     ["创意", n.idea],
+    ["角色卡", n.cast],
+    ["场景卡", n.scenes],
     ["剧本", n.script],
     ["大纲", n.outline],
     ["已有素材", n.inventory],
@@ -103,17 +124,19 @@ function prepBrief(n) {
 }
 
 export function prepExport(n) {
-  return Object.entries(PREP_TABS)
+  return Object.entries(SECTION_LABELS)
     .filter(([k]) => n[k])
     .map(([k, v]) => `# ${v}\n\n${n[k]}`)
     .join("\n\n");
 }
 
 export function parseMarkdownImport(n, text) {
-  const sections = String(text || "").split(/^# (剧本|大纲|已有素材|待生成素材|分镜|问答)\s*$/gm);
+  const sections = String(text || "").split(SECTION_PATTERN);
   if (sections.length > 1) {
     for (let j = 1; j < sections.length; j += 2) {
-      const k = Object.keys(PREP_TABS).find((key) => PREP_TABS[key] === sections[j]);
+      const k = Object.keys(SECTION_LABELS).find(
+        (key) => SECTION_LABELS[key] === sections[j],
+      );
       if (k) n[k] = sections[j + 1].trim();
     }
     n.prepTab = n.md ? "md" : "script";
@@ -332,6 +355,8 @@ export function createShotNodes(board, storyNode, getNode, idGen) {
   if (empty) {
     throw Error(`镜头 ${empty.number} 缺少内容，请在编号后或下一行写画面描述`);
   }
+  const cast = parseCast(storyNode.cast);
+  const scenes = parseScenes(storyNode.scenes);
   storyNode.splitText = source;
   storyNode.shots = [];
   const existing = board.nodes.slice();
@@ -344,7 +369,12 @@ export function createShotNodes(board, storyNode, getNode, idGen) {
       [s.id, ...(storyNode.links || []).filter((id) => storyNode.carry?.[id] && isPic(getNode(id)))],
       idGen,
     );
-    s.text = text;
+    const anchor =
+      text.startsWith("【锚点】")
+        ? ""
+        : shotAnchorLine({ cast, scenes, shot: text, sceneId: storyNode.sceneId });
+    s.text = anchor ? `${anchor}\n${text}` : text;
+    s.anchor = Boolean(anchor);
     s.shot = "镜头 " + number;
     s.owner = storyNode.id;
     s.video = v.id;
@@ -379,6 +409,24 @@ export function placeShotPairs(storyNode, pairs, existing, measure) {
     v.y = y + (h - vh) / 2;
     y += h + 64;
   }
+}
+
+// 审片前把本镜锚点交给模型，让「是否同一人 / 同一场景」有比对基准。
+function reviewInstruction(n, shotText) {
+  const cast = parseCast(n.cast);
+  const scenes = parseScenes(n.scenes);
+  const anchor = shotAnchorLine({
+    cast,
+    scenes,
+    shot: shotText,
+    sceneId: n.sceneId,
+  });
+  return [
+    '检查三张按时间排序的抽帧。返回 JSON {"status":"通过或返工或复用或待审","reason":"依据"}。不能确认则待审。',
+    anchor ? `本镜锚点（比对是否同一人、同一场景）：${anchor}` : "",
+  ]
+    .filter(Boolean)
+    .join("\n");
 }
 
 // ---------- Deep 9-Phase Supervised Batch Controller ----------
@@ -762,12 +810,10 @@ export class DirectorEngine {
             let verdict = null;
             if (job.review) {
               try {
+                const shotText =
+                  v.last?.prompt || getNode(s.source || s.id)?.text || "检查画面";
                 const r = jsonAnswer(
-                  await ai(
-                    '检查三张按时间排序的抽帧。返回 JSON {"status":"通过或返工或复用或待审","reason":"依据"}。不能确认则待审。',
-                    v.last?.prompt || getNode(s.source || s.id)?.text || "检查画面",
-                    target.path,
-                  ),
+                  await ai(reviewInstruction(n, shotText), shotText, target.path),
                 );
                 if (typeof r.reason !== "string" || !r.reason.trim()) throw Error("缺少意见");
                 verdict = r;

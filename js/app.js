@@ -65,7 +65,12 @@ import {
   referenceList,
   rememberStoryboard,
   shotRecord,
+  shotSource,
 } from "./director.js";
+import {
+  parseCast,
+  parseScenes,
+} from "./consistency.js";
 import { planLongVideo, storyboardBriefing } from "./story-plan.js";
 import {
   EngineStatusStore,
@@ -758,6 +763,15 @@ function longPlanHtml(n, id) {
   return `<label class="longPlan">长篇目标 / 分钟<input type="number" min="1" max="240" step="1" value="${esc(n.targetMinutes ?? "")}" placeholder="如 10" data-input="node-prop" data-node="${id}" data-prop="targetMinutes"></label>${plan ? `<small class="longPlanNote">${esc(storyboardBriefing(plan))}</small>` : ""}`;
 }
 
+function castPanelHtml(n, id) {
+  const filled = Boolean(n.cast || n.scenes);
+  return `<details class="castPanel" ${filled ? "open" : ""}><summary>角色卡 / 场景卡${filled ? " · 已填" : ""}</summary>
+    <label>角色卡<textarea rows="3" placeholder="林默｜28｜黑短发、左侧眉尾旧疤｜深灰长风衣、白衬衫｜主角" data-input="node-prop" data-node="${id}" data-prop="cast">${esc(n.cast)}</textarea></label>
+    <label>场景卡<textarea rows="2" placeholder="S1 站台·夜｜顶灯冷白、湿地面反光｜铁栅栏、长椅、电子屏｜站台东侧" data-input="node-prop" data-node="${id}" data-prop="scenes">${esc(n.scenes)}</textarea></label>
+    <small>一行一个角色或场景，全角竖线分隔。生成分镜与拆镜时会带上，并逐镜前置出场角色与场景锚点。</small>
+  </details>`;
+}
+
 function prepWorkspaceHtml(n, b, area) {
   const tab = n.prepTab || (parseShots(n.md).length ? "md" : "script");
   const id = n.id;
@@ -770,7 +784,7 @@ function prepWorkspaceHtml(n, b, area) {
     questions: "点击追问，AI 会结合参考素材向你提问。",
   };
   return `<div class="port in"></div><div class="port out" style="pointer-events:none"></div><div class="prepGrid">
-    <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${longPlanHtml(n, id)}${referencePanelHtml(n)}</div>
+    <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${castPanelHtml(n, id)}${longPlanHtml(n, id)}${referencePanelHtml(n)}</div>
     <div class="prepManuscript"><div class="prepTabs">${Object.entries(PREP_TABS)
       .map(
         ([k, t]) =>
