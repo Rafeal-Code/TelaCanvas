@@ -559,11 +559,24 @@ class SegmentRenderTests(unittest.TestCase):
         self.assertFalse((sessions[0] / ".seg_01.mp4").exists())
 
     def test_render_disk_gate_scales_with_clip_count(self) -> None:
+        # 字节化闸门：120 段 × 5 s / 720p 的中间片+终片约 0.13 GB，不应误拦 1.5 GB 空闲盘
         cli = BatchRenderFakeCLI()
-        planner = self._planner(cli, free=int(1.5 * GIB))
-        with self.assertRaisesRegex(ValueError, "磁盘不足"):
-            planner.render(self._clips(120, end=5.0))
-        self.assertEqual(cli.calls, [])
+        res = self._planner(cli, free=int(1.5 * GIB)).render(self._clips(120, end=5.0))
+        self.assertTrue(Path(res["path"]).is_file())
+        self.assertTrue(cli.calls)
+
+        # 同样 120 段但每段 60 s / 1080p：中间片 2.5 GB + 终片 0.85 GB，1.5 GB 空闲盘必须拒绝
+        long_cli = BatchRenderFakeCLI(
+            probe_override=lambda p: (
+                None
+                if p.name.startswith("seg_")
+                else VideoInfo(60.0, True, 1920, 1080, 24.0, "yuv420p", 48000, 2)
+            )
+        )
+        planner = self._planner(long_cli, free=int(1.5 * GIB))
+        with self.assertRaisesRegex(ValueError, r"磁盘不足，需要约 \d+\.\d GB"):
+            planner.render(self._clips(120, end=60.0))
+        self.assertEqual(long_cli.calls, [])
 
     def test_render_rejects_invalid_clip_arguments(self) -> None:
         planner = self._planner(BatchRenderFakeCLI())

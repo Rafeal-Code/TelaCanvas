@@ -569,6 +569,10 @@ class CanvasHost:
             payload = await request.json()
             if not isinstance(payload, dict):
                 raise ValueError("请求体必须为 JSON 对象")
+            if sub == "/budget":
+                return web.json_response(
+                    await asyncio.to_thread(self.planner.estimate_budget, payload)
+                )
             if sub == "/trash":
                 return web.json_response(
                     await asyncio.to_thread(self.workspace.archive_or_restore, payload)
