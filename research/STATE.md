@@ -1,11 +1,11 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-5 完成「交互与可编辑性」调研与 4 份 proposal，并落地**音频前端 MVP**（配音表、逐句测时长、拆镜回写 `seconds`、剪辑台字幕表、导出 SRT 与混音入口）。JS 62/62、headless Chrome mock 端到端通过；Python 未改，沿用 67 例 / 65 通过（2 项基线失败）。
-- **updated_at**：2026-12-15T04:20+08:00
-- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `66eb815`（round-4 服务端音频链路）
+- **status**：round-6 完成「成本与资源预算」调研（L62–L73，采纳 9 / 试验 1 / 观望 2，4 份 proposal），并落地 **L52 take 栈前端 MVP**（节点多版产物、剪辑台 `take i/N` 切换、审片结论归属、导出按 take 取 path）。JS 76/76、headless Chrome mock 端到端通过；Python 未改，沿用 67 例 / 65 通过（2 项基线失败）。
+- **updated_at**：2026-12-15T05:22+08:00
+- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `2391afe`（round-5 收口）
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
-- **本轮提交**：`f1ec445`（调研）、`2f919a7`（音频前端）、`6a4df76`（合并）；收口 commit 以 `git log` 为准
+- **本轮提交**：`bac01ad`（调研）、`fc0523f`（take 栈前端）、`4b20c9f`（合并）；收口 commit 以 `git log` 为准
 
 ## 0. 恢复与去重
 
@@ -21,6 +21,13 @@
 - **恢复**：`git clone <bundle> /workspace/TelaCanvas` 后直接位于 `explore/long-video`（HEAD `66eb815`），`origin/main` 仍为 `276168b`；把共享盘 `research/` 覆盖进仓库后 `git status` 干净，说明快照与提交一致。本轮**未建 worktree**（只改 `research/`，单分支即可），`main` 未动、未 push。
 - **合并**：调研与前端实现两任务并行，均以 `66eb815` 为父；`f1ec445`（只改 `research/`）与 `2f919a7`（只改 `js/`、`style.css`、`tests/js/`）无文件交集，`git merge --no-ff` 合并为 `6a4df76`，无冲突；协调侧合并后复跑 JS 62/62。
 
+### 0.3 round-6
+
+- **恢复**：`git clone /trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/repo.bundle /workspace/TelaCanvas` 后即位于 `explore/long-video`，HEAD `2391afe`，`origin/main`=`276168b`；覆盖共享盘 `research/` 后 `git status` 干净，快照与提交一致。本轮**未建 worktree**；`main` 未动、未 push。
+- **并行**：架构师调研 #8（`bac01ad`，只改 `research/`）与前端 take 栈（`fc0523f`，改 `js/`、`tests/js/`、一份 proposal），两者无文件交集。
+- **合并**：`git merge --no-ff` 两个分支为 `4b20c9f`（三父 `2391afe`/`bac01ad`/`fc0523f`），无冲突；协调侧合并后复跑 JS **76/76**。
+- 上一轮 status 为完成态（round-5 04:20 收口），本轮未 skip；未重复 #1–#5、#7 的既有 ledger 条目。
+
 ## 1. 方向池与覆盖情况
 
 | # | 方向 | 状态 | 说明 |
@@ -32,9 +39,9 @@
 | 5 | 评估与审片 | 部分覆盖 | 有 AI 抽帧审片（`DirectorEngine` L1002-L1017）；客观指标本轮判为观望 |
 | 6 | 引擎能力适配 | 未覆盖 | `shots` 多镜头参数存在但 schema 未知；`video.p.seconds` 未探测 |
 | 7 | 交互与可编辑性 | **已覆盖（第 5 轮调研）** | 18 次检索（英 9 / 中 9）；L48–L61（采纳 7 / 试验 4 / 观望 2 / 放弃 1）；4 份 proposal；未写业务代码。核心结论：先做 take 栈、场分组、字幕台与 OTIO 导出，都不需要新依赖；逐段缓存与 EDL 先试验；FCPXML 与剪映草稿观望 |
-| 8 | 成本与资源预算 | 未覆盖 | 批量重跑、超分与分段合成的磁盘/显存/耗时模型 |
+| 8 | **成本与资源预算** | **已覆盖（第 6 轮调研）** | 19 次检索（英 10/中 9）+ 6 组本机实测；L62–L73（采纳 9 / 试验 1 / 观望 2）；4 份 proposal；未写业务代码。核心结论：内容复杂度是码率第一变量、段缓存省不掉汇编、预览代理很便宜、NVENC/SeedVR2 待实机 |
 
-## 2. 完成事项（历史留档 + 第 3/4/5 轮）
+## 2. 完成事项（历史留档 + 第 3/4/5/6 轮）
 
 1. `MediaCLI.export_frame(path, at, dst)`：`ffprobe` 取 `duration`，把 `at` 夹紧到 `[0, duration-0.05]`，用 `ffmpeg -frames:v 1 -f image2` 写 PNG，父目录自动创建；非有限 `at` 与「ffmpeg 退出但没写文件」都给出明确错误（`media_cli.py` L138-L170）。
 2. `MediaWorkspace.frames_dir = outputs_dir / "frames"`，落盘时按需创建；新增 `frame_dest()`（内容哈希命名 + 显式名校验）与 `resolve_frame_file()`（GET 白名单 + 落地目录校验），`_media_allowed_roots()`/`stage_media()` 无需改动即覆盖 `frames/`（`media_workspace.py` L141-L143、L562-L603、L659-L680）。
@@ -146,6 +153,23 @@
 6. 未改 `server.py`/`media_cli.py`/`media_workspace.py`/`render_planner.py`、未改 `/prod/render` 契约、未新增依赖、未接 edge/piper/硬字幕/loudnorm。
 7. 与 proposal 的偏差：`/prod/mix` 的 `subtitle` 按服务端实际契约传字符串（非 `{path,burn}`）；超限时镜头保持默认 5 秒、不回滚已建节点；字幕表只能由配音表生成，不能新增空行；面板内滚动替代外层 254px 限高。
 
+### 2.10 第 6 轮调研（成本与资源预算，`bac01ad`）
+
+1. `research/search-log.md` 新增 **19 次检索（英 10 / 中 9）**、30 条来源、4 条抓取记录（3 成功 1 失败：Netflix per-title 连接被关闭）、**6 组本机实测 A–F**。覆盖 FFmpeg CRF/preset 官方文档、IETF bpp 草案、Covell 码率模型、per-title/NILO、GreedyDual-Size 原文、AE/Premiere 缓存配额、K8s 磁盘驱逐阈值、代理工作流、NVENC、SeedVR2 论文+仓库、重试预算/断路器、AAC priming 与 `-c copy` 接缝。
+2. `research/ledger.md` 新增 **L62–L73 共 12 条**：采纳 9（L62 bpp 预算、L63 preset 曲线、L64 汇编下限、L66 GDSF、L67 缓存配额、L68 磁盘水位、L69 预览代理、L72 重试预算、L73 take/缓存容量模型）、试验 1（L65 per-title）、观望 2（L70 NVENC/QSV、L71 SeedVR2 超分）；全部按 `2391afe` 引用真实文件/行号。
+3. `research/ARCH.md` 新增第 10 节「成本与资源预算专章」：现有闸门盘点、实测成本常数、10 分钟对照、10 项缺口与 10 项扩展点。
+4. 新增 4 份 proposal：`成本预算与预检估算.md`（L62+L63+L64+L65）、`段缓存与缓存配额.md`（L66+L67+L73）、`预览代理与终渲档位.md`（L69+L70）、`磁盘水位与重试预算.md`（L68+L72）。
+5. 关键实测（5 vCPU / 9 GB / 无 GPU，ffmpeg 7.1.5）：1080p24 veryfast AI 风格 crf16/18/23/28 = **0.057/0.042/0.019/0.010 bpp**；高噪点 crf16 = **1.47 bpp（72.9 Mbps，23×）**；1080p 编码 **0.196 s/s**；40 段 80 s 真实渲染 **37.49 s / 10.42 MB / 峰值 1.89 GB**；汇编重编码 **0.16 s/s**（10 分钟 ≈1.6 min）vs `-c copy` 0.33 s（音频 +21 ms、体积 2.8×）；480p 代理 ≈55 s / 11.5 MB 每 10 分钟。
+6. **未改任何业务源码/测试/依赖**；`main` 未动、未 push；素材与脚本在 `/tmp/cost-r6/`，不入库。
+
+### 2.11 第 6 轮实现（take 栈前端，`fc0523f`）
+
+1. 新增 `js/takes.js`（125 行，零依赖纯函数，不抛异常）：`takeList`/`takeCount`/`currentTakeIndex`/`resolveTake`/`takeVerdict`/`pushTake`/`setTake`/`setTakeVerdict`/`takeRefOf`/`clipListWithTakes`；旧画布只有 `path` 时按单 take 兜底，越界索引退回当前 take。
+2. `js/app.js`：`pollNode` 完成分支改 `pushTake` 追加一版并镜像 `n.path/n.url`，`undoStack.clear()` 保留；剪辑台每行 `take i/N` 下拉写 `cut.takeRefs[id]` 并显示该 take 的 verdict；`renderCut`/`previewClip` 改用 `clipListWithTakes`。
+3. `js/director.js`：批量审片与单节点审片的 verdict 归属当前 take；`style.css`：`.takePick/.takeMark/.takeVerdict`，只用主题变量，三套皮肤自动继承。
+4. `tests/js/takes.test.mjs` 新增 14 例；JS **76/76**；headless Chrome mock `/t/api`、`/prod/render`：同一镜连跑两次 → `takes.length=2`、`take=1`、剪辑台 `2/2`，切回 `1/2` 导出请求 `path` 为第 1 版、字段仍 `{id,start,path}`，`pageerror` 为空。
+5. 未改 Python、未改 `/prod/render` 契约、未新增依赖；服务端 L55 段级缓存仍未实现。
+
 ## 3. 验证结果
 
 ### 3.1 第 2 轮（留档）
@@ -238,6 +262,26 @@
 - **无源时码素材的 EDL 行为（round-5 新增）**：AI 片段从 0 开始、无卷号；Premiere 文档只说明 EDL 适合简单项目，没说这种素材会被接受。
 - **FCPXML 版本差异（round-5 新增）**：只拿到 1.10 DTD 说明，1.11 的字段变化未核对，故判观望。
 
+### 3.8 第 6 轮（成本调研，无代码改动）
+
+| 项 | 结果 |
+| --- | --- |
+| 检索与来源 | 19 次（英 10 / 中 9）、30 条来源、4 条抓取记录；6 组本机实测 |
+| JS `node --test tests/js/*.test.mjs` | **62/62 通过**（该任务 HEAD 未含 take 栈） |
+| Python 全量 | **67 例 / 65 通过 / 2 失败**，与基线一致（Windows junction、mie-template 签名漂移） |
+| 实测 | bpp/preset/汇编/代理/真实 40 段渲染数字见 2.10 与 ARCH 10.2 |
+| 未验证 | Windows NVENC/QSV、SeedVR2 显存与秒/帧、真实 Studio 码率分布、AV1（SVT-AV1 初始化后退出） |
+
+### 3.9 第 6 轮（take 栈实现 + 合并）
+
+| 项 | 结果 |
+| --- | --- |
+| JS 全量 `node --test tests/js/*.test.mjs` | **76/76 通过**（基线 62 + 新增 14）；协调侧合并后复跑一致 |
+| 语法 | `node --check js/takes.js js/app.js js/director.js` 通过 |
+| headless Chrome E2E | mock `/t/api` 与 `/prod/render`：同一镜两版 → `takes.length=2`、`take=1`、`2/2`；切回 `1/2` 导出 `take_1.mp4`；`pageerror` 空（脚本 `/tmp/e2e-takes.mjs`，不入库） |
+| 契约与隔离 | `clipList` 形状与 `/prod/render` 请求/响应未变；Python 未改；`main` 未动、未 push；无新增依赖 |
+| Python | 本轮未改，未重跑；沿用 67/65（2 项基线失败） |
+
 ## 4. 关键结论（沿用第 2 轮调研）
 
 - **在「编排层、不改模型、不训练」约束下，真正能提升跨镜一致性的是三件事**：①把身份/场景写成固定资产并每镜复述；②把正确的图按镜连进去（而不是全量连）；③把上一镜尾帧接成下一镜首帧。三者都不需要新依赖。
@@ -278,14 +322,23 @@
 
 
 
+## 4.4 关键结论（第 6 轮，成本与资源预算）
+
+- **成本的第一变量是内容复杂度，不是分辨率**：AI 风格 1080p crf16 ≈0.057 bpp（3.1 Mbps），高噪点 1.47 bpp（72.9 Mbps，23×）；bpp 在 480p–2160p 近似与分辨率无关。现有 `_ensure_disk` 的「1 MB/s」对 AI 风格高估 8–25×、对高细节低估约 4×。
+- **段级缓存省不掉汇编**：80 s 汇编重编码 12.78 s（0.16 s/s），`-c copy` 只要 0.33 s 但音频 +21 ms、体积停在中片 2.8×；10 分钟「改一镜」的下限仍是约 1.6 分钟（1080p），除非接受 `-c copy` 接缝。
+- **preset 主要买时间不买体积**：1080p crf23 从 ultrafast 到 slow，体积 4.57→1.23 MB、时间 1.14→4.74 s；veryfast 是合理默认，想省体积应调 CRF 而非 preset。
+- **预览代理很便宜**：480p crf28 ≈55 s / 11.5 MB 每 10 分钟（1080p 终片约 2.0 min / 78 MB）；适合「先看全片再终渲」，但不能当交付物。
+- **缓存与 take 要按配额管理**：AE/Premiere 的默认配额与 GDSF（成本感知）比纯 LRU 更适合「段越大越贵」；「成功即删」等于永不命中，10 分钟片每次改镜都全片重渲。
+- **硬件编码与超分仍是未验证项**：NVENC/QSV 无设备（`Invalid argument`）；SeedVR2 只有二手 2.2–3.2 s/帧，官方还提示对 720p AIGC 素材会过锐；拿到目标机 GPU 前不应写进默认路径。
+
 ## 5. 下轮方向
 
-1. **落地本轮采纳项（首选，需协调排期）**：①take 栈（L52）+ 剪辑台按 take 引用；②场分组与场景浏览器（L53）＋只读时间线视图（L51）；③字幕配音编辑台剩余部分（L54 的试听/只读波形；cue 表与 SRT/混音入口已在 `2f919a7` 落地）；④工程文件与 `.otio`/CSV 导出（L48+L56+L60）。四项都不需要新依赖，服务端只有 L55 会动 `render_planner`。
-2. **引擎能力探测（方向池 #6，需实机）**：抓 Studio `/t/api/schema` 与一条含 `audio_file`/`shots` 的成功任务；结果回填 ARCH、L42 与 L24。
-3. **评估与审片（方向池 #5）**：把 L19 代理指标做成可选报告；L36 接缝自检复用分段渲染的 `manifest.batches[].duration`；L58 的「审片失败 → 追加 take」依赖 L52 先落地。
-4. **成本与资源预算（方向池 #8）**：批量重跑（含 take 保留）、超分、段级缓存三者的磁盘/显存/耗时模型；本轮 L55 只给了缓存上限的思路，没有数字。
-5. **外部 NLE 实机验证（本轮欠账）**：在 Windows 上用 Resolve 导入一次 `.otio`、用 Premiere 导入一次 `.edl`，确认片段数/顺序/时长/路径重链；这是 FCPXML（L50）与 EDL（L49）从「观望/试验」升级的唯一依据。
-6. **音频链路的剩余项**：edge/piper、硬字幕、真实 `/prod/mix` 听感与 Windows 实机——均待人类决策后再排。
+1. **落地成本护栏（首选）**：L62+L63+L64 的 bpp 预算与只读预检（`/prod/capabilities` 字段 + 前端提示）、L68 两级磁盘水位、L72 重试预算/断路器；均不新增依赖、不改 `/prod/render` 响应。建议服务端与媒体工程师 + 前端画布工程师。
+2. **段缓存与配额（L66+L67+L73，依赖 L55）**：段键缓存 + GDSF/配额清理 + v2 manifest；服务端先行，前端只显示配额。
+3. **评估与审片（方向池 #5 下一轮调研）**：L19 代理指标、L36 接缝自检（复用 manifest 段时长）、L58 审片失败追加 take，做成「审片→重跑」闭环；与成本护栏配套。
+4. **预览代理（L69）**：480p 预览 + 终渲回原片，验证浏览器播放与「预览不交付」约束。
+5. **引擎能力探测（方向池 #6，需实机）**：仍缺 Windows 机器与 Studio `/t/api/schema`；拿到样本再回填 L42/L24。
+6. **round-5 剩余**：场分组/场景浏览器（L53）、工程文件与 OTIO/CSV 导出（L48/L56/L60）、字幕台试听；均已有 proposal，可按排期插入。
 
 ## 6. 待人类决策（已暂停，未自行决定）
 
@@ -309,6 +362,12 @@
 18. **工程文件是否允许绝对路径**（round-5 新增）：换机器必然失效；是否要求「相对 Tela 根目录」并在导入时重链？
 19. **段级渲染缓存上限**（round-5 新增）：缓存跨次保留会长期占盘（128 GB 盘的 5%？固定 8 GB？）；与「成功即清理」的既有行为需要产品拍一次。
 20. **字幕/旁白是否跟随剪辑顺序**（round-5 前端新增）：当前时间线按配音表句序从 0 累计，不读取剪辑入出点与拖拽顺序；若用户重排剪辑，字幕/旁白会错位。联动属数据模型改动，需产品确认。
+21. **码率预算口径**（round-6）：`BPP_TABLE` 用 AI 风格 0.057 / 实拍 0.15 / 高噪点 1.47 三档是否接受？预检卡片显示区间还是单一估值？
+22. **缓存配额与清理时机**（round-6）：继续「成功即删」还是保留 4 会话/8 GB（或磁盘 5%）+ GDSF？清理在启动时还是导出后？
+23. **预览代理默认值**（round-6）：是否默认「先出 480p 预览」？预览文件是否进 `outputs/edits` 并在 UI 明确标注「不可交付」？
+24. **take 保留上限**（round-6，承 L52）：每节点默认 5 版？超限是拒绝新 take 还是自动归档最旧？与磁盘配额联动还是各自独立？
+25. **重试预算阈值**（round-6）：托管批量失败默认重试 3 次 + 断路器，还是只标红等人点？预算按任务还是按天？
+26. **硬件编码/超分**（round-6）：需要目标机 GPU 型号与 NVENC/QSV 实测；SeedVR2 的 2.2–3.2 s/帧为二手，是否值得在消费级显卡上做一次基准？
 
 ## 7. 本轮 proposal 与实现状态
 
@@ -324,6 +383,10 @@
 | `proposals/时间线视图与场景浏览器.md` | L51 + L53 | 前端画布工程师 | **调研完成，未实现**（round-5）：只读时间线 + 按场分组；纯前端，无服务端改动 |
 | `proposals/字幕配音编辑台.md` | L54 | 前端画布工程师 | **部分实现**（round-5，`2f919a7`）：cue 表、编辑、SRT/混音入口；试听/只读波形/拖动打轴未做 |
 | `proposals/工程文件与时间线导出.md` | L48 + L56 + L60 | 前端画布工程师 | **调研完成，未实现**（round-5）：`project.json`、`.otio` 子集、`manifest.csv`、帧整数约定；不引 OTIO 依赖 |
+| `proposals/成本预算与预检估算.md` | L62 + L63 + L64 + L65 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：bpp 预算、preset 曲线、汇编下限、只读预检 |
+| `proposals/段缓存与缓存配额.md` | L66 + L67 + L73 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：段键 + GDSF 配额；依赖 L52（已实现）与 L55 |
+| `proposals/预览代理与终渲档位.md` | L69 + L70 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：480p 预览→终渲；NVENC 观望 |
+| `proposals/磁盘水位与重试预算.md` | L68 + L72 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：两级水位、重试预算/断路器 |
 
 ## 8. 复现命令
 
@@ -433,6 +496,24 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 更新：STATE 头部/恢复/方向池/实现与验证/下轮/待决策/proposal 状态；两份音频 proposal 补前端实现记录；ARCH 第 9 节加行号漂移提示。
 - 共享盘：`repo.bundle`（`--all`）与 `research/` 回写并校验；未提交素材/密钥/大文件。
 
+### 9.9 第 6 轮调研（`bac01ad`）
+
+- 起点 HEAD `2391afe`；只改 `research/`：search-log（+19 次/30 来源/4 抓取）、ledger（+L62–L73）、ARCH（头部 + 第 10 节）、4 份 proposal、STATE 第 10 节。
+- 检索 19 次（英 10 / 中 9）；6 组实测脚本与素材在 `/tmp/cost-r6/`，**不入库**。
+- 未改业务源码/测试/依赖；`main` 未动；未提交素材/密钥/大文件。
+
+### 9.10 第 6 轮实现（take 栈前端，`fc0523f`）
+
+- 起点 HEAD `2391afe`；改动 `js/takes.js`（新增 125 行）、`js/app.js`（+62/−7）、`js/director.js`（+2）、`style.css`（+23）、`tests/js/takes.test.mjs`（新增 212 行）、一份 proposal 实现记录；合计 +436/−7。
+- JS **76/76**；headless Chrome E2E 通过；未改 Python；`/prod/render` 与 `clipList` 契约不变。
+- 回退：删除 `js/takes.js` 与测试，`pollNode` 恢复直接写 `path/url`，`renderCut`/`previewClip` 回 `clipList`；画布残留字段等价旧画布兜底。
+
+### 9.11 第 6 轮收口（本提交）
+
+- 合并提交 `4b20c9f`（三父 `2391afe`/`bac01ad`/`fc0523f`），无冲突；协调侧合并后复跑 JS 76/76。
+- 本提交只改 `research/`：STATE 头部/0.3/方向池/2.10–2.11/3.8–3.9/4.4/5/6/7/9.9–9.11；修正第 10.8 节调研提交号（`97a136f`→`bac01ad`）；ARCH 头部补行号漂移提示。
+- 共享盘：`repo.bundle`（`--all`）与 `research/` 回写并校验；`main` 仍 `276168b`，未 push。
+
 ## 10. 第 6 轮调研（round-6，本提交）
 
 > 本节只记录本轮调研事实；头部全局状态由协调方收口，本文不改写。
@@ -484,4 +565,4 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 ### 10.8 并行任务
 
 - 本轮另有一个「镜头版本（take）栈前端 MVP（L52）」实现任务，起点同为 `2391afe`，提交 `fc0523f`（`[round-6] 镜头版本: 节点 take 栈与剪辑台版本切换`），bundle 在共享盘 `round6-impl.bundle`。
-- 本调研任务的提交 `97a136f` **不含**该实现；两者文件无交集（本任务只改 `research/`），由协调方合并。`proposals/段缓存与缓存配额.md` 的 take 配额可直接接该实现的 `js/takes.js`。
+- 本调研任务的提交 `bac01ad` **不含**该实现；两者文件无交集（本任务只改 `research/`），由协调方合并。`proposals/段缓存与缓存配额.md` 的 take 配额可直接接该实现的 `js/takes.js`。

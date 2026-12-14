@@ -1,6 +1,6 @@
 # ARCH · Tela Canvas 架构与长篇视频可扩展点
 
-> 基线：分支 `explore/long-video`，HEAD `2391afe`（round-5 收口；main 仍为 `276168b`）。
+> 基线：分支 `explore/long-video`，HEAD `2391afe`（round-5 收口）+ round-6 合并 `4b20c9f`；main 仍为 `276168b`。第 6 轮合并后 `js/app.js` 因 take 栈 +62 行，本文所有 `app.js` 行号仍按 `2391afe`，定位以函数名为准。
 > 第 2 轮按 `2bdd31d` 逐行复核；第 3 轮按 `cfb8f71` 复核渲染/媒体链路（第 7 节）；第 4 轮按 `69ec8db` 复核第 2/3 节与新增第 8 节；第 5 轮按 **`66eb815`** 复核第 1/2/3/4/7/8 节受影响行号（round-4 的音频改动使 `server.py`、`media_workspace.py`、`media_cli.py` 行号整体下移），并新增第 9 节「交互与可编辑性」；第 6 轮按 **`2391afe`** 复核第 7 节渲染链路（round-5 未改 Python，行号与 `66eb815` 一致），新增第 10 节「成本与资源预算」。
 > Windows 专属链路仍未在 Linux 验证，已标注。
 
