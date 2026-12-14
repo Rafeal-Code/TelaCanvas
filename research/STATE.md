@@ -1,18 +1,19 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-3 完成「时长扩展与分段渲染」调研与 MVP 落地。16 次检索（英 8/中 8）+ 9 组本机 ffmpeg 实测；ledger 新增 L27–L36（采纳 5 / 试验 4 / 观望 1）；`render_planner.py` 已支持 >32 段分批渲染、清单续跑与批级参数闸门，≤32 段路径保持不变。Python 46 例 44 通过（2 项基线失败）、JS 54/54，Linux 真实 ffmpeg 冒烟通过；Windows 实机待复验。
-- **updated_at**：2026-12-15T02:40+08:00
-- **基线**：main `276168b`；调研分支 `explore/long-video`，本轮起点 HEAD `cfb8f71`（round-2 收口），本轮代码提交 `746e0fb`（实现状态 `52b0825`）
+- **status**：round-4 完成「音频 / 对白 / 口型 / 字幕」调研与 proposal，**未写业务代码**。19 次检索（英 9 / 中 10）+ 8 个一手页面抓取 + 7 组本机 ffmpeg 实测；ledger 新增 L37–L47（采纳 4 / 试验 3 / 观望 3 / 放弃 1）；新增 2 份 proposal。Python 测试本轮未跑（无代码改动、沙箱无 aiohttp）；JS 54/54 通过。
+- **updated_at**：2026-12-15T03:25+08:00
+- **基线**：main `276168b`；调研分支 `explore/long-video`，本轮起点 HEAD `69ec8db`（round-3 收口），本轮调研提交 `1c2fd34`
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
-- **本轮方法提交**：`ef4e835`（调研）、`746e0fb`（分段渲染 MVP）、`52b0825`（实现状态）
+- **本轮方法提交**：`1c2fd34`（调研 + proposal）；收口提交以 `git log` 为准（只改 `research/`）
 
 ## 0. 恢复与去重
 
-- 共享盘可用：`repo.bundle`（round-2 收口 `cfb8f71`）与 `research/` 快照，均为本轮起点。
-- 按 bundle 克隆后核对：`origin/explore/long-video` = `cfb8f71`（round-2 前端收口），工作区干净；`research/` 与提交内容一致。
+- 共享盘可用：`repo.bundle`（round-3 收口 `69ec8db`）与 `research/` 快照，均为本轮起点。
+- 按 bundle 克隆后核对：`origin/explore/long-video` = `69ec8db`（round-3 收口），`origin/main` = `276168b`；工作区干净；`research/` 与提交内容一致。
 - 恢复方式：`git clone <bundle> /workspace/TelaCanvas` → 主仓库切回 `main` → `git worktree add /workspace/explore-longvideo explore/long-video` → 把共享盘 `research/` 覆盖进 worktree。
-- 上一轮 STATE 标记 round-2 已完成（角色/场景一致性 5 项落地 + `/prod/frame`），本轮未 skip，按第 5 节首选方向「时长扩展与分段渲染」执行。
+- STATE 第 2 轮曾记录起点 `cfb8f71`，但 bundle 实际已含 round-3 的 `746e0fb`/`52b0825`/`778a54b`/`69ec8db`；本轮按**实际 HEAD `69ec8db`** 记录，不 reset、不重写历史。
+- 上一轮 STATE 标记 round-3 已完成（status 为完成态），本轮未 skip，从方向池 #4「音频/对白/口型」开始；未重复 L27–L36。
 
 ## 1. 方向池与覆盖情况
 
@@ -21,13 +22,13 @@
 | 1 | 叙事规划（长片结构/分镜/拆解） | **已覆盖（第 1 轮）** | 11 次检索；2 个方法已落地 |
 | 2 | **角色与场景一致性** | **已覆盖（第 2 轮调研）+ L12–L16 全部落地** | 13 次检索；5 个方法采纳、4 试验、4 观望、2 放弃；3 份 proposal；已落地 L15 单帧导出接口、L12/L13 角色卡与场景卡、L16 规则检查清单、L14 按镜选图与 L15 接镜模式 |
 | 3 | 时长扩展与分段渲染 | **已覆盖（第 3 轮调研 + MVP 落地）** | 16 次检索 + 9 组本机实测；L27–L36（采纳 5 / 试验 4 / 观望 1）；`render_planner.py` 已支持 >32 段分批、清单续跑与参数闸门；Python 46/44、JS 54/54、Linux ffmpeg 冒烟通过。核心结论：32 段是内存闸门不是语法上限 |
-| 4 | 音频/对白/口型 | 未覆盖 | 仓库只读音频备注，无 TTS/对白对齐 |
-| 5 | 评估与审片 | 部分覆盖 | 有 AI 抽帧审片（`DirectorEngine` L763-L782）；客观指标本轮判为观望 |
+| 4 | 音频/对白/口型 | **已覆盖（第 4 轮调研）** | 19 次检索（英 9/中 10）+ 7 组本机实测；L37–L47（采纳 4 / 试验 3 / 观望 3 / 放弃 1）；2 份 proposal；未写业务代码。核心结论：先逐句 TTS 测时长再定分镜，字幕/混音用现有 ffmpeg 零依赖即可，口型默认不做 |
+| 5 | 评估与审片 | 部分覆盖 | 有 AI 抽帧审片（`DirectorEngine` L1002-L1017）；客观指标本轮判为观望 |
 | 6 | 引擎能力适配 | 未覆盖 | `shots` 多镜头参数存在但 schema 未知；`video.p.seconds` 未探测 |
 | 7 | 交互与可编辑性 | 未覆盖 | 剪辑台仅顺序+入出点；缺幕/场分组、局部重跑、版本对比 |
 | 8 | 成本与资源预算 | 未覆盖 | 批量重跑、超分与分段合成的磁盘/显存/耗时模型 |
 
-## 2. 完成事项（历史留档 + 第 3 轮实现）
+## 2. 完成事项（历史留档 + 第 3/4 轮）
 
 1. `MediaCLI.export_frame(path, at, dst)`：`ffprobe` 取 `duration`，把 `at` 夹紧到 `[0, duration-0.05]`，用 `ffmpeg -frames:v 1 -f image2` 写 PNG，父目录自动创建；非有限 `at` 与「ffmpeg 退出但没写文件」都给出明确错误（`media_cli.py` L138-L170）。
 2. `MediaWorkspace.frames_dir = outputs_dir / "frames"`，落盘时按需创建；新增 `frame_dest()`（内容哈希命名 + 显式名校验）与 `resolve_frame_file()`（GET 白名单 + 落地目录校验），`_media_allowed_roots()`/`stage_media()` 无需改动即覆盖 `frames/`（`media_workspace.py` L141-L143、L562-L603、L659-L680）。
@@ -88,6 +89,19 @@
 9. 契约：`server.py` 未改，`POST /prod/render {clips} -> {path,url}` 不变；前端无需改动即可吃 >32 段。
 10. 与 proposal 的 4 处最小偏差：批数用 `round_half_up`（同时满足 40→14/13/13、33→17/16）、吸附越界容差收紧为 `+0.04`、`fps` 用 `r_frame_rate` 优先、多批统一按首段分辨率。
 
+### 2.6 第 4 轮调研（音频/对白/口型/字幕，`1c2fd34`）
+
+1. 从共享盘恢复 `69ec8db`，主仓库 `main` 未动；worktree 干净。
+2. `research/search-log.md` 新增 **19 次检索**（英 9 / 中 10）、**42 条来源记录**、8 个一手页面抓取、7 组本机 ffmpeg 实测。
+3. `research/ledger.md` 新增 **L37–L47 共 11 个方法**：
+   - 采纳 4：L37 音频先行、L38 逐句 TTS + ffprobe 时长、L45 字幕 SRT/软字幕、L46 混音与 ducking；
+   - 试验 3：L39 Piper/piper1-gpl、L40 Edge-TTS、L42 引擎原生 `audio_file`（L45 的硬字幕分支单列试验，条目结论仍采纳）；
+   - 观望 3：L41 IndexTTS2、L44 LatentSync/MuseTalk、L47 强制对齐；
+   - 放弃 1：L43 Wav2Lip。
+4. 新增 2 份 proposal：`音频先行与逐句配音.md`（L37+L38）、`字幕与混音链路.md`（L45+L46）；均写明 MVP 边界、接口、验证方式与实现角色。
+5. `research/ARCH.md` 按 `69ec8db` 复核第 2/3 节过期行号，新增第 8 节「音频/字幕链路」。
+6. **未改任何业务源码**、未新增依赖、未删除既有文件、未提交素材/密钥/大体积文件。
+
 ## 3. 验证结果
 
 ### 3.1 第 2 轮（留档）
@@ -113,7 +127,25 @@
 | 契约与隔离 | `/prod/render` 请求/响应未变；`server.py`、前端未改；`main` 未改；未新增依赖；未提交素材/密钥 |
 | 复跑（协调侧） | 同一 commit 在本沙箱复跑，Python 46 例结果一致，JS 54/54 |
 
-### 3.3 未验证项（累计）
+### 3.3 第 4 轮（音频调研，无代码改动）
+
+| 项 | 结果 |
+| --- | --- |
+| 检索与来源 | 19 次（英 9 / 中 10）、42 条来源、8 个一手页面；论文 6 篇（IndexTTS2、LatentSync、MuseTalk、WhisperX、CosyVoice 2、VibeVoice） |
+| JS 测试 `node --test tests/js/*.test.mjs` | **54/54 通过**（本轮未改前端） |
+| Python 测试 | **未跑**：本轮未改 Python，沙箱无 aiohttp；沿用 round-3 的 46 例/44 通过（2 项基线失败） |
+| 本机实测 A（ducking） | BGM 原始两段均 -36.13 dB；旁白段 duck 后 -46.38 dB、空隙 -36.13 dB，约 **10.26 dB** 衰减；参数 `threshold=0.02:ratio=10:attack=20:release=400` |
+| 本机实测 B（混音） | `amix normalize=0 → loudnorm → aresample=48000` 输出 6.000 s / 48 kHz / 双声道；再次确认 loudnorm 后必须补 `aresample` |
+| 本机实测 C（硬字幕） | 中文 SRT + `subtitles` + `force_style` 在 180p/24 fps 烧录成功，成片 6.000 s，抽帧可见「第一句旁白：列车进站。」 |
+| 本机实测 D（软字幕） | `-c:s mov_text` 成功，流 2 为 subtitle，时长 6.000 s；不需要 libass |
+| 本机实测 E（逐句时间线） | 两条 1.0 s WAV 用 `adelay=500|500`/`adelay=3000|3000` + `amix` + `atrim`，输出精确 6.000 s |
+| 本机实测 F（纯音频 probe） | WAV 只有 audio 流，`duration=6.000000/sample_rate=48000/channels=2`；当前 `probe_video` 会因无视频流报错 |
+| 本机实测 G（滤镜） | ffmpeg 7.1.5 构建含 `--enable-libass`，`subtitles/ass/sidechaincompress/amix/adelay/loudnorm` 均可用 |
+| Windows 实机 | **仍未验证**：piper wheel、libass、CJK 字体、SAPI Word 事件、Studio `audio_file` 语义 |
+
+
+
+### 3.4 未验证项（累计）
 
 - **Windows 实机（round-3 新增）**：`-f concat -safe 0` 对盘符、中文/空格路径与 UTF-8 清单的行为；杀软/索引器占用时 `rename`；`psutil.virtual_memory().available` 口径；真实 Studio VFR 素材与 `snap_duration` 的配合；两代编码（中间片 crf 16 + 终片）的主观画质未对比。
 - **长渲染占锁（round-3 新增）**：`/prod/render` 与 `/prod/ai` 共用 `ai_gate`，10 分钟片渲染期间创作接口不可用；本轮未改，见待决策第 7 项。
@@ -141,13 +173,24 @@
 - **所有「一键长片」的第三方方案都绕不开三件事**：分段、参数一致、接缝处理；DCC 的 checkpoint/append 只能借「产物即进度」的模式，不能直接复用其机制。
 - **`ai_gate` 是长渲染的架构债**：`/prod/render` 与 `/prod/ai` 共用串行锁，10 分钟片在 1080p 下约需 3–4 分钟 CPU，期间创作功能不可用（`server.py` L510-L519）。
 
+## 4.2 关键结论（第 4 轮，音频/对白/口型/字幕）
+
+- **长篇对白的第一步不是选 TTS，而是把「逐句时长」变成规划输入**：按镜切句、逐句合成、`ffprobe` 测真实时长，再把「句长 + 停顿」写回 `v.p.seconds`；这样不依赖任何引擎的 token 时间戳，也不要求 IndexTTS2 级精确控时。
+- **没有一种 TTS 同时满足「本地、轻依赖、中文自然、精确时长、词级时间戳」**：Piper 轻但原仓库已归档、后继 GPL；Edge-TTS 轻且直出 SRT 但在线；IndexTTS2 时长最准但要 torch/数 GB 权重；CosyVoice2/VibeVoice 的时间戳/长音频能力绑定云或重模型。MVP 应把 TTS 当可替换适配器，默认走「外部音频 + ffprobe」。
+- **口型三条路线的边界**：引擎原生（Studio `audio_mode/audio_file`）成本最低但 schema 未验证，适配层目前也没把音频引用接进 `audio_file`；后期 LatentSync/MuseTalk 效果最好但要 8–18 GB 显存和外部 GPU 服务，Wav2Lip 画质不够；「只做旁白、不拍说话特写」是长篇最稳的默认路线。
+- **字幕与混音可以零新依赖落地**：SRT 是纯文本；软字幕 `mov_text` 不重编码；硬字幕要 libass；BGM ducking 用 `sidechaincompress`（本机实测约 10.26 dB），混音后 `loudnorm` 必须补 `aresample=48000`。这些都应挂在最终汇编，而不是逐段 filter。
+- **真正的硬缺口是三个「入口」**：`probe_video` 拒绝纯音频、`generated_roots`/`GENERATED_SUFFIXES` 不含音频、没有逐句时间线数据结构；补齐这三处，L37/L38/L45/L46 才能串起来。
+- **`ai_gate` 仍是长任务架构债**：逐句 TTS、10 分钟混音/硬字幕都不该与 `/prod/ai` 共用串行锁；拆锁属架构改动，见第 6 节。
+
+
+
 ## 5. 下轮方向
 
-1. **音频/对白/口型（首选，方向池 #4）**：长篇目前只有画面与静音轨，缺对白、旁白、口型与字幕对齐；调研 TTS、时长可控合成、逐句对齐与混音链路，评估哪些能在「编排层、零重依赖」内落地（对白时长与字幕同步是硬需求，需优先核实可精确控制时长/ token 级时间戳的方案）。
-2. **引擎能力探测（需实机，方向池 #6）**：抓 Studio `/t/api/schema` 与一条含 `shots` 的成功任务，确认多镜头 JSON 字段；确认 `fl2va` 双帧与参考图上限。若人类允许，可把结果回填 `ARCH.md` 与 ledger L24。
-3. **评估与审片（方向池 #5）**：把 L19 代理指标做成可选报告；L36 接缝自检可直接复用分段渲染的 `manifest.batches[].duration` 作为预期切点表；人脸指标仍观望。
+1. **音频 MVP 实现（首选，承接 L37/L38/L45/L46）**：`probe_audio` + `outputs/audio`/`outputs/subtitles` + `/prod/tts`、`/prod/subtitle`、`/prod/mix`；前端配音表与逐镜 `seconds`。建议拆成「服务端媒体层」与「前端配音表」两个实现任务，先做外部音频（不依赖 TTS），再接可选适配器。
+2. **引擎能力探测（需实机，方向池 #6）**：抓 Studio `/t/api/schema` 与一条含 `audio_file`/`shots` 的成功任务，确认 `audio_mode` 语义与 `video.p.seconds` 的取值/帧对齐；结果回填 `ARCH.md`、L42 与 L24。
+3. **评估与审片（方向池 #5）**：把 L19 代理指标做成可选报告；L36 接缝自检复用分段渲染的 `manifest.batches[].duration` 作为预期切点表；人脸指标仍观望。
 4. **转场与长镜头（L33/L34）**：xfade 需前后端一起改，隐藏剪辑只需提示词与一条检查规则。
-5. **交互与可编辑性（方向池 #7）**：幕/场分组、局部重跑、版本对比；与第 2 轮角色卡/场景卡按场索引的需求相连。
+5. **交互与可编辑性（方向池 #7）**：幕/场分组、局部重跑、版本对比；与第 2 轮角色卡/场景卡、本轮配音表按场索引的需求相连。
 
 ## 6. 待人类决策（已暂停，未自行决定）
 
@@ -159,6 +202,12 @@
 6. **实现排期**：round-1/2/3 的采纳项均已完成（时长预算、分层节拍、角色卡/场景卡、按镜选图、尾帧接镜、一致性检查、分段渲染）；剩余为实机验证与后续轮次（音频/对白、引擎能力、评估、转场）。
 7. **长渲染是否拆独立 `render_gate`**：当前 `/prod/render` 与 `/prod/ai` 共用 `ai_gate`，10 分钟片在 1080p 下约需 3–4 分钟 CPU，期间创作接口不可用；拆锁属架构改动，需人类决策。
 8. **中间片编码策略**：`crf 16` 是经验值，若实测有可见画质损失可切近无损；磁盘占用与耗时的取舍需产品确认。
+9. **是否允许在线 TTS（Edge-TTS）**：零模型、中文自然、直出 SRT，但文本会离开本机，且依赖 Microsoft 服务；需产品确认隐私/ToS 与默认开关（本轮判为「试验，默认关闭」）。
+10. **是否引入本地 Piper**：本地/CPU/轻，但原仓库已归档、后继 `piper1-gpl` 为 GPL-3.0，`onnxruntime` + 音色文件会增大安装包；音色模型还涉及 HuggingFace 下载（用户明确避免）。
+11. **口型路线**：默认「只做旁白、不拍说话特写」；若产品必须做说话特写，是在 Studio 侧探 `audio_file`，还是新增外部 GPU 口型服务（LatentSync 8–18 GB 显存）？属架构改动 + 可能付费/授权。
+12. **目标响度口径**：网络 -16 LUFS 还是广播 -23 LUFS；现有前端没有响度配置，L46 默认 `null`（不做 loudnorm）。
+13. **`/prod/mix` 契约与 `render_gate`**：新路由是否与 `/prod/render` 同级独立锁；若继续共用 `ai_gate`，10 分钟硬字幕/混音会挡住创作接口。属架构改动。
+14. **音频引用是否参与 12 份预算**：当前音频不进 `frameCount` 但占 `mediaRefs.length`；长篇配音表 + 角色卡 + 场景卡很容易触顶，需产品确认是否放宽或把音频单列。
 
 ## 7. 本轮 proposal 与实现状态
 
@@ -168,6 +217,8 @@
 | `proposals/随镜参考与首帧链接镜.md` | L14 + L15 | 前端画布工程师 + 服务端与媒体工程师 | **前端已实现**（`cfb8f71`）：`normalizeCarry`/`pickShotRefs`/`refBudget`、角色/视角下拉、`chainMode` 取帧连线与回退；第 6 节服务端 `cef290e` |
 | `proposals/分镜一致性检查清单.md` | L16 | 前端画布工程师 | **已实现**（`e08bd22`）：7 条规则、按钮与折叠列表、定位、拆镜确认、审片指令 |
 | `proposals/分段渲染与长片合成.md` | L27 + L28 + L29 + L30 + L31 | 服务端与媒体工程师 | **已实现**（`746e0fb`）：分批清单与续跑、批大小自适应、整帧吸附、参数闸门、终混一次重编码；Linux 冒烟通过，Windows 待复验 |
+| `proposals/音频先行与逐句配音.md` | L37 + L38 | 前端画布工程师 + 服务端与媒体工程师 | **proposal（未实现）**：配音表、逐句时长、`/prod/tts`、`/prod/audio`、逐镜 `seconds` |
+| `proposals/字幕与混音链路.md` | L45 + L46 | 服务端与媒体工程师 + 前端画布工程师 | **proposal（未实现）**：SRT/ASS、`/prod/subtitle`、`/prod/mix`、ducking、软/硬字幕 |
 
 ## 8. 复现命令
 
@@ -186,6 +237,12 @@ curl -X POST http://127.0.0.1:17888/prod/frame -H 'Content-Type: application/jso
 node /tmp/e2e-chain.mjs
 # 长片分段渲染（>32 段）：请求不变，内部自动分批；中间片在 outputs/edits/.segments/
 curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/json' -d @clips.json
+# 音频冒烟（本机 ffmpeg 7.1.5，素材在 /tmp/audio-smoke，不入库）
+# 1) 纯音频时长：ffprobe -v error -show_entries format=duration -of csv=p=0 line.wav
+# 2) BGM ducking：ffmpeg -i bgm.wav -i narr.wav -filter_complex "[0:a][1:a]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[a]" -map "[a]" duck.wav
+# 3) 中文硬字幕：ffmpeg -i cut.mp4 -vf "subtitles=zh.srt:force_style='FontName=Noto Sans CJK SC,FontSize=20'" burned.mp4
+# 4) 软字幕：ffmpeg -i cut.mp4 -i zh.srt -c:v copy -c:a copy -c:s mov_text soft.mov
+# 5) 逐句时间线：两条 WAV 分别 adelay=500|500 / adelay=3000|3000，再 amix + atrim
 ```
 
 ## 9. 实现记录
@@ -220,9 +277,20 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 未验证（Windows 实机）：`-f concat -safe 0` 对盘符与中文路径、杀软/索引器占用时 `rename`、`psutil.virtual_memory().available` 口径、真实 Studio VFR 素材与 `snap_duration` 的配合。
 - 回退：把 `render` 恢复为 `_render_single` 的实现、忽略 `outputs/edits/.segments/` 即可；无数据迁移、无接口与前端改动。
 
-### 9.3 第 3 轮收口（本提交）
+### 9.3 第 3 轮收口（留档）
 
 - 收口提交：`[round-3] research: 收口第 3 轮状态`：修正头部 status/updated_at/基线，重写第 0 节恢复记录，补 2.5 实现摘要与 3.2 验证表，更新第 5/6/7 节与复现命令。
 - 第 3 轮最终 HEAD 以 `git log` 为准（父 `52b0825`）；`main` 仍为 `276168b`，未改动。
 - 第 3 轮改动：`render_planner.py` +379 行、`media_cli.py` +22/−3、`tests/py/test_setup_and_render.py` +220；`server.py`、前端、依赖均未改。
 - 共享盘：`repo.bundle` 与 `research/` 已回写并校验一致；未提交模型权重、素材、密钥或大体积文件。
+
+### 9.4 第 4 轮调研（round-4，本提交）
+
+- 起点 HEAD：`69ec8db`（round-3 收口）；调研提交 `1c2fd34`（`[round-4] research: 音频/对白/口型方向调研`），只改 `research/`。
+- 改动文件：`research/search-log.md`（+19 次检索/42 条来源/8 个抓取/7 组实测）、`research/ledger.md`（新增 L37–L47）、`research/ARCH.md`（复核第 2/3 节行号 + 新增第 8 节）、`research/proposals/音频先行与逐句配音.md`（新增）、`research/proposals/字幕与混音链路.md`（新增）、`research/STATE.md`。
+- 检索：19 次（英 9 / 中 10）；论文 6 篇、官方仓库/文档 9 个、社区/教程 4 个。
+- ledger 结论：采纳 4（L37/L38/L45/L46）、试验 3（L39/L40/L42，另 L45 硬字幕分支）、观望 3（L41/L44/L47）、放弃 1（L43）。
+- proposal：2 份，均含 MVP 边界、数据结构、接口、验证方式、实现角色；**未写任何业务代码**。
+- 本机实测脚本与素材在 `/tmp/audio-smoke/`（`narr.wav`、`bgm.wav`、`zh.srt`、`burned.mp4`、`soft.mov` 等），**不入库**。
+- 未改 `main`；未删除既有文件；未提交密钥/模型/大体积素材；无新增依赖。
+- 共享盘：`repo.bundle`（`--all`）与 `research/` 已回写；校验文件存在与大小。
