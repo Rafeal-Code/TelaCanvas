@@ -1,4 +1,6 @@
-# ledger · 长篇 AI 视频方法清单（第 1 轮：叙事规划）
+# ledger · 长篇 AI 视频方法清单（第 1–2 轮）
+
+> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。
 
 评分口径：适配性 5 = 现有模块可直接承接、零外部依赖；1 = 需改模型/换引擎/推翻数据结构。
 结论四档：采纳（本轮落地）、试验（下轮做小样）、观望（条件不成熟）、放弃（与本仓库边界冲突）。
@@ -145,3 +147,202 @@
 - **落地成本**：不可行。
 - **风险局限**：预印本；权重未公开可用性未知。
 - **结论**：**放弃**（仅保留「全局描述 G + 逐镜 C」这一剧本结构作为提示词参考，已在 `STORY_SKILL.draft` 中体现）。
+
+---
+
+# 第 2 轮：角色与场景一致性
+
+评分口径同第 1 轮。本轮额外硬约束：**只在编排层（提示词、画布数据结构、参考图调度、检查与重跑）做文章，不改模型、不训练、不加 GPU 推理依赖**。
+
+## L12 角色卡 / 角色圣经（character sheet + 属性表）
+
+- **名称/出处/年份**：角色卡实践（fal.ai「AI Character Consistency」2026；AI Film Academy Field Guide 02；Par2 Labs「character sheets」2026；ScreenWeaver「character sheet for film」2026）；论文侧对应 Lights, Camera, Consistency（arXiv:2512.16954，2025）的「每角色一致图作 I2V 锚点」与 DramaFlow（arXiv:2612.00084，2026）的「常驻角色肖像」层。
+- **解决的问题**：同一个角色在不同镜头里脸型、发型、服装、体型漂移；提示词里的外形描述每次重写都会变。
+- **核心思路**：把身份从「每镜提示词」搬到「一份可复用资产」：先产出一张多角度角色表（正/四分之三/侧/背 + 面部特写 + 纯色背景）和一段固定的中文属性串；此后每镜都引用同一份资产，而不是重新描述。
+- **依赖**：一个图像生成节点（本仓库已有 `image` 节点与 Studio 图像接口）；无模型改造。
+- **对本仓库适配性**：**5**。`prepBrief`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L89-L103)）已把 idea/script/outline/inventory/missing/questions/md/feedback 全部拼给模型，只要加入 `cast`/`scenes` 两个字段，角色卡就会自动进入每一次 AI 调用；`STORY_SKILL.board`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L15-L17)）已要求「复述必要的角色外形和服饰」，缺的只是「复述哪一份」。创作节点左栏（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L772-L773)）已有 `area()` 多行输入可挂载角色卡编辑区。零新依赖。
+- **落地成本**：低。纯函数解析 + 一个页签/折叠区 + 提示词注入；无需改引擎适配。
+- **风险局限**：角色表本身要靠图像模型产出，第一张表的质量决定上限；文字属性过长会挤占分镜提示词预算；多角色同镜时两张表可能互相干扰（Studio multiref 对每视频参考张数有限）。
+- **结论**：**采纳**。做成 `js/consistency.js` 的 `parseCast` / `castBrief`，`cast` 作为创作节点字段进入 `prepBrief` 与分镜提示词（详见 `research/proposals/角色卡与场景卡.md`）。
+
+---
+
+## L13 场景卡 / 场景圣经（scene bible）
+
+- **名称/出处/年份**：场景圣经实践（CIARO「AI Continuity Checklist」2026；ScreenWeaver 2026；StarveAI「Comic Scene Continuity Checklist」2026）；论文侧对应 DramaFlow 的「场景全景 + 幕级重打光背景」与 InfinityStory（arXiv:2603.03646，2026）的「每镜复用该场背景」。
+- **解决的问题**：同一地点在不同镜头里门窗位置、家具、光源方向、时段变来变去；越轴与空间跳变。
+- **核心思路**：为每个地点维护一段固定描述（地点、时段、光向、主色、关键陈设、摄影机可站的位置），再配一张「空镜」参考图；分镜生成与视频生成都以它为准。
+- **依赖**：同 L12（文本 + 一张图）；可选 `scene` 节点（仓库已有草模，但与本方法无关）。
+- **对本仓库适配性**：**5**。与 L12 共用同一注入路径；`STORY_SKILL.board` 已要求「光源和结束状态」与「逐镜核对光向和时间」，场景卡正好提供可比对的基准；`referenceList` 的 `notes` 自由文本（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L263-L284)、[js/app.js](file:///workspace/explore-longvideo/js/app.js#L744)）已能承载「只参考陈设与光向」这类用途标注。
+- **落地成本**：低（与 L12 合并实现，仅多一个数组与一种图注）。
+- **风险局限**：场景卡描述越细越容易与剧本冲突（例如剧本要求「夜里停电」）；需要允许「本场覆盖」。
+- **结论**：**采纳**。与 L12 同一份 proposal，`scenes` 按场号索引，允许单场覆盖字段。
+
+---
+
+## L14 参考图「随镜」升级：参考角色标注 + 每镜预算
+
+- **名称/出处/年份**：参考图随镜实践（fal.ai 2026「把 turnaround 裁切图喂给每个下游模型」；CapCut 2026「每次新姿势都附同一张原图」；Soap2Soap arXiv:2605.17423，2026 的「视觉桥 + 按镜最小记忆包」）。
+- **解决的问题**：角色表/场景图生成了却没用上；或者一股脑全连，导致超出引擎参考上限、或让无关参考污染画面。
+- **核心思路**：给每张参考图标注角色/场景/道具身份与视角（正/侧/背/特写），拆分镜头时按「该镜出现的角色 + 该镜所在场景」筛出最小集合连入视频节点，而不是全量连入。
+- **依赖**：无（纯前端调度）。
+- **对本仓库适配性**：**5**。`carry` 机制已经存在：`createShotNodes` 把勾选「随镜头」的图片连入每个新视频节点（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L344)），UI 在参考面板（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L743)）；`prepRequest` 已有 12 份素材 / 12 帧上限（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L292-L298)），`referenceList` 已区分图片/视频/音频（L263-L284）。缺的是「按镜筛选」与「参考角色标签」，不是新通道。
+- **落地成本**：中低。`carry` 从布尔升级为 `{role, view}` 需要迁移既有布尔值（向后兼容：`true` 视为 `role: "通用"`）；`createShotNodes` 增加筛选函数；补 JS 测试。
+- **风险局限**：Studio 每个视频只吃少量参考（现有文案是「每个视频占 3 张」，`prepare_story_material` 也按 3 帧/视频计，[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L739-L757)），角色多了会超；多角色同镜时谁在前排无法用图表达。
+- **结论**：**采纳**。见 `research/proposals/随镜参考与首帧链接镜.md`。
+
+---
+
+## L15 首帧链：上一镜尾帧 → 下一镜首帧（FLF2V / Keyframes）
+
+- **名称/出处/年份**：Wan2.2 FLF2V（Comfy 官方工作流，2026）；LTX-2.5 FLF2V（LTX 官方博客，2026）；Kling 4.0 Keyframes（官方用户指南，2026）；论文侧 Soap2Soap 的「关键帧作视觉锚点」与 Taomate-F1（arXiv:2611.38003，2026）对「终点一致性」的分析。
+- **解决的问题**：相邻镜头之间人物位置、朝向、光线、持物对不上，剪辑时观众能感到「换人了」。
+- **核心思路**：从上一镜成片抽最后一帧，作为下一镜的首帧条件（或同时给首尾两帧），让模型在两帧之间补运动；这是目前唯一不训练就能拿到「像素级连续」的手段。
+- **依赖**：引擎支持首/尾帧条件（本仓库视频节点已有 `video_submode: "fl2va"`，[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L317-L319)）；一次抽帧落盘（`MediaCLI.sample_frames` 已可按比例抽帧，[media_cli.py](file:///workspace/explore-longvideo/media_cli.py#L107-L135)，但只回 base64，需要新增落盘）。
+- **对本仓库适配性**：**4**。链路已通：`fl2va` 会取前两张图作 `first_frame`/`last_frame` 并校验「只接受首尾两帧」（[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L345-L359)）；缺的是「抽尾帧 → 建 file 节点 → 连到下一镜」的自动化。扣 1 分是因为依赖 ffmpeg 落盘、Windows 路径与 Studio 输出目录可见性未在 Linux 验证，且首帧链会让镜头运动被上一镜锁死（不适合跳切/时间跳跃）。
+- **落地成本**：中。需要服务端一个「按时间点导出单帧」的接口（`/prod/frame`，走现有 `handle_prod` seam，[server.py](file:///workspace/explore-longvideo/server.py#L453-L499)），前端一个「接镜模式」开关与批量连边。
+- **风险局限**：首帧模式与多参考模式互斥（不能同时用角色表）；尾帧画质/抖动会被下一镜继承；每镜都要等上一镜完成，无法并行，批量时间变长。
+- **结论**：**采纳**（作为可选开关，默认关闭）。见 `research/proposals/随镜参考与首帧链接镜.md`。
+
+---
+
+## L16 分镜一致性检查清单（规则化纯函数）
+
+- **名称/出处/年份**：行业检查表（Story2Board 2026、CIARO 2026、AI Film Academy 2026）；论文侧对应 VideoGen-of-Thought（arXiv:2412.02259，2024，第 1 轮 L6）的五维约束与 Soap2Soap 的 Verification Agent 四维核查。
+- **解决的问题**：分镜稿「看起来都有字」，但漏了角色、漏了服装、整段复制、没有光向，等到生成失败才发现。
+- **核心思路**：用可解释的规则逐镜检查：是否提到本场角色名、是否带角色卡关键词（发型/服装）、是否带场景锚点（地点/时段/光向）、是否出现「同上」等禁用词、相邻镜是否首尾状态可衔接；不合格项列成清单给人和模型看。
+- **依赖**：无。纯字符串规则，零依赖，可 `node:test` 直接覆盖。
+- **对本仓库适配性**：**5**。`parseShots` 已产出逐镜 `{number, text}`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L65-L82)），检查器可直接消费；`rememberStoryboard` 已有严格的「1 起连续编号 + 每镜有正文 + ≤8 镜」校验（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L196-L218)），本方法只是在其上加语义层；`DirectorEngine` 的 review 阶段已有「AI 抽帧审片」可并排展示（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L756-L788)）。
+- **落地成本**：低。一个纯函数 + 一个「一致性检查」按钮 + 结果列表；不阻断流程，只提示。
+- **风险局限**：规则会误杀创意表达（角色故意改妆、闪回）；中文同义词/别名需要维护词表；不能判断「像不像」，只能判断「说没说」。
+- **结论**：**采纳**。见 `research/proposals/分镜一致性检查清单.md`。
+
+---
+
+## L17 实体记忆库：按镜检索/新建参考（retrieve-or-generate）
+
+- **名称/出处/年份**：VideoMemory（arXiv:2601.03655，2026，角色/道具/背景三库 + LLM 语义匹配）；Soap2Soap（arXiv:2605.17423，2026，`Allocate(S_json, shot)` 最小记忆包）；CoTriSyGen（arXiv:2606.16184，2026，实体中心可变视觉状态）。
+- **解决的问题**：长篇里角色会换装、变老、受伤，场景会从白天变夜晚；单一固定参考图无法覆盖「同一实体的不同状态」。
+- **核心思路**：给每个实体建一条记录 `(实体, 属性, 参考图)`，逐镜按属性检索最接近的旧参考；检索不到才新建并入库，于是参考图随剧情演进但不丢身份。
+- **依赖**：论文用 LLM 做语义匹配或用图像编码器；本仓库无向量库/编码器，只能用「显式键」（角色+场次+状态标签）替代。
+- **对本仓库适配性**：**3**。数据结构可以落地（画布上就是「角色卡 + 若干 file 节点 + 场次标签」），但「自动检索」在无编码器条件下只能退化为字符串键匹配，收益接近人工点选；且会显著增加画布节点数量与 `prepRequest` 的 12 份上限压力（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L292-L298)）。
+- **落地成本**：中高（新数据结构 + 画布节点膨胀 + UI）。
+- **风险局限**：无编码器时语义匹配名不副实；实体状态一多，用户难以维护键。
+- **结论**：**试验**。先只做「场次级覆盖」（同一角色在不同幕可挂不同参考图），不做自动检索。
+
+---
+
+## L18 站位图与宫格关键帧（standing layout / 2×2、3×3 grid keyframes）
+
+- **名称/出处/年份**：DramaFlow（arXiv:2612.00084，2026，站位图自回归更新）；Soap2Soap（4/9 帧宫格联合合成以共享注意力）。
+- **解决的问题**：多角色互动镜的左右站位与越轴；单张关键帧之间缺共享上下文。
+- **核心思路**：先用一张俯视/平面站位图固定演员坐标与摄影机侧，再按站位生成关键帧；或把同场 4–9 个关键帧拼成一张宫格一次生成再切开，让它们在同一个注意力上下文里。
+- **依赖**：图像模型支持多图输入与宫格输出；需要切图能力。
+- **对本仓库适配性**：**3**。`image` 节点已支持多参考（`ref_images`，[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L330-L331)），宫格切开可用 ffmpeg/Pillow 做；但「站位图」是新的美术资产类型，且宫格会放大单次生成失败的影响面。与第 1 轮 L11 的「关键帧」思路重叠。
+- **落地成本**：中高（新资产类型 + 切图 + 关键帧回填）。
+- **风险局限**：宫格分辨率有限，切出的单帧可能不够 1080p；站位图准确性依赖人工。
+- **结论**：**试验**。下轮若做「关键帧先行」，再评估宫格。
+
+---
+
+## L19 无依赖一致性代理指标（色板/亮度/哈希）
+
+- **名称/出处/年份**：自建方法，指标口径参照 VBench 的背景一致性（CLIP 帧特征余弦，arXiv:2311.17982 / PAI-Bench CVPR2026 公式）与主体一致性（DINO 余弦），但用可离线计算的代理量替代。
+- **解决的问题**：抽帧审片目前只有 AI 主观判断（`DirectorEngine` review），没有可对比的客观数值；人工逐镜比对成本高。
+- **核心思路**：用 Pillow 计算每镜代表帧的主色板、平均亮度/色温、以及感知哈希（dHash）；跨镜比较同场镜头的色板距离与亮度差，突跳的镜头列为「疑似场景漂移」。
+- **依赖**：仅 Pillow（已在 `requirements.txt`）。
+- **对本仓库适配性**：**4**。`MediaCLI.sample_frames` 已能抽 3 帧（[media_cli.py](file:///workspace/explore-longvideo/media_cli.py#L107-L135)），`encode_jpeg_white` 已做缩放（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L111-L125)）；新增一个纯 Pillow 的度量函数即可，无需新依赖。扣 1 分：色板/亮度只能反映「场景/光」漂移，对「脸是不是同一张」几乎无效，容易被误读为一致性总分。
+- **落地成本**：低（一个函数 + 一段报告文本）。
+- **风险局限**：指标语义窄，不能替代人脸相似度；阈值需按素材实测标定，否则误报。
+- **结论**：**试验**。先只报「同场镜头亮度/主色突变」，命名上明确写「场景漂移代理」，不叫一致性分。
+
+---
+
+## L20 seed 锁定与沿镜继承
+
+- **名称/出处/年份**：Runware 文档（2026，同种子可复现）；LTX 博客（2026，种子影响运动模式与整段时间连贯）；阿里云 Wan2.7-I2V API（seed 范围与「建议固定」）；反例见 Longform Studio（2026，「同种子只得到相似的脸」）。
+- **解决的问题**：想通过固定种子减少镜间随机性；也想让「重跑某镜」可复现。
+- **核心思路**：给每个镜头记录实际使用的 seed（Studio 返回 `task.seed`），支持「沿用上一镜 seed」「整场锁定 seed」「重跑保持 seed」三种策略；`seed = -1` 时把服务端回填的真实种子写回节点。
+- **依赖**：引擎返回真实 seed（`restoreTake` 已读 `task.seed`，[js/app.js](file:///workspace/explore-longvideo/js/app.js#L3055)）。
+- **对本仓库适配性**：**4**。`video` 节点参数可写 `seed`（原生画板默认 `-1` 或固定值，[js/board-graph.js](file:///workspace/explore-longvideo/js/board-graph.js#L190-L215)），`p.seed` 在参数面板可编辑（`PARAM_LABELS.seed`，[js/app.js](file:///workspace/explore-longvideo/js/app.js#L2709)）；`restoreTake` 已示范如何从历史任务取回 seed。缺的是「策略」与「审计记录」，不是通道。
+- **落地成本**：低（策略三选一 + 记录字段）。
+- **风险局限**：**不要高估收益**——同 seed 跨不同提示词不保证同一张脸；固定 seed 反而可能让整片运动模式雷同；不同后端对 seed 的解释不同（Studio/Mie 语义未必一致）。
+- **结论**：**试验**。先只做「记录 seed + 重跑继承」，不承诺一致性提升。
+
+---
+
+## L21 人脸 embedding / VBench 式一致性指标
+
+- **名称/出处/年份**：Face Consistency Benchmark（arXiv:2505.11425，2025，ArcFace/Facenet/SFace 余弦距离）；VBench（arXiv:2311.17982）与 VBench++（arXiv:2411.13503）的 subject/background consistency；MAGREF（arXiv:2505.23742）ID-Sim/Subj-Sim/Bg-Sim。
+- **解决的问题**：需要可复核的「脸像不像、场景稳不稳」数值，而不是主观判断。
+- **核心思路**：抽帧后用预训练人脸识别模型提 embedding，算跨镜余弦距离；背景用 CLIP/DINO 帧特征余弦。
+- **依赖**：DeepFace/ArcFace/CLIP/DINO 等模型权重与推理框架（torch/onnx）。
+- **对本仓库适配性**：**2**。仓库运行时只装了 aiohttp/psutil/Pillow（`requirements.txt`），且定位是「单进程轻宿主」；引入人脸模型意味着数百 MB 权重 + GPU/CPU 推理栈，与「不含模型权重、靠外部引擎」的边界冲突。
+- **落地成本**：高（依赖、权重分发、许可证、Windows 安装包体积）。
+- **风险局限**：指标依赖人脸检测成功与否（侧脸/遮挡会跳帧）；跨模型不可比；许可证需逐一确认。
+- **结论**：**观望**。若未来要做「审片打分」，优先放到外部引擎侧（Studio/ComfyUI 节点）而不是宿主内。
+
+---
+
+## L22 ID / embedding 注入（IP-Adapter、InstantID、Role-Attention Loss）
+
+- **名称/出处/年份**：Identity Memory & Automatic Reranking（arXiv:2611.32383，2026，LoRA+ControlNet+IP-Adapter）；GroupVideo（arXiv:2607.21027，2026，ID embedding 融进视觉与语义空间）；DreamShot（arXiv:2604.17195，2026，Role-Attention Consistency Loss）；Mv²ID（arXiv:2603.21299，2026）；Gloria（CVPR2026，content anchors + RoPE 弱条件）。
+- **解决的问题**：像素级身份保持，效果显著优于「参考图 + 提示词」。
+- **核心思路**：把人脸/主体编码成 embedding 或专用 token，注入扩散模型的条件通路；或在训练时用一致性损失约束参考-生成的注意力。
+- **依赖**：模型权重、适配器插件、训练/微调。
+- **对本仓库适配性**：**1**。仓库不含引擎本体与权重，也不训练；这些方法要么改模型结构，要么改采样器。唯一可期待的路径是外部 Studio/Mie 已内置 IP-Adapter 类节点，那属于「引擎能力」而非本仓库实现。
+- **落地成本**：不可行（仓库侧）。
+- **风险局限**：预印本居多；权重许可与显存要求未知。
+- **结论**：**放弃**（仓库侧）。仅记录为「若外部引擎提供 IP-Adapter/InstantID 节点，可在适配层暴露参数」的未来接口。
+
+---
+
+## L23 LoRA / 角色微调
+
+- **名称/出处/年份**：fal.ai 2026（「角色复用足够多再上 LoRA」）；Identity Memory 论文（2026）的 LoRA 角色个性化。
+- **解决的问题**：高频复用的主角，靠参考图仍不稳时，用少量图训练角色 LoRA 可显著提升身份保持。
+- **核心思路**：采集 10–30 张同角色多角度图，训练低秩适配器，生成时挂载。
+- **依赖**：训练脚本、GPU、数据集管理。
+- **对本仓库适配性**：**1**。与「不训练」的硬约束直接冲突；且仓库不管理权重。`extra_lora` 参数虽在 Mie 节点存在（[js/board-graph.js](file:///workspace/explore-longvideo/js/board-graph.js#L136-L147)），但那是「使用已训练 LoRA」，不是训练。
+- **落地成本**：不可行（本轮约束内）。
+- **风险局限**：训练数据版权；LoRA 会降低对其他提示词的响应。
+- **结论**：**放弃**（本轮约束内）。保留「挂载已训练 LoRA」的现有能力，不做训练。
+
+---
+
+## L24 Studio 原生 `shots`（多镜头 JSON）参数
+
+- **名称/出处/年份**：Tela Studio 参数契约（本仓库 `video_submode` 枚举含 `shots`，[js/app.js](file:///workspace/explore-longvideo/js/app.js#L2796)；参数标签 `shots: "多镜头 JSON"`，[js/app.js](file:///workspace/explore-longvideo/js/app.js#L2688)）；外部同类能力见 Kling 4.0 Keyframes/Omni Reference（官方指南，2026）。
+- **解决的问题**：如果 Studio 原生支持一次推理多镜，切点处的一致性由模型保证，优于逐镜拼接。
+- **核心思路**：把一组镜头描述作为 JSON 交给 Studio，一次生成含多个切点的片段。
+- **依赖**：Studio 17860 的实际版本与 JSON schema（仓库无文档，Linux 无法探测）。
+- **对本仓库适配性**：**3**。适配层已有 `shots` 分支，但当前只是把参考图塞进 `ref_items`（[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L320-L321)），并未构造 `shots` JSON；参数面板按 Studio schema 渲染，说明参数确实存在，但语义与字段未知。**证据不足，不能据此改代码**。
+- **落地成本**：未知（取决于 schema 复杂度与实机验证）。
+- **风险局限**：若 `shots` 是实验性参数，可能随时变更；单次多镜仍受模型时长上限约束，覆盖不了 10 分钟。
+- **结论**：**观望**，并写入待人类决策：需要 Windows 实机抓一次 `/t/api/schema` 与一条含 `shots` 的成功任务样本。
+
+---
+
+## L25 外部模型原生一致性能力（Kling 4.0 Omni Reference / Seedance 2.5 / LTX-2.5 多镜头）
+
+- **名称/出处/年份**：Kling 4.0 User Guide（官方，2026：Omni Reference 控外观/风格/动作/运镜，Keyframes 控关键时刻分布）；可灵 O1 发布公告（快手 IR，2026：「记住主角、道具和场景」）；即梦 Seedance 2.5 产品页（2026：长镜头内保持身份/服装/光线）；ComfyUI LTX-2.5 多镜头（第 1 轮 L8）。
+- **解决的问题**：模型侧直接提供跨镜身份与关键时刻控制，减少编排层补偿。
+- **核心思路**：用「主体绑定（element/reference）」或「关键帧」把身份与时间线交给模型原生处理。
+- **依赖**：对应厂商服务或本地已装模型；本仓库只对接 Studio/Mie/SeedVR2。
+- **对本仓库适配性**：**2**。这些能力不在本仓库运行时内；能否使用取决于外部 Studio/Mie 是否升级、以及是否愿意引入云服务（涉及付费与素材外发）。
+- **落地成本**：高（外部升级 + 适配 + 回归）。
+- **风险局限**：厂商宣传口径未经第三方复现；云服务涉及素材与隐私；API 频繁变更。
+- **结论**：**观望**。作为「引擎能力候选」记录，与待决策项合并，不进入本轮实现。
+
+---
+
+## L26 后期换脸 / 角色替换修复
+
+- **名称/出处/年份**：LivingSwap（arXiv:2512.07951，2025，视频参考引导换脸）；阿里云 wan2.2-animate-mix API（2026，用一张图替换主角并保留场景/光照）；MagicBoat 修复流程（2026）。
+- **解决的问题**：成片里个别镜头脸崩，重生成成本高，直接局部替换更省。
+- **核心思路**：先用换脸/角色替换模型处理问题镜头，再匹配纹理与噪声，按播放尺寸验收。
+- **依赖**：换脸模型或云 API；需要逐镜检测与回填。
+- **对本仓库适配性**：**2**。仓库无换脸引擎；若走云 API 则违反「本地运行」定位，若走 Mie 自定义节点则属于 mie-template 范围（当前存在签名漂移问题）。
+- **落地成本**：高（外部模型 + 逐镜回填 + 质量验收）。
+- **风险局限**：换脸后表情/牙齿/侧脸易崩；伦理与肖像权风险；与「不引入外部素材」边界冲突。
+- **结论**：**观望**。仅作为「审片不过 → 局部修复」的备选路径记录。
