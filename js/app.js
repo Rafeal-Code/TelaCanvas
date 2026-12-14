@@ -238,7 +238,7 @@ function cardMinimum(cardEl) {
   }
   min += parseFloat(head.columnGap) * Math.max(0, title.childNodes.length - 1) + 8;
   for (const item of cardEl.querySelectorAll(
-    ":scope > select, .workBtns button, .writeButtons button, .prepHeading button, .shotRow button, .workBtns label, .prepTabs button, :scope > .run",
+    ":scope > select, .workBtns button, .writeButtons button, .prepHeading button, .shotRow button, .workBtns label, .prepTabs button, :scope > .run, .nodeActions .run",
   )) {
     if (!item.offsetHeight) continue;
     const css = getComputedStyle(item);
@@ -440,7 +440,7 @@ function dockToolbar(side) {
   togglePositions(false);
 }
 
-dockToolbar(localStorage.telaDock || "top");
+dockToolbar(localStorage.telaDock || "bottom");
 $("#dock").addEventListener("click", () => togglePositions(positions.hidden));
 positions.addEventListener("click", (event) => {
   const side = event.target.closest("button")?.dataset.side;
@@ -917,6 +917,33 @@ function workCardHtml(n) {
   return `<article id="${id}" class="workNode ${n.k} ${selected === id ? "focus" : ""}" style="left:${n.x}px;top:${n.y}px"><div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</article>`;
 }
 
+function kindLabel(n) {
+  const p = n.p || {};
+  if (n.k === "text") return "PROMPT";
+  if (n.k === "file") {
+    if (!n.path) return "REFERENCE";
+    if (/\.(mp4|webm|mov|mkv|avi)$/i.test(n.path)) return "REFERENCE · VIDEO";
+    if (/\.(mp3|wav|flac|ogg|m4a)$/i.test(n.path)) return "REFERENCE · AUDIO";
+    return "REFERENCE · IMAGE";
+  }
+  if (n.k === "video") return `GENERATE · ${p.video_submode || "ref2va"}`;
+  if (n.k === "image") return "GENERATE · image";
+  if (n.k === "mie") return "GENERATE · preview";
+  if (n.k === "hd") return `UPSCALE · ${p.target_mp || 2}MP`;
+  if (n.k === "seedvr") return `UPSCALE · ${p.resolution || 1088}`;
+  if (n.k === "upscale") return "UPSCALE";
+  if (n.k === "swap") return "SWAP · character";
+  return String(n.k || "").toUpperCase();
+}
+
+function nodeTitle(text, type, id, menu) {
+  return `<div class="title">${icon(glyph[menu] || "box")}<div class="titles"><b>${esc(text)}</b><span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${
+    menu === "gen"
+      ? actionBtn("details", "细节", "sliders-horizontal", { node: id })
+      : `<button title="节点操作" data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button>`
+  }</div>`;
+}
+
 function cardHtml(n) {
   if (isSpecial(n.k)) return workCardHtml(n);
   const k = n.k;
@@ -929,16 +956,26 @@ function cardHtml(n) {
       : DEFAULT_VIDEO_SIZE_KEYS),
     "custom",
   ];
+  const emptyMedia = `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
+    k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
+  }</div>`;
+  const foot = g
+    ? `<div class="status"></div><div class="nodeActions">${
+        n.url
+          ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>`
+          : ""
+      }<button class="dark run" data-action="run" data-node="${id}"></button></div>`
+    : "";
   const body =
     k === "text"
       ? `<textarea placeholder="描述主体、动作、场景和镜头…" data-input="node-prop" data-node="${id}" data-prop="text">${esc(n.text)}</textarea>${writerButtonsHtml(n)}`
       : k === "file"
-        ? mediaHtml(n.url) ||
-          `<button class="drop" data-action="pick" data-node="${id}">${icon("upload")}点击或拖入素材<small>图片 · 视频 · 音频</small></button>`
-        : `<select title="切换工作流" data-change="switch-kind" data-node="${id}">${optionsHtml(
-            Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
-            k,
-          )}</select><div class="row">${
+        ? `${mediaHtml(n.url) || `<button class="drop" data-action="pick" data-node="${id}">${icon("upload")}点击或拖入素材<small>图片 · 视频 · 音频</small></button>`}${
+            n.url
+              ? `<div class="fileFoot"><span>${esc(String(n.path || "").split(/[\\/]/).pop())}</span><button data-action="pick" data-node="${id}">替换</button></div>`
+              : ""
+          }`
+        : `${mediaHtml(n.url) || emptyMedia}<div class="row">${
             ["image", "video", "mie"].includes(k)
               ? f("aspect", "画幅", ["16:9", "9:16", "1:1", "4:3", "3:4"]) +
                 (k === "image"
@@ -955,24 +992,14 @@ function cardHtml(n) {
             ["hd", "image", "video", "mie", "seedvr"].includes(k)
               ? { hd: "target_mp", image: "megapixels", seedvr: "resolution" }[k] || "mp"
               : "",
-          )}${pictureStripHtml(n)}${chainHtml(n)}<div style="height:12px"></div>${
-            mediaHtml(n.url) ||
-            `<div class="drop">${icon(k === "image" ? "image" : "film")}${k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"}</div>`
-          }${n.url ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>` : ""}<div class="status"></div><button class="dark run" data-action="run" data-node="${id}"></button>`;
+          )}${pictureStripHtml(n)}${chainHtml(n)}${foot}`;
 
-  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : ""}${selected === id ? "focus" : ""}" style="left:${n.x}px;top:${n.y}px;"><div class="title">${icon(glyph[k] || "box")}${
-    g
-      ? k === "video" && n.p.steps === 25 && n.p.checkpoint?.includes("ref2va")
-        ? "Ref · 25 步"
-        : "生成节点"
-      : k === "file"
-        ? fileTitle(n)
-        : esc(n.shot || names[k])
-  }<div class="sp"></div>${
-    g
-      ? actionBtn("details", "细节", "sliders-horizontal", { node: id })
-      : `<button title="节点操作" data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button>`
-  }</div>${body}${k === "file" ? fileNumberHtml(n) : ""}${
+  const titleText = n.shot || names[k];
+  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k} ${
+    selected === id ? "focus" : ""
+  }" style="left:${n.x}px;top:${n.y}px;">${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
+    k === "file" ? fileNumberHtml(n) : ""
+  }${
     g
       ? '<div class="port in"></div>'
       : n.shot && n.links.includes(n.owner)
@@ -1042,6 +1069,13 @@ function status(n) {
           : n.k === "mie"
             ? "生成预览"
             : "开始生成";
+  runBtn.title = n.busy
+    ? "正在检查任务状态，完成前不能重复提交"
+    : n.job
+      ? n.syncUnknown
+        ? "任务状态未知 · 只清除画布标记，不会删除服务端任务"
+        : "任务运行中 · 点击停止追踪"
+      : "开始前会先做生成前检查";
 }
 
 // Pure view projection — decoupled from save() & queuePressure()!
@@ -1120,7 +1154,7 @@ function transform() {
   const B = store.current;
   $("#world").style.transform = `translate(${B.x}px,${B.y}px) scale(${B.z})`;
   view.style.backgroundPosition = `${B.x}px ${B.y}px`;
-  view.style.backgroundSize = `${22 * B.z}px ${22 * B.z}px`;
+  view.style.backgroundSize = `${24 * B.z}px ${24 * B.z}px`;
   if (!drag) $("#scale").textContent = Math.round(B.z * 100) + "%";
 }
 
@@ -2611,7 +2645,8 @@ async function pollMetrics() {
   const vram =
     "显存 " +
     (d.total ? `${(d.used / 1024).toFixed(1)} / ${Math.round(d.total / 1024)} GB` : "—");
-  $("#stats").innerHTML = `<b class="${hot ? "bad" : ""}">${txt}　 ${gpu}</b><span class="extra">${vram}　 ${ram}</span>`;
+  $("#stats").innerHTML = `<b class="${hot ? "bad" : ""}">${vram}</b><span class="extra">${txt}　 ${gpu}　 ${ram}</span>`;
+  $("#stats").title = `${txt}\n${gpu}\n${vram}\n${ram}\n点击查看设备监控`;
   metricSeries.push({
     ...d,
     time: Date.now(),
@@ -3124,7 +3159,13 @@ function details(id) {
   const k = n.k;
   show(
     `${names[k]} · 细节`,
-    (isGen(n) ? editUIHtml(n) : "") +
+    (isGen(n)
+      ? `<label>工作流</label><select data-change="switch-kind" data-node="${id}">${optionsHtml(
+          Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
+          k,
+        )}</select>`
+      : "") +
+      (isGen(n) ? editUIHtml(n) : "") +
       '<div class="actions">' +
       (n.url ? `<a target="_blank" href="${esc(n.url)}">打开原文件 ↗</a>` : "") +
       (k === "file" ? actionBtn("pick", "更换素材", "upload", { node: id }) : "") +
@@ -3353,7 +3394,7 @@ async function refreshAll() {
   const { studio, health } = await statusStore.refreshAll();
   store.current.nodes.forEach(syncPixels);
   queuePressure(true);
-  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务`;
+  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? ` · ${esc(studio.version)}` : ""}`;
   renderCanvasHints();
   clearTimeout(refreshTimer);
   if (!health.ok || !studio.version) refreshTimer = setTimeout(refreshAll, 15000);

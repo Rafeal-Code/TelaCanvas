@@ -74,25 +74,28 @@
   </div>
   <nav aria-label="画布工具栏">
     <button class="dark" title="添加节点" data-action="menu">
-      <i data-lucide="plus"></i></button
+      <i data-lucide="plus"></i><span class="dockLabel">添加节点</span></button
     ><button title="导入素材" data-action="add" data-arg="file">
-      <i data-lucide="image-plus"></i></button
+      <i data-lucide="image-plus"></i><span class="dockLabel">导入素材</span></button
     ><button title="添加提示词" data-action="add" data-arg="text">
-      <i data-lucide="type"></i>
+      <i data-lucide="type"></i><span class="dockLabel">提示词</span>
     </button>
     <hr />
-    <button title="撤销" data-action="undo"><i data-lucide="undo-2"></i></button
+    <button title="撤销" data-action="undo"><i data-lucide="undo-2"></i><span class="dockLabel">撤销</span></button
     ><button title="整理画布" data-action="layout">
       <i data-lucide="layout-dashboard"></i>
     </button>
     <hr />
+    <button title="生成结果" data-action="history-panel">
+      <i data-lucide="gallery-vertical-end"></i><span class="dockLabel">生成结果</span>
+    </button>
     <button
       id="dock"
       title="工具栏位置"
       aria-label="工具栏位置"
       aria-expanded="false"
     >
-      <i data-lucide="settings-2"></i>
+      <i data-lucide="settings-2"></i><span class="dockLabel">换边</span>
     </button>
     <div id="positions" hidden>
       <small>工具栏位置</small>

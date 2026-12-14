@@ -229,3 +229,341 @@
 #cards article .run {
   margin-top: 12px;
 }
+
+/* ---------- Apple Blue node cards ---------- */
+#cards article {
+  --ntype: var(--key);
+  width: 324px;
+  min-height: 0;
+  padding: 12px 13px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sheet);
+  box-shadow: var(--shadow);
+}
+#cards article.promptNode {
+  --ntype: var(--ink);
+  width: 342px;
+  min-height: 0;
+}
+#cards article.fileNode {
+  --ntype: var(--faint);
+}
+#cards article.gen {
+  width: 372px;
+}
+#cards article:is(.seedvr, .hd, .upscale) {
+  --ntype: light-dark(#0b7fa8, #5ac8fa);
+}
+#cards article.focus {
+  outline: 2px solid var(--key);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px var(--accent-soft), var(--shadow);
+}
+#cards article > .title {
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0 0 9px;
+  padding: 0;
+  white-space: normal;
+  min-width: 0;
+  color: var(--ink);
+}
+#cards article > .title > svg.lucide {
+  width: 14px;
+  height: 14px;
+  padding: 6px;
+  box-sizing: content-box;
+  border: 1px solid color-mix(in srgb, var(--ntype) 32%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--ntype) 9%, transparent);
+  color: var(--ntype);
+  stroke-width: 1.5;
+}
+#cards article > .title .titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+#cards article > .title .titles b {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 13em;
+}
+#cards article > .title .nodeType {
+  font-size: 9.5px;
+  line-height: 1.3;
+  letter-spacing: 0.09em;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 17em;
+}
+#cards article:is(.gen, .fileNode) > .title .nodeType {
+  color: var(--ntype);
+  opacity: 0.85;
+}
+#cards article > .title > button {
+  padding: 4px;
+  border-radius: 5px;
+  font-size: 10.5px;
+  color: var(--faint);
+}
+#cards article > .title > button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* prompt card */
+#cards article.promptNode > textarea {
+  font-size: 14px;
+  line-height: 1.9;
+  min-height: 104px;
+  padding: 0;
+  background: transparent;
+}
+#cards article .writeButtons {
+  display: flex;
+  gap: 2px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+#cards article .writeButtons button {
+  width: auto;
+  padding: 5px 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  color: var(--muted);
+}
+#cards article .writeButtons button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* reference card */
+#cards article.fileNode > :is(.media, .drop) {
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  height: auto;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: var(--media);
+  overflow: hidden;
+}
+#cards article.fileNode > .drop {
+  aspect-ratio: auto;
+  min-height: 96px;
+}
+.fileFoot {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  font-size: 11px;
+  color: var(--faint);
+}
+.fileFoot span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileFoot button {
+  margin-left: auto;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  color: var(--muted);
+  flex: none;
+}
+.fileFoot button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+
+/* generation card */
+#cards article.gen > .kindSwitch {
+  height: 22px;
+  margin: 0 0 7px;
+  padding: 0 4px;
+  border: 0;
+  background: transparent;
+  font-size: 10.5px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--faint);
+}
+#cards article.gen > .kindSwitch:hover {
+  color: var(--key);
+}
+#cards article.gen > :is(.media, .drop) {
+  width: 100%;
+  height: auto;
+  margin: 0;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--media);
+  object-fit: cover;
+  overflow: hidden;
+}
+#cards article.gen > .media {
+  aspect-ratio: 16 / 9;
+}
+#cards article.gen > .drop {
+  aspect-ratio: auto;
+  min-height: 64px;
+  flex-direction: row;
+  gap: 6px;
+  border-style: dashed;
+  border-color: var(--line-strong);
+  font-size: 11px;
+  color: var(--faint);
+}
+#cards article.gen > .drop svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+#cards article.gen > .row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(74px, 1fr));
+  gap: 0;
+  margin: 10px 0 0;
+  border-top: 1px solid var(--line);
+  border-bottom: 1px solid var(--line);
+}
+#cards article.gen > .row > div {
+  min-width: 0;
+  padding: 7px 8px 8px;
+}
+#cards article.gen > .row > div + div {
+  border-left: 1px solid var(--line);
+}
+#cards article.gen > .row label,
+#cards article.gen > label {
+  margin: 0 0 3px;
+  font-size: 9.5px;
+  letter-spacing: 0.05em;
+  color: var(--faint);
+}
+#cards article.gen > .row :is(select, input) {
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+}
+#cards article.gen > .pixelNote {
+  font-size: 10px;
+  margin: 6px 0 0;
+  color: var(--faint);
+}
+#cards article.gen .pictures {
+  padding-top: 8px;
+  gap: 8px;
+}
+#cards article .status {
+  margin-top: 8px;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+}
+#cards article .status .syncActions button {
+  border-color: var(--line);
+  color: var(--muted);
+  font-size: 10.5px;
+  padding: 4px 7px;
+}
+#cards article .nodeActions {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  margin-top: 10px;
+}
+#cards article .nodeActions .resultActions {
+  margin: 0;
+  flex: none;
+  display: flex;
+}
+#cards article .nodeActions .resultActions button {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  gap: 4px;
+}
+#cards article .nodeActions .resultActions button:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+#cards article .run {
+  flex: 1;
+  width: auto;
+  height: 36px;
+  margin: 0;
+  border: 1px solid color-mix(in srgb, var(--key) 40%, var(--line));
+  border-radius: 6px;
+  background: transparent;
+  color: var(--key);
+  font-size: 12px;
+  font-weight: 500;
+}
+#cards article .run:hover {
+  background: var(--accent-soft);
+  border-color: var(--key);
+  color: var(--key);
+}
+#cards article.focus .run {
+  background: var(--action);
+  border-color: var(--action);
+  color: var(--actionText);
+}
+#cards article.focus .run:hover {
+  background: var(--action-hover);
+  border-color: var(--action-hover);
+  color: var(--actionText);
+}
+#cards article .run:disabled {
+  background: var(--hover);
+  border-color: var(--line);
+  color: var(--faint);
+  cursor: not-allowed;
+}
+#cards article .run:disabled:hover {
+  background: var(--hover);
+  color: var(--faint);
+}
+
+/* ports keep the wire readable at 85% */
+#cards article .port {
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid var(--port);
+  background: var(--sheet);
+}
+#cards article .port.in {
+  left: -6.5px;
+}
+#cards article .port.out {
+  right: -6.5px;
+}
+#cards article .port:hover {
+  border-color: var(--key);
+  background: var(--key);
+  box-shadow: 0 0 0 4px var(--accent-soft);
+}
+#cards article.focus .port {
+  border-color: var(--key);
+  background: var(--key);
+}
