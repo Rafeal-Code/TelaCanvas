@@ -1,11 +1,11 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-4 完成「音频 / 对白 / 口型 / 字幕」调研与 proposal，**未写业务代码**。19 次检索（英 9 / 中 10）+ 8 个一手页面抓取 + 7 组本机 ffmpeg 实测；ledger 新增 L37–L47（采纳 4 / 试验 3 / 观望 3 / 放弃 1）；新增 2 份 proposal。Python 测试本轮未跑（无代码改动、沙箱无 aiohttp）；JS 54/54 通过。
-- **updated_at**：2026-12-15T03:25+08:00
-- **基线**：main `276168b`；调研分支 `explore/long-video`，本轮起点 HEAD `69ec8db`（round-3 收口），本轮调研提交 `1c2fd34`
+- **status**：round-4 完成「音频 / 对白 / 口型 / 字幕」调研与 proposal，并落地**服务端 MVP**（`probe_audio`、`outputs/audio|subtitles`、`/prod/tts|audio|subtitle|mix`、独立 `mix_gate`）。前端配音表/字幕台未做；edge/piper、硬字幕按约定延期。Python 67 例 / 65 通过（2 项基线失败），JS 54/54，Linux 真实 ffmpeg 冒烟通过。
+- **updated_at**：2026-12-15T03:21+08:00
+- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `a73bd38`（round-4 调研收口），实现提交：父 `a73bd38`（hash 见 `git log`）
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
-- **本轮方法提交**：`1c2fd34`（调研 + proposal）；收口提交以 `git log` 为准（只改 `research/`）
+- **本轮提交**：`1c2fd34`（调研 + proposal）、`a73bd38`（调研收口）、服务端音频链路（父 `a73bd38`，hash 见 `git log`）
 
 ## 0. 恢复与去重
 
@@ -102,6 +102,21 @@
 5. `research/ARCH.md` 按 `69ec8db` 复核第 2/3 节过期行号，新增第 8 节「音频/字幕链路」。
 6. **未改任何业务源码**、未新增依赖、未删除既有文件、未提交素材/密钥/大体积文件。
 
+### 2.7 第 4 轮实现（音频/字幕/混音服务端 MVP，父 `a73bd38`）
+
+1. `media_cli.py`：新增 `AudioInfo(duration, sample_rate, channels, codec)` 与 `probe_audio(path)`；复用 `probe_video` 的 ffprobe JSON 调用，纯音频可读、无音频流报「未检测到音频流」；`probe_video`/`VideoInfo` 位置参数兼容未破坏。
+2. `media_workspace.py`：新增 `audio_dir = outputs/audio`、`subtitles_dir = outputs/subtitles`（按需创建）；新增 `audio_dest(digest, ext, name=None)`、`resolve_audio_file`、`resolve_audio_source`、`subtitle_dest(digest, ext, name=None)`、`resolve_subtitle_file`；沿用 `frames/` 的名字白名单 `[A-Za-z0-9_.-]+` 与父目录校验；`_media_allowed_roots`/`generated_roots` 未改。
+3. `server.py` 在 `handle_prod` 新增 5 个端点：
+   - `POST /prod/tts`：`engine` 缺省/external；逐句必须有 `path`（wav/mp3/m4a/flac/ogg，允许目录内）；按内容 `sha1[:12]` 复制到 `outputs/audio/line_<hash>.<ext>` 并 `probe_audio`；返回 `{items, total, online:false}`；同内容幂等。`edge`/`piper` 400「TTS 引擎待人类决策，本轮仅支持 external」。
+   - `GET /prod/audio/<name>`：按扩展名返回 `audio/wav|mpeg|mp4|flac|ogg`；非法名 400、不存在 404。
+   - `POST /prod/subtitle`：`{cues, format:"srt"|"ass", name?}`；校验 `0<=start<end`、text 非空、格式仅 srt/ass；SRT `HH:MM:SS,mmm` 四舍五入进位，ASS 最小合法头（1920×1080）；UTF-8、LF；`sub_<sha1[:12]>.<ext>` 同内容幂等。
+   - `GET /prod/subtitle/<name>`：`text/plain; charset=utf-8`（ass 为 `text/x-ssa`）；非法名 400、不存在 404。
+   - `POST /prod/mix`：`video` 必须生成目录内 mp4；`narration` 支持整段或 `cues`（`adelay=<ms>|<ms>` + `amix normalize=0`）；`bgm` 支持 `loop`（`-stream_loop -1`）；统一 `aformat 48k stereo + apad + atrim`；ducking 用 `sidechaincompress`（默认关）；`loudnorm` 仅显式提供时挂载并补 `aresample=48000`；默认 `-c:s mov_text` + `-c:v copy`；`burn:true` 400；输出 `outputs/edits/mix_<sha1[:12]>.mp4`（临时文件 → probe → rename），url 走 `/prod/movie/剪辑成片/`。
+4. 新增独立 `CanvasHost.mix_gate = asyncio.Lock()`；`/prod/tts`、`/prod/subtitle`、`/prod/mix` 都不占用 `ai_gate`；`/prod/render`、`/prod/frame` 契约与行为未变。
+5. `tests/py/test_audio_pipeline.py` 新增 21 例：`probe_audio`（纯音频/无音轨/`VideoInfo` 兼容）、目录与名字白名单、`resolve_audio_source`、SRT/ASS 时间码进位、TTS external 复制与幂等/缺 path/edge 拒绝、subtitle 写入读取与校验、mix 的 filter 构造（软字幕、逐句 adelay、ducking、loudnorm、缺 video、burn 拒绝）与独立锁。
+6. 与 proposal 的最小偏差：TTS 哈希输入是**文件内容**（external 无 text/voice/rate）；新增 `resolve_audio_source` 避免二次 `stage_media` 复制；未加 `tts_gate`；mix 未加 `alimiter`，有旁白/BGM 时原片段音轨不保留。
+7. 未改前端、未新增 Python 依赖、未删除既有文件、未提交素材/密钥/大文件。
+
 ## 3. 验证结果
 
 ### 3.1 第 2 轮（留档）
@@ -145,7 +160,18 @@
 
 
 
-### 3.4 未验证项（累计）
+### 3.4 第 4 轮实现（服务端音频链路，父 `a73bd38`）
+
+| 项 | 结果 |
+| --- | --- |
+| Python 全量 `python -m unittest discover -s tests/py` | **67 例，65 通过，2 失败**（`test_media_workspace` Windows junction 语义、`test_canvas_host` mie-template `Workbench(config)` 签名漂移），与 round-3 基线一致，无新增失败 |
+| `tests/py/test_audio_pipeline.py` | **21/21 通过**：`probe_audio` 纯音频/无音轨、`VideoInfo` 位置参数、音频/字幕目录与白名单、`resolve_audio_source` 越界、SRT 进位（59.9999→`00:01:00,000`）、ASS 头、TTS external 复制与幂等/缺 path/edge 拒绝、字幕写入读取与非法输入、mix 的软字幕/逐句 adelay/ducking/loudnorm/缺 video/burn 拒绝/独立锁 |
+| JS `node --test tests/js/*.test.mjs` | **54/54**（本轮未改前端） |
+| 真实 ffmpeg 7.1.5（Linux，脚本与素材在 `/tmp/audio-smoke`，不入库） | 6 秒 320×180/24fps 测试片；两条 1.0 s WAV（44.1k 单声道）+ 3 s BGM + 中文 SRT 走 `/prod/tts` external → `/prod/subtitle` → `/prod/mix`：TTS 200（`total=2.0`，`44100/1`，`online:false`）；`GET /prod/audio` 200 `audio/wav`（88278 B）；Mix 200；成片 **6.000000 s**，流为 `h264 320×180` + `aac 48000/2 6.000 s` + `mov_text 5.5 s`，文件 124700 B；`SMOKE OK` |
+| 契约与隔离 | `/prod/render`、`/prod/frame` 未改；前端未改；`main` 未改；未新增依赖；未提交素材/密钥 |
+| Windows 实机 | **仍未验证**（TTS 适配器、libass/字体、`-c:v copy` + `mov_text` 的目标播放器行为） |
+
+### 3.5 未验证项（累计）
 
 - **Windows 实机（round-3 新增）**：`-f concat -safe 0` 对盘符、中文/空格路径与 UTF-8 清单的行为；杀软/索引器占用时 `rename`；`psutil.virtual_memory().available` 口径；真实 Studio VFR 素材与 `snap_duration` 的配合；两代编码（中间片 crf 16 + 终片）的主观画质未对比。
 - **长渲染占锁（round-3 新增）**：`/prod/render` 与 `/prod/ai` 共用 `ai_gate`，10 分钟片渲染期间创作接口不可用；本轮未改，见待决策第 7 项。
@@ -186,7 +212,7 @@
 
 ## 5. 下轮方向
 
-1. **音频 MVP 实现（首选，承接 L37/L38/L45/L46）**：`probe_audio` + `outputs/audio`/`outputs/subtitles` + `/prod/tts`、`/prod/subtitle`、`/prod/mix`；前端配音表与逐镜 `seconds`。建议拆成「服务端媒体层」与「前端配音表」两个实现任务，先做外部音频（不依赖 TTS），再接可选适配器。
+1. **音频 MVP 前端（首选，服务端已完成）**：创作节点「配音表」折叠区、`parseVoiceLines`/`voiceTimeline`、逐镜 `v.p.seconds` 回写、剪辑台字幕表格与「导出 SRT / 混音」按钮。服务端已提供 `/prod/tts`（仅 external）、`/prod/audio/<name>`、`/prod/subtitle`、`/prod/mix`，前端只需接契约；edge/piper 与硬字幕仍待决策。
 2. **引擎能力探测（需实机，方向池 #6）**：抓 Studio `/t/api/schema` 与一条含 `audio_file`/`shots` 的成功任务，确认 `audio_mode` 语义与 `video.p.seconds` 的取值/帧对齐；结果回填 `ARCH.md`、L42 与 L24。
 3. **评估与审片（方向池 #5）**：把 L19 代理指标做成可选报告；L36 接缝自检复用分段渲染的 `manifest.batches[].duration` 作为预期切点表；人脸指标仍观望。
 4. **转场与长镜头（L33/L34）**：xfade 需前后端一起改，隐藏剪辑只需提示词与一条检查规则。
@@ -217,8 +243,8 @@
 | `proposals/随镜参考与首帧链接镜.md` | L14 + L15 | 前端画布工程师 + 服务端与媒体工程师 | **前端已实现**（`cfb8f71`）：`normalizeCarry`/`pickShotRefs`/`refBudget`、角色/视角下拉、`chainMode` 取帧连线与回退；第 6 节服务端 `cef290e` |
 | `proposals/分镜一致性检查清单.md` | L16 | 前端画布工程师 | **已实现**（`e08bd22`）：7 条规则、按钮与折叠列表、定位、拆镜确认、审片指令 |
 | `proposals/分段渲染与长片合成.md` | L27 + L28 + L29 + L30 + L31 | 服务端与媒体工程师 | **已实现**（`746e0fb`）：分批清单与续跑、批大小自适应、整帧吸附、参数闸门、终混一次重编码；Linux 冒烟通过，Windows 待复验 |
-| `proposals/音频先行与逐句配音.md` | L37 + L38 | 前端画布工程师 + 服务端与媒体工程师 | **proposal（未实现）**：配音表、逐句时长、`/prod/tts`、`/prod/audio`、逐镜 `seconds` |
-| `proposals/字幕与混音链路.md` | L45 + L46 | 服务端与媒体工程师 + 前端画布工程师 | **proposal（未实现）**：SRT/ASS、`/prod/subtitle`、`/prod/mix`、ducking、软/硬字幕 |
+| `proposals/音频先行与逐句配音.md` | L37 + L38 | 前端画布工程师 + 服务端与媒体工程师 | **服务端已实现**（父 `a73bd38`）：`probe_audio`、`outputs/audio`、`/prod/tts` external、`/prod/audio/<name>`；**前端配音表待做**；edge/piper 延期 |
+| `proposals/字幕与混音链路.md` | L45 + L46 | 服务端与媒体工程师 + 前端画布工程师 | **服务端已实现**（父 `a73bd38`）：SRT/ASS、`/prod/subtitle`、`/prod/mix`（软字幕/ducking/可选 loudnorm、独立 `mix_gate`）；**前端字幕台与 burn 待做** |
 
 ## 8. 复现命令
 
@@ -294,3 +320,12 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 本机实测脚本与素材在 `/tmp/audio-smoke/`（`narr.wav`、`bgm.wav`、`zh.srt`、`burned.mp4`、`soft.mov` 等），**不入库**。
 - 未改 `main`；未删除既有文件；未提交密钥/模型/大体积素材；无新增依赖。
 - 共享盘：`repo.bundle`（`--all`）与 `research/` 已回写；校验文件存在与大小。
+
+### 9.5 第 4 轮实现（round-4，服务端音频链路，父 `a73bd38`）
+
+- 起点 HEAD：`a73bd38`（round-4 调研收口）；本提交只改代码/测试/research 状态。
+- 改动文件：`media_cli.py`（+`AudioInfo`/`probe_audio`）、`media_workspace.py`（+`audio_dir`/`subtitles_dir`/`audio_dest`/`resolve_audio_file`/`resolve_audio_source`/`subtitle_dest`/`resolve_subtitle_file`）、`server.py`（+`mix_gate`、时间码/SRT/ASS 生成、`_prod_tts`/`_prod_subtitle`/`_prod_mix`、5 个路由）、`tests/py/test_audio_pipeline.py`（新增 21 例）、两份 proposal 第 10 节、本文件。
+- 测试：Python 67 例 / 65 通过 / 2 基线失败；新增 21 例全通过；JS 54/54（未改前端）。
+- 真实冒烟：`/tmp/audio-smoke/smoke.py` 以 aiohttp TestServer 起真实 `CanvasHost` + `MediaCLI`，6 秒成片经 TTS external → SRT → mix，输出 6.000000 s / aac 48k 双声道 / `mov_text` 字幕流；脚本与素材**不入库**。
+- 未做：前端配音表与字幕台、edge/piper、硬字幕、`tts_gate`、`alimiter`、Windows 实机验证。
+- 回退：删除 5 个路由分支与对应 workspace/CLI 方法即可；旧 `/prod/render`、`/prod/frame` 与前端不受影响，`outputs/audio|subtitles` 为纯新增目录。

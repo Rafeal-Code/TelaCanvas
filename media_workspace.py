@@ -39,6 +39,10 @@ GENERATED_SUFFIXES = frozenset(
 )
 
 FRAME_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.png")
+AUDIO_SUFFIXES = frozenset({"wav", "mp3", "m4a", "flac", "ogg"})
+SUBTITLE_SUFFIXES = frozenset({"srt", "ass"})
+AUDIO_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.(?:wav|mp3|m4a|flac|ogg)", re.IGNORECASE)
+SUBTITLE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.(?:srt|ass)", re.IGNORECASE)
 
 HIDDEN_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _INVALID_FOLDER_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -141,6 +145,8 @@ class MediaWorkspace:
         self.outputs_dir = (self.tela_dir / "outputs").resolve()
         self.exports_dir = self.outputs_dir / "edits"
         self.frames_dir = self.outputs_dir / "frames"
+        self.audio_dir = self.outputs_dir / "audio"
+        self.subtitles_dir = self.outputs_dir / "subtitles"
         self.seed_dir = (self.root / "SeedVR2").resolve()
         self.seed_input_dir = self.seed_dir / "input"
         self.seed_output_dir = self.seed_dir / "output" / "seedvr2"
@@ -677,6 +683,60 @@ class MediaWorkspace:
         resolved = (self.frames_dir / clean).resolve()
         if resolved.parent != self.frames_dir or not resolved.is_file():
             raise ResourceNotFoundError("帧文件不存在")
+        return resolved
+
+    @staticmethod
+    def _audio_name(name: object) -> str:
+        clean = str(name or "")
+        if not AUDIO_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean:
+            raise ValueError("无效音频文件名")
+        return clean
+
+    @staticmethod
+    def _subtitle_name(name: object) -> str:
+        clean = str(name or "")
+        if not SUBTITLE_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean:
+            raise ValueError("无效字幕文件名")
+        return clean
+
+    def resolve_audio_source(self, raw: str | Path) -> Path:
+        """Validate an existing audio file inside the allowed media roots (no staging copy)."""
+        try:
+            src = self.resolve_in_allowed(raw, self._media_allowed_roots())
+        except PathSecurityError:
+            raise ValueError("音频不在允许目录：" + Path(str(raw)).name)
+        if not src.is_file() or src.suffix.lower().lstrip(".") not in AUDIO_SUFFIXES:
+            raise ValueError("仅支持 wav/mp3/m4a/flac/ogg 音频")
+        return src
+
+    def audio_dest(self, digest: str, ext: str, name: str | None = None) -> Path:
+        """Deterministic audio path under audio_dir, reused for identical content."""
+        clean_ext = str(ext or "").lower().lstrip(".")
+        if clean_ext not in AUDIO_SUFFIXES:
+            raise ValueError("仅支持 wav/mp3/m4a/flac/ogg 音频")
+        clean = self._audio_name(name) if name else f"line_{str(digest)[:12]}.{clean_ext}"
+        return self.audio_dir / clean
+
+    def resolve_audio_file(self, filename: str) -> Path:
+        clean = self._audio_name(filename)
+        resolved = (self.audio_dir / clean).resolve()
+        if resolved.parent != self.audio_dir or not resolved.is_file():
+            raise ResourceNotFoundError("音频文件不存在")
+        return resolved
+
+    def subtitle_dest(self, digest: str, ext: str, name: str | None = None) -> Path:
+        """Deterministic subtitle path under subtitles_dir, reused for identical content."""
+        clean_ext = str(ext or "").lower().lstrip(".")
+        if clean_ext not in SUBTITLE_SUFFIXES:
+            raise ValueError("格式仅支持 srt/ass")
+        clean = self._subtitle_name(name) if name else f"sub_{str(digest)[:12]}.{clean_ext}"
+        return self.subtitles_dir / clean
+
+    def resolve_subtitle_file(self, filename: str) -> Path:
+        clean = self._subtitle_name(filename)
+        resolved = (self.subtitles_dir / clean).resolve()
+        if resolved.parent != self.subtitles_dir or not resolved.is_file():
+            raise ResourceNotFoundError("字幕文件不存在")
         return resolved
 
     # ---------- Trash Archive & Production Catalog ----------

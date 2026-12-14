@@ -28,6 +28,14 @@ class VideoInfo:
     channels: int = 0
 
 
+@dataclass(frozen=True)
+class AudioInfo:
+    duration: float
+    sample_rate: int = 0
+    channels: int = 0
+    codec: str = ""
+
+
 def _frame_rate_value(raw: object) -> float:
     num, _, den = str(raw or "").partition("/")
     try:
@@ -123,6 +131,33 @@ class MediaCLI:
             pix_fmt=str(video.get("pix_fmt") or ""),
             sample_rate=int(float((audio or {}).get("sample_rate") or 0)),
             channels=int((audio or {}).get("channels") or 0),
+        )
+
+    def probe_audio(self, path: Path | str) -> AudioInfo:
+        """Probe a pure-audio file; mirrors probe_video's ffprobe call but requires an audio stream."""
+        raw = self.exec_tool(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+                str(path),
+            ],
+            timeout=60.0,
+        )
+        info = json.loads(raw)
+        streams = info.get("streams") or []
+        audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        if audio is None:
+            raise ValueError("未检测到音频流")
+        return AudioInfo(
+            duration=float(info["format"]["duration"]),
+            sample_rate=int(float(audio.get("sample_rate") or 0)),
+            channels=int(audio.get("channels") or 0),
+            codec=str(audio.get("codec_name") or ""),
         )
 
     def sample_frames(
