@@ -8,13 +8,15 @@ const { chromium } = require("playwright-core"),
     p.on("pageerror", (e) => errors.push(e.message));
     await p.goto("http://127.0.0.1:17888");
     await p.waitForSelector(".pressure summary");
-    for (const kind of await p.evaluate(() => Object.keys(names))) {
+    for (const kind of await p.evaluate(() => Object.keys(window.telaCanvas.names))) {
       await p.evaluate((k) => {
-        B.nodes = [node(k, 0, 0)];
+        const app = window.telaCanvas,
+          B = app.getBoard();
+        app.setNodes([app.createNode(k, 0, 0)]);
         B.z = 0.8;
         B.x = 80;
         B.y = 100;
-        draw();
+        app.draw();
       }, kind);
       if (await p.locator(".pressure").count())
         await p.waitForSelector(".pressure summary");
@@ -31,7 +33,7 @@ const { chromium } = require("playwright-core"),
         r.width >= a.width + 100 && r.height >= a.height + 70,
         JSON.stringify({ kind, a, r }),
       );
-      await p.evaluate(() => draw());
+      await p.evaluate(() => window.telaCanvas.draw());
       assert(Math.abs((await box.boundingBox()).width - r.width) < 1);
       await handle.dblclick();
       assert(Math.abs((await box.boundingBox()).width - a.width) < 1);

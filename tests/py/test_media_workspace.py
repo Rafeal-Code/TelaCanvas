@@ -1,0 +1,350 @@
+import base64
+import io
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from PIL import Image
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from media_cli import MediaCLI, VideoInfo
+from media_workspace import (
+    MediaWorkspace,
+    PathSecurityError,
+    ResourceNotFoundError,
+    encode_jpeg_white,
+    resolve_tela_dir,
+)
+
+
+def make_rgba_png(path: Path) -> None:
+    """Create a 16x16 image with transparent corners and an opaque red center."""
+    img = Image.new("RGBA", (16, 16), (0, 0, 0, 0))
+    for x in range(4, 12):
+        for y in range(4, 12):
+            img.putpixel((x, y), (220, 20, 20, 255))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    img.save(path, "PNG")
+
+
+class FakeMediaCLI(MediaCLI):
+    def __init__(self, *, probe_ok: bool = True, sample_ok: bool = True) -> None:
+        super().__init__()
+        self.probe_ok = probe_ok
+        self.sample_ok = sample_ok
+
+    def probe_has_stream(self, path: Path | str) -> bool:
+        return self.probe_ok
+
+    def probe_video(self, path: Path | str) -> VideoInfo:
+        return VideoInfo(duration=4.0, has_audio=True, width=640, height=360)
+
+    def sample_frames(self, path: Path | str, fractions=(0.12, 0.5, 0.88)) -> list[str]:
+        return ["ZmFrZQ=="] * 3 if self.sample_ok else ["", "", ""]
+
+
+class MediaWorkspaceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.here = self.root / "TelaCanvas"
+        self.here.mkdir()
+        self.tela = self.root / "Tela"
+        (self.tela / "outputs" / "videos").mkdir(parents=True)
+        (self.tela / "outputs" / "images").mkdir(parents=True)
+        (self.root / "MieTela" / "projects").mkdir(parents=True)
+        (self.root / "SeedVR2" / "output" / "seedvr2").mkdir(parents=True)
+        self.lib_root = self.root / "Assets"
+        self.lib_root.mkdir()
+        self.cli = FakeMediaCLI()
+        self.ws = MediaWorkspace(self.here, self.root, tela_dir=self.tela, cli=self.cli)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def test_resolve_tela_dir_prefers_tela_then_cu134(self) -> None:
+        cu = self.root / "tela-cu134"
+        (cu / "studio").mkdir(parents=True)
+        (cu / "bin").mkdir(parents=True)
+        (cu / "studio" / "app.py").write_text("#", encoding="utf8")
+        (cu / "bin" / "tela.exe").write_bytes(b"exe")
+        self.assertEqual(resolve_tela_dir(self.root), cu.resolve())
+
+        (self.tela / "studio").mkdir(parents=True)
+        (self.tela / "bin").mkdir(parents=True)
+        (self.tela / "studio" / "app.py").write_text("#", encoding="utf8")
+        (self.tela / "bin" / "tela.exe").write_bytes(b"exe")
+        self.assertEqual(resolve_tela_dir(self.root), self.tela.resolve())
+
+    def test_path_containment_blocks_traversal_unc_ads_and_junctions(self) -> None:
+        with self.assertRaises(PathSecurityError):
+            self.ws.assert_inside_root(self.lib_root, "..\\secret.png")
+        with self.assertRaises(PathSecurityError):
+            self.ws.assert_inside_root(self.lib_root, "\\\\server\\share\\a.png")
+        with self.assertRaises(PathSecurityError):
+            self.ws.assert_inside_root(self.lib_root, "pic.png:hiddenstream")
+
+        # Simulate Windows directory junction escape via mocked os.path.isjunction.
+        sub = self.lib_root / "linkdir"
+        sub.mkdir()
+        target = sub / "photo.png"
+        make_rgba_png(target)
+        with mock.patch("media_workspace._is_junction", side_effect=lambda p: p.name == "linkdir"):
+            with self.assertRaises(PathSecurityError):
+                self.ws.assert_inside_root(self.lib_root, target)
+            # Also blocked through stage_media and resolve_generated_source!
+            self.ws.add_root(self.lib_root)
+            with self.assertRaises(ValueError):
+                self.ws.stage_media(str(target))
+
+        # Test real Windows junction if mklink /J is available.
+        if sys.platform == "win32":
+            outside = self.root / "OutsideSecret"
+            outside.mkdir()
+            make_rgba_png(outside / "leak.png")
+            junc = self.lib_root / "real_junc"
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(junc), str(outside)],
+                capture_output=True,
+            )
+            if res.returncode == 0:
+                try:
+                    with self.assertRaises(PathSecurityError):
+                        self.ws.assert_inside_root(self.lib_root, junc / "leak.png")
+                    self.ws.add_root(self.lib_root)
+                    with self.assertRaises(ValueError):
+                        self.ws.stage_media(str(junc / "leak.png"))
+                finally:
+                    os.rmdir(junc)
+
+    def test_vault_move_atomically_invalidates_library_cache_and_tracks_moves(self) -> None:
+        img = self.lib_root / "hero.png"
+        make_rgba_png(img)
+        self.ws.add_root(self.lib_root)
+        self.ws.mkdir(str(self.lib_root), "", "scenes")
+
+        # Invalid folder names rejected
+        for bad in ("", ".hidden", "trail.", "a/b", "CON", "nul"):
+            with self.assertRaises(ValueError):
+                self.ws.mkdir(str(self.lib_root), "", bad)
+
+        before = self.ws.search_library(str(self.lib_root))
+        self.assertEqual(before["total"], 1)
+        old_url = before["items"][0]["url"]
+
+        # Move file via vault -> cache MUST be invalidated immediately!
+        self.ws.move_file(str(self.lib_root), "scenes", "hero.png")
+        with self.assertRaises(ResourceNotFoundError):
+            self.ws.resolve_library_file(old_url)
+
+        after = self.ws.search_library(str(self.lib_root))
+        self.assertEqual(after["total"], 1)
+        self.assertEqual(after["items"][0]["rel"], str(Path("scenes") / "hero.png"))
+        resolved, _ = self.ws.resolve_library_file(after["items"][0]["url"])
+        self.assertEqual(resolved, (self.lib_root / "scenes" / "hero.png").resolve())
+
+        moves = self.ws.moves_map()
+        self.assertIn(str(img), moves)
+        self.assertEqual(moves[str(img)][0], str((self.lib_root / "scenes" / "hero.png").resolve()))
+
+    def test_stage_media_reuses_ascii_output_copies_external_and_checks_ffprobe(self) -> None:
+        in_out = self.tela / "outputs" / "images" / "ascii_ok.png"
+        make_rgba_png(in_out)
+        self.assertEqual(Path(self.ws.stage_media(str(in_out))), in_out.resolve())
+
+        ext_img = self.lib_root / "中文素材.png"
+        make_rgba_png(ext_img)
+        self.ws.add_root(self.lib_root)
+        staged = Path(self.ws.stage_media(str(ext_img)))
+        self.assertTrue(staged.is_file())
+        self.assertEqual(staged.parent, (self.tela / "outputs" / "uploads").resolve())
+        self.assertTrue(staged.name.startswith("canvas_"))
+
+        # Unregistered directory rejected
+        outside = self.root / "rogue.png"
+        make_rgba_png(outside)
+        with self.assertRaises(ValueError):
+            self.ws.stage_media(str(outside))
+
+        # ffprobe failure rejected
+        self.cli.probe_ok = False
+        with self.assertRaises(ValueError):
+            self.ws.stage_media(str(in_out))
+
+    def test_trash_archive_restore_and_mie_mp4_only(self) -> None:
+        vid = self.tela / "outputs" / "videos" / "shot1.mp4"
+        vid.write_bytes(b"mp4data")
+        self.ws.archive_or_restore({"path": str(vid)})
+        self.assertFalse(vid.exists())
+        cat = self.ws.production_catalog()
+        self.assertEqual(len(cat["trash"]), 1)
+        trash_id = cat["trash"][0]["id"]
+
+        # Restore back
+        self.ws.archive_or_restore({"restore": trash_id})
+        self.assertTrue(vid.is_file())
+        self.assertEqual(len(self.ws.production_catalog()["trash"]), 0)
+
+        # Mie non-mp4 rejected
+        mie_png = self.root / "MieTela" / "projects" / "ref.png"
+        make_rgba_png(mie_png)
+        with self.assertRaises(ValueError):
+            self.ws.resolve_generated_source(mie_png)
+
+    def test_thumbnail_and_story_material_composite_alpha_to_white(self) -> None:
+        img = self.lib_root / "alpha.png"
+        make_rgba_png(img)
+        self.ws.add_root(self.lib_root)
+
+        jpeg_bytes = encode_jpeg_white(img, (16, 16), quality=95)
+        with Image.open(io.BytesIO(jpeg_bytes)) as out_im:
+            # Corner pixel was transparent (0,0,0,0) -> must now be white (~255,255,255)
+            r, g, b = out_im.getpixel((0, 0))
+            self.assertGreater(r, 240)
+            self.assertGreater(g, 240)
+            self.assertGreater(b, 240)
+
+        vid = self.lib_root / "clip.mp4"
+        vid.write_bytes(b"mp4")
+        aud = self.lib_root / "bgm.wav"
+        aud.write_bytes(b"wav")
+
+        frames, labels = self.ws.prepare_story_material(
+            [
+                {"path": str(img), "note": "角色服装"},
+                {"path": str(vid), "note": "动作参考"},
+                {"path": str(aud), "note": "轻快钢琴"},
+            ]
+        )
+        self.assertEqual(len(frames), 4)
+        self.assertEqual(len(labels), 3)
+        self.assertIn("静态图 1", labels[0])
+        self.assertIn("图 2 至 4", labels[1])
+        self.assertIn("不得声称听过", labels[2])
+        # Decode returned base64 JPEG to verify validity
+        raw = base64.b64decode(frames[0])
+        self.assertTrue(raw.startswith(b"\xff\xd8"))
+
+    def test_resolve_library_file_refreshes_on_miss_and_catalog_quotes_special_chars(
+        self,
+    ) -> None:
+        self.ws.add_root(self.lib_root)
+        # Prime cache when root is empty
+        self.assertEqual(self.ws.search_library(str(self.lib_root))["total"], 0)
+        # Add a new file externally and browse it
+        added = self.lib_root / "fresh.png"
+        make_rgba_png(added)
+        browsed = self.ws.browse_folder(str(self.lib_root))
+        self.assertEqual(browsed["total"], 1)
+        url = browsed["items"][0]["url"]
+        # Must refresh cache on miss instead of raising 404
+        resolved, item = self.ws.resolve_library_file(url)
+        self.assertEqual(resolved, added.resolve())
+        self.assertEqual(item["name"], "fresh.png")
+
+        # Filenames with '#' and spaces must be percent-encoded in catalog URLs
+        self.ws.exports_dir.mkdir(parents=True, exist_ok=True)
+        special = self.ws.exports_dir / "cut #1 final.mp4"
+        special.write_bytes(b"mp4")
+        cat = self.ws.production_catalog()
+        urls = [entry["url"] for entry in cat["items"]]
+        self.assertTrue(
+            any("cut%20%231%20final.mp4" in u for u in urls),
+            f"Expected encoded filename in {urls}",
+        )
+
+    def test_add_root_rejects_unc_non_dir_symlink_and_junction(self) -> None:
+        with self.assertRaises(PathSecurityError):
+            self.ws.add_root("\\\\server\\share\\media")
+        with self.assertRaises(ValueError):
+            self.ws.add_root(self.root / "does_not_exist")
+        plain_file = self.root / "plain.txt"
+        plain_file.write_text("hi", encoding="utf8")
+        with self.assertRaises(ValueError):
+            self.ws.add_root(plain_file)
+
+        junc_dir = self.root / "fake_junc"
+        junc_dir.mkdir()
+        with mock.patch("media_workspace._is_junction", side_effect=lambda p: p.name == "fake_junc"):
+            with self.assertRaises(PathSecurityError):
+                self.ws.add_root(junc_dir)
+            child = junc_dir / "nested"
+            child.mkdir()
+            with self.assertRaises(PathSecurityError):
+                self.ws.add_root(child)
+
+        if sys.platform == "win32":
+            outside = self.root / "RealOutside"
+            outside.mkdir()
+            real_junc = self.root / "RealJuncRoot"
+            res = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(real_junc), str(outside)],
+                capture_output=True,
+            )
+            if res.returncode == 0:
+                try:
+                    with self.assertRaises(PathSecurityError):
+                        self.ws.add_root(real_junc)
+                finally:
+                    os.rmdir(real_junc)
+
+    def test_concurrent_scan_respects_generation_and_corrupt_moves_jsonl_is_skipped(self) -> None:
+        img = self.lib_root / "race.png"
+        make_rgba_png(img)
+        self.ws.add_root(self.lib_root)
+        # Atomic save must not leave temporary files behind
+        self.assertEqual(list(self.here.glob(".libraries-*.tmp")), [])
+        self.ws.mkdir(str(self.lib_root), "", "dest")
+
+        entered_scan = threading.Event()
+        allow_scan_finish = threading.Event()
+        orig_scan = self.ws.scan_root
+
+        def slow_scan(root: Path):
+            items = orig_scan(root)
+            entered_scan.set()
+            allow_scan_finish.wait(timeout=5)
+            return items
+
+        old_items: list[dict[str, str]] = []
+
+        def run_search():
+            res = self.ws.search_library(str(self.lib_root), refresh=True)
+            old_items.extend(res["items"])
+
+        with mock.patch.object(self.ws, "scan_root", side_effect=slow_scan):
+            t = threading.Thread(target=run_search)
+            t.start()
+            self.assertTrue(entered_scan.wait(timeout=5))
+            # Move file concurrently while scan_root is in-flight!
+            self.ws.move_file(str(self.lib_root), "dest", "race.png")
+            allow_scan_finish.set()
+            t.join(timeout=5)
+
+        # Stale scan result must NOT have poisoned self._cache!
+        self.assertEqual(len(old_items), 1)
+        stale_url = old_items[0]["url"]
+        with self.assertRaises(ResourceNotFoundError):
+            self.ws.resolve_library_file(stale_url)
+
+        # Corrupt lines in vault-moves.jsonl must not break moves_map()
+        with self.ws.audit_file.open("a", encoding="utf8") as f:
+            f.write("{broken json\n")
+            f.write('{"not": "a list"}\n')
+            f.write('["only-one"]\n')
+            f.write("[1, 2]\n")
+        moves = self.ws.moves_map()
+        self.assertIn(str(img), moves)
+        self.assertEqual(moves[str(img)][0], str((self.lib_root / "dest" / "race.png").resolve()))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,3907 @@
+// TelaCanvas ESM View & Wiring Layer.
+// Zero inline event handlers, zero global window function leaks.
+// All pure graph math, engine adapters, and director batch logic live in deep modules.
+
+import {
+  MIE_ORIGIN,
+  NATIVE_ORIGIN,
+  STUDIO_ORIGIN,
+  api,
+  callTool,
+  isLocalUrl,
+  libApi,
+  prod,
+  vaultApi,
+} from "./api.js";
+import {
+  BASE_SCENE_BOXES,
+  BoardStore,
+  DEFAULT_VIDEO_SIZE_KEYS,
+  MOTION_OPTIONS,
+  NODE_GLYPHS,
+  NODE_NAMES,
+  PAINT_DEFAULTS,
+  PAINT_GROUPS,
+  PAINT_KEYS,
+  PALETTES,
+  buildSixPartDraft,
+  cleanPaint,
+  clipList,
+  computeCustomVideoSize,
+  computeLayout,
+  computeNativeSize,
+  contrastWarnings,
+  createBoard,
+  createNativeBoard,
+  createNode,
+  createRefBoard,
+  defaultUid,
+  duplicateBoard,
+  fileTitle,
+  formatPixels,
+  imagesForNode,
+  isAllowedConnection,
+  isGen,
+  isMie,
+  isPic,
+  isSpecial,
+  normalizePromptTags,
+  reorderPicture,
+  repairLegacyBoard,
+  toggleConnection,
+  validateClipEdits,
+} from "./board-graph.js";
+import {
+  DirectorEngine,
+  PREP_TABS,
+  STORY_SKILL,
+  childrenOf,
+  createShotNodes,
+  jsonAnswer,
+  parseMarkdownImport,
+  parseShots,
+  placeShotPairs,
+  prepRequest,
+  referenceList,
+  rememberStoryboard,
+  shotRecord,
+} from "./director.js";
+import {
+  EngineStatusStore,
+  estimateLocalPressure,
+  getAdapter,
+  validateUpstreamReady,
+} from "./engines.js";
+import { createSetupView } from "./setup-view.js";
+
+const $ = (s) => document.querySelector(s);
+const panel = $("aside");
+const view = $("main");
+const vault = $("#vault");
+const choices = $("#choices");
+const toolbar = $("nav");
+const positions = $("#positions");
+const rootUI = document.documentElement;
+
+const names = { ...NODE_NAMES };
+const glyph = { ...NODE_GLYPHS };
+
+const esc = (v) =>
+  String(v ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+
+const icon = (n) => `<i data-lucide="${n}"></i>`;
+const icons = () => window.lucide?.createIcons();
+const uid = defaultUid;
+
+function actionBtn(action, txt, iconName = "chevron-right", attrs = {}) {
+  const extra = Object.entries(attrs)
+    .filter(([, v]) => v !== undefined && v !== null)
+    .map(([k, v]) => ` data-${k}="${esc(v)}"`)
+    .join("");
+  return `<button data-action="${esc(action)}"${extra}>${icon(iconName)}${esc(txt)}</button>`;
+}
+
+function optionsHtml(obj, val) {
+  return Object.entries(obj)
+    .map(
+      ([v, l]) =>
+        `<option value="${esc(v)}" ${v == val ? "selected" : ""}>${esc(l)}</option>`,
+    )
+    .join("");
+}
+
+let toastTimer;
+function toast(msg) {
+  const elToast = $("#toast");
+  elToast.textContent = msg;
+  elToast.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => {
+    elToast.hidden = true;
+  }, 5000);
+}
+window.addEventListener("unhandledrejection", (e) => {
+  toast(e.reason?.message || String(e.reason || "未知错误"));
+});
+
+// ---------- Core Deep Module Instances ----------
+
+const statusStore = new EngineStatusStore(api, names);
+let initialDb = null;
+try {
+  initialDb = JSON.parse(localStorage.telaBoards || "null");
+} catch {
+  initialDb = null;
+}
+const store = new BoardStore(initialDb);
+const get = (id) => store.getNode(id);
+const el = (n) => (n ? document.getElementById(n.id) : null);
+
+let selected = null;
+let marked = new Set();
+let drag = null;
+let temp = null;
+let pendingMenu = null;
+let gestureId = null;
+
+// Decoupled persistence & pressure preflight via BoardStore change subscription.
+function persistBoard() {
+  localStorage.telaBoards = JSON.stringify(store.db);
+  const saved = $("#saved");
+  if (saved) saved.textContent = "已自动保存";
+}
+
+function save() {
+  persistBoard();
+  queuePressure();
+}
+store.onChange(() => save());
+
+function snapshot() {
+  store.snapshot();
+}
+
+function undo() {
+  if (!store.undo(director.isBusy)) {
+    return toast("暂无可撤销操作，或任务正在运行");
+  }
+  if (panel.classList.contains("editor")) panel.hidden = true;
+  draw();
+}
+
+// ---------- Card Sizing & Width Measurement ----------
+
+const widthProbe = document.createElement("canvas").getContext("2d");
+
+function sizeCard(cardEl, n) {
+  if (!cardEl) return;
+  if (n.width) cardEl.style.width = n.width + "px";
+  if (n.height) cardEl.style.minHeight = n.height + "px";
+}
+
+function cardMinimum(cardEl) {
+  if (!cardEl || !widthProbe) return;
+  const style = getComputedStyle(cardEl);
+  const title = cardEl.querySelector(".title");
+  if (!title) return;
+  const head = getComputedStyle(title);
+  widthProbe.font = head.font || `${head.fontSize} ${head.fontFamily}`;
+  let min = parseFloat(head.paddingLeft) + parseFloat(head.paddingRight);
+  for (const child of title.childNodes) {
+    if (child.nodeType === 3) {
+      min += widthProbe.measureText(child.textContent).width;
+    } else if (!child.matches(".sp")) {
+      min += child.offsetWidth || child.getBoundingClientRect().width / store.current.z;
+    }
+  }
+  min += parseFloat(head.columnGap) * Math.max(0, title.childNodes.length - 1) + 8;
+  for (const item of cardEl.querySelectorAll(
+    ":scope > select, .workBtns button, .writeButtons button, .prepHeading button, .shotRow button, .workBtns label, .prepTabs button, :scope > .run",
+  )) {
+    if (!item.offsetHeight) continue;
+    const css = getComputedStyle(item);
+    widthProbe.font = css.font || `${css.fontSize} ${css.fontFamily}`;
+    const text = item.selectedOptions?.[0]?.textContent || item.textContent;
+    const width =
+      widthProbe.measureText(text.trim()).width +
+      parseFloat(css.paddingLeft) +
+      parseFloat(css.paddingRight) +
+      (item.matches("select") || item.querySelector("svg,input") ? 36 : 6);
+    min = Math.max(min, width);
+  }
+  const px = Math.ceil(min + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 4) + "px";
+  if (cardEl.style.getPropertyValue("--minimum") !== px) {
+    cardEl.style.setProperty("--minimum", px);
+  }
+}
+
+// ---------- Pressure Preflight (via Engine Adapters) ----------
+
+let pressureTimer = null;
+let refreshRequested = false;
+const pressureCache = new WeakMap();
+
+function queuePressure(force = false) {
+  clearTimeout(pressureTimer);
+  refreshRequested ||= force;
+  pressureTimer = setTimeout(() => {
+    const fresh = refreshRequested;
+    refreshRequested = false;
+    checkAllPressure(fresh);
+  }, 480);
+}
+
+function allowPressure(n, report) {
+  if (report.level !== "warn") return true;
+  return confirm(
+    `${names[n.k]} · 参数风险提示\n${[report.summary, ...report.messages].join("\n")}\n\n继续使用当前参数？取消后可在节点上应用建议。`,
+  );
+}
+
+function showPressure(n, report) {
+  const box = el(n)?.querySelector(".pressure");
+  if (!box) return;
+  const adapter = getAdapter(n.k);
+  const key = JSON.stringify(adapter.buildInput(n, get));
+  const title =
+    report.level === "error"
+      ? "预检未通过"
+      : report.level === "warn"
+        ? "参数风险"
+        : report.local
+          ? "默认档位内"
+          : report.budget || "参数预检";
+  box.dataset.level = report.level;
+  box.innerHTML =
+    `<details ${report.level === "ok" ? "" : "open"}><summary>${report.local ? "本地估算" : "Studio"} · ${title}</summary><div>${esc(report.summary)}</div>${report.messages.map((m) => `<p>${esc(m)}</p>`).join("")}</details>` +
+    (report.fixes || [])
+      .map(
+        (f, idx) =>
+          `<button data-fix-idx="${idx}" title="${esc(JSON.stringify(f.patch))}">一键设置 · ${esc(f.label)}</button>`,
+      )
+      .join("") +
+    (report.needsModels
+      ? '<button data-action="open-models-tab">查看模型检测</button>'
+      : "");
+  box.querySelectorAll("button[data-fix-idx]").forEach((btn) => {
+    const idx = Number(btn.dataset.fixIdx);
+    btn.addEventListener("click", () => {
+      if (n.busy || n.job || director.isBusy) return toast("请等待当前任务结束");
+      if (key !== JSON.stringify(adapter.buildInput(n, get))) {
+        return toast("参数已变化，正在重新检测");
+      }
+      snapshot();
+      Object.assign(n.p, report.fixes[idx].patch);
+      store.notify("pressure-fix");
+      draw();
+      if (!panel.hidden && panel.dataset.node === n.id) details(n.id);
+      toast("已应用建议，正在复检 · 可撤销");
+    });
+  });
+}
+
+async function checkAllPressure(force) {
+  for (const n of store.current.nodes.filter(isGen)) {
+    if (get(n.id) !== n || !el(n) || n.job || n.busy) continue;
+    const adapter = getAdapter(n.k);
+    const payload = adapter.buildInput(n, get);
+    const key = JSON.stringify(payload);
+    const old = pressureCache.get(n);
+    if (!force && old?.key === key && !old.failed) {
+      if (old.result && !el(n).querySelector(".pressure")?.hasChildNodes()) {
+        showPressure(n, old.result);
+      }
+      continue;
+    }
+    const record = { key };
+    pressureCache.set(n, record);
+    const box = el(n)?.querySelector(".pressure");
+    if (box) box.textContent = "检测参数中…";
+    try {
+      const result = await adapter.preview(n, payload, { api, statusStore });
+      if (result.failed) record.failed = true;
+      record.result = result;
+    } catch (e) {
+      record.failed = true;
+      record.result = {
+        level: "error",
+        summary: "暂无法预检 · " + e.message,
+        messages: [],
+        fixes: [],
+      };
+    }
+    if (
+      pressureCache.get(n) === record &&
+      get(n.id) === n &&
+      key === JSON.stringify(adapter.buildInput(n, get))
+    ) {
+      showPressure(n, record.result);
+    }
+  }
+}
+
+// ---------- Pixel Formatting Helpers (reading video dims from DOM at the edge) ----------
+
+function getMediaDimsForSeed(n) {
+  if (n.k !== "seedvr") return null;
+  const source = get(n.links?.[0]);
+  const videoEl = source && el(source)?.querySelector("video");
+  if (videoEl?.videoWidth && videoEl?.videoHeight) {
+    return { width: videoEl.videoWidth, height: videoEl.videoHeight };
+  }
+  return null;
+}
+
+function pixelsText(n, k, v) {
+  return formatPixels(n, k, v, {
+    getNode: get,
+    studio: statusStore.studio,
+    mediaDims: getMediaDimsForSeed(n),
+  });
+}
+
+function pixelOption(n, k, x) {
+  const [value, extra] = String(pixelsText(n, k, x)).split("（");
+  return esc(value) + (extra ? `<span>（${esc(extra)}</span>` : "");
+}
+
+function pixelNote(n, k) {
+  return ["mp", "megapixels", "target_mp", "resolution"].includes(k)
+    ? `<small class="pixelNote" data-mp="${k}" data-id="${n.id}">${esc(pixelsText(n, k, n.p[k]))}</small>`
+    : "";
+}
+
+function syncPixels(n) {
+  const out = el(n)?.querySelector(".nativeSize");
+  if (out) out.textContent = computeNativeSize(n, statusStore.studio);
+  if (!isGen(n)) return;
+  document.querySelectorAll(`[data-mp][data-id="${n.id}"]`).forEach((p) => {
+    p.textContent = pixelsText(n, p.dataset.mp, n.p[p.dataset.mp]);
+  });
+  const selects = [
+    ...(el(n)?.querySelectorAll("select[data-field-key]") || []),
+    ...(panel.dataset.node === n.id ? panel.querySelectorAll("select[data-key]") : []),
+  ];
+  for (const s of selects) {
+    const k = s.dataset.key || s.dataset.fieldKey;
+    if (["mp", "megapixels"].includes(k)) {
+      for (const o of s.options) o.innerHTML = pixelOption(n, k, o.value);
+    }
+  }
+}
+
+document.addEventListener(
+  "loadedmetadata",
+  (event) => {
+    const cardEl = event.target.closest?.("#cards article");
+    if (cardEl) {
+      store.current.nodes
+        .filter((n) => n.k === "seedvr" && n.links.includes(cardEl.id))
+        .forEach(syncPixels);
+    }
+  },
+  true,
+);
+
+// ---------- Toolbar Docking ----------
+
+function togglePositions(open) {
+  positions.hidden = !open;
+  $("#dock").setAttribute("aria-expanded", String(open));
+}
+
+function dockToolbar(side) {
+  toolbar.dataset.side = side;
+  for (const item of positions.querySelectorAll("button")) {
+    item.setAttribute("aria-pressed", String(item.dataset.side === side));
+  }
+  togglePositions(false);
+}
+
+dockToolbar(localStorage.telaDock || "top");
+$("#dock").addEventListener("click", () => togglePositions(positions.hidden));
+positions.addEventListener("click", (event) => {
+  const side = event.target.closest("button")?.dataset.side;
+  if (!side) return;
+  localStorage.telaDock = side;
+  dockToolbar(side);
+  $("#dock").focus({ preventScroll: true });
+});
+document.addEventListener("pointerdown", (e) => {
+  if (!e.target.closest("#dock, #positions")) togglePositions(false);
+  if (!e.target.closest("#choices")) dismissChoices();
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") togglePositions(false);
+});
+
+// ---------- Side Panel & Modal Helpers ----------
+
+function show(title, html, isBoards = false) {
+  panel.classList.remove("matrix", "historyView", "library", "editor", "expanded");
+  panel.classList.toggle("boards", isBoards);
+  panel.hidden = false;
+  panel.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button data-action="close-panel">${icon("x")}</button></div>${html}`;
+  panel.scrollTop = 0;
+  icons();
+}
+
+function modalStart(id, title, html) {
+  const d = $("#" + id);
+  d.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button aria-label="关闭" data-action="close-dialog">${icon("x")}</button></div>${html}`;
+  icons();
+  if (!d.open) d.showModal();
+  return d;
+}
+
+// ---------- Boards & Nodes Operations ----------
+
+function menu() {
+  show(
+    "添加节点",
+    Object.keys(names)
+      .map((k) => actionBtn("add", names[k], glyph[k] || "box", { arg: k }))
+      .join("") +
+      "<hr><p>点选已有卡片后再添加生成节点，会自动接线。也可以拖动端点自行组合。</p>",
+  );
+}
+
+function toggleBoardsMenu() {
+  if (!panel.hidden && panel.classList.contains("boards")) {
+    panel.hidden = true;
+    return;
+  }
+  show(
+    "切换画布",
+    store.db.boards
+      .map((b, i) =>
+        actionBtn("change-board", b.title, i === store.db.index ? "check" : "layers", { arg: i }),
+      )
+      .join("") +
+      "<hr>" +
+      actionBtn("rename-board", "重命名当前画布", "pencil") +
+      actionBtn("duplicate-board", "复制当前画布", "copy") +
+      actionBtn("native-board", "Turbo 3+1 · 1080p 级", "zap", { arg: "turbo" }) +
+      actionBtn("native-board", "Pika 4+2 · 多参考图", "images", { arg: "pika" }) +
+      actionBtn("ref-board", "Ref 25 步 → SeedVR2", "workflow") +
+      actionBtn("create-board", "新建视频画布", "plus", { arg: "video" }) +
+      actionBtn("create-board", "新建二阶段画布", "plus", { arg: "mie" }) +
+      actionBtn("create-board", "新建图片画布", "plus", { arg: "image" }),
+    true,
+  );
+}
+
+function renameBoard() {
+  const t = prompt("画布名称", store.current.title);
+  if (t) {
+    store.current.title = t;
+    store.notify("rename");
+    draw();
+    panel.hidden = true;
+  }
+}
+
+function createNewBoard(k) {
+  store.db.boards.push(createBoard(k, uid, names));
+  changeBoard(store.db.boards.length - 1);
+  fit();
+}
+
+function duplicateCurrentBoard() {
+  store.db.boards.push(duplicateBoard(store.current));
+  changeBoard(store.db.boards.length - 1);
+}
+
+function changeBoard(i) {
+  director.stopActive("切换画布，已暂停托管");
+  marked.clear();
+  selected = null;
+  store.selectBoard(i);
+  panel.hidden = true;
+  draw();
+  if (!store.current.x) fit();
+}
+
+function openNativeBoard(mode) {
+  const b = createNativeBoard(mode, statusStore.studio, uid);
+  store.db.boards.push(b);
+  changeBoard(store.db.boards.length - 1);
+  fit();
+  toast(
+    mode === "turbo"
+      ? "接入首帧，可再接尾帧。默认 141 帧，改为 5 秒可生成 124 帧。"
+      : "接入角色参考图，按 picture1、picture2 排序。",
+  );
+}
+
+function openRefBoard() {
+  store.db.boards.push(createRefBoard(uid));
+  changeBoard(store.db.boards.length - 1);
+  fit();
+}
+
+function addNode(k) {
+  const B = store.current;
+  snapshot();
+  const a = get(selected);
+  const n = createNode(
+    k,
+    a ? a.x + 470 : 100 - B.x / B.z,
+    a ? a.y : 115 - B.y / B.z,
+    a && (isGen({ k }) || k === "cut" || k === "story") && isAllowedConnection(a, k) ? [a.id] : [],
+    uid,
+  );
+  while (B.nodes.some((m) => Math.abs(m.x - n.x) < 340 && Math.abs(m.y - n.y) < 215)) {
+    n.y += 260;
+  }
+  B.nodes.push(n);
+  selected = n.id;
+  store.notify("add");
+  draw();
+  fit();
+  if (k === "file") pick(n.id);
+}
+
+function removeNode(id) {
+  const target = get(id);
+  if (!target) return;
+  if (target.batch) return toast("请先结束托管");
+  if (target.job || target.busy) return toast("请先取消任务");
+  snapshot();
+  store.current.nodes = store.current.nodes.filter((n) => n.id !== id);
+  store.current.nodes.forEach((n) => {
+    n.links = n.links.filter((x) => x !== id);
+  });
+  if (panel.dataset.node === id && panel.classList.contains("editor")) panel.hidden = true;
+  store.notify("remove");
+  draw();
+}
+
+function duplicateNode(id) {
+  dismissChoices();
+  const orig = get(id);
+  if (!orig) return;
+  snapshot();
+  const n = structuredClone(orig);
+  n.id = uid();
+  delete n.targets;
+  delete n.shots;
+  delete n.video;
+  if (n.shot) n.links = n.links.filter((x) => x !== n.owner);
+  delete n.shot;
+  delete n.job;
+  delete n.busy;
+  delete n.managed;
+  delete n.owner;
+  delete n.batch;
+  n.x += 38;
+  n.y += 56;
+  store.current.nodes.push(n);
+  selected = n.id;
+  store.notify("duplicate-node");
+  draw();
+}
+
+function switchKind(id, k) {
+  const updating =
+    !panel.hidden && panel.classList.contains("editor") && panel.dataset.node === id;
+  const n = get(id);
+  if (n && !n.job && !n.busy) {
+    snapshot();
+    Object.assign(n, createNode(k, n.x, n.y, n.links, uid), {
+      id,
+      url: null,
+      path: null,
+      result: null,
+      msg: null,
+      last: null,
+      auto: false,
+      review: false,
+    });
+    store.notify("switch-kind");
+  }
+  draw();
+  if (updating) details(id);
+}
+
+function setVal(id, k, v) {
+  const n = get(id);
+  if (!n) return;
+  const d = statusStore.schema[n.k]?.[k];
+  const type = d?.type || d?.anyOf?.[0]?.type || typeof n.p[k];
+  if (v === "" && type !== "string") delete n.p[k];
+  else if (["integer", "number"].includes(type)) {
+    n.p[k] = Number(v);
+  } else if (["array", "object", "boolean"].includes(type)) {
+    try {
+      n.p[k] = JSON.parse(v);
+    } catch {
+      toast("JSON 格式无效，未修改");
+      return;
+    }
+  } else {
+    n.p[k] = v;
+  }
+  if (!panel.hidden && $("#fields") && panel.dataset.node === id) {
+    const f = [...document.querySelectorAll("#fields [data-key]")].find((x) => x.dataset.key === k);
+    if (f) f.value = v;
+    if (panel.classList.contains("editor")) {
+      for (const control of el(n)?.querySelectorAll(".row [data-field-key]") || []) {
+        if (control.dataset.fieldKey === k) {
+          if (
+            control.tagName === "SELECT" &&
+            ![...control.options].some((o) => o.value === String(v))
+          ) {
+            control.add(new Option(v, v));
+          }
+          control.value = v;
+        }
+      }
+    }
+  }
+  if (n.k === "video" && k === "aspect" && n.p.mp === "custom") {
+    const customSize = computeCustomVideoSize(v);
+    if (customSize) {
+      n.p.size = customSize;
+      const sizeEl = $('#fields [data-key="size"]');
+      if (sizeEl && panel.dataset.node === id) sizeEl.value = n.p.size;
+    }
+  }
+  if (n.k === "video" && k === "mp" && v === "custom" && !n.p.size) {
+    n.p.size = "960x544";
+  }
+  store.notify("set-val");
+  syncPixels(n);
+  store.current.nodes
+    .filter((m) => ["hd", "seedvr"].includes(m.k) && m.links.includes(n.id))
+    .forEach(syncPixels);
+  requestAnimationFrame(lines);
+}
+
+// ---------- Card Rendering ----------
+
+function mediaHtml(u) {
+  if (!u) return "";
+  const tag = /\.(mp4|webm|mov|mkv|avi)/i.test(u)
+    ? "video"
+    : /\.(mp3|wav|flac|ogg|m4a)/i.test(u)
+      ? "audio"
+      : "img";
+  return `<${tag} class="media" controls src="${esc(u)}"></${tag}>`;
+}
+
+function fieldHtml(n, k, label, values) {
+  const v = n.p[k] ?? statusStore.schema[n.k]?.[k]?.default ?? "";
+  const attrs = `data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
+  return `<div><label>${esc(label)}</label>${
+    values
+      ? `<select ${attrs}>${["mp", "megapixels"].includes(k) ? "<button><selectedcontent></selectedcontent></button>" : ""}${values
+          .map((x) => `<option value="${esc(x)}" ${x == v ? "selected" : ""}>${pixelOption(n, k, x)}</option>`)
+          .join("")}</select>`
+      : `<input type="number" step="any" value="${esc(v)}" ${attrs}>`
+  }</div>`;
+}
+
+function fileNumberHtml(n) {
+  if (!isPic(n)) return "";
+  const consumers = store.current.nodes.filter(
+    (o) => o.links.includes(n.id) && ["video", "image", "mie", "swap"].includes(o.k),
+  );
+  if (consumers.length !== 1) return consumers.length ? "<small>编号见各生成节点</small>" : "";
+  const target = consumers[0];
+  const pics = imagesForNode(store.current, target);
+  const idx = pics.indexOf(n);
+  return `<select class="fileNumber" title="调整图像编号" data-change="order-pic" data-node="${target.id}" data-from="${idx}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), idx)}</select>`;
+}
+
+function pictureStripHtml(n) {
+  const pics = imagesForNode(store.current, n);
+  if (!pics.length || !["video", "image", "mie", "swap"].includes(n.k)) return "";
+  return (
+    '<div class="pictures">' +
+    pics
+      .map(
+        (a, i) =>
+          `<div title="${esc(a.path)}"><img src="${esc(a.url)}"><select title="调整引用顺序" data-change="order-pic" data-node="${n.id}" data-from="${i}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), i)}</select></div>`,
+      )
+      .join("") +
+    "</div>"
+  );
+}
+
+function chainHtml(n) {
+  if (!isGen(n)) return "";
+  if (["seedvr", "hd", "upscale"].includes(n.k)) {
+    return `<label>上游完成后</label><select data-change="node-auto" data-node="${n.id}">${optionsHtml({ review: "等待审核 · 手动启动", auto: "自动启动此节点" }, n.auto ? "auto" : "review")}</select>`;
+  }
+  return ["video", "mie", "swap"].includes(n.k)
+    ? (n.k === "video"
+        ? `<small class="nativeSize">${esc(computeNativeSize(n, statusStore.studio))}</small>`
+        : "") +
+        actionBtn("branch-seedvr", "接 SeedVR2 超分", "git-branch", { node: n.id })
+    : "";
+}
+
+function writerButtonsHtml(n) {
+  return `<div class="writeButtons">${actionBtn("write-prompt", "AI 扩写", "sparkles", { node: n.id, method: "write" })}${actionBtn("write-prompt", "六段结构", "list-tree", { node: n.id, method: "structure" })}</div>`;
+}
+
+function referencePanelHtml(n) {
+  const refs = referenceList(n, get);
+  const id = n.id;
+  return `<section class="prepSources"><div class="prepHeading"><strong>参考素材 · ${refs.length}</strong><div class="sp"></div>${actionBtn("pick", "添加", "plus", { node: id })}</div>
+    <div class="prepRefs">${
+      refs
+        .map(
+          (ref, i) => `<div class="prepRef">
+          <button class="prepThumb" title="定位原节点" data-action="jump" data-node="${ref.id}">${ref.url ? (ref.kind === "视频" ? `<video src="${esc(ref.url)}" muted preload="metadata"></video>` : ref.kind === "图片" ? `<img src="${esc(ref.url)}">` : icon("music")) : icon("type")}</button>
+          <div><div class="prepHeading"><b>${String(i + 1).padStart(2, "0")}　${ref.kind}</b><div class="sp"></div>${ref.kind === "图片" ? `<label title="拆分时也将本图连入各个新视频节点"><input type="checkbox" ${n.carry?.[ref.id] ? "checked" : ""} data-change="carry-ref" data-node="${id}" data-ref="${ref.id}">随镜头</label>` : ""}<button title="断开参考" data-action="unref-story" data-node="${id}" data-ref="${ref.id}">${icon("x")}</button></div>
+          <input maxlength="500" value="${esc(ref.note)}" placeholder="${ref.kind === "音频" ? "仅备注，如轻快钢琴" : "用途，如只参考发型"}" data-input="ref-note" data-node="${id}" data-ref="${ref.id}"></div></div>`,
+        )
+        .join("") ||
+      `<button class="refEmpty" data-action="pick" data-node="${id}">${icon("image-plus")}拖入素材或点击添加<small>也可以从节点圆点连入</small></button>`
+    }</div>
+    <small>图片看全图，视频取 3 帧，音频只读备注。勾选「随镜头」可将图片接入新分镜。</small>
+    </section>`;
+}
+
+function prepWorkspaceHtml(n, b, area) {
+  const tab = n.prepTab || (parseShots(n.md).length ? "md" : "script");
+  const id = n.id;
+  const tips = {
+    script: "剧本会显示在这里，可以直接改写。",
+    md: "每镜另起一行，正文也可写在标题下方。\n镜头 1：列车进站\n镜头 2：车门打开",
+    inventory: "AI 将按编号整理已有素材及可用细节。",
+    missing: "缺少的角色、场景、道具和建议生成提示词。",
+    questions: "点击追问，AI 会结合参考素材向你提问。",
+  };
+  return `<div class="port in"></div><div class="port out" style="pointer-events:none"></div><div class="prepGrid">
+    <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${referencePanelHtml(n)}</div>
+    <div class="prepManuscript"><div class="prepTabs">${Object.entries(PREP_TABS)
+      .map(
+        ([k, t]) =>
+          `<button data-tab="${k}" aria-pressed="${tab === k}" data-action="tab-prep" data-node="${id}" data-arg="${k}">${t}${n[k] ? " ·" : ""}</button>`,
+      )
+      .join("")}</div>
+    ${Object.keys(PREP_TABS)
+      .map(
+        (k) =>
+          `<div data-prep="${k}" ${k === tab ? "" : "hidden"}><textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}">${esc(n[k])}</textarea></div>`,
+      )
+      .join("")}
+    ${area("feedback", "回答问题，或输入修改意见…", 2)}
+    <div class="workBtns">${b("ask", "追问", "messages-square")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
+    </div></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}<div class="sp"></div>
+    ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
+    <label class="loadMD">读入 MD<input hidden type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>`;
+}
+
+function workCardHtml(n) {
+  const id = n.id;
+  const b = (fn, t, i = "chevron-right", arg) =>
+    actionBtn("work", t, i, { node: id, work: fn, arg });
+  const area = (k, h, rows) =>
+    `<textarea rows="${rows}" placeholder="${h}" data-input="node-prop" data-node="${id}" data-prop="${k}">${esc(n[k])}</textarea>`;
+  const check = (k, t, def = false) =>
+    `<label><input type="checkbox" ${(n[k] ?? def) ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="${k}"> ${t}</label>`;
+
+  let body = "";
+  if (n.k === "story") {
+    const shots = childrenOf(n, get);
+    body =
+      prepWorkspaceHtml(n, b, area) +
+      `<details class="skillInfo"><summary>导演技能 · 剧本拆解　已启用</summary><pre>${esc(Object.values(STORY_SKILL).join("\n\n"))}</pre></details>` +
+      `${n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""}
+      <details ${shots.length || n.batch ? "open" : ""}><summary>托管与审核 · ${shots.length} 镜</summary>
+      <div class="workBtns">${check("scriptGate", "剧本确认", true)}${check("shotGate", "逐镜确认", true)}${check("reviewAI", "AI 抽帧审片")}${check("hd", "SeedVR2 超分")}${check("cutGate", "导出前确认", true)}</div>
+      ${shots
+        .map(
+          (a, i) =>
+            `<div class="shotRow"><input type="checkbox" ${a.skip ? "" : "checked"} ${n.batch && !n.batch.selecting ? "disabled" : ""} data-change="shot-skip" data-node="${id}" data-shot="${a.id}">${actionBtn("jump", a.shot, "focus", { node: a.video })}${actionBtn("prioritize", "前移", "arrow-up", { node: id, idx: i })}${b("single", "单镜", "play", a.id)}</div>`,
+        )
+        .join("")}
+      </details><div class="workBtns">${b("auto", "启动托管", "play")}${n.batch ? b("continue", "批准并继续", "check") + b("end", "结束托管", "square") : ""}${b("scene", "搭建场景", "box")}</div>`;
+  } else if (n.k === "scene") {
+    body =
+      area("idea", "场景描述，例如一条街道两侧是高低不同的楼房", 3) +
+      `<canvas width="400" height="232"></canvas><input aria-label="旋转视角" type="range" min="0" max="360" value="${n.angle ?? 35}" data-input="scene-angle" data-node="${id}"><div class="workBtns">${b("layout", "AI 布景", "box")}${b("blend", "保存 .blend", "download")}</div>`;
+  } else {
+    const clips = clipList(n);
+    body = `<div class="port in"></div>${mediaHtml(n.url) || "<small>将已生成的视频连入左侧端口</small>"}<div class="timeline">${clips.map((c, i) => `<button style="flex:${Math.max(0.5, (c.end || 5) - c.start)}" data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips
+      .map(
+        (c, i) =>
+          `<div class="shotRow"><button title="预览" data-action="preview-clip" data-node="${id}" data-idx="${i}">▶ ${i + 1}</button>${["start", "end"]
+            .map(
+              (k) =>
+                `<input type="number" min="0" step=".1" placeholder="片尾" title="${k === "start" ? "入点" : "出点"}（秒）" value="${c[k] ?? ""}" data-change="trim-clip" data-node="${id}" data-idx="${i}" data-prop="${k}">`,
+            )
+            .join("")}${actionBtn("move-clip", "", "arrow-up", { node: id, idx: i })}${actionBtn("remove-clip", "", "x", { node: id, idx: i })}</div>`,
+      )
+      .join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}`;
+  }
+  return `<article id="${id}" class="workNode ${n.k} ${selected === id ? "focus" : ""}" style="left:${n.x}px;top:${n.y}px"><div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</article>`;
+}
+
+function cardHtml(n) {
+  if (isSpecial(n.k)) return workCardHtml(n);
+  const k = n.k;
+  const id = n.id;
+  const f = (...a) => fieldHtml(n, ...a);
+  const g = isGen(n);
+  const videoMpKeys = [
+    ...(Object.keys(statusStore.studio.video_size_map || {}).length
+      ? Object.keys(statusStore.studio.video_size_map)
+      : DEFAULT_VIDEO_SIZE_KEYS),
+    "custom",
+  ];
+  const body =
+    k === "text"
+      ? `<textarea placeholder="描述主体、动作、场景和镜头…" data-input="node-prop" data-node="${id}" data-prop="text">${esc(n.text)}</textarea>${writerButtonsHtml(n)}`
+      : k === "file"
+        ? mediaHtml(n.url) ||
+          `<button class="drop" data-action="pick" data-node="${id}">${icon("upload")}点击或拖入素材<small>图片 · 视频 · 音频</small></button>`
+        : `<select title="切换工作流" data-change="switch-kind" data-node="${id}">${optionsHtml(
+            Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
+            k,
+          )}</select><div class="row">${
+            ["image", "video", "mie"].includes(k)
+              ? f("aspect", "画幅", ["16:9", "9:16", "1:1", "4:3", "3:4"]) +
+                (k === "image"
+                  ? f("megapixels", "分辨率", ["4mp", "8mp", "16mp"])
+                  : f("mp", "像素 MP", k === "video" ? videoMpKeys : [0.38, 0.5, 0.98, 1.5, 2]) +
+                    (k === "mie" ? f("frames", "帧数") : f("seconds", "时长 / 秒")))
+              : k === "seedvr"
+                ? f("resolution", "输出短边（像素）") + f("batch_size", "每批帧数")
+                : k === "hd"
+                  ? f("target_mp", "目标 MP") + f("denoise", "降噪强度")
+                  : ""
+          }</div>${pixelNote(
+            n,
+            ["hd", "image", "video", "mie", "seedvr"].includes(k)
+              ? { hd: "target_mp", image: "megapixels", seedvr: "resolution" }[k] || "mp"
+              : "",
+          )}${pictureStripHtml(n)}${chainHtml(n)}<div style="height:12px"></div>${
+            mediaHtml(n.url) ||
+            `<div class="drop">${icon(k === "image" ? "image" : "film")}${k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"}</div>`
+          }<div class="status"></div><button class="dark run" data-action="run" data-node="${id}"></button>`;
+
+  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : ""}${selected === id ? "focus" : ""}" style="left:${n.x}px;top:${n.y}px;"><div class="title">${icon(glyph[k] || "box")}${
+    g
+      ? k === "video" && n.p.steps === 25 && n.p.checkpoint?.includes("ref2va")
+        ? "Ref · 25 步"
+        : "生成节点"
+      : k === "file"
+        ? fileTitle(n)
+        : esc(n.shot || names[k])
+  }<div class="sp"></div>${
+    g
+      ? actionBtn("details", "细节", "sliders-horizontal", { node: id })
+      : `<button title="节点操作" data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button>`
+  }</div>${body}${k === "file" ? fileNumberHtml(n) : ""}${
+    g
+      ? '<div class="port in"></div>'
+      : n.shot && n.links.includes(n.owner)
+        ? '<div class="port in" style="pointer-events:none"></div>'
+        : ""
+  }<div class="port out"></div></article>`;
+}
+
+function status(n) {
+  const cardEl = el(n);
+  if (!cardEl || !isGen(n)) return;
+  const runBtn = cardEl.querySelector(".run");
+  runBtn.disabled = !!n.busy;
+  const box = cardEl.querySelector(".status");
+  let meter = box.querySelector("progress");
+  if (n.job) {
+    if (!meter) {
+      meter = document.createElement("progress");
+      meter.max = 100;
+      box.prepend(meter);
+    }
+    if (n.pct == null) meter.removeAttribute("value");
+    else meter.value = n.pct;
+  } else {
+    meter?.remove();
+  }
+  let msg = box.querySelector("span");
+  const label = (n.gate ? "⌛ 完成后人工审核 · " : "") + (n.msg || "");
+  if (label) {
+    if (!msg) {
+      msg = document.createElement("span");
+      box.append(msg);
+    }
+    msg.textContent = label;
+  } else {
+    msg?.remove();
+  }
+  runBtn.textContent = n.busy
+    ? "正在检查…"
+    : n.job
+      ? "停止任务"
+      : n.k === "seedvr"
+        ? n.review
+          ? "审核通过，开始超分"
+          : "开始超分"
+        : n.k === "hd"
+          ? "高清重建"
+          : n.k === "mie"
+            ? "生成预览"
+            : "开始生成";
+}
+
+// Pure view projection — decoupled from save() & queuePressure()!
+function draw() {
+  const B = store.current;
+  $("#boards").innerHTML = esc(B.title) + icon("chevron-down");
+  $("#cards").innerHTML = B.nodes.map(cardHtml).join("");
+  if (selected && !marked.has(selected)) marked.clear();
+  for (const key of marked) if (!get(key)) marked.delete(key);
+  reflectSelection();
+  B.nodes.forEach(status);
+  monitorBatch();
+  for (const n of B.nodes) {
+    const a = el(n);
+    if (localStorage.grabMode !== "title") {
+      a.insertAdjacentHTML(
+        "afterbegin",
+        '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>',
+      );
+    }
+    sizeCard(a, n);
+    a.insertAdjacentHTML(
+      "beforeend",
+      `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" data-resize="1" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`,
+    );
+    if (isGen(n)) {
+      a.querySelector(".run")?.insertAdjacentHTML("beforebegin", '<div class="pressure"></div>');
+    }
+    if (n.k === "scene") paintScene(n);
+  }
+  icons();
+  B.nodes.forEach((n) => cardMinimum(el(n)));
+  for (const n of B.nodes) {
+    if (!isGen(n)) continue;
+    const cached = pressureCache.get(n);
+    if (cached?.result) {
+      const adapter = getAdapter(n.k);
+      if (cached.key === JSON.stringify(adapter.buildInput(n, get))) {
+        showPressure(n, cached.result);
+      }
+    }
+  }
+  transform();
+  lines();
+}
+
+function transform() {
+  const B = store.current;
+  $("#world").style.transform = `translate(${B.x}px,${B.y}px) scale(${B.z})`;
+  view.style.backgroundPosition = `${B.x}px ${B.y}px`;
+  view.style.backgroundSize = `${22 * B.z}px ${22 * B.z}px`;
+  if (!drag) $("#scale").textContent = Math.round(B.z * 100) + "%";
+}
+
+let lastLines = null;
+function lines() {
+  const B = store.current;
+  let svg = "";
+  const hint = $("#hint");
+  const bounds = hint.getBoundingClientRect();
+  hint.style.visibility = B.nodes.some((n) => {
+    const a = el(n)?.getBoundingClientRect();
+    return (
+      a &&
+      a.bottom >= bounds.top - 8 &&
+      a.top < bounds.bottom &&
+      a.right >= bounds.left &&
+      a.left <= bounds.right
+    );
+  })
+    ? "hidden"
+    : "visible";
+
+  function addCurve(a, x, y, live = false) {
+    const l = a.x + el(a).offsetWidth;
+    const t = a.y + el(a).offsetHeight / 2;
+    const d = Math.max(55, Math.abs(x - l) * 0.5);
+    const path = `M${l} ${t} C${l + d} ${t} ${x - d} ${y} ${x} ${y}`;
+    svg += `<path class="wireBase" d="${path}"/><path class="wireFlow ${live ? "live" : ""}" d="${path}"/>`;
+  }
+  const busy = (n) => n.job || n.busy || director.lock?.n === n;
+  for (const n of B.nodes) {
+    for (const id of n.links) {
+      const a = get(id);
+      if (a && el(a) && el(n)) {
+        addCurve(a, n.x, n.y + el(n).offsetHeight / 2, busy(n) || busy(a));
+      }
+    }
+  }
+  if (temp && temp.x != null && el(temp.n)) {
+    if (temp.reverse) {
+      const x = temp.n.x;
+      const y = temp.n.y + el(temp.n).offsetHeight / 2;
+      svg += `<path d="M${temp.x} ${temp.y} C${temp.x + 70} ${temp.y} ${x - 70} ${y} ${x} ${y}" fill="none" stroke="var(--wire)" stroke-width="var(--thickness)"/>`;
+    } else {
+      addCurve(temp.n, temp.x, temp.y);
+    }
+  }
+  if (svg !== lastLines) {
+    $("#lines").innerHTML = svg;
+    lastLines = svg;
+  }
+}
+
+function fit() {
+  fitNodes(store.current.nodes);
+}
+
+function fitNodes(nodes) {
+  if (!nodes.length) return;
+  const B = store.current;
+  const l = Math.min(...nodes.map((n) => n.x));
+  const t = Math.min(...nodes.map((n) => n.y));
+  const w = Math.max(...nodes.map((n) => n.x + (el(n)?.offsetWidth || 320))) - l;
+  const h = Math.max(...nodes.map((n) => n.y + (el(n)?.offsetHeight || 200))) - t;
+  const margin = !vault.hidden && innerWidth > 860 ? vault.offsetWidth + 24 : 0;
+  const end =
+    !panel.hidden && !panel.classList.contains("boards") && innerWidth - margin > 920
+      ? panel.offsetWidth + 24
+      : 0;
+  B.z = Math.max(
+    0.12,
+    Math.min(1.12, (view.clientWidth - margin - end - 105) / w, (view.clientHeight - 176) / h),
+  );
+  B.x = (view.clientWidth + margin - end - w * B.z) / 2 - l * B.z;
+  B.y = (view.clientHeight - h * B.z) / 2 - t * B.z;
+  transform();
+  save();
+}
+
+let zoomTimer = null;
+window.addEventListener("pagehide", () => {
+  if (zoomTimer) save();
+});
+
+function zoom(s, x = view.clientWidth / 2, y = view.clientHeight / 2) {
+  const B = store.current;
+  const z = Math.min(2.4, Math.max(0.12, B.z * s));
+  B.x = x - ((x - B.x) * z) / B.z;
+  B.y = y - ((y - B.y) * z) / B.z;
+  B.z = z;
+  transform();
+  clearTimeout(zoomTimer);
+  zoomTimer = setTimeout(() => {
+    zoomTimer = null;
+    save();
+    lines();
+  }, 160);
+}
+
+function layout() {
+  snapshot();
+  const sizes = new Map(
+    store.current.nodes.map((n) => [
+      n.id,
+      { width: el(n)?.offsetWidth || 320, height: el(n)?.offsetHeight || 200 },
+    ]),
+  );
+  computeLayout(store.current, sizes);
+  store.notify("layout");
+  draw();
+  fit();
+}
+
+// ---------- Resize & Canvas Gestures ----------
+
+function resetNodeSize(button) {
+  const n = get(button.closest("article")?.id);
+  if (!n) return;
+  snapshot();
+  delete n.width;
+  delete n.height;
+  store.notify("reset-size");
+  draw();
+}
+
+function startResizeNode(e, grip) {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const cardEl = grip.closest("article");
+  const n = get(cardEl.id);
+  const width = cardEl.offsetWidth;
+  const height = cardEl.offsetHeight;
+  const z = store.current.z;
+  selectNodes([n.id]);
+  let moved = false;
+  grip.setPointerCapture(e.pointerId);
+  const onMove = (event) => {
+    if (!moved) {
+      snapshot();
+      moved = true;
+    }
+    n.width = Math.max(1, Math.round(width + (event.clientX - e.clientX) / z));
+    n.height = Math.max(1, Math.round(height + (event.clientY - e.clientY) / z));
+    sizeCard(cardEl, n);
+    lines();
+  };
+  const onLost = () => {
+    grip.removeEventListener("pointermove", onMove);
+    grip.removeEventListener("lostpointercapture", onLost);
+    save();
+  };
+  grip.addEventListener("pointermove", onMove);
+  grip.addEventListener("lostpointercapture", onLost);
+}
+
+view.addEventListener("wheel", (e) => {
+  if (drag || temp) {
+    e.preventDefault();
+    return;
+  }
+  if (e.target.closest("textarea,select,.workNode details,.clipList,.timeline,.prepRefs")) return;
+  e.preventDefault();
+  zoom(e.deltaY > 0 ? 0.91 : 1.1, e.clientX, e.clientY - 64);
+});
+
+function dismissChoices() {
+  choices.hidden = true;
+  pendingMenu = null;
+}
+
+function nodeMenu(e, source = null, reverse = false) {
+  const B = store.current;
+  const x = e.clientX;
+  const y = e.clientY;
+  const keys = Object.keys(names).filter(
+    (k) => !source || (reverse ? isAllowedConnection({ k }, source.k) : isAllowedConnection(source, k)),
+  );
+  pendingMenu = { x: (x - B.x) / B.z, y: (y - 64 - B.y) / B.z, source, reverse };
+  choices.innerHTML =
+    `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>` +
+    keys.map((k) => actionBtn("place-node", names[k], glyph[k] || "box", { arg: k })).join("");
+  choices.hidden = false;
+  icons();
+  choices.style.left = Math.max(8, Math.min(innerWidth - choices.offsetWidth - 8, x + 6)) + "px";
+  choices.style.top = Math.max(66, Math.min(innerHeight - choices.offsetHeight - 8, y + 4)) + "px";
+}
+
+function placeNode(k) {
+  if (!pendingMenu) return;
+  const B = store.current;
+  const { x, y, source, reverse } = pendingMenu;
+  dismissChoices();
+  if (source && get(source.id) !== source) return;
+  snapshot();
+  const n = createNode(k, x - (reverse ? 390 : 0), y - 40, source && !reverse ? [source.id] : [], uid);
+  if (source && reverse) source.links.push(n.id);
+  B.nodes.push(n);
+  selected = n.id;
+  draw();
+  if (source) n.y = y - el(n).offsetHeight / 2;
+  el(n).style.top = n.y + "px";
+  const rect = el(n).getBoundingClientRect();
+  const left = vault.hidden ? 10 : vault.getBoundingClientRect().right + 8;
+  const right =
+    panel.hidden || panel.classList.contains("boards")
+      ? innerWidth - 10
+      : panel.getBoundingClientRect().left - 8;
+  if (right - left > rect.width) {
+    B.x += Math.max(left - rect.left, Math.min(0, right - rect.right));
+  }
+  B.y += Math.max(80 - rect.top, Math.min(0, innerHeight - rect.bottom - 10));
+  transform();
+  lines();
+  save();
+  if (!panel.hidden && panel.classList.contains("editor") && source?.id === panel.dataset.node) {
+    details(source.id);
+  }
+}
+
+function blankMenu(e) {
+  if (e.target.closest("article") || e.ctrlKey || e.metaKey) return;
+  e.preventDefault();
+  nodeMenu(e);
+}
+view.addEventListener("dblclick", blankMenu);
+view.addEventListener("contextmenu", (e) => {
+  const head = e.target.closest("article .title, article .dragBand");
+  if (!head) return blankMenu(e);
+  e.preventDefault();
+  nodeActions(
+    {
+      getBoundingClientRect: () => ({
+        top: e.clientY,
+        bottom: e.clientY,
+        right: e.clientX + 135,
+      }),
+    },
+    head.closest("article").id,
+  );
+});
+
+const marquee = document.createElement("div");
+marquee.id = "marquee";
+marquee.hidden = true;
+view.append(marquee);
+
+const countMark = document.createElement("div");
+countMark.id = "selectionInfo";
+countMark.hidden = true;
+document.body.append(countMark);
+
+function reflectSelection() {
+  for (const a of document.querySelectorAll("#cards article")) {
+    a.classList.toggle("focus", marked.has(a.id) || a.id === selected);
+  }
+  countMark.hidden = marked.size < 2;
+  countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
+}
+
+function selectNodes(ids) {
+  marked = new Set(ids);
+  selected = marked.size === 1 ? [...marked][0] : undefined;
+  reflectSelection();
+}
+
+function selectBox(e) {
+  const { sx, sy, bounds, cards, base } = drag;
+  const l = Math.min(sx, e.clientX);
+  const t = Math.min(sy, e.clientY);
+  const r = Math.max(sx, e.clientX);
+  const b = Math.max(sy, e.clientY);
+  marquee.hidden = false;
+  Object.assign(marquee.style, {
+    left: l - bounds.left + "px",
+    top: t - bounds.top + "px",
+    width: r - l + "px",
+    height: b - t + "px",
+  });
+  const ids = cards
+    .filter(([, rect]) => rect.left < r && rect.right > l && rect.top < b && rect.bottom > t)
+    .map(([id]) => id);
+  selectNodes([...base, ...ids]);
+}
+
+let motionFrame = 0;
+let lastMotion = null;
+function flushMotion() {
+  cancelAnimationFrame(motionFrame);
+  motionFrame = 0;
+  if (lastMotion) moveCanvas(lastMotion);
+  lastMotion = null;
+}
+
+function stopGesture() {
+  if (gestureId === null) return;
+  flushMotion();
+  marquee.hidden = true;
+  if (drag?.moved && !drag.selecting) save();
+  const id = gestureId;
+  gestureId = null;
+  document.body.classList.remove("canvasGesture");
+  temp = drag = null;
+  if (view.hasPointerCapture(id)) view.releasePointerCapture(id);
+  lines();
+}
+
+view.addEventListener("lostpointercapture", (e) => {
+  if (e.pointerId === gestureId) stopGesture();
+});
+window.addEventListener("blur", stopGesture);
+view.addEventListener("dragstart", (e) => {
+  if (!e.target.closest("textarea,input,[contenteditable=true]")) e.preventDefault();
+});
+
+view.addEventListener("pointerdown", (e) => {
+  const grip = e.target.closest("[data-resize]");
+  if (grip) return startResizeNode(e, grip);
+  if (e.button !== 0 || !e.isPrimary || gestureId !== null) return;
+  const a = e.target.closest("article");
+  const n = a && get(a.id);
+  const ctrl = e.ctrlKey || e.metaKey;
+  if (e.target.closest("button,input,select,textarea,video,audio,summary,label,a,[contenteditable=true]")) {
+    if (n && !marked.has(n.id)) selectNodes([n.id]);
+    return;
+  }
+  const port = e.target.closest(".port");
+  const handle = e.target.closest(localStorage.grabMode === "title" ? ".title" : ".dragBand");
+  if (port) {
+    selectNodes([n.id]);
+    temp = { n, reverse: !!e.target.closest(".in") };
+  } else if (ctrl && n && !handle) {
+    e.preventDefault();
+    const ids = new Set(marked);
+    if (selected) ids.add(selected);
+    if (!ids.delete(n.id)) ids.add(n.id);
+    selectNodes(ids);
+    return;
+  } else if (!a || handle) {
+    const before = new Set(marked);
+    if (selected) before.add(selected);
+    if (!a) {
+      if (!ctrl || !e.shiftKey) selectNodes([]);
+    } else if (!before.has(n.id)) {
+      selectNodes(ctrl ? [...before, n.id] : [n.id]);
+    }
+    drag = {
+      n,
+      x: e.clientX,
+      y: e.clientY,
+      sx: e.clientX,
+      sy: e.clientY,
+      moved: false,
+      selecting: !a && ctrl,
+      toggle: n && ctrl && before.has(n.id),
+      before,
+      members: n ? store.current.nodes.filter((m) => marked.has(m.id) || n === m) : [],
+    };
+    if (drag.selecting) {
+      drag.base = e.shiftKey ? [...before] : [];
+      drag.bounds = view.getBoundingClientRect();
+      drag.cards = store.current.nodes.map((m) => [m.id, el(m).getBoundingClientRect()]);
+    }
+  } else if (n && !marked.has(n.id)) {
+    selectNodes([n.id]);
+  }
+  if (drag || temp) {
+    e.preventDefault();
+    if (document.activeElement?.matches("input, textarea, select")) document.activeElement.blur();
+    window.getSelection()?.removeAllRanges();
+    gestureId = e.pointerId;
+    view.setPointerCapture(gestureId);
+    document.body.classList.add("canvasGesture");
+  }
+});
+
+window.addEventListener("pointermove", (e) => {
+  if (e.pointerId === gestureId) {
+    lastMotion = e;
+    if (!motionFrame) motionFrame = requestAnimationFrame(flushMotion);
+  }
+});
+
+function moveCanvas(e) {
+  if (e.pointerId !== gestureId) return;
+  const B = store.current;
+  if (temp) {
+    temp.x = (e.clientX - B.x) / B.z;
+    temp.y = (e.clientY - 64 - B.y) / B.z;
+    lines();
+  }
+  if (!drag) return;
+  if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;
+  if (!drag.moved && drag.n) snapshot();
+  drag.moved = true;
+  if (drag.selecting) return selectBox(e);
+  const { n, x, y } = drag;
+  const dx = e.clientX - x;
+  const dy = e.clientY - y;
+  drag.x = e.clientX;
+  drag.y = e.clientY;
+  if (!n) {
+    B.x += dx;
+    B.y += dy;
+    transform();
+    return;
+  }
+  for (const m of drag.members) {
+    if (!el(m)) continue;
+    m.x += dx / B.z;
+    m.y += dy / B.z;
+    el(m).style.left = m.x + "px";
+    el(m).style.top = m.y + "px";
+  }
+  lines();
+}
+
+window.addEventListener("pointerup", (e) => {
+  if (e.pointerId !== gestureId) return;
+  flushMotion();
+  if (drag) {
+    moveCanvas(e);
+    if (!drag.moved && drag.toggle) {
+      drag.before.delete(drag.n.id);
+      selectNodes(drag.before);
+    }
+  }
+  if (temp) {
+    const hit = document.elementFromPoint(e.clientX, e.clientY);
+    const target = get(hit?.closest("article")?.id);
+    if (!target && view.contains(hit)) {
+      nodeMenu(e, temp.n, temp.reverse);
+    } else if (target) {
+      const [a, b] = temp.reverse ? [target, temp.n] : [temp.n, target];
+      snapshot();
+      if (toggleConnection(store.current, a.id, b.id)) {
+        if (!panel.hidden && panel.classList.contains("editor") && panel.dataset.node === b.id) {
+          details(b.id);
+        }
+        store.notify("connect");
+      } else {
+        store.undoStack.pop();
+        toast("节点不兼容或连接会形成回路");
+      }
+    }
+    temp = null;
+    if (target) draw();
+    else lines();
+    save();
+  }
+  stopGesture();
+});
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+    dismissChoices();
+    stopGesture();
+    selectNodes([]);
+  }
+  if (document.querySelector("dialog[open]")) return;
+  if (e.target.matches("textarea,input,select")) return;
+  if (e.key === "Delete" && marked.size > 1) {
+    return toast("已选多项，按 Esc 退出多选后可单独删除");
+  }
+  if (e.key === "Delete" && get(selected)) removeNode(selected);
+  if (e.ctrlKey && e.key === "z") undo();
+});
+
+// ---------- File Upload & Drag-Drop ----------
+
+function pick(id) {
+  const picker = $("#picker");
+  picker.value = "";
+  picker.onchange = (e) => importFiles(get(id), [...e.target.files]);
+  picker.click();
+}
+
+async function importFiles(anchor, files, e) {
+  if (!files.length) return;
+  const B = store.current;
+  const owner = B;
+  const first = anchor?.k === "file" ? anchor : null;
+  const targets = first
+    ? B.nodes.filter((o) => o.links.includes(first.id))
+    : anchor && (isGen(anchor) || anchor.k === "story")
+      ? [anchor]
+      : [];
+  const x = first?.x ?? (targets.length ? anchor.x - 400 : (e.clientX - B.x) / B.z);
+  let y = first?.y ?? (targets.length ? anchor.y : (e.clientY - 64 - B.y) / B.z);
+  snapshot();
+  for (const [i, file] of files.entries()) {
+    if (owner !== store.current) break;
+    let n = i === 0 && first ? first : null;
+    if (!n) {
+      while (B.nodes.some((a) => Math.abs(a.x - x) < 330 && Math.abs(a.y - y) < 255)) y += 275;
+      n = createNode("file", x, y, [], uid);
+      B.nodes.push(n);
+      for (const t of targets) t.links.push(n.id);
+    }
+    await uploadFile(n, file);
+  }
+  if (owner === store.current && files.length > 1) fit();
+}
+
+async function uploadFile(n, file) {
+  if (!file) return;
+  const form = new FormData();
+  form.append("file", file);
+  toast("正在导入…");
+  const r = await api("/t/api/upload", form);
+  n.path = r.path;
+  n.url = STUDIO_ORIGIN + r.url;
+  store.notify("upload");
+  draw();
+  toast("已导入 " + file.name);
+}
+
+view.addEventListener("dragover", (e) => e.preventDefault());
+view.addEventListener("drop", (e) => {
+  if (e.dataTransfer.types.includes("application/x-tela")) {
+    e.preventDefault();
+    return putAsset(+e.dataTransfer.getData("application/x-tela"), e);
+  }
+  e.preventDefault();
+  return importFiles(get(e.target.closest("article")?.id), [...e.dataTransfer.files], e);
+});
+
+// ---------- Generation Execution & Polling (via Symmetric Engine Adapters) ----------
+
+async function prepareMedia(p) {
+  const keys = [
+    "ref_items",
+    "ref_images",
+    "ref_image",
+    "first_frame",
+    "last_frame",
+    "audio_file",
+    "control_media",
+    "guide_video",
+    "role_image",
+    "extra_ref_images",
+    "canvas_path",
+    "mask_path",
+    "input_path",
+    "ref_mask",
+  ];
+  const files = keys.flatMap((k) => p[k] || []).filter(Boolean);
+  if (!files.length) return p;
+  const map = await callTool("stage", { files });
+  for (const k of keys) {
+    if (p[k]) {
+      p[k] = Array.isArray(p[k]) ? p[k].map((x) => map[x] || x) : map[p[k]] || p[k];
+    }
+  }
+  return p;
+}
+
+async function runNode(id, owner = store.current) {
+  const findNode = (x) => owner.nodes.find((o) => o.id === x);
+  const n = findNode(id);
+  if (!n) return;
+  if (n.job) return cancelNode(n);
+  if (!director.lock?.n?.batch) delete n.managed;
+  if (!n.managed && director.lock?.n?.batch) {
+    return toast("托管运行中，请等待审核点或结束托管");
+  }
+  if (n.busy) return;
+  if (store.hasRunningJobs()) {
+    return toast("已有任务在运行，请等待完成后再生成，避免抢占显存");
+  }
+
+  const adapter = getAdapter(n.k);
+  const payload = adapter.buildInput(n, findNode);
+  const upstreamErr = validateUpstreamReady(n, findNode);
+  if (upstreamErr) return toast(upstreamErr);
+  const validationErr = adapter.validate(n, payload, findNode);
+  if (validationErr) return toast(validationErr);
+
+  if (adapter.id !== "studio" && !allowPressure(n, estimateLocalPressure(n))) return;
+
+  n.busy = true;
+  n.msg = "正在检查…";
+  if (owner === store.current) status(n);
+  lines();
+  try {
+    const res = await adapter.submit(n, payload, {
+      api,
+      getNode: findNode,
+      statusStore,
+      prepareMedia,
+      confirmPressure: allowPressure,
+      onStatus: (msg) => {
+        n.msg = msg;
+        if (owner === store.current) status(n);
+      },
+      onPreviewReport: (report) => {
+        if (owner === store.current) showPressure(n, report);
+      },
+    });
+    if (res.started) n.started = res.started;
+    n.completed = false;
+    delete n.audit;
+    n.review = false;
+    n.last = payload;
+    n.job = res.job.id;
+    n.current = res.current;
+    n.msg = "已提交";
+    n.pct = null;
+    store.undoStack.clear();
+  } catch (e) {
+    n.msg = e.message;
+    toast(e.message);
+  } finally {
+    delete n.busy;
+    if (owner === store.current) status(n);
+    lines();
+    save();
+  }
+}
+
+async function cancelNode(n) {
+  return getAdapter(n.k).cancel(n, { api, statusStore });
+}
+
+async function pollNode(n, board) {
+  const adapter = getAdapter(n.k);
+  const res = await adapter.poll(n, { api, statusStore });
+  if (res.status === "missing") {
+    delete n.job;
+    n.msg = "任务已离线，请检查历史";
+    return;
+  }
+  if (res.status === "running") {
+    n.pct = res.pct;
+    n.msg =
+      res.text +
+      (res.elapsedSec > 0 ? ` · 已用 ${Math.round(res.elapsedSec)} 秒` : "");
+    return;
+  }
+  if (res.status === "error") {
+    delete n.job;
+    n.msg = res.error || "已取消";
+    return;
+  }
+  if (res.status === "done") {
+    n.url = res.url;
+    n.path = res.path;
+    if (res.result) n.result = res.result;
+    store.undoStack.clear();
+    delete n.job;
+    // Explicit event seam: poll() reports completion; DirectorEngine owns batch.phase!
+    director.onNodeCompleted(board, n);
+    n.completed = true;
+    n.msg = `已完成 · ${Math.round(res.elapsedSec || 0)} 秒`;
+    if (board === store.current) draw();
+    const children = board.nodes.filter(
+      (x) => x.links.includes(n.id) && ["seedvr", "hd", "upscale"].includes(x.k),
+    );
+    for (const child of children) {
+      child.review = true;
+      child.msg = "等待审核 · 查看上游视频后手动启动";
+      if (board === store.current) status(child);
+    }
+    save();
+    const automatic =
+      n.managed || n.gate || director.isNodeInActiveBatch(board, n.id)
+        ? []
+        : children.filter((x) => x.auto);
+    delete n.managed;
+    if (automatic.length === 1 && n.url) {
+      const key = `tela-chain-${res.jobId}-${automatic[0].id}`;
+      await navigator.locks.request(key, async () => {
+        if (res.jobId && localStorage.getItem(key)) return;
+        if (res.jobId) localStorage.setItem(key, "1");
+        await runNode(automatic[0].id, board);
+      });
+    } else if (automatic.length > 1) {
+      toast("多个自动分支，请手动选择一个启动");
+    }
+  }
+}
+
+async function followJobs() {
+  for (const b of store.db.boards) {
+    for (const n of b.nodes.filter((x) => x.job)) {
+      try {
+        await pollNode(n, b);
+      } catch (e) {
+        n.msg = "同步中 · " + e.message;
+        if (e.message.includes("找不到指定任务")) delete n.job;
+      }
+      if (b === store.current) {
+        status(n);
+        if (!drag) lines();
+      }
+      persistBoard();
+    }
+  }
+  setTimeout(followJobs, 1100);
+}
+
+// ---------- Appearance & Theme Editor ----------
+
+const schemeMedia = matchMedia("(prefers-color-scheme: dark)");
+let lastPaint = null;
+
+function fontSize(size) {
+  localStorage.telaSize = size;
+  rootUI.style.setProperty("--size", size + "px");
+  if ($("#fontNum")) $("#fontNum").textContent = size + " px";
+  requestAnimationFrame(lines);
+}
+
+function background(mode) {
+  localStorage.background = mode;
+  view.style.backgroundImage = mode === "plain" ? "none" : "";
+}
+
+function paintKey() {
+  return `telaPaint-${rootUI.dataset.palette}-${rootUI.dataset.theme}`;
+}
+
+function currentPaint() {
+  try {
+    return cleanPaint(JSON.parse(localStorage.getItem(paintKey())));
+  } catch {
+    return {};
+  }
+}
+
+function renderPaint() {
+  const p = currentPaint();
+  const conf = { ...PAINT_DEFAULTS, ...p };
+  for (const k of PAINT_KEYS) {
+    if (p[k]) rootUI.style.setProperty("--" + k, p[k]);
+    else rootUI.style.removeProperty("--" + k);
+  }
+  for (const k of Object.keys(MOTION_OPTIONS)) rootUI.dataset[k] = conf[k];
+  rootUI.style.setProperty("--tempo", 1.75 / conf.speed + "s");
+  rootUI.style.setProperty("--thickness", conf.thickness + "px");
+  const label = $("#paintLabel");
+  if (label) {
+    label.textContent =
+      PALETTES[rootUI.dataset.palette] +
+      " · " +
+      (rootUI.dataset.theme === "dark" ? "黑夜" : "白天") +
+      (Object.keys(p).length ? " · 已自定义" : "");
+  }
+}
+
+function applyPalette(k) {
+  if (!Object.hasOwn(PALETTES, k)) k = "graphite";
+  rootUI.dataset.palette = localStorage.canvasPalette = k;
+  rootUI.dataset.art = localStorage.telaArt || "on";
+  document.querySelectorAll("[data-swatch]").forEach((a) => {
+    a.setAttribute("aria-pressed", String(a.dataset.swatch === k));
+  });
+  renderPaint();
+  if ($("#paintEditor")?.open) paintPanel();
+}
+
+function setTheme(mode) {
+  localStorage.themeChoice = mode;
+  rootUI.dataset.theme = mode === "system" ? (schemeMedia.matches ? "dark" : "light") : mode;
+  renderPaint();
+  if ($("#paintEditor")?.open) paintPanel();
+}
+
+function sampleColors() {
+  const probe = document.createElement("span");
+  const paint = {};
+  probe.style.position = "fixed";
+  probe.style.visibility = "hidden";
+  document.body.append(probe);
+  const ctx = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  for (const k of PAINT_KEYS) {
+    probe.style.color = `var(--${k})`;
+    ctx.fillStyle = getComputedStyle(probe).color;
+    ctx.fillRect(0, 0, 1, 1);
+    paint[k] =
+      "#" +
+      Array.from(ctx.getImageData(0, 0, 1, 1).data.slice(0, 3), (x) =>
+        x.toString(16).padStart(2, "0"),
+      ).join("");
+  }
+  probe.remove();
+  return paint;
+}
+
+function updatePaintInputs() {
+  const colors = sampleColors();
+  for (const k of PAINT_KEYS) {
+    const inputEl = $("#tone-" + k);
+    const hexEl = $("#hex-" + k);
+    if (!inputEl) continue;
+    if (document.activeElement !== inputEl) inputEl.value = colors[k];
+    if (document.activeElement !== hexEl) hexEl.value = colors[k].toUpperCase();
+  }
+  const bad = contrastWarnings(colors);
+  const warn = $("#paintWarning");
+  if (warn) {
+    warn.textContent = bad.length ? `${bad.join("、")}对比度偏低，请调亮或调暗文字。` : "";
+  }
+}
+
+function savePaint(p) {
+  localStorage.setItem(paintKey(), JSON.stringify(cleanPaint(p)));
+  renderPaint();
+  if ($("#paintEditor")?.open) updatePaintInputs();
+}
+
+function paintOne(k, v) {
+  const p = currentPaint();
+  if (v == null) delete p[k];
+  else p[k] = v;
+  savePaint(p);
+}
+
+function rememberPaint() {
+  lastPaint = { key: paintKey(), values: currentPaint() };
+}
+
+function restorePaint() {
+  if (lastPaint?.key === paintKey()) {
+    const p = lastPaint.values;
+    rememberPaint();
+    savePaint(p);
+    paintPanel();
+  }
+}
+
+function saveThemeFile() {
+  const data = {
+    type: "TelaCanvasTheme",
+    version: 1,
+    base: rootUI.dataset.palette,
+    mode: rootUI.dataset.theme,
+    values: { ...PAINT_DEFAULTS, ...sampleColors(), ...currentPaint() },
+  };
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(
+    new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+  );
+  a.download = `Tela-${data.base}-${data.mode}.json`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+async function loadThemeFile(file) {
+  if (!file) return;
+  try {
+    if (file.size > 16384) throw Error();
+    const a = JSON.parse(await file.text());
+    if (a.type !== "TelaCanvasTheme" || a.version !== 1 || !cleanPaint(a.values).ink) throw Error();
+    if (confirm("应用到当前配色和明暗模式？可以点撤销恢复原方案。")) {
+      rememberPaint();
+      savePaint(a.values);
+      paintPanel();
+    }
+  } catch {
+    alert("无法读取，请使用 Canvas 导出的主题 JSON。");
+  }
+}
+
+function paintPanel() {
+  if (!$("#paintEditor")?.open) return;
+  const values = { ...PAINT_DEFAULTS, ...currentPaint() };
+  const picker = (k, label) =>
+    `<label>${label}<select aria-label="${label}" data-change="paint-one" data-prop="${k}">${optionsHtml(MOTION_OPTIONS[k], values[k])}</select></label>`;
+  const slider = (k, label, min, max, step, unit) =>
+    `<label>${label} <output>${values[k]}${unit}</output><input aria-label="${label}" type="range" min="${min}" max="${max}" step="${step}" value="${values[k]}" data-input="paint-slider" data-prop="${k}" data-unit="${unit}"></label>`;
+
+  $("#paintContent").innerHTML = `<div class="previewStage"><div class="previewCard"><b>提示词</b><span>参考素材</span></div><svg viewBox="0 0 96 44"><path d="M0 34 C46 34 50 10 96 10" class="wireBase"/><path d="M0 34 C46 34 50 10 96 10" class="wireFlow live"/></svg><div class="previewCard"><b>生成中 · 62%</b><progress max="100" value="62"></progress></div></div>
+    <small id="paintWarning"></small>
+    <div class="paintBar"><button data-action="reset-paint">还原预设</button>${lastPaint?.key === paintKey() ? '<button data-action="restore-paint">撤销还原</button>' : ""}<div class="sp"></div><button data-action="export-theme">导出</button><button data-action="trigger-import-theme">导入</button><input hidden id="themeImportInput" type="file" accept=".json" data-change="import-theme"></div>
+    <div class="paintMotion">${picker("flow", "连线动效")}${picker("motion", "流动形式")}${picker("meter", "进度动效")}</div>
+    <div class="paintPairs">${slider("speed", "动效速度", 0.5, 3, 0.25, "×")}${slider("thickness", "线宽", 1, 5, 0.5, " px")}</div>
+    ${Object.entries(PAINT_GROUPS)
+      .map(
+        ([title, fields]) =>
+          `<h4>${title}</h4><div class="paintPairs">${Object.entries(fields)
+            .map(
+              ([k, label]) =>
+                `<div class="tone"><input type="color" id="tone-${k}" aria-label="${label}" data-input="paint-color" data-prop="${k}"><label for="tone-${k}">${label}</label><input aria-label="${label}色值" id="hex-${k}" maxlength="7" spellcheck="false" data-change="paint-hex" data-prop="${k}"><button title="重置${label}" data-action="paint-reset-key" data-prop="${k}">↺</button></div>`,
+            )
+            .join("")}</div>`,
+      )
+      .join("")}`;
+  updatePaintInputs();
+}
+
+applyPalette(localStorage.canvasPalette);
+schemeMedia.addEventListener("change", () => setTheme(localStorage.themeChoice || "system"));
+setTheme(localStorage.themeChoice || "system");
+
+// ---------- Preferences, Native Studio Iframe, LLM Provider, Memory ----------
+
+const setupView = createSetupView({
+  api,
+  statusStore,
+  esc,
+  optionsHtml,
+  toast,
+  onRefreshAll: () => refreshAll(),
+  onSwitchPrefTab: (tabIdx) => prefTab(tabIdx),
+  onModelsUpdated: (msg) => {
+    if (!panel.hidden && panel.classList.contains("editor") && get(panel.dataset.node)) {
+      details(panel.dataset.node);
+    }
+    queuePressure(true);
+    if (msg) toast(msg);
+  },
+});
+
+function studioPanel(mode) {
+  const d = modalStart(
+    "native",
+    mode === "models" ? "Tela Studio · 模型管理与下载" : "Tela Studio · 完整设置",
+    `<iframe title="Tela Studio" src="${NATIVE_ORIGIN}/native?mode=${mode}&theme=${rootUI.dataset.theme}"></iframe>`,
+  );
+  d.onclose = () => {
+    if (d.open) return;
+    d.replaceChildren();
+    refreshAll();
+  };
+}
+
+function preferences() {
+  modalStart(
+    "preferences",
+    "全局设置",
+    `<div class="prefTabs"><button data-action="pref-tab" data-arg="0">外观</button><button data-action="pref-tab" data-arg="1">提示词模型</button><button data-action="pref-tab" data-arg="2">Tela Studio</button><button data-action="pref-tab" data-arg="3">环境安装</button></div>
+    <section><label>明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, localStorage.themeChoice || "system")}</select>
+    <label>主题皮肤</label><div class="swatches skins">${Object.entries(PALETTES)
+      .slice(4)
+      .map(
+        ([k, v]) =>
+          `<button data-swatch="${k}" data-action="apply-palette" data-arg="${k}" aria-pressed="${localStorage.canvasPalette === k}"><i></i>${v}</button>`,
+      )
+      .join("")}</div>
+    <label class="artSetting"><input type="checkbox" ${rootUI.dataset.art === "on" ? "checked" : ""} data-change="toggle-art"> 显示画布装饰</label>
+    <label>经典配色</label><div class="swatches">${Object.entries(PALETTES)
+      .slice(0, 4)
+      .map(
+        ([k, v]) =>
+          `<button data-swatch="${k}" data-action="apply-palette" data-arg="${k}" aria-pressed="${localStorage.canvasPalette === k}"><i></i>${v}</button>`,
+      )
+      .join("")}</div>
+    <details id="paintEditor"><summary>自定义配色与动效 <small id="paintLabel"></small></summary><div id="paintContent"></div></details>
+    <label>界面字号　<b id="fontNum">${localStorage.telaSize || 16} px</b></label><input type="range" min="14" max="22" value="${localStorage.telaSize || 16}" data-input="font-size">
+    <label>工具栏位置</label><select data-change="dock-side">${optionsHtml({ top: "上方", bottom: "下方", left: "左侧", right: "右侧" }, toolbar.dataset.side)}</select>
+    <label>拖动节点</label><select data-change="grab-mode">${optionsHtml({ band: "顶部专用拖动条", title: "整个标题栏（原方式）" }, localStorage.grabMode || "band")}</select>
+    <label>画布背景</label><select data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, localStorage.background || "dots")}</select>
+    <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
+    <section hidden id="provider"></section>
+    <section hidden><div id="modelCheck"></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
+  );
+  $("#paintEditor")?.addEventListener("toggle", (e) => {
+    if (e.target.open) {
+      paintPanel();
+      e.target.scrollIntoView({ block: "start" });
+    }
+  });
+  prefTab(0);
+  renderPaint();
+}
+
+function closePrefs() {
+  $("#preferences")?.close();
+}
+
+function prefTab(i) {
+  document.querySelectorAll("#preferences section").forEach((s, j) => {
+    s.hidden = j !== i;
+  });
+  document.querySelectorAll(".prefTabs button").forEach((s, j) => {
+    s.classList.toggle("active", i === j);
+  });
+  if (i === 1 && !$("#provider").innerHTML) loadProvider();
+  if (i === 2) setupView.detectModels();
+  if (i === 3) setupView.inspectSystem();
+  $("#preferences").classList.toggle("showStudio", i >= 2);
+}
+
+const DEEPSEEK_BASE = "https://api.deepseek.com";
+const DEEPSEEK_MODELS = {
+  "deepseek-flash": "DeepSeek · Flash",
+  "deepseek-v4-pro": "DeepSeek · V4 Pro",
+};
+let configNow = {};
+let foundLocal = [];
+
+function providerType(cfg) {
+  if (isLocalUrl(cfg.base)) return "local";
+  if (
+    !cfg.base ||
+    (cfg.base.replace(/\/+$/, "") === DEEPSEEK_BASE && Object.hasOwn(DEEPSEEK_MODELS, cfg.model))
+  ) {
+    return "deepseek";
+  }
+  return "cloud";
+}
+
+async function loadProvider() {
+  const box = $("#provider");
+  box.textContent = "读取中…";
+  configNow = await callTool("config");
+  box.innerHTML = `<label>剧本、分镜与提示词服务</label><select id="sourceType" data-change="source-changed"><option value="local">本地模型</option><option value="deepseek">DeepSeek 官方</option><option value="cloud">云端 · OpenAI 兼容接口</option></select>
+    <div id="localArea">${actionBtn("scan-local", "自动查找本地模型", "search")}<div id="modelResults"></div></div>
+    <div id="dsArea"><label>选择模型</label><select id="dsModel">${optionsHtml(DEEPSEEK_MODELS, "deepseek-flash")}</select><small>使用 DeepSeek 官方接口，按用量计费。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">获取 API Key ↗</a></small></div>
+    <div id="customArea"><label>接口地址</label><input id="modelURL" autocomplete="off">
+    <label>模型名称</label><input id="modelName"></div>
+    <div id="cloudArea"><label>API Key</label><input id="secret" type="password" autocomplete="new-password"><small>密钥由 Tela Studio 保存。更换接口会清除旧密钥，发送内容前会单独确认。</small></div>
+    <div class="row modelActions"><button class="dark" data-action="save-provider">保存配置</button><button data-action="save-provider-test">保存并测试</button></div><small id="providerMsg"></small>`;
+  $("#sourceType").value = providerType(configNow);
+  sourceChanged();
+  icons();
+}
+
+function sourceChanged() {
+  const type = $("#sourceType").value;
+  const local = type === "local";
+  const ds = type === "deepseek";
+  const same = !!configNow.base && type === providerType(configNow);
+  $("#dsArea").hidden = !ds;
+  $("#customArea").hidden = ds;
+  $("#dsModel").value = ds && same ? configNow.model : "deepseek-flash";
+  $("#providerMsg").textContent = "";
+  $("#modelURL").value = same ? configNow.base : local ? "http://127.0.0.1:11435/v1" : "";
+  $("#modelName").value = same ? configNow.model : "";
+  $("#secret").value = "";
+  $("#secret").placeholder = same && configNow.hasKey ? "已保存，留空保留" : "输入 API Key";
+  $("#cloudArea").hidden = local;
+  $("#localArea").hidden = !local;
+}
+
+async function scanLocal() {
+  const h = $("#modelResults");
+  h.textContent = "正在检查 Ollama 和本地接口…";
+  foundLocal = await callTool("discover");
+  h.innerHTML = foundLocal.length
+    ? foundLocal
+        .map((x, i) =>
+          actionBtn(
+            "use-local",
+            `${x.model} · ${x.online ? "在线" : "已安装"} · ${new URL(x.base).port}`,
+            "box",
+            { idx: i },
+          ),
+        )
+        .join("")
+    : "未发现本地服务。可以手动填写接口地址。";
+  icons();
+}
+
+async function saveProvider(test = false) {
+  const ds = $("#sourceType").value === "deepseek";
+  const base = ds ? DEEPSEEK_BASE : $("#modelURL").value.trim();
+  const local = $("#sourceType").value === "local";
+  const msg = $("#providerMsg");
+  if (
+    ds &&
+    !$("#secret").value.trim() &&
+    !(configNow.hasKey && configNow.base?.replace(/\/+$/, "") === DEEPSEEK_BASE)
+  ) {
+    msg.textContent = "请填写 DeepSeek API Key";
+    return;
+  }
+  if (isLocalUrl(base) !== local) {
+    msg.textContent = "接口地址与本地或云端选择不匹配";
+    return;
+  }
+  msg.textContent = "保存中…";
+  try {
+    configNow = await callTool("save", {
+      base,
+      model: ds ? $("#dsModel").value : $("#modelName").value,
+      key: $("#secret").value.trim(),
+      clear: local,
+    });
+    $("#secret").value = "";
+    $("#secret").placeholder = configNow.hasKey ? "已保存，留空保留" : "输入 API Key";
+    msg.textContent = "已保存到 Tela Studio";
+    if (test) {
+      msg.textContent = "正在测试，首次启动可能需要一分钟…";
+      await callTool("test", { ...configNow, consent: true });
+      msg.textContent = "已保存，连接成功";
+    }
+  } catch (e) {
+    msg.textContent = e.message;
+  }
+}
+
+function memoryPanel() {
+  modalStart(
+    "memory",
+    "释放内存与显存",
+    '<p>仅请求空闲的 Mie、SeedVR2 和本地写词服务卸载模型、清理缓存。不关闭其他软件，下一次使用模型时会重新加载。</p><p id="freed"></p><button class="dark" data-action="release-memory">立即释放</button>',
+  );
+}
+
+async function releaseMemory(btn) {
+  if (store.hasRunningJobs()) {
+    $("#freed").textContent = "请等待任务完成";
+    return;
+  }
+  btn.disabled = true;
+  const out = $("#freed");
+  out.textContent = "检查空闲服务…";
+  try {
+    const r = await callTool("release");
+    out.textContent =
+      `可用内存 ${r.before} → ${r.after} GB。` +
+      (r.actions.length ? "已请求释放 " + r.actions.join("、") : "没有发现可释放的模型。");
+  } catch (e) {
+    out.textContent = e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+// ---------- Node Actions Menu & AI Prompt Writer ----------
+
+function nodeActions(anchorEl, id) {
+  const rect = anchorEl.getBoundingClientRect();
+  const n = get(id);
+  if (!n) return;
+  dismissChoices();
+  choices.innerHTML =
+    (isGen(n) && n.path && /\.mp4$/i.test(n.path)
+      ? actionBtn("review-one", "AI 抽帧审片", "eye", { node: id })
+      : "") +
+    (isGen(n)
+      ? actionBtn("details-from-menu", "工作流细节", "sliders-horizontal", { node: id }) +
+        actionBtn("toggle-gate", n.gate ? "取消人工审核" : "托管时需人工审核", "user", { node: id })
+      : "") +
+    (n.k === "file" ? actionBtn("pick-from-menu", "更换素材", "upload", { node: id }) : "") +
+    (n.url ? `<a href="${esc(n.url)}" target="_blank">打开原文件 ↗</a>` : "") +
+    actionBtn("duplicate-node", "复制节点", "copy", { node: id }) +
+    actionBtn("remove-from-menu", "删除节点", "trash-2", { node: id });
+  icons();
+  choices.hidden = false;
+  choices.style.left =
+    Math.min(innerWidth - choices.offsetWidth - 8, Math.max(8, rect.right - choices.offsetWidth)) + "px";
+  choices.style.top =
+    (rect.bottom + choices.offsetHeight + 10 < innerHeight
+      ? rect.bottom + 5
+      : Math.max(66, rect.top - choices.offsetHeight - 6)) + "px";
+}
+
+function writePrompt(id, method) {
+  const n = get(id);
+  const targets = store.current.nodes.filter(
+    (m) => m.links.includes(id) && ["video", "image", "mie", "swap"].includes(m.k),
+  );
+  const d = modalStart(
+    "writer",
+    method === "write" ? "AI 扩写" : "六段结构化提示词",
+    `<div class="row"><select id="writingTarget">${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${imagesForNode(store.current, x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
+    <button data-action="writer-model-settings">模型设置</button></div>
+    <label id="writerInfo"></label>
+    <textarea id="draft" rows="11"></textarea>
+    <small id="writeState"></small>
+    <div class="row"><button id="aiGo">${method === "write" ? "开始扩写" : "AI 细化六段"}</button><button id="applyDraft" class="dark">应用到节点</button></div>`,
+  );
+  const draft = $("#draft");
+  const state = $("#writeState");
+  const apply = $("#applyDraft");
+  const go = $("#aiGo");
+  const target = $("#writingTarget");
+
+  function init() {
+    const pics = target.value ? imagesForNode(store.current, get(target.value)) : [];
+    draft.value =
+      method === "write"
+        ? n.text || ""
+        : buildSixPartDraft(normalizePromptTags(n.text || ""), pics.length);
+    state.textContent =
+      method === "write"
+        ? "原文保留到你点击应用。点击开始扩写会使用关联图片。"
+        : "已生成可编辑的本地模板，默认每张图对应一个主体。可直接应用或调用模型细化。";
+  }
+  target.addEventListener("change", init);
+  init();
+  const info = $("#writerInfo");
+  callTool("config").then((c) => {
+    info.textContent = `${isLocalUrl(c.base) ? "本地" : "云端"} · ${c.model || "请先配置模型"}`;
+  });
+  apply.addEventListener("click", () => {
+    if (!draft.value.trim()) return;
+    snapshot();
+    n.text = draft.value.trim();
+    store.notify("apply-prompt");
+    draw();
+    d.close();
+  });
+  go.addEventListener("click", async () => {
+    const t = get(target.value);
+    const pics = t ? imagesForNode(store.current, t) : [];
+    const raw = normalizePromptTags(draft.value.trim());
+    if (!raw && !pics.length) {
+      state.textContent = "请先输入描述或接入参考图";
+      return;
+    }
+    go.disabled = apply.disabled = target.disabled = true;
+    try {
+      const c = await callTool("config");
+      const cloud = !isLocalUrl(c.base);
+      const polish = t?.k === "swap" || !pics.length;
+      if (
+        cloud &&
+        !confirm(
+          `将把当前草稿和 ${polish ? 0 : pics.length} 张参考图发送到 ${new URL(c.base).host}，可能产生费用。继续吗？`,
+        )
+      ) {
+        return;
+      }
+      state.textContent = "写词中，首次加载本地模型需要一些时间…";
+      const mode =
+        method === "structure"
+          ? "video_multiref"
+          : t?.k === "image"
+            ? "image"
+            : t?.p.video_submode === "fl2va"
+              ? "video_fl2va"
+              : pics.length
+                ? "video_multiref"
+                : "video_standard";
+      const args = polish
+        ? {
+            mode:
+              t?.k === "swap" ? "swap" : mode === "video_standard" ? "video_base" : mode,
+            seconds: +t?.p.seconds || 5,
+            raw_text: raw,
+          }
+        : {
+            mode,
+            seconds: +t?.p.seconds || 5,
+            images: (await prepareMedia({ ref_images: pics.map((x) => x.path) })).ref_images,
+            user_text:
+              method === "structure"
+                ? "严格按以下六个字段返回完整提示词，保留全部英文标题和图像编号。\n" + raw
+                : raw,
+          };
+      const res = await callTool("write", {
+        ...c,
+        method: polish ? "polish" : "write",
+        consent: cloud,
+        args,
+      });
+      if (!res.prompt) throw Error("模型未返回提示词");
+      draft.value = res.prompt;
+      state.textContent = "已生成，请检查后应用。";
+    } catch (e) {
+      state.textContent = e.message;
+    } finally {
+      go.disabled = apply.disabled = target.disabled = false;
+    }
+  });
+}
+
+// ---------- Hardware Monitor ----------
+
+const metricSeries = [];
+const metricCharts = [
+  ["cpu", "CPU", "%"],
+  ["gpu", "GPU", "%"],
+  ["ram", "内存", "%"],
+  ["vram", "显存", "%"],
+  ["ct", "CPU", "°C"],
+  ["temp", "GPU", "°C"],
+];
+let latestDevice = "";
+
+function plotMetric(key, label, unit) {
+  const end = metricSeries.at(-1)?.time || Date.now();
+  const val = metricSeries.at(-1)?.[key];
+  const max = unit === "%" ? 100 : 110;
+  let line = "";
+  let start = true;
+  for (const s of metricSeries) {
+    if (s[key] == null) {
+      start = true;
+      continue;
+    }
+    line +=
+      (start ? "M" : "L") +
+      (158 - ((end - s.time) * 156) / Math.max(15000, end - metricSeries[0].time)).toFixed(1) +
+      " " +
+      (42 - (40 * Math.min(max, s[key])) / max).toFixed(1) +
+      " ";
+    start = false;
+  }
+  const alert = (key === "temp" && val >= 85) || (key === "ct" && val >= 95);
+  return `<div class="trace ${alert ? "bad" : ""}"><div>${label}<strong>${val == null ? "未连接" : val + unit}</strong></div><svg viewBox="0 0 160 44" preserveAspectRatio="none" aria-label="${label} ${unit}"><path d="M0 2H160 M0 22H160 M0 42H160" stroke="var(--edge)" stroke-dasharray="3 3"/><path d="${line}" fill="none" stroke="${alert ? "#dc6349" : "currentColor"}" stroke-width="2" stroke-linecap="round"/>${val == null ? "" : `<circle cx="158" cy="${42 - (40 * Math.min(max, val)) / max}" r="2" fill="currentColor"/>`}</svg></div>`;
+}
+
+function plotAll() {
+  for (const x of document.querySelectorAll(".plots")) {
+    x.innerHTML = metricCharts.map((a) => plotMetric(...a)).join("");
+  }
+}
+
+function hardwarePanel() {
+  show(
+    "设备监控",
+    actionBtn("enable-temp", "连接 CPU 温度 · 需系统授权", "thermometer") +
+      '<div class="row">' +
+      actionBtn("float-stats-on", "画布小窗", "picture-in-picture-2") +
+      actionBtn("memory-panel", "释放内存", "cpu") +
+      '</div><label>最近 2 分钟 · 使用率与温度</label><div class="plots"></div><pre id="device"></pre>',
+  );
+  plotAll();
+  if ($("#device")) $("#device").textContent = latestDevice;
+}
+
+function floatStats(open) {
+  localStorage.monitorOpen = open ? "1" : "0";
+  let box = $("#monitor");
+  if (!open) {
+    box?.remove();
+    return;
+  }
+  if (box) return;
+  box = document.createElement("div");
+  box.id = "monitor";
+  box.innerHTML = `<div class="title">${icon("grip-horizontal")}硬件 · 2 分钟<div class="sp"></div><button title="设备监控" data-action="hardware">${icon("expand")}</button><button title="关闭小窗" data-action="float-stats-off">${icon("x")}</button></div><div class="plots"></div>`;
+  document.body.append(box);
+  icons();
+  plotAll();
+  function move(x, y) {
+    box.style.left = Math.max(6, Math.min(innerWidth - box.offsetWidth - 6, x)) + "px";
+    box.style.top = Math.max(66, Math.min(innerHeight - box.offsetHeight - 6, y)) + "px";
+  }
+  let pos = null;
+  try {
+    const parsed = JSON.parse(localStorage.monitorPos || "null");
+    if (
+      Array.isArray(parsed) &&
+      parsed.length === 2 &&
+      parsed.every((v) => typeof v === "number" && Number.isFinite(v))
+    ) {
+      pos = parsed;
+    } else if (localStorage.monitorPos) {
+      localStorage.removeItem("monitorPos");
+    }
+  } catch {
+    localStorage.removeItem("monitorPos");
+  }
+  move(...(pos || [vault.hidden ? 18 : innerWidth - box.offsetWidth - 20, 145]));
+  const bar = box.firstElementChild;
+  bar.addEventListener("pointerdown", (e) => {
+    if (e.target.closest("button")) return;
+    e.preventDefault();
+    const dx = e.clientX - box.offsetLeft;
+    const dy = e.clientY - box.offsetTop;
+    bar.setPointerCapture(e.pointerId);
+    const onMove = (ev) => move(ev.clientX - dx, ev.clientY - dy);
+    const onLost = () => {
+      bar.removeEventListener("pointermove", onMove);
+      bar.removeEventListener("lostpointercapture", onLost);
+      localStorage.monitorPos = JSON.stringify([box.offsetLeft, box.offsetTop]);
+    };
+    bar.addEventListener("pointermove", onMove);
+    bar.addEventListener("lostpointercapture", onLost);
+  });
+}
+
+window.addEventListener("resize", () => {
+  const b = $("#monitor");
+  if (b) {
+    b.remove();
+    floatStats(true);
+  }
+});
+if (localStorage.monitorOpen === "1") floatStats(true);
+
+async function pollMetrics() {
+  const d = await api("/metrics").catch(() => ({}));
+  const hot = d.temp >= 85 || d.ct >= 95;
+  const txt = `CPU ${d.cpu ?? "—"}%　${d.ct ?? "—"}°C`;
+  const gpu = `GPU ${d.gpu ?? "—"}%　${d.temp ?? "—"}°C`;
+  const ram = `内存 ${d.ram ?? "—"}%`;
+  const vram =
+    "显存 " +
+    (d.total ? `${(d.used / 1024).toFixed(1)} / ${Math.round(d.total / 1024)} GB` : "—");
+  $("#stats").innerHTML = `<b class="${hot ? "bad" : ""}">${txt}　 ${gpu}</b><span class="extra">${vram}　 ${ram}</span>`;
+  metricSeries.push({
+    ...d,
+    time: Date.now(),
+    vram: d.total ? Math.round((d.used / d.total) * 100) : null,
+  });
+  while (metricSeries[0]?.time < Date.now() - 120000) metricSeries.shift();
+  plotAll();
+  latestDevice = [
+    txt,
+    gpu,
+    vram,
+    ram,
+    `GPU 功耗 ${d.power ?? "—"} W`,
+    `磁盘剩余 ${d.disk ?? "—"} GB`,
+    hot ? "温度提醒，请留意散热" : "",
+    d.ct
+      ? "联想 GameZone 温度接口"
+      : "当前权限无法读取联想 GameZone，点击上方连接按钮并同意系统授权。",
+    "GPU ≥ 85°C 或 CPU ≥ 95°C 时标红提醒，阈值仅用于提示，不会自动停机。",
+  ].join("\n\n");
+  if ($("#device")) $("#device").textContent = latestDevice;
+  setTimeout(pollMetrics, 2200);
+}
+
+// ---------- Library & Vault Sidebar (Same-Origin /lib & /vault) ----------
+
+let roots = [];
+let assets = [];
+let assetRev = 0;
+let branch = [];
+let folder = "";
+let allFiles = false;
+let treeRun = 0;
+
+const joinWinPath = (a, b) => (a ? `${a}\\${b}` : b);
+
+async function repairPaths() {
+  const map = await vaultApi("moves");
+  let changed = false;
+  for (const b of store.db.boards) {
+    for (const n of b.nodes) {
+      const hit = map[n.path];
+      if (n.k === "file" && hit) {
+        n.path = hit[0];
+        n.url = hit[1];
+        changed = true;
+      }
+    }
+  }
+  if (changed) {
+    store.undoStack.clear();
+    store.notify("repair-paths");
+    draw();
+  }
+}
+
+async function openLib(action) {
+  if (!action && !vault.hidden) return;
+  const items = await libApi("roots", action);
+  roots = items;
+  if (action?.pick || !items.includes(localStorage.activeRoot)) {
+    localStorage.activeRoot = items.at(-1) || "";
+  }
+  vault.hidden = false;
+  vault.innerHTML =
+    `<div class="title">${icon("folders")}素材库<div class="sp"></div><button title="接入文件夹" data-action="lib-pick">${icon("folder-plus")}接入</button><button title="刷新" data-action="lib-refresh">${icon("refresh-cw")}</button><button title="关闭素材库" data-action="close-vault">${icon("x")}</button></div>` +
+    (items.length
+      ? `<div class="row"><input id="query" placeholder="搜索当前库的文件或路径" data-input="lib-query"><select id="kind" data-change="lib-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></div><div id="tree"></div><div class="row" id="breadcrumb"></div><div class="row" id="vaultTools"><small id="count">正在读取…</small><button title="在当前目录新建文件夹" data-action="new-folder">${icon("folder-plus")}</button><button id="flat" data-action="toggle-flat">含子目录</button></div><div id="results"><div id="assets"></div><div class="row" id="pages"></div></div>`
+      : "<p>点击「接入」选择本地目录，可同时接入多个盘。</p>");
+  icons();
+  if (items.length) await loadTree(true);
+}
+
+async function loadTree(refresh = false) {
+  const seq = ++treeRun;
+  const root = localStorage.activeRoot;
+  const tree = $("#tree");
+  tree.innerHTML = "";
+  for (const [i, r] of roots.entries()) {
+    const line = document.createElement("div");
+    line.className = "root row";
+    line.innerHTML =
+      actionBtn("activate-root", r, r === root ? "folder-open" : "folder", { idx: i }) +
+      actionBtn("detach-root", "", "unlink", { idx: i });
+    line.lastElementChild.title = "断开目录，不删除文件";
+    tree.append(line);
+    if (r === root) {
+      line.classList.add("active");
+      line.insertAdjacentHTML("afterend", '<div id="branches">读取目录…</div>');
+      wireFolder(line.firstElementChild, "");
+    }
+  }
+  icons();
+  const [paths] = await Promise.all([
+    vaultApi("tree?" + new URLSearchParams({ root })),
+    refresh ? libApi("search?" + new URLSearchParams({ root, refresh: "1" })) : null,
+  ]);
+  if (seq !== treeRun || !$("#branches")) return;
+  folder = localStorage["folder:" + root] || "";
+  if (!paths.includes(folder)) folder = "";
+  branch = paths.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+  paintTree();
+  await listAssets();
+}
+
+function activateRoot(i) {
+  if (roots[i] === localStorage.activeRoot) return browse("");
+  localStorage.activeRoot = roots[i];
+  allFiles = false;
+  $("#query").value = "";
+  loadTree(true);
+}
+
+function detachRoot(i) {
+  if (confirm(`断开目录？不会删除本地文件。\n${roots[i]}`)) {
+    openLib({ remove: roots[i] });
+  }
+}
+
+function paintTree() {
+  const host = $("#branches");
+  const dirs = new Map([["", host]]);
+  host.replaceChildren();
+  for (const path of [...branch].sort((a, b) => a.split("\\").length - b.split("\\").length)) {
+    const parts = path.split("\\");
+    const name = parts.pop();
+    const parent = parts.join("\\");
+    const wrap = document.createElement("details");
+    const row = document.createElement("summary");
+    row.innerHTML = `${icon("folder")}<span>${esc(name)}</span>`;
+    row.title = path;
+    row.addEventListener("click", (e) => {
+      e.preventDefault();
+      const open = !wrap.open || folder !== path;
+      browse(path);
+      wrap.open = open;
+    });
+    wireFolder(row, path);
+    wrap.open = path === folder || folder.startsWith(path + "\\");
+    wrap.append(row);
+    (dirs.get(parent) || host).append(wrap);
+    dirs.set(path, wrap);
+  }
+  icons();
+  const active = dirs.get(folder)?.querySelector("summary");
+  if (folder && active) {
+    active.classList.add("current");
+    active.scrollIntoView({ block: "nearest" });
+  }
+}
+
+function browse(path) {
+  folder = path;
+  localStorage["folder:" + localStorage.activeRoot] = path;
+  allFiles = false;
+  if ($("#query")) $("#query").value = "";
+  for (const s of document.querySelectorAll("#branches summary")) {
+    s.classList.toggle("current", s.title === path);
+    if (path === s.title || path.startsWith(s.title + "\\")) s.parentNode.open = true;
+  }
+  listAssets();
+}
+
+function wireFolder(row, path) {
+  row.addEventListener("dragover", (e) => {
+    if (e.dataTransfer.types.includes("application/x-tela")) {
+      e.preventDefault();
+      row.classList.add("hover");
+    }
+  });
+  row.addEventListener("dragleave", () => row.classList.remove("hover"));
+  row.addEventListener("drop", async (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    row.classList.remove("hover");
+    const key = e.dataTransfer.getData("application/x-tela");
+    if (!key) return;
+    const a = assets[+key];
+    const root = localStorage.activeRoot;
+    if (!a || a.rel === joinWinPath(path, a.name)) return;
+    if (
+      !confirm(
+        `将移动原文件，外部工程可能需要重新链接。\n\n${a.path}\n→ ${joinWinPath(root, joinWinPath(path, a.name))}`,
+      )
+    ) {
+      return;
+    }
+    await vaultApi("move", { root, folder: path, file: a.rel });
+    await loadTree(true);
+    await repairPaths();
+    toast("已移动 " + a.name);
+  });
+}
+
+async function newFolder() {
+  const name = prompt(`在 ${folder || localStorage.activeRoot} 下新建文件夹`)?.trim();
+  if (!name) return;
+  await vaultApi("mkdir", { root: localStorage.activeRoot, folder, name });
+  localStorage["folder:" + localStorage.activeRoot] = joinWinPath(folder, name);
+  $("#query").value = "";
+  allFiles = false;
+  await loadTree();
+}
+
+async function listAssets(skip = 0) {
+  if (!$("#tree")) return;
+  const seq = ++assetRev;
+  const root = localStorage.activeRoot;
+  const q = $("#query").value.trim();
+  const kind = $("#kind").value;
+  const deep = allFiles || !!q;
+  $("#flat").textContent = allFiles ? "按目录" : "全库平铺";
+  $("#breadcrumb").innerHTML =
+    actionBtn("browse-root", "", "home") +
+    `<span title="${esc(folder)}">${esc(q ? "全库搜索" : allFiles ? "全部素材" : folder || "根目录")}</span>` +
+    (folder ? actionBtn("browse-up", "", "arrow-up") : "");
+  icons();
+  const params = new URLSearchParams({ root, folder, q, kind, skip });
+  const r = await (deep ? libApi("search?" + params) : vaultApi("browse?" + params));
+  if (seq !== assetRev || !$("#assets")) return;
+  assets = r.items;
+  const children = deep
+    ? []
+    : branch.filter((p) => p.split("\\").slice(0, -1).join("\\") === folder);
+  $("#count").textContent = `${children.length ? children.length + " 个目录 · " : ""}${r.total} 个素材`;
+  $("#results").scrollTop = 0;
+  $("#assets").innerHTML =
+    assets
+      .map(
+        (a, i) => `<div class="asset" draggable="true" title="${esc(a.rel)}" data-drag-asset="${i}">
+          ${a.kind === "image" ? `<img loading="lazy" draggable="false" src="${esc(a.url)}?thumb=1">` : a.kind === "video" ? `<video muted preload="metadata" data-hover-play="1" src="${esc(a.url)}"></video>` : icon("music")}
+          <button data-action="put-asset" data-idx="${i}"><span>${esc(a.name)}</span>${icon("plus")}</button>
+          <a target="_blank" href="${esc(a.url)}" title="预览">${icon("expand")}</a></div>`,
+      )
+      .join("") || "<p>没有匹配的素材</p>";
+
+  if (children.length && !skip) {
+    if (!assets.length) $("#assets").innerHTML = "";
+    for (const path of [...children].reverse()) {
+      const item = document.createElement("button");
+      item.className = "folderTile";
+      item.innerHTML = `${icon("folder")}<span>${esc(path.split("\\").pop())}</span>`;
+      item.addEventListener("click", () => browse(path));
+      item.title = path;
+      wireFolder(item, path);
+      $("#assets").prepend(item);
+    }
+  }
+  $("#pages").innerHTML =
+    (skip ? actionBtn("list-assets", "上一页", "chevron-left", { skip: skip - 36 }) : "") +
+    (skip + 36 < r.total ? actionBtn("list-assets", "下一页", "chevron-right", { skip: skip + 36 }) : "");
+  icons();
+}
+
+function putAsset(i, e) {
+  const a = assets[i];
+  if (!a) return;
+  const B = store.current;
+  snapshot();
+  const dest = e && get(e.target.closest("article")?.id);
+  const n =
+    dest?.k === "file" && !dest.path
+      ? dest
+      : createNode(
+          "file",
+          ((e?.clientX ?? view.clientWidth * 0.65) - B.x) / B.z - 140,
+          ((e?.clientY ?? view.clientHeight * 0.45) - 64 - B.y) / B.z - 70,
+          [],
+          uid,
+        );
+  if (n !== dest) {
+    if (!e) {
+      while (B.nodes.some((o) => Math.abs(o.x - n.x) < 300 && Math.abs(o.y - n.y) < 200)) n.y += 250;
+    }
+    if (dest && (isGen(dest) || dest.k === "story")) {
+      n.x = dest.x - 395;
+      n.y = dest.y;
+      while (B.nodes.some((o) => Math.abs(o.x - n.x) < 300 && Math.abs(o.y - n.y) < 200)) n.y += 250;
+      dest.links.push(n.id);
+    }
+    B.nodes.push(n);
+  }
+  Object.assign(n, { url: a.url, path: a.path });
+  selected = n.id;
+  store.notify("put-asset");
+  draw();
+  if (!e) fit();
+}
+
+// ---------- Node Details & Parameter Editor ----------
+
+const PARAM_LABELS = {
+  size: "自定义尺寸 · 宽x高",
+  extra_loras: "附加 LoRA",
+  latent_upscaler: "原生潜空间放大模型",
+  latent_upscaler_scale: "放大倍数",
+  latent_upscaler_mode: "潜空间二采方式",
+  latent_upscaler_size: "指定输出尺寸 · 宽x高",
+  latent_upscaler_s1: "低分采样步数",
+  latent_upscaler_s2: "放大后采样步数",
+  latent_upscaler_denoise: "精修降噪强度",
+  latent_upscaler_split_sigma: "分界噪声（可留空）",
+  controlnet: "ControlNet 模型",
+  control_media: "控制素材",
+  shots: "多镜头 JSON",
+  aspect: "画幅",
+  mp: "像素 MP",
+  megapixels: "分辨率",
+  seconds: "时长（秒）",
+  resolution: "输出短边（像素）",
+  max_resolution: "最长边上限（0 不限）",
+  batch_size: "每批帧数",
+  temporal_overlap: "重叠帧",
+  color_correction: "色彩校正",
+  input_noise_scale: "输入噪声",
+  latent_noise_scale: "潜空间噪声",
+  lora: "LoRA 模型",
+  cfg: "引导强度",
+  target_mp: "目标 MP",
+  out_name: "输出名称",
+  shift: "偏移",
+  no_upscale: "保持尺寸",
+  checkpoint: "模型",
+  sampler: "采样器",
+  steps: "步数",
+  seed: "随机种子",
+  prompt_neg: "负面提示词",
+  lora_strength: "LoRA 强度",
+  vram_budget: "显存预算",
+  frames: "帧数",
+  first_frame_mode: "首帧模式",
+  denoise: "降噪",
+  video_submode: "视频模式",
+  audio_mode: "音频模式",
+  text_encoder: "文本编码器",
+  gpu_limit: "显存限制",
+  batch_count: "批量数量",
+  extra_lora: "附加 LoRA",
+};
+
+const GROUP_NAMES = ["常用", "模型", "采样", "参考", "音频", "性能", "输出", "其他"];
+
+function groupOf(k) {
+  if (k === "size" || k.startsWith("latent_upscaler")) return 0;
+  if (/^(aspect|seconds|steps|mp|frames|seed|cfg|sampler|denoise|video_submode|megapixels|resolution|batch_size|target_mp|prompt_neg|temporal_overlap|color_correction)$/.test(k)) return 0;
+  if (/lora|checkpoint|encoder|adapter|image_vae/.test(k)) return 1;
+  if (/audio/.test(k)) return 4;
+  if (/ref|frame|mask|canvas|shot|role|guide/.test(k)) return 3;
+  if (/gpu|quant|spark|cache|cuda|vram|attention|window/.test(k)) return 5;
+  if (/out|upscal|crf|pix_fmt|batch|resolution/.test(k)) return 6;
+  if (/shift|knots|noise|denoise|sampl/.test(k)) return 2;
+  return 7;
+}
+
+function extraLoraPanelHtml(n) {
+  const files = ["", ...(statusStore.studio.models?.available_loras || []).map((a) => a.filename)];
+  return `<div class="wide multiLora" data-find="extra_loras 附加 LoRA"><label>附加 LoRA</label>${(n.p.extra_loras || [])
+    .map(
+      (a, i) =>
+        `<select data-change="edit-lora" data-node="${n.id}" data-idx="${i}" data-prop="file">${optionsHtml(Object.fromEntries([...new Set([...files, a.file])].map((f) => [f, f || "选择模型"])), a.file)}</select><div class="row"><input aria-label="强度" type="number" step=".05" min="0" max="2" value="${esc(a.strength)}" data-change="edit-lora" data-node="${n.id}" data-idx="${i}" data-prop="strength"><select data-change="edit-lora" data-node="${n.id}" data-idx="${i}" data-prop="mode">${optionsHtml({ auto: "自动", branch: "分支", fold: "合并", ref: "参考" }, a.mode)}</select>${actionBtn("edit-lora-remove", "移除", "x", { node: n.id, idx: i })}</div>`,
+    )
+    .join("")}${actionBtn("edit-lora-add", "添加 LoRA", "plus", { node: n.id })}</div>`;
+}
+
+function editLora(id, i, field, value) {
+  const n = get(id);
+  if (!n) return;
+  n.p.extra_loras ??= [];
+  const a = n.p.extra_loras;
+  if (field === "add") a.push({ file: "", strength: 1, mode: "auto" });
+  else if (field === "remove") a.splice(i, 1);
+  else a[i][field] = field === "strength" ? Math.min(2, Math.max(0, Number(value))) : value;
+  store.notify("edit-lora");
+  if (["add", "remove"].includes(field)) {
+    const box = panel.querySelector(".multiLora");
+    if (box) {
+      box.outerHTML = extraLoraPanelHtml(n);
+      icons();
+    }
+  }
+}
+
+function controlHtml(n, k, d) {
+  if (k === "extra_loras") return extraLoraPanelHtml(n);
+  const v = n.p[k] ?? d?.default ?? "";
+  const type = d?.type || d?.anyOf?.[0]?.type || typeof v;
+  const listKey = {
+    checkpoint: "dit",
+    lora: "loras",
+    lora2: "loras",
+    extra_lora: "loras",
+    text_encoder: "text_encoders",
+    image_vae: "image_vaes",
+    dwd_adapter: "dwd_adapters",
+    upscaler: "upscalers",
+    latent_upscaler: "latent_upscalers",
+    controlnet: "controlnets",
+  }[k];
+  const list = (listKey && statusStore.studio.models?.["available_" + listKey]) || [];
+  let opts =
+    d?.enum ||
+    {
+      latent_upscaler_mode: ["split", "refine", "upscale_only"],
+      mp:
+        n.k === "video"
+          ? [
+              ...(Object.keys(statusStore.studio.video_size_map || {}).length
+                ? Object.keys(statusStore.studio.video_size_map)
+                : DEFAULT_VIDEO_SIZE_KEYS),
+              "custom",
+            ]
+          : null,
+      video_submode: ["standard", "multiref", "fl2va", "inpaint", "shots"],
+      audio_mode: ["generate", "forced", "custom_file", "none"],
+      first_frame_mode: ["none", "ref", "first"],
+      aspect: ["16:9", "9:16", "1:1", "4:3", "3:4"],
+      color_correction: ["lab", "none", "wavelet", "wavelet_adaptive", "hsv", "adain"],
+    }[k];
+  if (type === "boolean") opts = ["true", "false"];
+  if (
+    ["checkpoint", "lora", "lora2", "extra_lora", "text_encoder", "image_vae", "dwd_adapter"].includes(k) ||
+    (["upscaler", "latent_upscaler", "controlnet"].includes(k) && list.length)
+  ) {
+    let defaults =
+      {
+        checkpoint: ["auto"],
+        lora: ["auto", "none"],
+        lora2: [""],
+        extra_lora: ["none"],
+        image_vae: ["auto", "off"],
+        upscaler: ["off"],
+        latent_upscaler: ["off"],
+        controlnet: ["off"],
+      }[k] || [""];
+    if (isMie(n) && ["extra_lora", "lora"].includes(k)) defaults = ["none"];
+    opts = [...defaults, ...list.map((x) => x.filename)];
+  }
+  const attrs = `data-key="${esc(k)}" data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
+  return `<div data-find="${esc(k + " " + (PARAM_LABELS[k] || ""))}" class="${list.length || k.includes("prompt") ? "wide" : ""}"><label title="${esc(k)}">${esc(PARAM_LABELS[k] || k)}</label>${pixelNote(n, k)}${
+    opts
+      ? `<select ${attrs}>${optionsHtml(Object.fromEntries([...new Set([v, ...opts])].map((x) => [x, pixelsText(n, k, x)])), v)}</select>`
+      : `<input ${attrs} type="${["integer", "number"].includes(type) ? "number" : "text"}" step="any" list="list-${k}" value="${esc(typeof v === "object" ? JSON.stringify(v) : v)}"><datalist id="list-${k}">${list.map((x) => `<option value="${esc(x.filename)}">`).join("")}</datalist>`
+  }</div>`;
+}
+
+function editUIHtml(n) {
+  const data = Object.entries(statusStore.schema[n.k] || n.p).filter(
+    ([k]) => !["batch_count", "prompt", "ref_items", "ref_images"].includes(k),
+  );
+  const groups = GROUP_NAMES.map((label, i) => ({
+    label,
+    items: data.filter(([k]) => groupOf(k) === i),
+  })).filter((g) => g.items.length);
+  return `<div class="parambar"><input placeholder="查找参数 · 中文或英文" data-input="filter-fields"><button title="在画布展开参数组" data-action="expand-params">${icon("panels-top-left")}画布展开</button></div>
+    <div class="tabs">${groups.map((g, i) => `<button data-action="select-group" data-idx="${i}">${g.label}</button>`).join("")}</div>
+    <div id="fields">${groups.map((g) => `<section><h3>${g.label}</h3><div class="params">${g.items.map(([k, d]) => controlHtml(n, k, d)).join("")}</div></section>`).join("")}</div>`;
+}
+
+function selectGroup(i) {
+  const inp = $(".parambar input");
+  if (inp) inp.value = "";
+  document.querySelectorAll(".tabs button").forEach((x, j) => x.classList.toggle("active", i === j));
+  document.querySelectorAll("#fields section").forEach((x, j) => {
+    x.hidden = !panel.classList.contains("expanded") && i !== j;
+    x.querySelectorAll("[data-find]").forEach((f) => (f.hidden = false));
+  });
+  if ($("#fields")) $("#fields").scrollTop = 0;
+}
+
+function filterFields(v) {
+  if (!v) return selectGroup(0);
+  document.querySelectorAll("#fields section").forEach((s) => {
+    s.querySelectorAll("[data-find]").forEach((f) => {
+      f.hidden = !f.dataset.find.toLowerCase().includes(v.toLowerCase());
+    });
+    s.hidden = !s.querySelector("[data-find]:not([hidden])");
+  });
+}
+
+function expandParams() {
+  const on = panel.classList.toggle("expanded");
+  panel.querySelector(".pathway")?.remove();
+  if (on) {
+    const n = get(panel.dataset.node);
+    const blocks = (arr, empty) =>
+      arr.length
+        ? arr
+            .map((o) =>
+              o.id === n.id
+                ? `<b>${esc(names[o.k])}</b>`
+                : `<button data-action="details-pathway" data-node="${o.id}" data-expand="${isGen(o) ? "1" : ""}">${esc(o.k === "file" ? fileTitle(o) : names[o.k])}</button>`,
+            )
+            .join("")
+        : esc(empty);
+    $(".parambar").insertAdjacentHTML(
+      "afterend",
+      `<div class="pathway"><div>${blocks(n.links.map((id) => get(id)).filter(Boolean), "输入")}</div>${icon("arrow-right")}${blocks([n])}${icon("arrow-right")}<div>${blocks(store.current.nodes.filter((o) => o.links.includes(n.id)), "生成结果")}</div></div>`,
+    );
+  }
+  $(".parambar button").innerHTML = `${icon(on ? "panel-right" : "panels-top-left")}${on ? "收回侧栏" : "画布展开"}`;
+  selectGroup(0);
+  if (on) document.querySelectorAll("#fields section").forEach((s) => (s.hidden = false));
+  icons();
+}
+
+function details(id) {
+  panel.dataset.node = id;
+  const n = get(id);
+  if (!n) return;
+  const k = n.k;
+  show(
+    `${names[k]} · 细节`,
+    (isGen(n) ? editUIHtml(n) : "") +
+      '<div class="actions">' +
+      (n.url ? `<a target="_blank" href="${esc(n.url)}">打开原文件 ↗</a>` : "") +
+      (k === "file" ? actionBtn("pick", "更换素材", "upload", { node: id }) : "") +
+      (isGen(n)
+        ? actionBtn("inspect", "查看当前请求与工作流", "braces", { node: id }) +
+          `<details><summary>输入连接 · ${n.links.length}</summary>${n.links
+            .map((x) => actionBtn("unlink", names[get(x)?.k] || x, "unlink", { node: id, ref: x }))
+            .join("")}</details>` +
+          (n.last ? `<details><summary>上次提交参数</summary><pre>${esc(JSON.stringify(n.last, null, 2))}</pre></details>` : "")
+        : "") +
+      (isGen(n) ? actionBtn("toggle-gate", "切换托管审核点", "user", { node: id }) : "") +
+      actionBtn("remove", "删除节点", "trash-2", { node: id }) +
+      "</div>",
+  );
+  if (isGen(n)) {
+    panel.classList.add("editor");
+    selectGroup(0);
+  }
+}
+
+async function inspectNode(id) {
+  const n = get(id);
+  const adapter = getAdapter(n.k);
+  const payload = adapter.buildInput(n, get);
+  const res = await adapter.inspect(n, payload, { api, statusStore, prepareMedia });
+  show(
+    "工作流详情",
+    actionBtn("details", "返回参数", "arrow-left", { node: id }) +
+      `<label>当前输入</label><pre>${esc(JSON.stringify(payload, null, 2))}</pre>` +
+      `<label>${esc(res.title)}</label><pre>${esc(JSON.stringify(res.data, null, 2))}</pre>`,
+  );
+}
+
+// ---------- History, Trash & Services ----------
+
+let records = [];
+let deletedItems = [];
+let historyLimit = 24;
+
+function dateOf(r) {
+  const d = new Date(typeof r.time === "number" && r.time < 1e12 ? r.time * 1000 : r.time);
+  return +d || 0;
+}
+
+async function historyPanel() {
+  show("生成历史", "读取中…");
+  panel.classList.add("historyView");
+  const [t, m] = await Promise.all([
+    statusStore.studio.version
+      ? api("/t/api/history?limit=500").catch(() => ({ items: [] }))
+      : Promise.resolve({ items: [] }),
+    statusStore.health.ok
+      ? api("/m/api/sessions").catch(() => [])
+      : Promise.resolve([]),
+  ]);
+  records = (t.items || [])
+    .filter((a) => a.result_url)
+    .map((a) => ({
+      task: a.kind === "video" ? a.id : null,
+      url: STUDIO_ORIGIN + a.result_url,
+      path: a.result?.path,
+      text: a.prompt,
+      label: a.title,
+      time: a.created_at,
+    }));
+  for (const s of m || []) {
+    const r = await api("/m/api/sessions/" + s.id).catch(() => null);
+    if (!r) continue;
+    for (const a of [...(r.attempts || []), ...(r.refines || [])]) {
+      if (a.video_url) {
+        records.push({
+          url: MIE_ORIGIN + a.video_url,
+          path: (statusStore.mieProjects || "") + a.video_url.slice(7),
+          text: r.prompt,
+          label: `Mie · ${s.title} ${a.id}`,
+          time: a.created,
+          result: a.id.startsWith("a") ? { session_id: s.id, attempt_id: a.id } : null,
+        });
+      }
+    }
+  }
+  const more = await prod("catalog").catch(() => null);
+  if (panel.hidden || !panel.classList.contains("historyView")) return;
+  deletedItems = more?.trash || [];
+  const norm = (p) => p?.replaceAll("\\", "/").toLowerCase();
+  const removed = new Set(deletedItems.map((a) => norm(a.path)));
+  records = records
+    .concat(more?.items || [])
+    .filter((r) => !removed.has(norm(r.path)))
+    .sort((a, b) => dateOf(b) - dateOf(a));
+  paintHistory();
+  if (!more) toast("剪辑与回收服务未连接，请重新启动 Canvas");
+}
+
+function paintHistory(limit = 24, recycle = false) {
+  historyLimit = limit;
+  const oldScroll = panel.scrollTop;
+  const grid = localStorage.historyMode === "grid";
+  const group = localStorage.historyGroup || "day";
+  let html = `<div class="histBar"><select data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${actionBtn("toggle-recycle", recycle ? "返回" : `回收区 ${deletedItems.length}`, "archive", { recycle: recycle ? "" : "1" })}</div>`;
+  let prev = "";
+  if (recycle) {
+    html +=
+      deletedItems
+        .map(
+          (r, i) =>
+            `<p>${esc(r.path.split(/[\\/]/).pop())}</p>${actionBtn("restore-asset", "恢复原文件", "undo", { idx: i })}`,
+        )
+        .join("") || "<p>回收区为空</p>";
+  } else {
+    records.slice(0, limit).forEach((r, i) => {
+      const d = new Date(dateOf(r));
+      const stamp = d.toLocaleDateString("sv-SE");
+      const key = !dateOf(r)
+        ? "时间未知"
+        : group === "all"
+          ? "全部"
+          : stamp.slice(0, { day: 10, month: 7, year: 4 }[group]);
+      if (prev !== key) {
+        html += `${prev ? "</div>" : ""}<h3>${key}</h3><div class="historyItems">`;
+        prev = key;
+      }
+      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+    });
+    html += prev ? "</div>" : "<p>还没有生成结果</p>";
+    if (records.length > limit) {
+      html += actionBtn("more-history", `显示更多 · 共 ${records.length} 项`, "chevron-down");
+    }
+  }
+  show("生成历史", html);
+  panel.classList.add("historyView");
+  panel.classList.toggle("matrix", grid && !recycle);
+  if (limit > 24) panel.scrollTop = oldScroll;
+}
+
+async function restoreTake(i) {
+  const r = records[i];
+  const task = (await api("/t/api/history/" + encodeURIComponent(r.task))).task;
+  const p = structuredClone(task.params);
+  if (!p || !["fl2va", "multiref", "standard"].includes(p.video_submode || "standard")) {
+    return toast("这类任务请在原版 Studio 中复用");
+  }
+  const b = createBoard("video", uid, names);
+  const [txt, file, v] = b.nodes;
+  txt.text = p.prompt || r.text || "";
+  const refs = (
+    p.video_submode === "fl2va" ? [p.first_frame, p.last_frame] : p.ref_items || []
+  ).filter(Boolean);
+  if (refs.some((x) => typeof x !== "string" || !x.replaceAll("\\", "/").includes("/outputs/"))) {
+    return toast("包含外部参考，请在原版 Studio 中复用");
+  }
+  if (p.video_submode === "fl2va" && p.last_frame && !p.first_frame) {
+    return toast("仅尾帧任务请在 Studio 中复用");
+  }
+  for (const k of ["first_frame", "last_frame", "ref_items", "prompt", "out_name", "batch_count"]) {
+    delete p[k];
+  }
+  v.p = p;
+  if (p.seed === -1 && task.seed >= 0) v.p.seed = task.seed;
+  if (v.p.mp === "2") v.p.mp = "2.0";
+  v.url = r.url;
+  v.path = r.path;
+  v.msg = `历史成片 · ${Math.round(task.elapsed_sec || 0)} 秒`;
+  v.last = task.params;
+  v.completed = true;
+  b.title = `${p.latent_upscaler_s1 ? `原生 ${p.latent_upscaler_s1}+${p.latent_upscaler_s2}` : "历史视频"} · ${String(r.time).slice(5, 16).replace("T", " ")}`;
+  refs.forEach((path, j) => {
+    const a = j ? createNode("file", file.x, file.y + 330 * j, [], uid) : file;
+    a.path = path;
+    a.url =
+      STUDIO_ORIGIN +
+      "/outputs/" +
+      path
+        .replaceAll("\\", "/")
+        .split("/outputs/")
+        .at(-1)
+        .split("/")
+        .map(encodeURIComponent)
+        .join("/");
+    if (j) {
+      b.nodes.push(a);
+      v.links.push(a.id);
+    }
+  });
+  store.db.boards.push(b);
+  changeBoard(store.db.boards.length - 1);
+  fit();
+}
+
+function reuseRecord(i, asText = false) {
+  const r = records[i];
+  const B = store.current;
+  snapshot();
+  const n = createNode(asText ? "text" : "file", Math.max(0, ...B.nodes.map((x) => x.x)) + 480, 0, [], uid);
+  if (asText) n.text = r.text;
+  else Object.assign(n, { url: r.url, path: r.path, result: r.result });
+  B.nodes.push(n);
+  if (!asText && n.result) B.nodes.push(createNode("hd", n.x + 445, 0, [n.id], uid));
+  store.notify("reuse");
+  draw();
+  fit();
+}
+
+async function dropAsset(i) {
+  const r = records[i];
+  const path = r?.path;
+  if (!path) return toast("未找到原文件");
+  const norm = (p) => p?.replaceAll("\\", "/").toLowerCase();
+  if (store.db.boards.some((b) => b.nodes.some((n) => norm(n.path) === norm(path)))) {
+    return toast("画布仍在使用此文件，请先移除对应节点或结果");
+  }
+  if (!confirm(`将真实文件移入 Canvas 回收区？原生历史记录仍会保留，外部引用暂时失效。\n${path}`)) {
+    return;
+  }
+  await prod("trash", { path });
+  historyPanel();
+}
+
+async function restoreAsset(i) {
+  await prod("trash", { restore: deletedItems[i].id });
+  historyPanel();
+}
+
+let refreshTimer = null;
+async function refreshAll() {
+  const { studio, health } = await statusStore.refreshAll();
+  store.current.nodes.forEach(syncPixels);
+  queuePressure(true);
+  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务`;
+  if (!studio.version && !localStorage.telaSetupNotice) {
+    localStorage.telaSetupNotice = "1";
+    if (!$("dialog[open]")) {
+      preferences();
+      prefTab(3);
+    }
+  }
+  clearTimeout(refreshTimer);
+  if (!health.ok || !studio.version) refreshTimer = setTimeout(refreshAll, 15000);
+}
+
+function servicesPanel() {
+  prod("book")
+    .then(() => {
+      if ($("#directorState")) $("#directorState").textContent = "已连接";
+    })
+    .catch(() => {
+      if ($("#directorState")) $("#directorState").textContent = "未连接，请重新双击启动画布";
+    });
+  show(
+    "本地服务",
+    `<p>Tela Studio　${esc(statusStore.studio.version || "未连接")}\n导演与剪辑　<span id="directorState">检查中</span>\nMie　${esc(statusStore.health.engine?.version || "未连接")}\nComfyUI　${esc(statusStore.health.comfy?.version || "启动中或未连接")}\n${esc(statusStore.health.warnings?.join("\n"))}</p>${actionBtn("sync-services", "同步功能与模型", "refresh-cw")}<hr><a target="_blank" href="${STUDIO_ORIGIN}">Tela Studio · 原版功能 ↗</a><a target="_blank" href="${MIE_ORIGIN}">Mie 二阶段工作台 ↗</a><a target="_blank" href="http://127.0.0.1:8191">ComfyUI 节点编辑器 ↗</a><p>更新后重新同步即可读取兼容的生成接口和字段。新类型的输入和交互可能需要适配。</p>`,
+  );
+}
+
+// ---------- Director Engine & Special Nodes (Story / Cut / Scene) ----------
+
+function jump(n) {
+  if (!n || !el(n)) return;
+  const B = store.current;
+  selectNodes([n.id]);
+  B.z = Math.max(
+    0.55,
+    Math.min(1, (view.clientWidth - 80) / el(n).offsetWidth, (view.clientHeight - 135) / el(n).offsetHeight),
+  );
+  B.x =
+    (view.clientWidth - (panel.hidden ? 0 : panel.offsetWidth) - el(n).offsetWidth * B.z) / 2 -
+    n.x * B.z;
+  B.y = 84 - n.y * B.z;
+  transform();
+  save();
+}
+
+function monitorBatch() {
+  let bar = $("#batchStatus");
+  const n = store.current.nodes.find((x) => x.batch);
+  if (!n) {
+    bar?.remove();
+    return;
+  }
+  if (!bar) {
+    bar = document.createElement("div");
+    bar.id = "batchStatus";
+    document.body.append(bar);
+  }
+  const job = n.batch;
+  const locked = director.lock?.n === n;
+  const target = get(job.phase === "export" ? job.cut : job.output);
+  bar.innerHTML = `<div class="workBtns">${actionBtn("jump", "回到创作", "clapperboard", { node: n.id })}${target ? actionBtn("jump", "查看当前", "focus", { node: target.id }) : ""}${locked ? "" : actionBtn("work", job.phase === "export" ? "批准导出" : job.wait ? "批准继续" : "继续任务", "check", { node: n.id, work: "continue" })}${actionBtn("work", "结束", "square", { node: n.id, work: "end" })}</div><small>${esc(n.note || "准备托管")}</small>`;
+  icons();
+}
+
+function setNodeNote(n, text) {
+  n.note = text;
+  monitorBatch();
+  const p = store.current.nodes.includes(n) && el(n)?.querySelector(".workNote");
+  if (p) p.textContent = text;
+  save();
+  lines();
+}
+
+function paintScene(n) {
+  const canvas = el(n)?.querySelector("canvas");
+  if (!canvas) return;
+  const ctx = canvas.getContext("2d");
+  const a = ((n.angle ?? 35) * Math.PI) / 180;
+  const s = Math.sin(a);
+  const c = Math.cos(a);
+  ctx.clearRect(0, 0, 400, 232);
+  const proj = ([x, y, z]) => [200 + 22 * (x * c - y * s), 151 + 10 * (x * s + y * c) - 20 * z];
+  const faces = [];
+  for (const [x, y, z, w, d, h] of n.boxes || BASE_SCENE_BOXES) {
+    const pts = Array.from({ length: 8 }, (_, i) => [
+      x + (i & 1 ? 0.5 : -0.5) * w,
+      y + (i & 2 ? 0.5 : -0.5) * d,
+      z + (i & 4 ? 0.5 : -0.5) * h,
+    ]);
+    for (const [i, f] of [
+      [0, 1, 3, 2],
+      [0, 1, 5, 4],
+      [2, 3, 7, 6],
+      [0, 2, 6, 4],
+      [1, 3, 7, 5],
+      [4, 5, 7, 6],
+    ].entries()) {
+      const p = f.map((j) => pts[j]);
+      faces.push({
+        p: p.map(proj),
+        i,
+        depth: p.reduce((sum, [px, py, pz]) => sum + px * s + py * c + pz * 0.5, 0),
+      });
+    }
+  }
+  faces
+    .sort((x, y) => x.depth - y.depth)
+    .forEach(({ p, i }) => {
+      ctx.beginPath();
+      p.forEach((pt) => ctx.lineTo(...pt));
+      ctx.closePath();
+      ctx.fillStyle = ["#555", "#888", "#888", "#aaa", "#aaa", "#ddd"][i];
+      ctx.fill();
+      ctx.strokeStyle = "#666";
+      ctx.stroke();
+    });
+}
+
+async function askDirector(instruction, text, path, story, split = false, signal = undefined) {
+  const request = story ? prepRequest(story, get) : null;
+  if (request?.extra) text += "\n" + request.extra;
+  if (request?.refs.length) {
+    instruction += "\n编号优先以备注中的「画布参考」为准。所有描述都以用户的实际画面为准。";
+  }
+  const cfg = await callTool("config");
+  const cloud = !isLocalUrl(cfg.base);
+  if (
+    !cfg.base ||
+    !cfg.model ||
+    (cfg.base.replace(/\/+$/, "") === DEEPSEEK_BASE && !cfg.hasKey)
+  ) {
+    throw Error("请先在「全局设置 → 提示词模型」选择 DeepSeek 或其他模型，保存并测试");
+  }
+  if (
+    (cloud || split) &&
+    !confirm(
+      (split ? "还没有分镜，将由 AI 生成分镜并拆成节点，不启动视频生成。\n" : "") +
+        `向 ${cfg.base} 的 ${cfg.model} 发送本次创作文本和工作手册` +
+        (story ? "、导演技能" : "") +
+        (path
+          ? "及三张视频抽帧"
+          : request?.refs.length
+            ? `、参考备注及 ${request.count} 张参考画面（含视频抽帧）`
+            : "") +
+        (cloud ? "？可能产生费用。" : "？"),
+    )
+  ) {
+    throw Error("已取消模型调用");
+  }
+  const answer = await prod(
+    "ai",
+    {
+      refs: request?.refs,
+      ...cfg,
+      instruction,
+      text,
+      path,
+      consent: cloud,
+    },
+    undefined,
+    signal,
+  );
+  return answer.text;
+}
+
+async function renderCut(n, check) {
+  const clips = clipList(n).map((c) => ({ ...c, path: get(c.id)?.path }));
+  if (!clips.length || clips.some((c) => !c.path)) throw Error("请连接已完成的视频");
+  setNodeNote(n, "正在合成…");
+  const result = await prod("render", { clips });
+  check();
+  Object.assign(n, result);
+  setNodeNote(n, "已导出 · 24 fps · MP4");
+  draw();
+}
+
+function splitShotsOnCanvas(n) {
+  snapshot();
+  const { pairs, existing } = createShotNodes(store.current, n, get, uid);
+  draw();
+  const measure = (node) => ({
+    width: el(node)?.offsetWidth || 320,
+    height: el(node)?.offsetHeight || 200,
+  });
+  placeShotPairs(n, pairs, existing, measure);
+  for (const [s, v] of pairs) {
+    for (const m of [s, v]) {
+      const cardEl = el(m);
+      if (cardEl) {
+        cardEl.style.left = m.x + "px";
+        cardEl.style.top = m.y + "px";
+      }
+    }
+  }
+  lines();
+  save();
+}
+
+const director = new DirectorEngine({
+  getBoard: () => store.current,
+  uid,
+  hasAnyBatchOrJob: () => store.db.boards.some((b) => b.nodes.some((a) => a.batch || a.job || a.busy)),
+  hasRunningJobs: () => store.hasRunningJobs(),
+  confirm: (msg) => confirm(msg),
+  toast,
+  setNote: setNodeNote,
+  draw,
+  save,
+  lines,
+  jump,
+  monitorBatch,
+  updateNodeStatus: status,
+  askDirector,
+  runNode: (id) => runNode(id),
+  renderCut,
+  splitShots: splitShotsOnCanvas,
+  focusNodes: (selectIds, fitList) => {
+    selectNodes(selectIds);
+    fitNodes(fitList);
+  },
+  downloadMarkdown: (n, content) => {
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([content], { type: "text/markdown" }));
+    a.download = `分镜-${n.id}.md`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  },
+  createSceneFromBrief: (briefText) => {
+    newWork("scene");
+    store.current.nodes.at(-1).idea = briefText;
+    store.notify("scene-from-brief");
+    draw();
+  },
+  exportScene: (n) => prod("scene", { boxes: n.boxes || BASE_SCENE_BOXES }),
+  suggestCutEdits: async (n, aiFn) => {
+    const list = clipList(n).map((c, i) => ({
+      index: i + 1,
+      start: c.start,
+      end: c.end || null,
+      description: get(c.id)?.last?.prompt || get(c.id)?.shot || "",
+    }));
+    const edits = jsonAnswer(
+      await aiFn(
+        '根据剪辑指令重排和裁切。只返回 JSON 数组 [{"index":1,"start":0,"end":null}]，索引从1开始，单位秒，end 为 null 表示片尾。不得重复。',
+        `${JSON.stringify(list)}\n${n.feedback || ""}`,
+      ),
+    );
+    if (!validateClipEdits(list, edits)) throw Error("无效剪辑方案，已保留原时间线");
+    snapshot();
+    n.links = edits.map((e) => n.links[e.index - 1]);
+    n.trims = Object.fromEntries(edits.map(({ start, end }, i) => [n.links[i], { start, end }]));
+    setNodeNote(n, "已按建议更新，可预览或 Ctrl+Z 撤销");
+    draw();
+  },
+  sleep: (ms, signal) =>
+    new Promise((resolve) => {
+      if (signal?.aborted) return resolve();
+      const onAbort = () => {
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve();
+      }, ms);
+      signal?.addEventListener("abort", onAbort, { once: true });
+    }),
+});
+
+function newWork(k) {
+  panel.hidden = true;
+  const B = store.current;
+  const n = createNode(k, Math.max(0, ...B.nodes.map((a) => a.x)) + 650, 0, [], uid);
+  snapshot();
+  B.nodes.push(n);
+  store.notify("new-work");
+  draw();
+  jump(n);
+}
+
+function existingVideos() {
+  const B = store.current;
+  const nodes = B.nodes.filter(
+    (n) => n.k === "video" && n.links.some((i) => get(i)?.k === "text"),
+  );
+  if (!nodes.length) return toast("请先连接提示词和 Tela 视频节点");
+  snapshot();
+  newWork("story");
+  const host = B.nodes.at(-1);
+  host.shots = [];
+  for (const [i, v] of nodes.entries()) {
+    const promptNode = v.links.map((id) => get(id)).find((m) => m?.k === "text");
+    const item = {
+      id: uid(),
+      video: v.id,
+      shot: promptNode.shot || "镜头 " + (i + 1),
+      source: promptNode.id,
+    };
+    host.targets ??= [];
+    host.targets.push(item);
+    host.shots.push(item.id);
+  }
+  host.note = "已接入已有视频节点。勾选后会重新生成，请先检查参数。";
+  store.notify("existing-videos");
+  draw();
+  jump(host);
+}
+
+function directorHome() {
+  const list = store.current.nodes.filter((n) => isSpecial(n.k));
+  show(
+    "导演台",
+    `<div class="workBtns">${actionBtn("new-work", "新建创作", "plus", { arg: "story" })}${actionBtn("existing-videos", "接管已有视频", "workflow")}${actionBtn("new-work", "剪辑台", "scissors", { arg: "cut" })}${actionBtn("new-work", "场景", "box", { arg: "scene" })}</div><p>创作 → 分镜 → 生成 → 审片 → 剪辑</p>${list.map((n) => actionBtn("jump", `${names[n.k]} · ${(n.note || n.idea || n.id).slice(0, 26)}`, glyph[n.k], { node: n.id })).join("")}${actionBtn("open-provider-tab", "共用提示词模型", "settings")}${actionBtn("read-book", "托管工作手册", "book-open")}<p>托管只运行本次勾选的镜头。右键生成节点顶部可单独设审核点。运行期间保持当前画布打开。</p>`,
+  );
+}
+
+async function reviewOne(id) {
+  dismissChoices();
+  const n = get(id);
+  const path = n?.path;
+  if (!path || n.job || !n.url) return toast("请等待视频完成");
+  if (director.isBusy || store.hasRunningJobs()) return toast("请等待当前任务完成");
+  const goal = prompt("审片要求 · 将检查三张抽帧", n.last?.prompt || "核对主体、画面质量和构图");
+  if (!goal) return;
+  try {
+    n.msg = "AI 抽帧审片中…";
+    status(n);
+    const report = await director.ports.askDirector(
+      "根据三张按时间排序的抽帧给出通过、复用、返工或待审意见和理由。用中文，在一百字内。",
+      goal,
+      path,
+    );
+    if (get(id) !== n || path !== n.path) return;
+    n.audit = report;
+    n.msg = report;
+    save();
+  } catch (e) {
+    n.msg = "请人工审核 · " + e.message;
+  }
+  if (get(id) === n) {
+    status(n);
+    lines();
+  }
+}
+
+function previewClip(id, i) {
+  const n = get(id);
+  const c = clipList(n)[i];
+  const u = get(c.id)?.url;
+  if (!u) return toast("上游还没有视频");
+  let v = el(n).querySelector("video");
+  if (!v) {
+    el(n).querySelector(".timeline").insertAdjacentHTML("beforebegin", mediaHtml(u));
+    v = el(n).querySelector("video");
+  }
+  if (!v) return toast("只支持视频");
+  v.src = u;
+  v.currentTime = c.start || 0;
+  v.ontimeupdate = () => {
+    if (c.end && v.currentTime >= c.end) v.pause();
+  };
+  v.play();
+  lines();
+}
+
+// ---------- Central Delegated Event Dispatcher (Zero Inline Handlers!) ----------
+
+document.addEventListener("click", (e) => {
+  const btn = e.target.closest("[data-action]");
+  if (!btn) return;
+  const { action, arg, node: nodeId, ref, idx, work: workAct, method, skip, recycle, prop, expand } =
+    btn.dataset;
+
+  switch (action) {
+    case "preferences": return preferences();
+    case "toggle-boards": return toggleBoardsMenu();
+    case "open-lib": return openLib();
+    case "hardware": return hardwarePanel();
+    case "director-home": return directorHome();
+    case "history-panel": return historyPanel();
+    case "services": return servicesPanel();
+    case "menu": return menu();
+    case "add": return addNode(arg);
+    case "undo": return undo();
+    case "layout": return layout();
+    case "zoom": return zoom(Number(arg));
+    case "fit": return fit();
+    case "close-panel": panel.hidden = true; return;
+    case "close-dialog": btn.closest("dialog")?.close(); return;
+    case "close-vault": vault.hidden = true; return;
+    case "change-board": return changeBoard(Number(arg));
+    case "rename-board": return renameBoard();
+    case "duplicate-board": return duplicateCurrentBoard();
+    case "native-board": return openNativeBoard(arg);
+    case "ref-board": return openRefBoard();
+    case "create-board": return createNewBoard(arg);
+    case "place-node": return placeNode(arg);
+    case "pick": return pick(nodeId);
+    case "pick-from-menu": dismissChoices(); return pick(nodeId);
+    case "run": return runNode(nodeId);
+    case "details": return details(nodeId);
+    case "details-from-menu": dismissChoices(); return details(nodeId);
+    case "details-pathway": details(nodeId); if (expand) expandParams(); return;
+    case "node-actions": return nodeActions(btn, nodeId);
+    case "duplicate-node": return duplicateNode(nodeId);
+    case "remove": return removeNode(nodeId);
+    case "remove-from-menu": dismissChoices(); return removeNode(nodeId);
+    case "toggle-gate": {
+      const n = get(nodeId);
+      if (!n) return;
+      n.gate = !n.gate;
+      dismissChoices();
+      status(n);
+      lines();
+      save();
+      toast(n.gate ? "该节点完成后等待审核" : "已关闭此节点审核");
+      return;
+    }
+    case "review-one": return reviewOne(nodeId);
+    case "write-prompt": return writePrompt(nodeId, method);
+    case "writer-model-settings": btn.closest("dialog")?.close(); preferences(); prefTab(1); return;
+    case "branch-seedvr": selected = nodeId; return addNode("seedvr");
+    case "inspect": return inspectNode(nodeId);
+    case "unlink": {
+      snapshot();
+      const target = get(nodeId);
+      if (target) target.links = target.links.filter((x) => x !== ref);
+      store.notify("unlink");
+      draw();
+      return details(nodeId);
+    }
+    case "select-group": return selectGroup(Number(idx));
+    case "expand-params": return expandParams();
+    case "edit-lora-add": return editLora(nodeId, 0, "add");
+    case "edit-lora-remove": return editLora(nodeId, Number(idx), "remove");
+    case "pref-tab": return prefTab(Number(arg));
+    case "open-models-tab": preferences(); return prefTab(2);
+    case "open-provider-tab": preferences(); return prefTab(1);
+    case "apply-palette": return applyPalette(arg);
+    case "reset-paint": rememberPaint(); savePaint({}); return paintPanel();
+    case "restore-paint": return restorePaint();
+    case "export-theme": return saveThemeFile();
+    case "trigger-import-theme": return $("#themeImportInput")?.click();
+    case "paint-reset-key": return paintOne(prop, null);
+    case "prefs-open-lib": closePrefs(); return openLib();
+    case "prefs-ref-board": closePrefs(); return openRefBoard();
+    case "prefs-studio-settings": closePrefs(); return studioPanel("settings");
+    case "prefs-studio-models": closePrefs(); return studioPanel("models");
+    case "prefs-memory": closePrefs(); return memoryPanel();
+    case "prefs-services": closePrefs(); return servicesPanel();
+    case "scan-local": return scanLocal();
+    case "use-local": {
+      const item = foundLocal[Number(idx)];
+      if (item) {
+        $("#modelURL").value = item.base;
+        $("#modelName").value = item.model;
+      }
+      return;
+    }
+    case "save-provider": return saveProvider(false);
+    case "save-provider-test": return saveProvider(true);
+    case "memory-panel": return memoryPanel();
+    case "release-memory": return releaseMemory(btn);
+    case "enable-temp": prod("cpu", {}).then(() => toast("请在 Windows 授权窗口确认，随后等待读数")); return;
+    case "float-stats-on": return floatStats(true);
+    case "float-stats-off": return floatStats(false);
+    case "lib-pick": return openLib({ pick: true });
+    case "lib-refresh": return loadTree(true);
+    case "activate-root": return activateRoot(Number(idx));
+    case "detach-root": return detachRoot(Number(idx));
+    case "new-folder": return newFolder();
+    case "toggle-flat": allFiles = !allFiles; return listAssets();
+    case "browse-root": return browse("");
+    case "browse-up": return browse(folder.split("\\").slice(0, -1).join("\\"));
+    case "put-asset": return putAsset(Number(idx));
+    case "list-assets": return listAssets(Number(skip));
+    case "sync-services": return refreshAll().then(servicesPanel);
+    case "toggle-recycle": return paintHistory(24, Boolean(recycle));
+    case "more-history": return paintHistory(historyLimit + 24);
+    case "reuse-record": return reuseRecord(Number(idx), false);
+    case "reuse-prompt": return reuseRecord(Number(idx), true);
+    case "restore-take": return restoreTake(Number(idx));
+    case "drop-asset": return dropAsset(Number(idx));
+    case "restore-asset": return restoreAsset(Number(idx));
+    case "new-work": return newWork(arg);
+    case "existing-videos": return existingVideos();
+    case "read-book":
+      prod("book").then((r) => show("托管工作手册", `<pre>${esc(r.text)}</pre>`));
+      return;
+    case "jump": return jump(get(nodeId));
+    case "work": return director.execute(nodeId, workAct, arg);
+    case "tab-prep": {
+      const n = get(nodeId);
+      if (!n) return;
+      n.prepTab = arg;
+      el(n).querySelectorAll("[data-prep]").forEach((x) => {
+        x.hidden = x.dataset.prep !== arg;
+      });
+      el(n).querySelectorAll("[data-tab]").forEach((x) => {
+        x.setAttribute("aria-pressed", String(x.dataset.tab === arg));
+      });
+      save();
+      lines();
+      return;
+    }
+    case "unref-story": {
+      const n = get(nodeId);
+      if (!n) return;
+      snapshot();
+      n.links = n.links.filter((x) => x !== ref);
+      store.notify("unref");
+      return draw();
+    }
+    case "prioritize": {
+      const n = get(nodeId);
+      const i = Number(idx);
+      if (n.batch && !n.batch.selecting) return toast("队列已锁定，请结束托管后调整");
+      const a = childrenOf(n, get).map((x) => x.id);
+      if (i) {
+        snapshot();
+        a.splice(i - 1, 0, ...a.splice(i, 1));
+        n.shots = a;
+        store.notify("prioritize");
+        draw();
+      }
+      return;
+    }
+    case "preview-clip": return previewClip(nodeId, Number(idx));
+    case "move-clip": {
+      const i = Number(idx);
+      if (!i) return;
+      snapshot();
+      const n = get(nodeId);
+      n.links.splice(i - 1, 0, ...n.links.splice(i, 1));
+      store.notify("move-clip");
+      return draw();
+    }
+    case "remove-clip": {
+      snapshot();
+      get(nodeId)?.links.splice(Number(idx), 1);
+      store.notify("remove-clip");
+      return draw();
+    }
+  }
+});
+
+document.addEventListener("dblclick", (e) => {
+  const grip = e.target.closest("[data-resize]");
+  if (grip) {
+    e.stopPropagation();
+    resetNodeSize(grip);
+  }
+});
+
+document.addEventListener("change", async (e) => {
+  const target = e.target.closest("[data-change]");
+  if (!target) return;
+  const { change, node: nodeId, fieldKey, from, prop, idx, ref, shot } = target.dataset;
+
+  switch (change) {
+    case "set-val": return setVal(nodeId, fieldKey, target.value);
+    case "switch-kind": return switchKind(nodeId, target.value);
+    case "order-pic": {
+      snapshot();
+      if (reorderPicture(store.current, nodeId, Number(from), Number(target.value))) {
+        store.notify("order-pic");
+        draw();
+        toast("图像顺序已更新，提示词中的编号对应新顺序");
+      } else {
+        store.undoStack.pop();
+      }
+      return;
+    }
+    case "node-auto": {
+      const n = get(nodeId);
+      if (n) n.auto = target.value === "auto";
+      save();
+      return;
+    }
+    case "node-bool": {
+      const n = get(nodeId);
+      if (n) n[prop] = target.checked;
+      save();
+      return;
+    }
+    case "carry-ref": {
+      const n = get(nodeId);
+      if (n) {
+        n.carry ??= {};
+        n.carry[ref] = target.checked;
+        save();
+      }
+      return;
+    }
+    case "shot-skip": {
+      const rec = shotRecord(get(nodeId), shot, get);
+      if (rec) {
+        rec.skip = !target.checked;
+        save();
+      }
+      return;
+    }
+    case "story-version": {
+      if (target.value === "") return;
+      const n = get(nodeId);
+      const val = n.versions[Number(target.value)];
+      snapshot();
+      const key = parseShots(val, false).length ? "md" : "script";
+      n[key] = val;
+      n.prepTab = key;
+      store.notify("version");
+      return draw();
+    }
+    case "load-md": {
+      const n = get(nodeId);
+      const file = target.files?.[0];
+      if (!file || file.size > 150000) return toast("请选择小于 150 KB 的文本");
+      const text = await file.text();
+      if (get(nodeId) === n) {
+        snapshot();
+        parseMarkdownImport(n, text);
+        store.notify("load-md");
+        draw();
+      }
+      target.value = "";
+      return;
+    }
+    case "trim-clip": {
+      snapshot();
+      const n = get(nodeId);
+      const a = n.links[Number(idx)];
+      n.trims ??= {};
+      n.trims[a] ??= {};
+      n.trims[a][prop] = target.value === "" ? null : Number(target.value);
+      store.notify("trim-clip");
+      return draw();
+    }
+    case "edit-lora": return editLora(nodeId, Number(idx), prop, target.value);
+    case "set-theme": return setTheme(target.value);
+    case "toggle-art": rootUI.dataset.art = localStorage.telaArt = target.checked ? "on" : "off"; return;
+    case "dock-side": localStorage.telaDock = target.value; return dockToolbar(target.value);
+    case "grab-mode": localStorage.grabMode = target.value; return draw();
+    case "bg-mode": return background(target.value);
+    case "paint-one": return paintOne(prop, target.value);
+    case "paint-hex": {
+      if (/^#?[0-9a-f]{6}$/i.test(target.value)) {
+        paintOne(prop, "#" + target.value.replace("#", ""));
+      }
+      target.value = sampleColors()[prop].toUpperCase();
+      return;
+    }
+    case "import-theme": {
+      await loadThemeFile(target.files?.[0]);
+      target.value = "";
+      return;
+    }
+    case "source-changed": return sourceChanged();
+    case "lib-kind": return listAssets();
+    case "history-mode": localStorage.historyMode = target.value; return paintHistory();
+    case "history-group": localStorage.historyGroup = target.value; return paintHistory();
+  }
+});
+
+document.addEventListener("input", (e) => {
+  const target = e.target.closest("[data-input]");
+  if (!target) return;
+  const { input: kind, node: nodeId, prop, ref, unit } = target.dataset;
+
+  switch (kind) {
+    case "node-prop": {
+      const n = get(nodeId);
+      if (n) {
+        n[prop] = target.value;
+        save();
+      }
+      return;
+    }
+    case "ref-note": {
+      const n = get(nodeId);
+      if (n) {
+        n.notes ??= {};
+        n.notes[ref] = target.value;
+        save();
+      }
+      return;
+    }
+    case "scene-angle": {
+      const n = get(nodeId);
+      if (n) {
+        n.angle = Number(target.value);
+        paintScene(n);
+        save();
+      }
+      return;
+    }
+    case "filter-fields": return filterFields(target.value);
+    case "font-size": return fontSize(target.value);
+    case "paint-slider":
+      if (target.previousElementSibling) {
+        target.previousElementSibling.value = target.value + (unit || "");
+      }
+      return paintOne(prop, Number(target.value));
+    case "paint-color": return paintOne(prop, target.value);
+    case "lib-query": return listAssets();
+  }
+});
+
+document.addEventListener("dragstart", (e) => {
+  const assetEl = e.target.closest("[data-drag-asset]");
+  if (assetEl) {
+    e.dataTransfer.setData("application/x-tela", assetEl.dataset.dragAsset);
+  }
+});
+
+document.addEventListener(
+  "mouseenter",
+  (e) => {
+    if (e.target.matches?.("video[data-hover-play]")) {
+      e.target.play().catch(() => {});
+    }
+  },
+  true,
+);
+
+document.addEventListener(
+  "mouseleave",
+  (e) => {
+    if (e.target.matches?.("video[data-hover-play]")) {
+      e.target.pause();
+    }
+  },
+  true,
+);
+
+// ---------- Boot & Narrow Public Facade ----------
+
+fontSize(localStorage.telaSize || 16);
+background(localStorage.background || "dots");
+let repairedLegacy = false;
+for (const b of store.db.boards) {
+  if (repairLegacyBoard(b)) repairedLegacy = true;
+}
+if (repairedLegacy) persistBoard();
+
+const workObserver = new ResizeObserver((entries) => {
+  for (const { target } of entries) {
+    if (target.isConnected) cardMinimum(target);
+  }
+  if (!drag) requestAnimationFrame(lines);
+});
+const watchCards = new MutationObserver(() => {
+  workObserver.disconnect();
+  document.querySelectorAll("#cards article").forEach((a) => workObserver.observe(a));
+});
+watchCards.observe($("#cards"), { childList: true });
+
+// Single narrow public seam (zero global function pollution).
+window.telaCanvas = {
+  getBoard: () => store.current,
+  getNode: (id) => get(id),
+  setNodes: (nodes) => {
+    store.current.nodes = nodes;
+  },
+  createNode: (k, x, y, links) => createNode(k, x, y, links, uid),
+  uid,
+  names,
+  palettes: PALETTES,
+  draw,
+  fit,
+  layout,
+  undo,
+  save,
+  setVal,
+  applyPalette,
+  setTheme,
+  sampleColors,
+  preferences,
+  prefTab,
+  existingVideos,
+  parseShots,
+  remember: rememberStoryboard,
+  work: (id, action, arg) => director.execute(id, action, arg),
+  setDirectorPorts: (overrides) => Object.assign(director.ports, overrides),
+  getElement: (n) => el(n),
+  statusStore,
+};
+
+draw();
+if (!store.current.x) fit();
+refreshAll();
+pollMetrics();
+followJobs();
+repairPaths().catch(() => toast("目录服务未连接，请重新双击启动画布"));
+if (localStorage.telaPendingModels) setupView.pollModels();

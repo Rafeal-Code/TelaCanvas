@@ -1,3 +1,5 @@
+"""Private Blender script invoked by MediaCLI to export blockout scenes."""
+
 import json
 import sys
 from pathlib import Path

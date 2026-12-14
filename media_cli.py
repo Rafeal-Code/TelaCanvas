@@ -1,0 +1,170 @@
+"""External media CLI adapter (ffprobe, ffmpeg, Blender) behind a mockable seam."""
+
+from __future__ import annotations
+
+import base64
+import json
+import shutil
+import subprocess
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Callable, Sequence
+
+HIDDEN_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+SCENE_SCRIPT = Path(__file__).resolve().parent / "assets" / "scene_build.py"
+
+
+@dataclass(frozen=True)
+class VideoInfo:
+    duration: float
+    has_audio: bool
+    width: int
+    height: int
+
+
+def _default_runner(args: Sequence[str | Path], timeout: float = 60.0) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        [str(a) for a in args],
+        capture_output=True,
+        creationflags=HIDDEN_FLAGS,
+        timeout=timeout,
+    )
+
+
+class MediaCLI:
+    """Single adapter wrapping ffprobe, ffmpeg, and Blender invocations."""
+
+    def __init__(
+        self,
+        *,
+        runner: Callable[..., subprocess.CompletedProcess[bytes]] | None = None,
+        which_fn: Callable[[str], str | None] | None = None,
+        scene_script: Path | None = None,
+    ) -> None:
+        self._runner = runner or _default_runner
+        self._which = which_fn or shutil.which
+        self.scene_script = Path(scene_script) if scene_script else SCENE_SCRIPT
+
+    def exec_tool(self, args: Sequence[str | Path], timeout: float = 60.0) -> bytes:
+        try:
+            proc = self._runner(args, timeout=timeout)
+        except FileNotFoundError:
+            tool = Path(str(args[0])).name.lower() if args else ""
+            if "ffmpeg" in tool or "ffprobe" in tool:
+                raise ValueError("未找到 FFmpeg/FFprobe，请先加入系统 PATH")
+            raise ValueError(f"未找到外部工具：{args[0] if args else ''}")
+        if proc.returncode:
+            detail = (proc.stderr or b"").decode(errors="replace")[-300:]
+            raise ValueError("处理失败 " + detail)
+        return proc.stdout
+
+    def probe_has_stream(self, path: Path | str) -> bool:
+        try:
+            proc = self._runner(
+                [
+                    "ffprobe",
+                    "-v",
+                    "error",
+                    "-show_entries",
+                    "stream=codec_type",
+                    "-of",
+                    "csv=p=0",
+                    str(path),
+                ],
+                timeout=40.0,
+            )
+        except FileNotFoundError:
+            raise ValueError("未找到 FFmpeg/FFprobe，请先加入系统 PATH")
+        return proc.returncode == 0 and bool((proc.stdout or b"").strip())
+
+    def probe_video(self, path: Path | str) -> VideoInfo:
+        raw = self.exec_tool(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_format",
+                "-show_streams",
+                "-of",
+                "json",
+                str(path),
+            ],
+            timeout=60.0,
+        )
+        info = json.loads(raw)
+        streams = info.get("streams") or []
+        video = next((s for s in streams if s.get("codec_type") == "video"), None)
+        if video is None:
+            raise ValueError("未检测到视频流")
+        return VideoInfo(
+            duration=float(info["format"]["duration"]),
+            has_audio=any(s.get("codec_type") == "audio" for s in streams),
+            width=int(video["width"]),
+            height=int(video["height"]),
+        )
+
+    def sample_frames(
+        self, path: Path | str, fractions: Sequence[float] = (0.12, 0.5, 0.88)
+    ) -> list[str]:
+        length = self.probe_video(path).duration
+        frames: list[str] = []
+        for frac in fractions:
+            data = self.exec_tool(
+                [
+                    "ffmpeg",
+                    "-loglevel",
+                    "error",
+                    "-ss",
+                    str(length * frac),
+                    "-i",
+                    str(path),
+                    "-frames:v",
+                    "1",
+                    "-vf",
+                    "scale=512:-2",
+                    "-f",
+                    "image2pipe",
+                    "-vcodec",
+                    "mjpeg",
+                    "-",
+                ],
+                timeout=60.0,
+            )
+            frames.append(base64.b64encode(data).decode())
+        return frames
+
+    def run_ffmpeg(self, args: Sequence[str | Path], timeout: float = 3600.0) -> bytes:
+        return self.exec_tool(args, timeout=timeout)
+
+    def build_blender_scene(self, boxes: list[list[float]], scenes_dir: Path) -> Path:
+        exe = self._which("blender")
+        if not exe:
+            raise ValueError("未找到 Blender")
+        scenes_dir.mkdir(parents=True, exist_ok=True)
+        spec_path = scenes_dir / ("scene_" + uuid.uuid4().hex[:10] + ".json")
+        blend_path = spec_path.with_suffix(".blend")
+        spec_path.write_text(json.dumps(boxes), encoding="utf8")
+        try:
+            self.exec_tool(
+                [
+                    exe,
+                    "-b",
+                    "--factory-startup",
+                    "--disable-autoexec",
+                    "--python-exit-code",
+                    "1",
+                    "--python",
+                    self.scene_script,
+                    "--",
+                    spec_path,
+                ],
+                timeout=180.0,
+            )
+        except Exception:
+            spec_path.unlink(missing_ok=True)
+            raise
+        if not blend_path.is_file():
+            spec_path.unlink(missing_ok=True)
+            raise ValueError("Blender 未生成场景文件")
+        return blend_path

@@ -372,7 +372,13 @@ class Workbench:
 
     # -- sessions ------------------------------------------------------------
     def session_dir(self, session_id: str) -> Path:
-        return PROJECTS / session_id
+        if not isinstance(session_id, str) or not re.fullmatch(r"s_[\w-]+", session_id):
+            raise web.HTTPBadRequest(text="无效会话编号")
+        base = PROJECTS.resolve()
+        target = (base / session_id).resolve()
+        if not target.is_relative_to(base) or target == base:
+            raise web.HTTPBadRequest(text="无效会话编号")
+        return target
 
     def load_session(self, session_id: str) -> dict:
         path = self.session_dir(session_id) / "session.json"
@@ -1337,6 +1343,26 @@ async def api_events(request: web.Request):
     return response
 
 
+async def api_session_graph(request: web.Request):
+    bench = workbench(request)
+    session_id = request.match_info["session_id"]
+    item_id = request.query.get("id", "")
+    if not item_id or not re.fullmatch(r"[\w-]+", item_id):
+        raise web.HTTPBadRequest(text="无效记录编号")
+    hd = request.query.get("hd") == "true"
+    session = bench.load_session(session_id)
+    bucket = session.get("refines" if hd else "attempts", [])
+    item = next((entry for entry in bucket if isinstance(entry, dict) and entry.get("id") == item_id), None)
+    if not item:
+        raise web.HTTPNotFound(text="这条记录已经移除，请从历史重新选择")
+    graph = (
+        bench.stage2_graph(session, item)
+        if hd
+        else bench.stage1_graph(session, item, item.get("params") or {})
+    )
+    return json_response(graph)
+
+
 async def media(request: web.Request):
     bench = workbench(request)
     session_id = request.match_info["session_id"]
@@ -1379,6 +1405,7 @@ def create_app(config: dict | None = None) -> web.Application:
     app.router.add_route("*", "/api/sessions/{session_id}", api_session)
     app.router.add_route("*", "/api/sessions/{session_id}/preview", api_preview)
     app.router.add_route("*", "/api/sessions/{session_id}/refine", api_refine)
+    app.router.add_get("/api/sessions/{session_id}/graph", api_session_graph)
     app.router.add_get("/api/jobs", api_jobs)
     app.router.add_post("/api/jobs/{job_id}/cancel", api_cancel)
     app.router.add_post("/api/sessions/{session_id}/promote", api_promote)

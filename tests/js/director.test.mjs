@@ -1,0 +1,355 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { BoardStore, createNode } from "../../js/board-graph.js";
+import {
+  DirectorEngine,
+  decodePrep,
+  parseMarkdownImport,
+  parseShots,
+  prepExport,
+  prepRequest,
+  rememberStoryboard,
+  shotNumber,
+  storyInstruction,
+} from "../../js/director.js";
+
+test("storyInstruction builds all 5 director stages with core rules", () => {
+  for (const stage of ["ask", "draft", "inventory", "revise", "board"]) {
+    const out = storyInstruction(stage, "CUSTOM_TASK");
+    assert.match(out, /导演技能 · 剧本拆解 v1/);
+    assert.match(out, /CUSTOM_TASK/);
+  }
+  assert.match(storyInstruction("board", "x"), /分镜 ·/);
+  assert.doesNotMatch(storyInstruction("ask", "x"), /分镜 ·/);
+});
+
+test("parseShots & shotNumber handle Chinese, Markdown, bold, bracket & numbered formats", () => {
+  assert.equal(shotNumber("12"), 12);
+  assert.equal(shotNumber("一"), 1);
+  assert.equal(shotNumber("十"), 10);
+  assert.equal(shotNumber("十二"), 12);
+  assert.equal(shotNumber("二十三"), 23);
+
+  const s1 = parseShots("**镜头一：** A\n【分镜 02】 B");
+  assert.deepEqual(
+    s1.map((x) => [x.number, x.text]),
+    [
+      [1, "A"],
+      [2, "B"],
+    ],
+  );
+
+  const s2 = parseShots("第1镜：进站\r\nShot 02: Open");
+  assert.deepEqual(
+    s2.map((x) => [x.number, x.text]),
+    [
+      [1, "进站"],
+      [2, "Open"],
+    ],
+  );
+
+  const s3 = parseShots("```markdown\n## 镜头 1\nRain falls.\n## 镜头 2\nUmbrella opens.\n```");
+  assert.deepEqual(
+    s3.map((x) => x.text),
+    ["Rain falls.", "Umbrella opens."],
+  );
+
+  assert.deepEqual(
+    parseShots("1. One\n2. Two").map((x) => x.text),
+    ["One", "Two"],
+  );
+  // Non-consecutive numbered list rejected.
+  assert.deepEqual(parseShots("1. One\n3. Three"), []);
+});
+
+test("rememberStoryboard and decodePrep validate strictly and preserve rawReply on error", () => {
+  const n = createNode("story", 0, 0);
+  rememberStoryboard(n, "## 镜头 1\nShot A\n## 镜头 2\nShot B");
+  const prevMd = n.md;
+  assert.equal(n.rawReply, undefined);
+
+  assert.throws(() => rememberStoryboard(n, "## 镜头 2\nOops"), /连续编号/);
+  assert.equal(n.md, prevMd);
+  assert.equal(n.rawReply, "## 镜头 2\nOops");
+
+  assert.throws(() => rememberStoryboard(n, "Intro text\n## 镜头 1\nShot A"), /连续编号/);
+
+  // 9 shots rejected for AI auto storyboard
+  const nine = Array.from({ length: 9 }, (_, i) => `## 镜头 ${i + 1}\nText ${i}`).join("\n");
+  assert.throws(() => rememberStoryboard(n, nine), /最多 8 镜/);
+
+  // decodePrep handles fenced JSON, nested objects/arrays & empty array defaults
+  decodePrep(
+    n,
+    "```json\n" +
+      JSON.stringify({
+        script: "第1场",
+        inventory: [],
+        missing: [{ item: "帽子", priority: "高" }],
+      }) +
+      "\n```",
+  );
+  assert.equal(n.script, "第1场");
+  assert.match(n.inventory, /没有已识别/);
+  assert.match(n.missing, /素材　帽子/);
+
+  // Invalid JSON keeps rawReply
+  assert.throws(() => decodePrep(n, "not json"), /未按分类返回/);
+  assert.equal(n.rawReply, "not json");
+});
+
+test("prepRequest enforces readiness, 12-item and 12-frame limits; MD export/import roundtrips", () => {
+  const story = createNode("story", 0, 0);
+  const img = createNode("file", 0, 0);
+  img.path = "a.png";
+  const vid = createNode("file", 0, 0);
+  vid.path = "b.mp4";
+  const aud = createNode("file", 0, 0);
+  aud.path = "c.wav";
+  const txt = createNode("text", 0, 0);
+  txt.text = "旁白";
+  story.links = [img.id, vid.id, aud.id, txt.id];
+  const map = new Map([img, vid, aud, txt].map((x) => [x.id, x]));
+  const req = prepRequest(story, (id) => map.get(id));
+  assert.equal(req.count, 4); // 1 image + 3 video frames + 0 audio
+  assert.equal(req.refs.length, 3);
+  assert.match(req.extra, /旁白/);
+
+  // 5 videos = 15 frames > 12 -> rejected
+  const videos = Array.from({ length: 5 }, (_, i) => {
+    const f = createNode("file", 0, i);
+    f.path = `v${i}.mp4`;
+    return f;
+  });
+  story.links = videos.map((v) => v.id);
+  const vmap = new Map(videos.map((v) => [v.id, v]));
+  assert.throws(() => prepRequest(story, (id) => vmap.get(id)), /最多 12/);
+
+  // Markdown export/import roundtrip
+  const doc = createNode("story", 0, 0);
+  doc.script = "S1";
+  doc.md = "## 镜头 1\nHi";
+  doc.inventory = "Inv";
+  const exported = prepExport(doc);
+  const target = createNode("story", 0, 0);
+  parseMarkdownImport(target, exported);
+  assert.equal(target.script, "S1");
+  assert.equal(target.md, "## 镜头 1\nHi");
+  assert.equal(target.inventory, "Inv");
+});
+
+test("DirectorEngine executes full 9-phase supervised batch with HD, gates, onNodeCompleted & AI rejection", async () => {
+  const story = createNode("story", 0, 0);
+  story.idea = "列车进站";
+  story.hd = true;
+  const board = { nodes: [story] };
+  let seq = 1;
+  const uid = () => `n${seq++}`;
+  const notes = [];
+  let aiReplyMode = "normal";
+
+  const engine = new DirectorEngine({
+    getBoard: () => board,
+    uid,
+    hasAnyBatchOrJob: () => board.nodes.some((a) => a.batch || a.job || a.busy),
+    hasRunningJobs: () => board.nodes.some((a) => a.busy || a.job),
+    confirm: () => true,
+    toast: () => {},
+    setNote: (n, t) => {
+      n.note = t;
+      notes.push(t);
+    },
+    draw: () => {},
+    save: () => {},
+    lines: () => {},
+    jump: () => {},
+    monitorBatch: () => {},
+    updateNodeStatus: () => {},
+    askDirector: async (instruction) => {
+      if (aiReplyMode === "reject") {
+        return JSON.stringify({ status: "返工", reason: "构图偏移" });
+      }
+      if (instruction.includes("分镜 ·")) {
+        return "## 镜头 1\nA train arrives.\n## 镜头 2\nDoors open.";
+      }
+      return JSON.stringify({ script: "剧本正文", inventory: "无", missing: "无" });
+    },
+    splitShots: (n) => {
+      const shots = parseShots(n.md);
+      n.shots = [];
+      for (const s of shots) {
+        const t = createNode("text", 100, 0, [n.id], uid);
+        t.text = s.text;
+        t.shot = "镜头 " + s.number;
+        const v = createNode("video", 300, 0, [t.id], uid);
+        t.video = v.id;
+        n.shots.push(t.id);
+        board.nodes.push(t, v);
+      }
+    },
+    runNode: async (id) => {
+      const node = board.nodes.find((x) => x.id === id);
+      node.completed = true;
+      node.path = `out/${id}.mp4`;
+      node.url = `/seed/output/${id}.mp4`;
+    },
+    renderCut: async (cut) => {
+      cut.path = "edits/final.mp4";
+    },
+    focusNodes: () => {},
+    downloadMarkdown: () => {},
+    createSceneFromBrief: () => {},
+    exportScene: async () => ({ file: "a.blend" }),
+    suggestCutEdits: async () => {},
+    sleep: async () => {},
+    pollIntervalMs: 1,
+  });
+
+  // Phase 1: script -> pauses at scriptGate
+  await engine.execute(story.id, "auto");
+  assert.equal(story.batch.phase, "board");
+  assert.equal(story.script, "剧本正文");
+
+  // Phase 2: board -> splits 2 shots, pauses in selecting mode
+  await engine.execute(story.id, "continue");
+  assert.equal(story.batch.phase, "video");
+  assert.equal(story.batch.selecting, true);
+  assert.equal(story.shots.length, 2);
+
+  // Phases 3..9: shot1 video -> hd -> shot2 video -> hd -> edit -> export -> done
+  const phases = [];
+  for (let i = 0; i < 6; i++) {
+    await engine.execute(story.id, "continue");
+    phases.push(story.batch?.phase || "done");
+  }
+  assert.deepEqual(phases, ["hd", "next", "hd", "next", "export", "done"]);
+  const cut = board.nodes.at(-1);
+  assert.equal(cut.k, "cut");
+  assert.equal(cut.path, "edits/final.mp4");
+  assert.deepEqual(
+    cut.links.map((id) => board.nodes.find((x) => x.id === id).k),
+    ["seedvr", "seedvr"],
+  );
+
+  // Explicit onNodeCompleted seam event transitions phase without external mutation
+  const fakeVideo = createNode("video", 0, 0, [], uid);
+  fakeVideo.managed = true;
+  story.batch = { phase: "video", output: fakeVideo.id, queue: [] };
+  assert.equal(engine.onNodeCompleted(board, fakeVideo), true);
+  assert.equal(story.batch.phase, "review");
+  story.batch.phase = "hd";
+  assert.equal(engine.onNodeCompleted(board, fakeVideo), true);
+  assert.equal(story.batch.phase, "reviewHD");
+  fakeVideo.managed = false;
+  assert.equal(engine.onNodeCompleted(board, fakeVideo), false);
+
+  // AI review rejection pauses even when shotGate=false
+  delete story.batch;
+  story.hd = false;
+  story.reviewAI = true;
+  story.shotGate = false;
+  story.cutGate = false;
+  aiReplyMode = "reject";
+  await engine.execute(story.id, "auto");
+  assert.equal(story.batch.phase, "next");
+  assert.equal(story.batch.index, 0);
+  assert.match(story.note, /返工/);
+  assert.equal(story.batch.audit.length, 1);
+
+  await engine.execute(story.id, "end");
+  assert.equal(story.batch, undefined);
+
+  // Regression: referenceList must not pass Array.map index as 2nd arg to getNode
+  const refImg = createNode("file", 0, 0, [], uid);
+  refImg.path = "S:/media/hero.png";
+  const s2 = createNode("story", 0, 0, [refImg.id], uid);
+  const store = new BoardStore({ index: 0, boards: [{ title: "T", nodes: [refImg, s2], x: 0, y: 0, z: 1 }] });
+  const twoArgGet = (id, b = store.current) => store.getNode(id, b);
+  const refs = prepRequest(s2, twoArgGet);
+  assert.equal(refs.refs.length, 1);
+  assert.equal(refs.refs[0].path, "S:/media/hero.png");
+});
+
+test("DirectorEngine end aborts cleanly without error toast, layout enforces validateSceneBoxes, review guards missing target", async () => {
+  const story = createNode("story", 0, 0);
+  story.idea = "雨夜";
+  const scene = createNode("scene", 0, 0);
+  scene.idea = "广场";
+  const board = { nodes: [story, scene] };
+  const toasts = [];
+  let capturedSignal = null;
+  let releaseAi = null;
+
+  const engine = new DirectorEngine({
+    getBoard: () => board,
+    uid: () => "id1",
+    hasAnyBatchOrJob: () => false,
+    hasRunningJobs: () => false,
+    confirm: () => true,
+    toast: (m) => toasts.push(m),
+    setNote: (n, t) => {
+      n.note = t;
+    },
+    draw: () => {},
+    save: () => {},
+    lines: () => {},
+    jump: () => {},
+    monitorBatch: () => {},
+    updateNodeStatus: () => {},
+    askDirector: async (_inst, _text, _path, _story, _split, signal) => {
+      capturedSignal = signal;
+      return new Promise((resolve, reject) => {
+        releaseAi = resolve;
+        signal?.addEventListener("abort", () => reject(Error("Aborted")), { once: true });
+      });
+    },
+    splitShots: () => {},
+    runNode: async () => {},
+    renderCut: async () => {},
+    focusNodes: () => {},
+    downloadMarkdown: () => {},
+    createSceneFromBrief: () => {},
+    exportScene: async () => ({ file: "a.blend" }),
+    suggestCutEdits: async () => {},
+    sleep: async () => {},
+  });
+
+  // Start batch (will block in askDirector), then user clicks "end"
+  const runPromise = engine.execute(story.id, "auto");
+  await new Promise((r) => setTimeout(r, 10));
+  assert.ok(capturedSignal);
+  assert.equal(capturedSignal.aborted, false);
+  await engine.execute(story.id, "end");
+  await runPromise;
+  assert.equal(capturedSignal.aborted, true);
+  assert.equal(engine.isBusy, false);
+  assert.deepEqual(toasts, []); // User-initiated end must NOT pop error toast!
+
+  // Layout rejects coordinates > 100 via reused validateSceneBoxes
+  engine.ports.askDirector = async () => JSON.stringify([[250, 0, 0, 1, 1, 1]]);
+  await engine.execute(scene.id, "layout");
+  assert.equal(scene.boxes, undefined);
+  assert.match(toasts.at(-1), /有效场景/);
+
+  // Review phase guards missing target node cleanly
+  const shot = createNode("text", 100, 0, [story.id]);
+  shot.shot = "镜头 1";
+  const vid = createNode("video", 300, 0, [shot.id]);
+  shot.video = vid.id;
+  board.nodes.push(shot, vid);
+  story.batch = {
+    phase: "review",
+    queue: [shot.id],
+    index: 0,
+    output: "deleted-node-id",
+    done: [],
+    audit: [],
+    review: true,
+    shotGate: true,
+    cutGate: true,
+  };
+  await engine.execute(story.id, "continue");
+  assert.match(toasts.at(-1), /产出节点已删除|缺少视频/);
+  assert.equal(engine.isBusy, false);
+});

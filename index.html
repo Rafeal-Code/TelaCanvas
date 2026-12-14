@@ -1,19 +1,21 @@
 <!doctype html>
 <html lang="zh-CN">
-  <meta charset="UTF-8" /><meta
-    name="viewport"
-    content="width=device-width,initial-scale=1"
-  /><title>Tela Canvas · 创作画布</title
-  ><link rel="stylesheet" href="style.css" />
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Tela Canvas · 创作画布</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 28 28'%3E%3Crect width='28' height='28' rx='8' fill='%23111111'/%3E%3Cpath d='M6 9h17M10 13h10M15 10l-4 11' stroke='white' stroke-width='2.8' fill='none'/%3E%3C/svg%3E"
+  />
+  <link rel="stylesheet" href="style.css" />
   <link rel="stylesheet" href="skins.css" />
   <link rel="stylesheet" href="nodes.css" />
   <link rel="stylesheet" href="setup-ui.css" />
-  <script src="setup-ui.js"></script>
-  <script src="studio-tools.js"></script>
   <script src="icons.js"></script>
   <header>
-    <b class="logo"
-      ><svg width="28" height="28" viewBox="0 0 28 28">
+    <b class="logo">
+      <svg width="28" height="28" viewBox="0 0 28 28">
         <rect width="28" height="28" rx="8" fill="#111111" />
         <path
           d="M6 9h17M10 13h10M15 10l-4 11"
@@ -22,18 +24,20 @@
         /></svg
       >Tela</b
     ><span class="sep"></span
-    ><button title="全局设置" onclick="preferences()">
+    ><button title="全局设置" data-action="preferences">
       <i data-lucide="settings"></i></button
-    ><button id="boards"></button
-    ><button title="素材库" onclick="openLib()">
+    ><button id="boards" data-action="toggle-boards"></button
+    ><button title="素材库" data-action="open-lib">
       <i data-lucide="folder-open"></i>素材库</button
     ><small id="saved">本地保存</small>
     <div class="sp"></div>
-    <button id="stats">正在读取设备…</button><span class="sep"></span
-    ><button onclick="directorHome()">
+    <button id="stats" data-action="hardware">正在读取设备…</button
+    ><span class="sep"></span
+    ><button data-action="director-home">
       <i data-lucide="clapperboard"></i>导演</button
-    ><button onclick="historyPanel()"><i data-lucide="history"></i>历史</button
-    ><button onclick="services()" id="health">服务</button>
+    ><button data-action="history-panel">
+      <i data-lucide="history"></i>历史</button
+    ><button data-action="services" id="health">服务</button>
   </header>
   <main id="view">
     <div class="decoration" aria-hidden="true">
@@ -45,16 +49,16 @@
     </div>
   </main>
   <nav aria-label="画布工具栏">
-    <button class="dark" title="添加节点" onclick="menu()">
+    <button class="dark" title="添加节点" data-action="menu">
       <i data-lucide="plus"></i></button
-    ><button title="导入素材" onclick="add('file')">
+    ><button title="导入素材" data-action="add" data-arg="file">
       <i data-lucide="image-plus"></i></button
-    ><button title="添加提示词" onclick="add('text')">
+    ><button title="添加提示词" data-action="add" data-arg="text">
       <i data-lucide="type"></i>
     </button>
     <hr />
-    <button title="撤销" onclick="undo()"><i data-lucide="undo-2"></i></button
-    ><button title="整理画布" onclick="layout()">
+    <button title="撤销" data-action="undo"><i data-lucide="undo-2"></i></button
+    ><button title="整理画布" data-action="layout">
       <i data-lucide="layout-dashboard"></i>
     </button>
     <hr />
@@ -75,9 +79,9 @@
     </div>
   </nav>
   <footer>
-    <button onclick="zoom(0.85)">−</button><span id="scale"></span
-    ><button onclick="zoom(1.18)">＋</button
-    ><button title="适应画布" onclick="fit()">
+    <button data-action="zoom" data-arg="0.85">−</button><span id="scale"></span
+    ><button data-action="zoom" data-arg="1.18">＋</button
+    ><button title="适应画布" data-action="fit">
       <i data-lucide="maximize"></i>
     </button>
   </footer>
@@ -100,6 +104,5 @@
     id="picker"
     accept="image/*,video/*,audio/*"
   />
-  <script src="story-skill.js"></script>
-  <script src="ui.js"></script>
+  <script type="module" src="js/app.js"></script>
 </html>

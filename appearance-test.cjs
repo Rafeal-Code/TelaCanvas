@@ -15,7 +15,7 @@ const { chromium } = require("playwright-core"),
     });
     await p.goto("http://127.0.0.1:17888");
     await p.waitForSelector(".dragBand");
-    const coords = () => p.evaluate(() => B.nodes.map((n) => [n.x, n.y]));
+    const coords = () => p.evaluate(() => window.telaCanvas.getBoard().nodes.map((n) => [n.x, n.y]));
     const orig = await coords();
     const a = await p.locator("article").nth(0).boundingBox(),
       b2 = await p.locator("article").nth(1).boundingBox();
@@ -54,31 +54,32 @@ const { chromium } = require("playwright-core"),
     await p.selectOption("[aria-label=进度动效]", "stripe");
     console.log(
       await p.evaluate(() => [
-        sampleColors(),
-        getComputedStyle($("article")).backgroundColor,
-        getComputedStyle($(".wireFlow")).animationName,
-        getComputedStyle($(".previewStage progress"), "::after").animationName,
+        window.telaCanvas.sampleColors(),
+        getComputedStyle(document.querySelector("article")).backgroundColor,
+        getComputedStyle(document.querySelector(".wireFlow")).animationName,
+        getComputedStyle(document.querySelector(".previewStage progress"), "::after").animationName,
       ]),
     );
     assert.equal(
-      await p.evaluate(() => getComputedStyle($("article")).backgroundColor),
+      await p.evaluate(() => getComputedStyle(document.querySelector("article")).backgroundColor),
       "rgb(32, 42, 57)",
     );
     await p.reload();
     await p.waitForSelector("article");
     assert.equal(
-      await p.evaluate(() => getComputedStyle($("article")).backgroundColor),
+      await p.evaluate(() => getComputedStyle(document.querySelector("article")).backgroundColor),
       "rgb(32, 42, 57)",
     );
     await p.click('header button:has-text("历史")');
     await p.waitForSelector(".histBar");
     await p.evaluate(() => {
+      const app = window.telaCanvas;
       for (const theme of ["dark", "light"])
-        for (const k of Object.keys(palettes)) {
-          setTheme(theme);
-          applyPalette(k);
+        for (const k of Object.keys(app.palettes)) {
+          app.setTheme(theme);
+          app.applyPalette(k);
           const colors = ["aside", "aside .title", ".histBar"].map(
-            (s) => getComputedStyle($(s)).backgroundColor,
+            (s) => getComputedStyle(document.querySelector(s)).backgroundColor,
           );
           if (new Set(colors).size !== 1)
             throw Error(JSON.stringify([theme, k, colors]));

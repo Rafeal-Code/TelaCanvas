@@ -21,25 +21,26 @@ const { chromium } = require("playwright-core"),
       tested,
       ai;
     // Intercept every model/config call. Never touch the user's active credentials.
-    await p.route("http://127.0.0.1:17891/**", async (route) => {
+    await p.route("http://127.0.0.1:17888/tools/**", async (route) => {
       const path = new URL(route.request().url()).pathname;
-      if (path === "/save") {
+      if (path === "/tools/save") {
         saved = route.request().postDataJSON();
         cfg = { base: saved.base, model: saved.model, hasKey: !!saved.key };
       }
-      if (path === "/test") tested = route.request().postDataJSON();
+      if (path === "/tools/test") tested = route.request().postDataJSON();
       await route.fulfill({ json: cfg });
     });
-    await p.route("http://127.0.0.1:17892/ai", async (route) => {
+    await p.route("http://127.0.0.1:17888/prod/ai", async (route) => {
       ai = route.request().postDataJSON();
       await route.fulfill({ json: { text: "**镜头一：** A\n【分镜 02】 B" } });
     });
     await p.goto("http://127.0.0.1:17888");
     await p.waitForSelector(".dragBand");
     await p.evaluate(() => {
-      B.nodes = [node("story", 0, 0)];
-      draw();
-      fit();
+      const app = window.telaCanvas;
+      app.setNodes([app.createNode("story", 0, 0)]);
+      app.draw();
+      app.fit();
     });
     await p.click('[data-tab="md"]');
     await p.fill(
@@ -47,20 +48,24 @@ const { chromium } = require("playwright-core"),
       "镜头 1：A train arrives.\n镜头 2：Doors open.",
     );
     await p.click('.story button:has-text("拆为镜头")');
-    const result = await p.evaluate(() => [
-      B.nodes[0].note,
-      B.nodes.filter((n) => n.shot).map((n) => n.text),
-    ]);
+    const result = await p.evaluate(() => {
+      const B = window.telaCanvas.getBoard();
+      return [
+        B.nodes[0].note,
+        B.nodes.filter((n) => n.shot).map((n) => n.text),
+      ];
+    });
     console.log(result);
     assert.deepEqual(result[1], ["A train arrives.", "Doors open."]);
     const graph = () =>
       p.evaluate(() => {
-        const host = B.nodes[0];
+        const app = window.telaCanvas,
+          host = app.getBoard().nodes[0];
         return [
           document.querySelectorAll(".wireBase").length,
           host.shots.every((id) => {
-            const s = get(id),
-              v = get(s.video);
+            const s = app.getNode(id),
+              v = app.getNode(s.video);
             return (
               s.links.includes(host.id) &&
               v.links.includes(s.id) &&
@@ -73,30 +78,32 @@ const { chromium } = require("playwright-core"),
     assert.deepEqual(await graph(), [4, true]);
     await p.reload();
     await p.waitForSelector(".story");
-    await p.evaluate(() => layout());
+    await p.evaluate(() => window.telaCanvas.layout());
     assert.deepEqual(await graph(), [4, true]);
     await p.evaluate(() => {
-      B.nodes[1].links = [];
-      save();
+      const app = window.telaCanvas;
+      app.getBoard().nodes[1].links = [];
+      app.save();
     });
     await p.reload();
     await p.waitForSelector(".story");
     assert.deepEqual(await graph(), [4, true]);
     const check = await p.evaluate(async () => {
-      const host = B.nodes[0];
+      const app = window.telaCanvas,
+        host = app.getBoard().nodes[0];
       host.md = "";
       host.script = "第1镜：进站\r\nShot 02: Open";
-      await work(host.id, "split");
-      const out = host.shots.map((id) => get(id).text);
-      undo();
-      const n = B.nodes[0];
+      await app.work(host.id, "split");
+      const out = host.shots.map((id) => app.getNode(id).text);
+      app.undo();
+      const n = app.getBoard().nodes[0];
       n.md = "镜头 1：\n镜头 2：OK";
-      await work(n.id, "split");
+      await app.work(n.id, "split");
       return [
         out,
-        B.nodes.length,
+        app.getBoard().nodes.length,
         n.note,
-        parseShots("1. One\n2. Two").map((s) => s.text),
+        app.parseShots("1. One\n2. Two").map((s) => s.text),
       ];
     });
     assert.deepEqual(check.slice(0, 2), [["进站", "Open"], 5]);
@@ -104,8 +111,8 @@ const { chromium } = require("playwright-core"),
     assert.deepEqual(check[3], ["One", "Two"]);
     assert.equal(prompts.length, 0);
     await p.evaluate(() => {
-      preferences();
-      prefTab(1);
+      window.telaCanvas.preferences();
+      window.telaCanvas.prefTab(1);
     });
     await p.selectOption("#sourceType", "deepseek");
     assert.equal(await p.inputValue("#dsModel"), "deepseek-flash");
@@ -124,10 +131,11 @@ const { chromium } = require("playwright-core"),
     assert.equal(await p.inputValue("#secret"), "");
     await p.evaluate(async () => {
       document.querySelector("dialog[open]").close();
-      const n = B.nodes[0];
+      const app = window.telaCanvas,
+        n = app.getBoard().nodes[0];
       n.script = "清晨的列车驶入车站";
       n.md = "";
-      await work(n.id, "split");
+      await app.work(n.id, "split");
     });
     assert.equal(prompts.length, 1);
     assert.match(prompts[0], /api\.deepseek\.com/);
@@ -138,7 +146,10 @@ const { chromium } = require("playwright-core"),
     assert.equal(JSON.stringify(ai).includes("mock-secret"), false);
     assert.deepEqual(await graph(), [8, true]);
     assert.deepEqual(
-      await p.evaluate(() => B.nodes[0].shots.map((id) => get(id).text)),
+      await p.evaluate(() => {
+        const app = window.telaCanvas;
+        return app.getBoard().nodes[0].shots.map((id) => app.getNode(id).text);
+      }),
       ["A", "B"],
     );
     assert.deepEqual(errors, []);

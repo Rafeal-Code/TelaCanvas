@@ -11,13 +11,12 @@ const { chromium } = require("playwright-core"),
       calls = [];
     p.on("pageerror", (e) => errors.push(e.message));
     p.on("dialog", (d) => d.accept());
-    await p.route("**/config", (r) =>
+    await p.route("**/tools/config", (r) =>
       r.fulfill({
         json: { base: "http://localhost:11434", model: "test" },
-        headers: { "Access-Control-Allow-Origin": "*" },
       }),
     );
-    await p.route("**/ai", (r) => {
+    await p.route("**/prod/ai", (r) => {
       const { instruction } = r.request().postDataJSON();
       calls.push(instruction);
       const text = instruction.includes("分镜 ·")
@@ -29,24 +28,23 @@ const { chromium } = require("playwright-core"),
               inventory: "车站",
               missing: "列车",
             });
-      return r.fulfill({
-        json: { text },
-        headers: { "Access-Control-Allow-Origin": "*" },
-      });
+      return r.fulfill({ json: { text } });
     });
     await p.goto("http://127.0.0.1:17888");
     await p.waitForSelector(".resizeHandle");
     await p.evaluate(() => {
-      applyPalette("frontier");
-      setTheme("light");
-      B.nodes = [node("story", 0, 0)];
-      B.nodes[0].idea = "一列火车进站";
-      draw();
-      fit();
+      const app = window.telaCanvas;
+      app.applyPalette("frontier");
+      app.setTheme("light");
+      app.setNodes([app.createNode("story", 0, 0)]);
+      app.getBoard().nodes[0].idea = "一列火车进站";
+      app.draw();
+      app.fit();
     });
     await p.screenshot({ path: "story-skin.png" });
     const r = await p.evaluate(async () => {
-      const n = B.nodes[0];
+      const app = window.telaCanvas,
+        n = app.getBoard().nodes[0];
       for (const a of [
         "ask",
         "draft",
@@ -55,15 +53,15 @@ const { chromium } = require("playwright-core"),
         "board",
         "revise",
       ])
-        await work(n.id, a);
+        await app.work(n.id, a);
       const old = n.md;
       try {
-        remember(n, "## 镜头 2\nOops");
+        app.remember(n, "## 镜头 2\nOops");
       } catch {}
       const safe = !!old && n.md === old && !!n.rawReply;
       n.script = n.md = "";
-      await work(n.id, "auto");
-      await work(n.id, "continue");
+      await app.work(n.id, "auto");
+      await app.work(n.id, "continue");
       return [safe, n.batch?.selecting, n.shots?.length, n.note];
     });
     console.log(r, calls.length, errors);

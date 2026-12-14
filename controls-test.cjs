@@ -47,18 +47,20 @@ const { chromium } = require("playwright-core"),
         !document.body.classList.contains("canvasGesture"),
     ),
   );
-  await p.evaluate(() => fit());
+  await p.evaluate(() => window.telaCanvas.fit());
   await p.evaluate(() => {
-    let n = B.nodes[1];
+    const app = window.telaCanvas,
+      B = app.getBoard(),
+      n = B.nodes[1];
     n.path = "example.png";
     n.url =
       "data:image/svg+xml," +
       encodeURIComponent(
         '<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect fill="#888" width="200" height="100"/></svg>',
       );
-    B.nodes.push({ ...n, id: uid(), x: -700 });
+    B.nodes.push({ ...n, id: app.uid(), x: -700 });
     B.nodes[2].links.push(B.nodes[3].id);
-    draw();
+    app.draw();
   });
   await p.locator(".pictures select").first().click();
   await p.waitForTimeout(220);
@@ -66,7 +68,7 @@ const { chromium } = require("playwright-core"),
   assert.equal(await p.locator(".pictures select:open").count(), 1);
   await p.keyboard.press("ArrowDown");
   await p.keyboard.press("Enter");
-  assert(await p.evaluate(() => B.nodes[2].links[1] === B.nodes[3].id));
+  assert(await p.evaluate(() => window.telaCanvas.getBoard().nodes[2].links[1] === window.telaCanvas.getBoard().nodes[3].id));
   await b.close();
 })().catch((e) => {
   console.error(e);

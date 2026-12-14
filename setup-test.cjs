@@ -19,7 +19,7 @@ const { chromium } = require("playwright-core"),
       const url = new URL(r.request().url()),
         path = url.pathname;
       const file = path === "/" ? "index.html" : path.slice(1);
-      if (/^[a-z-]+\.(js|css|html)$/.test(file))
+      if (/^(?:js\/)?[a-z0-9-]+\.(js|css|html)$/.test(file))
         return r.fulfill({ path: require("node:path").join(__dirname, file) });
       if (path === "/t/api/status")
         return r.fulfill({
@@ -58,27 +58,31 @@ const { chromium } = require("playwright-core"),
     await p.goto("http://127.0.0.1:17888");
     await p.waitForSelector(".pressure summary");
     assert.equal(
-      await p.evaluate(() => Object.keys(palettes).length >= 7),
+      await p.evaluate(() => Object.keys(window.telaCanvas.palettes).length >= 7),
       true,
     );
     await p.evaluate(() => {
-      applyPalette("frontier");
-      B.nodes = [node("seedvr", 0, 0)];
-      draw();
-      fit();
+      const app = window.telaCanvas;
+      app.applyPalette("frontier");
+      app.setNodes([app.createNode("seedvr", 0, 0)]);
+      app.draw();
+      app.fit();
     });
     assert.match(await p.innerText(".pixelNote"), /1934 × 1088/);
     await p.evaluate(() => {
-      let m = node("video", -470, 0);
+      const app = window.telaCanvas,
+        B = app.getBoard(),
+        m = app.createNode("video", -470, 0);
       m.p.aspect = "9:16";
       B.nodes[0].links = [m.id];
       B.nodes.push(m);
-      draw();
-      fit();
+      app.draw();
+      app.fit();
     });
     assert.match(await p.innerText(".pixelNote[data-mp=resolution]"), /1088 ×/);
     await p.evaluate(() => {
-      let v = el(B.nodes[1]).querySelector(".drop"),
+      const app = window.telaCanvas,
+        v = app.getElement(app.getBoard().nodes[1]).querySelector(".drop"),
         video = document.createElement("video");
       v.replaceWith(video);
       Object.defineProperties(video, {
@@ -91,7 +95,10 @@ const { chromium } = require("playwright-core"),
       await p.innerText(".pixelNote[data-mp=resolution]"),
       /720 × 1280 → 预计 1088 × 1934/,
     );
-    await p.evaluate(() => setVal(B.nodes[0].id, "max_resolution", 1280));
+    await p.evaluate(() => {
+      const app = window.telaCanvas;
+      app.setVal(app.getBoard().nodes[0].id, "max_resolution", 1280);
+    });
     assert.match(
       await p.innerText(".pixelNote[data-mp=resolution]"),
       /预计 720 × 1280/,

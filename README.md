@@ -39,7 +39,7 @@ workspace/
 ```
 
 - **Tela Studio** 使用 17860 端口。启动器会尝试调用相邻的 `Tela/studio/.venv/Scripts/python.exe`。如使用独立启动器，请先打开 Studio。外部素材使用 FFprobe 检查，请将 FFmpeg 和 FFprobe 加入 PATH。建议使用纯英文的工作目录。内置安装器使用 Studio 0.4.15。
-- **Mie 两阶段** 依赖兼容的 MieTela 工作台（17870）和专用 ComfyUI（8191），需要支持会话、预览和高清重建 API。仅安装 ComfyUI 节点不会提供工作台 API。可用环境变量 `MIE_PYTHON` 指定工作台 Python。
+- **Mie 两阶段** 依赖兼容的 MieTela 工作台（17870）和专用 ComfyUI（8191），需要支持会话、预览、高清重建与节点图查询 API。已有旧版 `MieTela` 如需在画布查看节点图，请同步本仓库新版 `mie-template/app/server.py` 并重启 Mie 服务。仅安装 ComfyUI 节点不会提供工作台 API。可用环境变量 `MIE_PYTHON` 指定工作台 Python。
 - **SeedVR2** 使用 8192 端口。节点、模型名称和分块参数见 `seed.json`。请先配置模型和原生节点。独立版需单独配置。节点显示按输入宽高比与长边限制换算的预计尺寸，未接素材时显示 16:9 示例。
 - **硬件读数** 需要 NVIDIA 驱动提供的 nvidia-smi。CPU 温度脚本只适用于支持 Lenovo GameZone WMI 的机型，需单独授权。图表仅用于观察，不会自动停机。
 - **提示词** 可使用本地六段模板。AI 扩写需在 Studio 配置可用模型。云端扩写会把草稿及选中的参考图发给所选服务商。
@@ -48,11 +48,20 @@ workspace/
 
 左键双击或右键单击空白处添加节点，拖动空白处平移，滚轮缩放。拖出节点端口可以选择上游或下游。所有节点右下角可调整宽高，双击手柄重置。多图引用可在缩略图下重新排序。新式下拉菜单依赖浏览器的可自定义 select 支持，旧浏览器使用系统菜单。
 
-画布保存在当前浏览器的本地存储。清理网站数据会清除画布。目录树中移动文件会改变磁盘上的真实位置，请留意外部项目的路径引用。运行时仅接入可信素材目录，不要将本地服务端口 17888–17892 暴露到公网。关闭浏览器不会结束后台推理。
+画布保存在当前浏览器的本地存储。清理网站数据会清除画布。目录树中移动文件会改变磁盘上的真实位置，请留意外部项目的路径引用。运行时仅接入可信素材目录，不要将本地服务端口 17888 或 17891 暴露到公网。关闭浏览器不会结束后台推理。
 
 ## 开发
 
-页面使用原生 HTML、CSS 和 JavaScript。已包含 Lucide 图标及其授权声明，见 [LUCIDE-LICENSE.txt](LUCIDE-LICENSE.txt)。运行画布后，可使用 Node.js 和已安装的 Chrome 做交互测试。
+页面使用原生 HTML、CSS 与浏览器原生 ES Modules（`js/*.js`），画布服务由单一 Python 宿主进程（`server.py`）同进程承载主接口（17888）与 Studio 原生设置 iframe 代理（17891）。已包含 Lucide 图标及其授权声明，见 [LUCIDE-LICENSE.txt](LUCIDE-LICENSE.txt)。
+
+本地可离线运行 Python 与 Node.js 自动化测试套件：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests/py -v
+node --test tests/js/*.test.mjs
+```
+
+运行画布后，也可使用 Node.js 和已安装的 Chrome 做交互测试：
 
 ```powershell
 npm install --no-save playwright-core
@@ -65,7 +74,7 @@ node controls-test.cjs
 
 - Ctrl 加左键拖框多选，拖动节点顶部可整组移动。外观设置提供蓝图 21、活版手记和录音棚三套皮肤、四套经典配色、单项调色和动效设置。
 - 导演台支持图片、视频抽帧和文本参考，音频只读取备注。需要支持视觉的模型。云端调用会先确认。托管时请保持页面打开，参阅[托管手册](托管工作手册.md)。
-- 导演和剪辑服务使用本机 17892 端口。视频处理需要 PATH 中的 FFmpeg 和 FFprobe，导出场景需要 Blender。历史删除会移动真实文件到项目回收区。
+- 导演、素材库与剪辑接口均托管在画布主服务（17888）同源路径下。视频处理需要 PATH 中的 FFmpeg 和 FFprobe，导出场景需要 Blender。历史删除会移动真实文件到项目回收区。
 - 原生放大预设依赖兼容的 Tela Studio、引擎和模型。部分 Studio 版本会拒绝 Turbo 3+1 的步数配置。本仓库不包含外部后端补丁。
 
 ## 主题配色协作
@@ -76,9 +85,9 @@ node controls-test.cjs
 | --- | --- |
 | [skins.css](skins.css) | 在 `:root[data-palette="frontier"]`、`press`、`studio` 中分别调整蓝图 21、活版手记、录音棚。文件开头的 `data-swatch` 控制设置里的缩略图 |
 | [style.css](style.css) | 搜索 `Shared canvas surfaces` 查看经典配色和继承关系 |
-| [ui.js](ui.js) | `palettes` 控制主题名和顺序。前四项是经典色，新皮肤加到末尾。保留旧 ID，避免用户自定义颜色失效 |
+| [js/board-graph.js](js/board-graph.js) | `PALETTES` 控制主题名和顺序。前四项是经典色，新皮肤加到末尾。保留旧 ID，避免用户自定义颜色失效 |
 | [nodes.css](nodes.css) 与 [setup-ui.css](setup-ui.css) | 节点尺寸、按钮换行、模型与安装面板。优先复用主题变量 |
 
-`light-dark(浅色值, 深色值)` 的第一项用于白天。先调 `--canvas`、`--sheet`、`--input` 与 `--ink`，再配对检查 `--action` 和 `--actionText`。强调色用 `--key`，连线和端口用 `--wire`、`--port`。完整变量名见 `paintGroups`。
+`light-dark(浅色值, 深色值)` 的第一项用于白天。先调 `--canvas`、`--sheet`、`--input` 与 `--ink`，再配对检查 `--action` 和 `--actionText`。强调色用 `--key`，连线和端口用 `--wire`、`--port`。完整变量名见 `PAINT_GROUPS`。
 
 本机自定义色会覆盖 CSS 默认值。验收时用新浏览器配置或恢复当前主题默认色，检查明暗两版、选中节点、连线、下载按钮和风险提示。安装 playwright-core 后运行 `node appearance-test.cjs` 检查主题切换。
