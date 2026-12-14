@@ -2,7 +2,7 @@
 // Unifies story-skill rules, output contracts, shot parsing, prep validation & batch orchestration.
 
 import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
-import { planLongVideo, storyboardBudgetClause } from "./story-plan.js";
+import { planLongVideo, storyboardBriefing, storyboardBudgetClause } from "./story-plan.js";
 
 export const STORY_SKILL = {
   core: `导演技能 · 剧本拆解 v1
@@ -10,6 +10,7 @@ export const STORY_SKILL = {
 先确定观众最终应看懂或感受到什么，再按场次拆成节拍。每个节拍都要有可见的变化，如“手停在门把上 → 听见脚步 → 松手藏起钥匙”。抽象情绪落到动作、表情、声音或空间变化。只交付本次要求的结果。`,
   ask: `追问 · 先查已有答案。优先澄清会改变结局、制作成本或节奏的冲突，每问给一个可选方案，不重复询问已有信息。信息齐备就说明可以开写。`,
   draft: `剧本 · 开头写一句故事主线与预计总长。按“场号｜内外景·地点·时段｜起止秒数”组织。每场交代人物目标、阻力、选择和结果，分行写可拍的动作、对白归属、环境声与转场。无对白的片子用动作和声音推动。结尾落实前文铺垫。核对各场时长之和、对白可读时长及人物动机，短片避免塞入过多事件。`,
+  outline: `大纲 · 先写一句主线（谁要什么、被什么阻挡、最后付出什么）。再按三幕排节拍：每幕 3–8 个节拍，每个节拍写「幕-节拍｜地点·时段｜预估秒数｜可见的变化」。节拍只写事件、选择和转折，不写镜头术语；相邻节拍要有因果或反转，结尾回收前文铺垫。各节拍秒数之和要能对上目标总长。`,
   assets: `素材 · 按场号反查人物造型、环境、关键道具、声音和特殊效果。已有素材写编号、可用场次、可见特征和限制，缺口按必需或可选去重，标清用途和替代方案。区分抽帧与连续运动，未见素材不得编造编号、内容或可用性。`,
   board: `分镜 · 按已确认剧本和时长分配镜头，优先保留动作因果、信息揭示和反应。用景别变化引导注意，切点落在动作或视线变化处。近似节拍可合并，不把多个场景硬塞入一镜。
 每镜独立可生成，复述必要的角色外形和服饰，描述起始构图、主体位置、一个关键动作、动机明确的运镜或固定机位、光源和结束状态。用具体视觉语言，避免“同上”、场号、分析、参数表和无关风格词。不要把对白渲染成字幕。
@@ -18,6 +19,7 @@ export const STORY_SKILL = {
 
 export const PREP_TABS = {
   script: "剧本",
+  outline: "大纲",
   md: "分镜",
   inventory: "已有素材",
   missing: "待生成素材",
@@ -30,11 +32,15 @@ const PREP_INSTRUCTION =
 const STORYBOARD_FORMAT =
   "输出 Markdown。每个镜头必须单独一行标题 ## 镜头 1，按数字递增。标题下一段只写可直接提交给视频生成器的英文提示词，包含主体、环境、动作、镜头和光线。各镜保持连续性。不加代码围栏或尾注。最多 8 镜。";
 
+const OUTLINE_FORMAT =
+  "输出 Markdown。第一行写「主线：一句话」。随后按三幕写二级标题 ## 第一幕 建置、## 第二幕 对抗、## 第三幕 结局（可在标题后注明预估秒数）。每个节拍单独一行：- 1-1｜地点·时段｜38 秒｜可见的变化。幕号与节拍号用阿拉伯数字，秒数为正整数，变化写可拍的动作、表情、声音或空间改变。最多 30 个节拍。不加代码围栏、不写对白全文、不写镜头术语。";
+
 export function storyInstruction(stage, task) {
   const s = STORY_SKILL;
   const steps = {
     ask: [s.ask],
     draft: [s.draft, s.assets],
+    outline: [s.outline],
     inventory: [s.assets],
     revise: [s.draft, s.assets],
     board: [s.board],
@@ -84,6 +90,7 @@ function prepBrief(n) {
   return [
     ["创意", n.idea],
     ["剧本", n.script],
+    ["大纲", n.outline],
     ["已有素材", n.inventory],
     ["需补充", n.missing],
     ["问答", n.questions],
@@ -103,7 +110,7 @@ export function prepExport(n) {
 }
 
 export function parseMarkdownImport(n, text) {
-  const sections = String(text || "").split(/^# (剧本|已有素材|待生成素材|分镜|问答)\s*$/gm);
+  const sections = String(text || "").split(/^# (剧本|大纲|已有素材|待生成素材|分镜|问答)\s*$/gm);
   if (sections.length > 1) {
     for (let j = 1; j < sections.length; j += 2) {
       const k = Object.keys(PREP_TABS).find((key) => PREP_TABS[key] === sections[j]);
@@ -208,6 +215,49 @@ export function rememberStoryboard(n, rawText) {
   }
   delete n.rawReply;
   setPrepResult(n, "md", md);
+}
+
+export function parseBeats(source = "") {
+  const md = String(source || "")
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
+    .trim();
+  const logline = (md.match(/^主线\s*[:：]\s*(.+)$/m) || [, ""])[1].trim();
+  const beats = [];
+  let act = 0;
+  for (const line of md.split(/\r?\n/)) {
+    const heading = line.match(/^#{1,6}\s*第\s*([一二三四五六七八九十\d]+)\s*幕/);
+    if (heading) {
+      act = shotNumber(heading[1]) || act;
+      continue;
+    }
+    const m = line.match(
+      /^[ \t]*(?:[-*][ \t]+)?(\d+)[ \t]*[-－—][ \t]*(\d+)[ \t]*[｜|][ \t]*(.+?)[ \t]*[｜|][ \t]*(\d+(?:\.\d+)?)[ \t]*秒?[ \t]*[｜|][ \t]*(.+?)[ \t]*$/,
+    );
+    if (!m) continue;
+    beats.push({
+      act: Number(m[1]) || act,
+      beat: Number(m[2]),
+      scene: m[3].trim(),
+      seconds: Number(m[4]),
+      text: m[5].trim(),
+    });
+  }
+  const seconds = +beats.reduce((sum, b) => sum + b.seconds, 0).toFixed(1);
+  return { logline, beats, seconds };
+}
+
+export function decodeOutline(n, rawText) {
+  const parsed = parseBeats(rawText);
+  if (!parsed.logline || !parsed.beats.length || parsed.beats.some((b) => !b.text || !(b.seconds > 0))) {
+    n.rawReply = rawText;
+    throw Error("大纲缺少主线或节拍。请按「- 1-1｜站台·夜｜38 秒｜列车进站，男人握紧车票」逐行书写。");
+  }
+  delete n.rawReply;
+  n.outline = String(rawText || "").trim();
+  n.outlineSeconds = parsed.seconds;
+  n.prepTab = "outline";
+  return parsed;
 }
 
 export function referenceList(n, getNode) {
@@ -445,11 +495,14 @@ export class DirectorEngine {
         throw Error("请先结束现有托管，再修改计划");
       }
 
-      if (["ask", "draft", "inventory", "revise", "board"].includes(action)) {
+      if (["ask", "outline", "draft", "inventory", "revise", "board"].includes(action)) {
         if (!brief() && !n.links.length) throw Error("先写创意或接入参考");
         const reviseBoard = action === "revise" && n.prepTab === "md" && n.md;
         const prompts = {
           ask: "结合参考素材和现有问答，仅提出最多三个尚未明确的中文问题。",
+          outline:
+            OUTLINE_FORMAT +
+            (budget ? "\n全片规划（节拍秒数之和应接近目标总长）：" + storyboardBriefing(budget) : ""),
           draft: "结合创意写剧本，核对仍缺少的素材。" + PREP_INSTRUCTION,
           inventory: "核对素材，不要改写现有剧本，script 可留空。" + PREP_INSTRUCTION,
           revise: reviseBoard
@@ -462,6 +515,8 @@ export class DirectorEngine {
           n.questions = [n.questions, n.feedback, reply].filter(Boolean).join("\n");
           n.feedback = "";
           n.prepTab = "questions";
+        } else if (action === "outline") {
+          decodeOutline(n, reply);
         } else if (action === "board" || reviseBoard) {
           rememberStoryboard(n, reply);
         } else {
@@ -473,7 +528,9 @@ export class DirectorEngine {
             ? "已保存分镜，剧本仍保留。"
             : action === "ask"
               ? "在意见框回答后，可继续追问或写剧本。"
-              : "已分类整理，请核对已有素材与待生成清单。",
+              : action === "outline"
+                ? `已保存分幕大纲 · 节拍合计 ${n.outlineSeconds} 秒。`
+                : "已分类整理，请核对已有素材与待生成清单。",
         );
         p.draw();
         return;

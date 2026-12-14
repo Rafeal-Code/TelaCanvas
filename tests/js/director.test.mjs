@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 import { BoardStore, createNode } from "../../js/board-graph.js";
 import {
   DirectorEngine,
+  decodeOutline,
   decodePrep,
+  parseBeats,
   parseMarkdownImport,
   parseShots,
   prepExport,
@@ -352,4 +354,78 @@ test("DirectorEngine end aborts cleanly without error toast, layout enforces val
   await engine.execute(story.id, "continue");
   assert.match(toasts.at(-1), /产出节点已删除|缺少视频/);
   assert.equal(engine.isBusy, false);
+});
+
+const OUTLINE_MD =
+  "主线：列车员找回丢失的车票。\n" +
+  "## 第一幕 建置（150 秒）\n" +
+  "- 1-1｜站台·夜｜38 秒｜列车进站，男人握紧车票\n" +
+  "- 1-2｜车厢·夜｜42 秒｜车票被风卷走，他追出两步\n" +
+  "## 第二幕 对抗\n" +
+  "- 2-1｜餐车·夜｜80 秒｜他翻遍座位，被乘务员拦下\n" +
+  "## 第三幕 结局\n" +
+  "- 3-1｜车门·晨｜20 秒｜他把找回的车票交给孩子";
+
+test("parseBeats and decodeOutline read three-act beats and keep rawReply on failure", () => {
+  const parsed = parseBeats(OUTLINE_MD);
+  assert.equal(parsed.logline, "列车员找回丢失的车票。");
+  assert.equal(parsed.beats.length, 4);
+  assert.deepEqual(parsed.beats[0], {
+    act: 1,
+    beat: 1,
+    scene: "站台·夜",
+    seconds: 38,
+    text: "列车进站，男人握紧车票",
+  });
+  assert.deepEqual(
+    parsed.beats.map((b) => b.act),
+    [1, 1, 2, 3],
+  );
+  assert.equal(parsed.seconds, 180);
+
+  const n = createNode("story", 0, 0);
+  decodeOutline(n, OUTLINE_MD);
+  assert.equal(n.outline, OUTLINE_MD);
+  assert.equal(n.outlineSeconds, 180);
+  assert.equal(n.prepTab, "outline");
+
+  const previous = n.outline;
+  assert.throws(() => decodeOutline(n, "只有一句话"), /大纲缺少主线或节拍/);
+  assert.equal(n.outline, previous);
+  assert.equal(n.rawReply, "只有一句话");
+
+  assert.deepEqual(parseBeats(""), { logline: "", beats: [], seconds: 0 });
+  assert.match(storyInstruction("outline", "X"), /大纲 ·/);
+});
+
+test("DirectorEngine outline stage sends the long-form budget and stores beats", async () => {
+  const story = createNode("story", 0, 0);
+  story.idea = "站台一夜";
+  story.targetMinutes = "10";
+  const board = { nodes: [story] };
+  const instructions = [];
+  const engine = new DirectorEngine({
+    getBoard: () => board,
+    uid: () => "out1",
+    askDirector: async (instruction) => {
+      instructions.push(instruction);
+      return OUTLINE_MD;
+    },
+    setNote: (n, t) => {
+      n.note = t;
+    },
+    draw: () => {},
+    save: () => {},
+    lines: () => {},
+    toast: () => {},
+    monitorBatch: () => {},
+  });
+
+  await engine.execute(story.id, "outline");
+  assert.equal(story.outlineSeconds, 180);
+  assert.match(story.note, /180 秒/);
+  assert.equal(instructions.length, 1);
+  assert.match(instructions[0], /全片规划/);
+  assert.match(instructions[0], /120 镜/);
+  assert.match(instructions[0], /大纲 ·/);
 });

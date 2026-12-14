@@ -763,6 +763,7 @@ function prepWorkspaceHtml(n, b, area) {
   const id = n.id;
   const tips = {
     script: "剧本会显示在这里，可以直接改写。",
+    outline: "每行「幕-节拍｜地点·时段｜秒数｜可见变化」，点「分幕大纲」按三幕生成。",
     md: "每镜另起一行，正文也可写在标题下方。\n镜头 1：列车进站\n镜头 2：车门打开",
     inventory: "AI 将按编号整理已有素材及可用细节。",
     missing: "缺少的角色、场景、道具和建议生成提示词。",
@@ -783,7 +784,7 @@ function prepWorkspaceHtml(n, b, area) {
       )
       .join("")}
     ${area("feedback", "回答问题，或输入修改意见…", 2)}
-    <div class="workBtns">${b("ask", "追问", "messages-square")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
+    <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
     <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
