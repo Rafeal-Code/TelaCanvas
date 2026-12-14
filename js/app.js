@@ -73,6 +73,15 @@ import {
   validateUpstreamReady,
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
+import { createBackup, parseBackup, saveLabel, writeBoards } from "./persistence.js";
+import {
+  claimNotice,
+  createJobLoop,
+  markSyncError,
+  markSyncGone,
+  markSyncOk,
+  markSyncUnknown,
+} from "./job-tracker.js";
 
 const $ = (s) => document.querySelector(s);
 const panel = $("aside");
@@ -149,10 +158,39 @@ let pendingMenu = null;
 let gestureId = null;
 
 // Decoupled persistence & pressure preflight via BoardStore change subscription.
+let saveFailed = false;
+let lastSavedAt = 0;
+let saveWarnedAt = 0;
+
+function renderSaveState(error) {
+  const box = $("#saved");
+  if (!box) return;
+  box.dataset.state = saveFailed ? "failed" : "saved";
+  const text = saveFailed ? "未保存 · 重试" : saveLabel(lastSavedAt);
+  if (box.textContent !== text) box.textContent = text;
+  box.title = saveFailed
+    ? `本地保存失败${error?.message ? "：" + error.message : ""}。编辑仍在当前页面，可重试或在画板菜单导出 JSON 备份。`
+    : "画布保存在当前浏览器，导出备份不包含媒体文件";
+}
+
 function persistBoard() {
-  localStorage.telaBoards = JSON.stringify(store.db);
-  const saved = $("#saved");
-  if (saved) saved.textContent = "已自动保存";
+  const result = writeBoards(localStorage, store.db);
+  saveFailed = !result.ok;
+  if (result.ok) lastSavedAt = Date.now();
+  renderSaveState(result.error);
+  if (!result.ok && Date.now() - saveWarnedAt > 15000) {
+    saveWarnedAt = Date.now();
+    toast("本地保存失败，画布仍在当前页面 · 点顶栏「未保存」重试，或在画板菜单导出备份");
+  }
+  return result.ok;
+}
+
+function retrySave() {
+  if (persistBoard()) {
+    queuePressure();
+    return toast("已保存到当前浏览器");
+  }
+  return toast("仍未能保存 · 可在画板菜单导出 JSON 备份");
 }
 
 function save() {
@@ -470,7 +508,10 @@ function toggleBoardsMenu() {
       actionBtn("ref-board", "Ref 25 步 → SeedVR2", "workflow") +
       actionBtn("create-board", "新建视频画布", "plus", { arg: "video" }) +
       actionBtn("create-board", "新建二阶段画布", "plus", { arg: "mie" }) +
-      actionBtn("create-board", "新建图片画布", "plus", { arg: "image" }),
+      actionBtn("create-board", "新建图片画布", "plus", { arg: "image" }) +
+      "<hr>" +
+      actionBtn("export-backup", "导出画布 JSON（不含媒体）", "download") +
+      actionBtn("import-backup", "导入画布 JSON", "upload"),
     true,
   );
 }
@@ -494,6 +535,55 @@ function createNewBoard(k) {
 function duplicateCurrentBoard() {
   store.db.boards.push(duplicateBoard(store.current));
   changeBoard(store.db.boards.length - 1);
+}
+
+function exportBackup() {
+  panel.hidden = true;
+  try {
+    const data = createBackup(store.db);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(
+      new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }),
+    );
+    a.download = `Tela画布-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+    toast("已导出画布 JSON · 仅结构与素材引用，不含媒体文件");
+  } catch (e) {
+    toast("导出失败 · " + (e.message || "浏览器未允许下载"));
+  }
+}
+
+async function importBackup(file) {
+  if (!file) return;
+  let text = "";
+  try {
+    text = await file.text();
+  } catch {
+    return toast("导入失败 · 无法读取文件");
+  }
+  const parsed = parseBackup(text);
+  if (!parsed.ok) return toast("导入失败 · " + parsed.error);
+  const boards = parsed.boards.map((board) => {
+    const copy = structuredClone(board);
+    copy.title = (copy.title || "画布") + " · 导入";
+    for (const n of copy.nodes) delete n.busy;
+    repairLegacyBoard(copy);
+    return copy;
+  });
+  const start = store.db.boards.length;
+  store.db.boards.push(...boards);
+  changeBoard(start);
+  fit();
+  const running = boards.reduce(
+    (sum, board) => sum + board.nodes.filter((n) => n.job).length,
+    0,
+  );
+  toast(
+    running
+      ? `已导入 ${boards.length} 个画布 · 继续追踪 ${running} 个任务`
+      : `已导入 ${boards.length} 个画布`,
+  );
 }
 
 function changeBoard(i) {
@@ -868,7 +958,7 @@ function cardHtml(n) {
           )}${pictureStripHtml(n)}${chainHtml(n)}<div style="height:12px"></div>${
             mediaHtml(n.url) ||
             `<div class="drop">${icon(k === "image" ? "image" : "film")}${k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"}</div>`
-          }<div class="status"></div><button class="dark run" data-action="run" data-node="${id}"></button>`;
+          }${n.url ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>` : ""}<div class="status"></div><button class="dark run" data-action="run" data-node="${id}"></button>`;
 
   return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : ""}${selected === id ? "focus" : ""}" style="left:${n.x}px;top:${n.y}px;"><div class="title">${icon(glyph[k] || "box")}${
     g
@@ -920,10 +1010,29 @@ function status(n) {
   } else {
     msg?.remove();
   }
+  let syncBox = box.querySelector(".syncActions");
+  if (n.job && n.syncUnknown) {
+    if (!syncBox) {
+      syncBox = document.createElement("div");
+      syncBox.className = "syncActions";
+      syncBox.innerHTML =
+        actionBtn("recheck-job", "重新查询", "refresh-cw", { node: n.id }) +
+        (getAdapter(n.k).history
+          ? actionBtn("job-history", "生成历史", "history")
+          : "") +
+        actionBtn("clear-job", "清除标记", "x", { node: n.id });
+      box.append(syncBox);
+      icons();
+    }
+  } else {
+    syncBox?.remove();
+  }
   runBtn.textContent = n.busy
     ? "正在检查…"
     : n.job
-      ? "停止任务"
+      ? n.syncUnknown
+        ? "停止追踪"
+        : "停止任务"
       : n.k === "seedvr"
         ? n.review
           ? "审核通过，开始超分"
@@ -977,6 +1086,34 @@ function draw() {
   }
   transform();
   lines();
+  renderCanvasHints();
+}
+
+let backendHintDismissed = false;
+
+function renderCanvasHints() {
+  const empty = store.current.nodes.length === 0;
+  const ready = Boolean(statusStore.studio.version);
+  const guide = $("#emptyGuide");
+  if (guide) {
+    guide.hidden = !empty;
+    if (empty) {
+      $("#guideSetup").hidden = ready;
+      $("#guideBackend").textContent = ready
+        ? "生成后端已连接，可先放节点再连线"
+        : "生成后端未就绪，装好 Tela Studio 才能生成";
+      $("#hint").hidden = true;
+    } else {
+      $("#hint").hidden = false;
+    }
+  }
+  const hint = $("#backendHint");
+  if (hint) {
+    hint.hidden = ready || backendHintDismissed;
+    if (!hint.hidden) {
+      $("#backendHintText").textContent = "Tela Studio 未连接 · 仍可编辑画布";
+    }
+  }
 }
 
 function transform() {
@@ -1300,6 +1437,7 @@ view.addEventListener("dragstart", (e) => {
 });
 
 view.addEventListener("pointerdown", (e) => {
+  if (e.target.closest("#emptyGuide, #backendHint")) return;
   const grip = e.target.closest("[data-resize]");
   if (grip) return startResizeNode(e, grip);
   if (e.button !== 0 || !e.isPrimary || gestureId !== null) return;
@@ -1545,7 +1683,10 @@ async function runNode(id, owner = store.current) {
   const findNode = (x) => owner.nodes.find((o) => o.id === x);
   const n = findNode(id);
   if (!n) return;
-  if (n.job) return cancelNode(n);
+  if (n.job) {
+    if (n.syncUnknown) return stopTracking(n);
+    return cancelNode(n);
+  }
   if (!director.lock?.n?.batch) delete n.managed;
   if (!n.managed && director.lock?.n?.batch) {
     return toast("托管运行中，请等待审核点或结束托管");
@@ -1585,6 +1726,8 @@ async function runNode(id, owner = store.current) {
     });
     if (res.started) n.started = res.started;
     n.completed = false;
+    delete n.failed;
+    delete n.jobLost;
     delete n.audit;
     n.review = false;
     n.last = payload;
@@ -1608,15 +1751,82 @@ async function cancelNode(n) {
   return getAdapter(n.k).cancel(n, { api, statusStore });
 }
 
+function stopTracking(n) {
+  if (!n?.job) return;
+  if (
+    !confirm(
+      "停止追踪这个任务？只清除画布上的任务标记，不会删除节点、结果或服务端记录。",
+    )
+  ) {
+    return;
+  }
+  delete n.job;
+  delete n.pct;
+  delete n.syncUnknown;
+  delete n.syncFail;
+  n.msg = "已停止追踪 · 任务可能仍在服务端运行";
+  save();
+  draw();
+}
+
+async function recheckJob(id) {
+  const n = get(id);
+  if (!n?.job) return toast("任务标记已清除，可重新开始生成");
+  const board = store.current;
+  toast("正在重新查询任务…");
+  try {
+    await pollNode(n, board);
+  } catch (error) {
+    markSyncError(n, error);
+  }
+  status(n);
+  lines();
+  save();
+  if (n.job) toast(n.msg || "仍无法确认任务状态");
+}
+
+// ---------- Completion notices: in-page toast, or tab title while hidden ----------
+
+const BASE_TITLE = document.title;
+const notifiedJobs = new Set();
+let titleNotice = "";
+
+function notifyJobResult(n, ok, jobId) {
+  if (!claimNotice(notifiedJobs, jobId)) return;
+  const label = String(n.note || n.shot || names[n.k] || "任务").slice(0, 20);
+  if (document.hidden) {
+    titleNotice = ok ? `✓ 已完成 · ${label}` : `! 失败 · ${label}`;
+    document.title = `${titleNotice} — Tela`;
+    return;
+  }
+  toast(
+    ok
+      ? `${label} 已完成 · 节点上可查看结果`
+      : `${label} 生成失败 · ${n.msg || "请查看节点状态"}`,
+  );
+}
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && titleNotice) {
+    document.title = BASE_TITLE;
+    titleNotice = "";
+  }
+});
+
 async function pollNode(n, board) {
   const adapter = getAdapter(n.k);
   const res = await adapter.poll(n, { api, statusStore });
   if (res.status === "missing") {
-    delete n.job;
-    n.msg = "任务已离线，请检查历史";
+    if (res.confirmed) markSyncGone(n);
+    else markSyncUnknown(n, res.reason);
+    return;
+  }
+  if (res.status === "unknown") {
+    markSyncUnknown(n, res.reason);
     return;
   }
   if (res.status === "running") {
+    markSyncOk(n);
     n.pct = res.pct;
     n.msg =
       res.text +
@@ -1624,19 +1834,31 @@ async function pollNode(n, board) {
     return;
   }
   if (res.status === "error") {
+    const jobId = n.job;
     delete n.job;
-    n.msg = res.error || "已取消";
+    delete n.pct;
+    markSyncOk(n);
+    n.failed = res.error || "已取消";
+    n.finishedAt = Date.now();
+    n.msg = "失败 · " + n.failed;
+    notifyJobResult(n, false, jobId);
     return;
   }
   if (res.status === "done") {
+    const jobId = n.job;
+    markSyncOk(n);
     n.url = res.url;
     n.path = res.path;
     if (res.result) n.result = res.result;
     store.undoStack.clear();
     delete n.job;
+    delete n.pct;
+    delete n.jobLost;
     // Explicit event seam: poll() reports completion; DirectorEngine owns batch.phase!
     director.onNodeCompleted(board, n);
     n.completed = true;
+    n.failed = null;
+    n.finishedAt = Date.now();
     n.msg = `已完成 · ${Math.round(res.elapsedSec || 0)} 秒`;
     if (board === store.current) draw();
     const children = board.nodes.filter(
@@ -1647,6 +1869,7 @@ async function pollNode(n, board) {
       child.msg = "等待审核 · 查看上游视频后手动启动";
       if (board === store.current) status(child);
     }
+    notifyJobResult(n, true, jobId);
     save();
     const automatic =
       n.managed || n.gate || director.isNodeInActiveBatch(board, n.id)
@@ -1657,8 +1880,9 @@ async function pollNode(n, board) {
       const key = `tela-chain-${res.jobId}-${automatic[0].id}`;
       await navigator.locks.request(key, async () => {
         if (res.jobId && localStorage.getItem(key)) return;
-        if (res.jobId) localStorage.setItem(key, "1");
         await runNode(automatic[0].id, board);
+        const child = board.nodes.find((x) => x.id === automatic[0].id);
+        if (res.jobId && child?.job) localStorage.setItem(key, "1");
       });
     } else if (automatic.length > 1) {
       toast("多个自动分支，请手动选择一个启动");
@@ -1666,24 +1890,18 @@ async function pollNode(n, board) {
   }
 }
 
-async function followJobs() {
-  for (const b of store.db.boards) {
-    for (const n of b.nodes.filter((x) => x.job)) {
-      try {
-        await pollNode(n, b);
-      } catch (e) {
-        n.msg = "同步中 · " + e.message;
-        if (e.message.includes("找不到指定任务")) delete n.job;
-      }
-      if (b === store.current) {
-        status(n);
-        if (!drag) lines();
-      }
-      persistBoard();
+// Scheduling, storage failures, and transient service errors stay inside the loop.
+const jobLoop = createJobLoop({
+  getBoards: () => store.db.boards,
+  poll: pollNode,
+  persist: persistBoard,
+  onNode: (board, node) => {
+    if (board === store.current) {
+      status(node);
+      if (!drag) lines();
     }
-  }
-  setTimeout(followJobs, 1100);
-}
+  },
+});
 
 // ---------- Appearance & Theme Editor ----------
 
@@ -3136,15 +3354,25 @@ async function refreshAll() {
   store.current.nodes.forEach(syncPixels);
   queuePressure(true);
   $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务`;
-  if (!studio.version && !localStorage.telaSetupNotice) {
-    localStorage.telaSetupNotice = "1";
-    if (!$("dialog[open]")) {
-      preferences();
-      prefTab(3);
-    }
-  }
+  renderCanvasHints();
   clearTimeout(refreshTimer);
   if (!health.ok || !studio.version) refreshTimer = setTimeout(refreshAll, 15000);
+}
+
+async function retryBackend() {
+  toast("正在重新检测本地服务…");
+  await refreshAll();
+  renderCanvasHints();
+  toast(
+    statusStore.studio.version
+      ? "Tela Studio 已连接"
+      : "仍未检测到 Tela Studio · 请确认 17860 正在运行",
+  );
+}
+
+function openSetup() {
+  preferences();
+  prefTab(3);
 }
 
 function servicesPanel() {
@@ -3530,10 +3758,30 @@ document.addEventListener("click", (e) => {
     case "native-board": return openNativeBoard(arg);
     case "ref-board": return openRefBoard();
     case "create-board": return createNewBoard(arg);
+    case "export-backup": return exportBackup();
+    case "import-backup": panel.hidden = true; return $("#backupPicker")?.click();
+    case "retry-save": return retrySave();
+    case "open-result": {
+      const resultNode = get(nodeId);
+      if (!resultNode?.url) return toast("这个节点还没有结果");
+      window.open(resultNode.url, "_blank", "noopener");
+      return;
+    }
+    case "guide-file": {
+      addNode("file");
+      if (selected) pick(selected);
+      return;
+    }
+    case "guide-setup": return openSetup();
+    case "retry-backend": return retryBackend();
+    case "dismiss-backend": backendHintDismissed = true; return renderCanvasHints();
     case "place-node": return placeNode(arg);
     case "pick": return pick(nodeId);
     case "pick-from-menu": dismissChoices(); return pick(nodeId);
     case "run": return runNode(nodeId);
+    case "recheck-job": return recheckJob(nodeId);
+    case "job-history": return historyPanel();
+    case "clear-job": return stopTracking(get(nodeId));
     case "details": return details(nodeId);
     case "details-from-menu": dismissChoices(); return details(nodeId);
     case "details-pathway": details(nodeId); if (expand) expandParams(); return;
@@ -3791,6 +4039,11 @@ document.addEventListener("change", async (e) => {
       target.value = "";
       return;
     }
+    case "import-backup": {
+      await importBackup(target.files?.[0]);
+      target.value = "";
+      return;
+    }
     case "source-changed": return sourceChanged();
     case "lib-kind": return listAssets();
     case "history-mode": localStorage.historyMode = target.value; return paintHistory();
@@ -3926,6 +4179,7 @@ draw();
 if (!store.current.x) fit();
 refreshAll();
 pollMetrics();
-followJobs();
+jobLoop.start();
 repairPaths().catch(() => toast("目录服务未连接，请重新双击启动画布"));
 if (localStorage.telaPendingModels) setupView.pollModels();
+renderSaveState();

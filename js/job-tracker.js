@@ -1,0 +1,119 @@
+// Job polling supervision. Storage or transport failures must never stop the
+// loop or silently drop a job id; only a confirmed server-side miss clears it.
+
+export function classifyPollError(error) {
+  const status = Number(error?.status) || 0;
+  const message = String(error?.message || error || "");
+  if (error?.code === "not_found") return "not_found";
+  if (/找不到指定任务|任务不存在|not\s*found|no such/i.test(message)) {
+    return "not_found";
+  }
+  if (
+    error?.offline ||
+    status === 502 ||
+    status === 503 ||
+    status === 504 ||
+    /Failed to fetch|NetworkError|fetch failed|ECONNREFUSED|ENOTFOUND|ETIMEDOUT|暂未连接|网络连接|超时/i.test(
+      message,
+    )
+  ) {
+    return "offline";
+  }
+  return "unknown";
+}
+
+export function markSyncOk(node) {
+  delete node.syncFail;
+  delete node.syncUnknown;
+  delete node.miss;
+}
+
+// Unknown is a first-class state: keep the job id, never resubmit on our own.
+export function markSyncUnknown(node, reason) {
+  node.syncFail = (node.syncFail || 0) + 1;
+  node.syncUnknown = true;
+  node.msg = "状态未知 · " + (reason || "暂时无法确认任务状态");
+  return { drop: false, kind: "unknown" };
+}
+
+// Only an authoritative answer from the owning service clears a job id.
+export function markSyncGone(node) {
+  delete node.job;
+  delete node.syncFail;
+  delete node.syncUnknown;
+  delete node.miss;
+  node.jobLost = true;
+  node.msg = "任务在服务端已不存在 · 请查看生成历史";
+  return { drop: true, kind: "gone" };
+}
+
+export function markSyncError(node, error) {
+  const kind = classifyPollError(error);
+  if (kind === "offline") {
+    node.syncFail = (node.syncFail || 0) + 1;
+    node.msg = `服务暂时不可用 · 第 ${node.syncFail} 次重试中`;
+    return { drop: false, kind };
+  }
+  if (kind === "not_found") {
+    return markSyncUnknown(node, "服务未返回此任务，可能被清理或路由不可用");
+  }
+  return markSyncUnknown(node, `同步失败：${error?.message || error}`);
+}
+
+// One completion notice per job id, even if several boards are open.
+export function claimNotice(seen, jobId) {
+  if (!jobId) return true;
+  if (seen.has(jobId)) return false;
+  seen.add(jobId);
+  return true;
+}
+
+export function createJobLoop({
+  getBoards,
+  poll,
+  persist = () => {},
+  onNode = () => {},
+  schedule = (fn, ms) => setTimeout(fn, ms),
+  interval = 1100,
+}) {
+  let started = false;
+  let stopped = false;
+  let running = false;
+
+  async function tick() {
+    if (running || stopped) return;
+    running = true;
+    try {
+      for (const board of getBoards()) {
+        for (const node of board.nodes.filter((n) => n.job)) {
+          try {
+            await poll(node, board);
+          } catch (error) {
+            markSyncError(node, error);
+          }
+          try {
+            onNode(board, node);
+          } catch {}
+          try {
+            persist();
+          } catch {}
+        }
+      }
+    } finally {
+      running = false;
+      if (!stopped) schedule(tick, interval);
+    }
+  }
+
+  return {
+    tick,
+    start() {
+      if (started) return;
+      started = true;
+      tick();
+    },
+    stop() {
+      stopped = true;
+    },
+  };
+}

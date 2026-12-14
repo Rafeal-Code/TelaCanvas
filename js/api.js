@@ -5,6 +5,16 @@ export const STUDIO_ORIGIN = "http://127.0.0.1:17860";
 export const MIE_ORIGIN = "http://127.0.0.1:17870";
 export const NATIVE_ORIGIN = "http://127.0.0.1:17891";
 
+export class ApiError extends Error {
+  constructor(message, { status = 0, offline = false, json = false } = {}) {
+    super(message);
+    this.name = "ApiError";
+    this.status = status;
+    this.offline = offline;
+    this.json = json;
+  }
+}
+
 export async function api(url, data, method, fetchImpl = fetch, signal = undefined) {
   const isForm = typeof FormData !== "undefined" && data instanceof FormData;
   const init = {
@@ -15,18 +25,32 @@ export async function api(url, data, method, fetchImpl = fetch, signal = undefin
   if (data !== undefined) {
     init.body = isForm ? data : JSON.stringify(data);
   }
-  const resp = await fetchImpl(url, init);
+  let resp;
+  try {
+    resp = await fetchImpl(url, init);
+  } catch {
+    throw new ApiError("无法连接画布服务，请确认 17888 仍在运行", {
+      offline: true,
+    });
+  }
   let body = await resp.text();
+  let parsed = false;
   try {
     body = JSON.parse(body);
+    parsed = true;
   } catch {}
   if (!resp.ok || (body?.ok === false && !url.endsWith("health"))) {
-    throw Error(
+    throw new ApiError(
       typeof body === "string"
         ? body
         : typeof body?.detail === "string"
           ? body.detail
           : JSON.stringify(body?.detail || body?.error || body),
+      {
+        status: resp.status,
+        offline: resp.status >= 502 && resp.status <= 504,
+        json: parsed,
+      },
     );
   }
   return body;

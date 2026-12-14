@@ -249,6 +249,116 @@ footer button {
   pointer-events: none;
   white-space: nowrap;
 }
+.saveState {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--mut);
+  padding: 5px 8px;
+}
+.saveState[data-state="failed"] {
+  color: light-dark(#9a3412, #ffb59e);
+  background: color-mix(in srgb, #d9534f 12%, transparent);
+}
+#emptyGuide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 3;
+  padding: 24px;
+}
+#emptyGuide[hidden] {
+  display: none;
+}
+#emptyGuide .guideCard {
+  width: min(430px, 100%);
+  padding: 26px 28px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  box-shadow: 0 10px 30px #1e1e1e10;
+  pointer-events: auto;
+  cursor: default;
+}
+#emptyGuide .guideCard > b {
+  font-size: 1.05em;
+}
+#emptyGuide .guideCard p {
+  margin: 8px 0 18px;
+  line-height: 1.7;
+  color: var(--mut);
+  font-size: 0.92em;
+}
+#emptyGuide .guideBtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#emptyGuide .guideBtns button {
+  border: 1px solid var(--edge);
+  padding: 9px 13px;
+  font-size: 0.9em;
+}
+#emptyGuide .guideBtns .dark {
+  border-color: transparent;
+}
+#emptyGuide #guideBackend {
+  display: block;
+  margin-top: 14px;
+}
+#backendHint {
+  position: absolute;
+  top: 72px;
+  right: 14px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  box-shadow: 0 6px 18px #1e1e1e12;
+  font-size: 12px;
+  max-width: calc(100vw - 24px);
+}
+#backendHint[hidden] {
+  display: none;
+}
+#backendHint button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+#backendHint .closeHint {
+  padding: 5px;
+}
+.resultActions {
+  display: flex;
+  margin-top: 10px;
+}
+.resultActions button {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  font-size: 0.88em;
+  color: var(--accent);
+}
+.resultActions button:hover {
+  background: var(--hover);
+}
+.syncActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.syncActions button {
+  border: 1px solid var(--edge);
+  padding: 6px 9px;
+  font-size: 0.82em;
+}
+.syncActions button:hover {
+  background: var(--hover);
+}
 article {
   width: 324px;
   padding: 18px;
@@ -455,7 +565,7 @@ summary {
   text-align: center;
 }
 @media (max-width: 990px) {
-  #saved,
+  #saved[data-state="saved"],
   #hint,
   .extra,
   .sep {
@@ -700,7 +810,7 @@ aside.library {
   outline: 1px solid #8e8e8e;
 }
 @media (max-width: 1330px) {
-  #saved,
+  #saved[data-state="saved"],
   .extra {
     display: none;
   }
@@ -727,6 +837,13 @@ aside.library {
   }
   nav[data-side="top"] {
     top: 108px;
+  }
+  #backendHint {
+    top: 166px;
+    left: 10px;
+    right: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
   }
 }
 @media (max-width: 600px) {
@@ -1893,6 +2010,8 @@ body:has(#batchStatus) #hint {
     .histBar,
     #hint,
     #batchStatus,
+    #backendHint,
+    #emptyGuide .guideCard,
     .prefTabs .active
   ) {
   background-color: var(--sheet);

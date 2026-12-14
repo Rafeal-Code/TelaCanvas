@@ -29,7 +29,7 @@
     ><button id="boards" data-action="toggle-boards"></button
     ><button title="素材库" data-action="open-lib">
       <i data-lucide="folder-open"></i>素材库</button
-    ><small id="saved">本地保存</small>
+    ><button id="saved" class="saveState" data-action="retry-save" title="画布保存在当前浏览器">本地保存</button>
     <div class="sp"></div>
     <button id="stats" data-action="hardware">正在读取设备…</button
     ><span class="sep"></span
@@ -43,11 +43,35 @@
     <div class="decoration" aria-hidden="true">
       <div class="signature"><b>21</b>蓝图 <span> / TELA</span></div>
     </div>
+    <section id="emptyGuide" hidden>
+      <div class="guideCard">
+        <b>从一个镜头开始</b>
+        <p>提示词和参考素材连到生成节点。先放一个节点，画布会自动接线。</p>
+        <div class="guideBtns">
+          <button class="dark" data-action="add" data-arg="text">
+            <i data-lucide="type"></i>添加提示词</button
+          ><button data-action="guide-file">
+            <i data-lucide="image-plus"></i>导入素材</button
+          ><button data-action="guide-setup" id="guideSetup">
+            <i data-lucide="download"></i>去安装生成后端
+          </button>
+        </div>
+        <small id="guideBackend"></small>
+      </div>
+    </section>
     <div id="world">
       <svg id="lines"></svg>
       <div id="cards"></div>
     </div>
   </main>
+  <div id="backendHint" hidden>
+    <span id="backendHintText">Tela Studio 未连接 · 仍可编辑画布</span>
+    <button data-action="guide-setup">去配置</button>
+    <button data-action="retry-backend">重试</button>
+    <button class="closeHint" data-action="dismiss-backend" aria-label="关闭提示">
+      <i data-lucide="x"></i>
+    </button>
+  </div>
   <nav aria-label="画布工具栏">
     <button class="dark" title="添加节点" data-action="menu">
       <i data-lucide="plus"></i></button
@@ -103,6 +127,13 @@
     multiple
     id="picker"
     accept="image/*,video/*,audio/*"
+  />
+  <input
+    hidden
+    type="file"
+    id="backupPicker"
+    accept="application/json,.json"
+    data-change="import-backup"
   />
   <script type="module" src="js/app.js"></script>
 </html>
