@@ -66,6 +66,7 @@ import {
   rememberStoryboard,
   shotRecord,
 } from "./director.js";
+import { planLongVideo, storyboardBriefing } from "./story-plan.js";
 import {
   EngineStatusStore,
   estimateLocalPressure,
@@ -749,6 +750,14 @@ function referencePanelHtml(n) {
     </section>`;
 }
 
+function longPlanHtml(n, id) {
+  const plan = planLongVideo({
+    targetSeconds: Number(n.targetMinutes) * 60,
+    shotSeconds: n.shotSeconds,
+  });
+  return `<label class="longPlan">长篇目标 / 分钟<input type="number" min="1" max="240" step="1" value="${esc(n.targetMinutes ?? "")}" placeholder="如 10" data-input="node-prop" data-node="${id}" data-prop="targetMinutes"></label>${plan ? `<small class="longPlanNote">${esc(storyboardBriefing(plan))}</small>` : ""}`;
+}
+
 function prepWorkspaceHtml(n, b, area) {
   const tab = n.prepTab || (parseShots(n.md).length ? "md" : "script");
   const id = n.id;
@@ -760,7 +769,7 @@ function prepWorkspaceHtml(n, b, area) {
     questions: "点击追问，AI 会结合参考素材向你提问。",
   };
   return `<div class="port in"></div><div class="port out" style="pointer-events:none"></div><div class="prepGrid">
-    <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${referencePanelHtml(n)}</div>
+    <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${longPlanHtml(n, id)}${referencePanelHtml(n)}</div>
     <div class="prepManuscript"><div class="prepTabs">${Object.entries(PREP_TABS)
       .map(
         ([k, t]) =>

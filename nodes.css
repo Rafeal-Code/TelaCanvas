@@ -60,6 +60,23 @@
 #cards article .prepGrid > div {
   min-width: 0;
 }
+#cards article .longPlan {
+  display: flex;
+  align-items: center;
+  gap: 0.5em;
+  margin: 0.35em 0 0;
+  font-size: 0.85em;
+  color: var(--muted);
+}
+#cards article .longPlan input {
+  width: 5.5em;
+}
+#cards article .longPlanNote {
+  display: block;
+  margin-top: 0.3em;
+  line-height: 1.5;
+  color: var(--muted);
+}
 #cards article .clipList {
   max-height: none;
 }

@@ -2,6 +2,7 @@
 // Unifies story-skill rules, output contracts, shot parsing, prep validation & batch orchestration.
 
 import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
+import { planLongVideo, storyboardBudgetClause } from "./story-plan.js";
 
 export const STORY_SKILL = {
   core: `导演技能 · 剧本拆解 v1
@@ -434,6 +435,11 @@ export class DirectorEngine {
     try {
       const brief = () => prepBrief(n);
       const plan = (stage, instruction) => ai(instruction, brief(), null, stage);
+      const budget = planLongVideo({
+        targetSeconds: n.targetSeconds ?? (Number(n.targetMinutes) * 60 || undefined),
+        shotSeconds: n.shotSeconds,
+      });
+      const boardTask = () => STORYBOARD_FORMAT + storyboardBudgetClause(budget);
 
       if (n.batch && !["continue", "end", "download"].includes(action)) {
         throw Error("请先结束现有托管，再修改计划");
@@ -447,9 +453,9 @@ export class DirectorEngine {
           draft: "结合创意写剧本，核对仍缺少的素材。" + PREP_INSTRUCTION,
           inventory: "核对素材，不要改写现有剧本，script 可留空。" + PREP_INSTRUCTION,
           revise: reviseBoard
-            ? "按最新意见修改分镜。" + STORYBOARD_FORMAT
+            ? "按最新意见修改分镜。" + boardTask()
             : "按最新意见修改剧本，同步检查所需素材。" + PREP_INSTRUCTION,
-          board: STORYBOARD_FORMAT,
+          board: boardTask(),
         };
         const reply = await plan(reviseBoard ? "board" : action, prompts[action]);
         if (action === "ask") {
@@ -508,7 +514,7 @@ export class DirectorEngine {
           if (!n.script?.trim() && !n.idea?.trim() && !n.links.length) {
             throw Error("先写剧本或创意，或在「分镜」页输入「镜头 1：画面描述」");
           }
-          rememberStoryboard(n, await plan("board", STORYBOARD_FORMAT));
+          rememberStoryboard(n, await plan("board", boardTask()));
         }
         p.splitShots(n);
         const first = getNode(n.shots[0]);
@@ -640,7 +646,7 @@ export class DirectorEngine {
             return pause("请审阅剧本，可直接编辑，批准后生成分镜");
           }
         } else if (job.phase === "board") {
-          if (!shotSource(n)) rememberStoryboard(n, await plan("board", STORYBOARD_FORMAT));
+          if (!shotSource(n)) rememberStoryboard(n, await plan("board", boardTask()));
           if (parseShots(shotSource(n)).length > 8) {
             throw Error("自动拆分超过 8 镜，请改为手动拆分后勾选");
           }
