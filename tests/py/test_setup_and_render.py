@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import sys
 import tempfile
@@ -14,7 +15,13 @@ if str(REPO_ROOT) not in sys.path:
 
 from media_cli import MediaCLI, VideoInfo
 from media_workspace import MediaWorkspace
-from render_planner import RenderPlanner, build_render_plan, validate_scene_boxes
+from render_planner import (
+    RenderPlanner,
+    build_render_plan,
+    plan_render_batches,
+    snap_duration,
+    validate_scene_boxes,
+)
 from setup_manager import PkgFetcher, SetupManager, safe_unpack_zip
 from system_probe import GIB, SystemProbe
 
@@ -363,6 +370,217 @@ class SystemProbeSetupRenderTests(unittest.TestCase):
         (tela / ".canvas-installing").write_text("studio", encoding="utf8")
         self.assertEqual(mgr.backend_status("studio"), "resume")
         self.assertEqual(mgr._backend_folder("studio"), tela)
+
+
+class BatchRenderFakeCLI(MediaCLI):
+    """FakeCLI 夹具：只记录编排，不真正调用 ffmpeg。"""
+
+    def __init__(self, *, fail_on_call: int | None = None, probe_override=None) -> None:
+        super().__init__(which_fn=lambda name: None)
+        self.calls: list[list[str]] = []
+        self.fail_on_call = fail_on_call
+        self.probe_override = probe_override
+        self.concat_text = ""
+
+    def probe_video(self, path):
+        p = Path(path)
+        if self.probe_override is not None:
+            info = self.probe_override(p)
+            if info is not None:
+                return info
+        if p.name.startswith("seg_") or p.name.startswith(".seg_"):
+            return VideoInfo(4.0, True, 1280, 720, 24.0, "yuv420p", 48000, 2)
+        return VideoInfo(5.0, True, 1281, 721)
+
+    def run_ffmpeg(self, args, timeout=3600.0):
+        cmd = [str(a) for a in args]
+        self.calls.append(cmd)
+        if "concat" in cmd:
+            self.concat_text = Path(cmd[cmd.index("-i") + 1]).read_text(encoding="utf8")
+        Path(args[-1]).write_bytes(b"mp4")
+        if self.fail_on_call is not None and len(self.calls) == self.fail_on_call:
+            raise ValueError("ffmpeg failed")
+        return b""
+
+
+class SegmentRenderTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.here = self.root / "TelaCanvas"
+        self.here.mkdir()
+        self.tela = self.root / "Tela"
+        self.vids = self.tela / "outputs" / "videos"
+        self.vids.mkdir(parents=True)
+        self.src = self.vids / "a.mp4"
+        self.src.write_bytes(b"1")
+        self.ws = MediaWorkspace(self.here, self.root, tela_dir=self.tela)
+        mem = mock.patch(
+            "psutil.virtual_memory",
+            return_value=SimpleNamespace(available=64 * GIB),
+        )
+        mem.start()
+        self.addCleanup(mem.stop)
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _clips(self, count: int, *, start: float = 0.0, end: float = 2.0) -> list[dict]:
+        return [{"path": str(self.src), "start": start, "end": end} for _ in range(count)]
+
+    def _planner(self, cli, free: int = 8 * GIB) -> RenderPlanner:
+        return RenderPlanner(self.ws, cli, free_bytes_fn=lambda _: free)
+
+    def _sessions(self) -> list[Path]:
+        folder = self.ws.exports_dir / ".segments"
+        if not folder.is_dir():
+            return []
+        return sorted(p for p in folder.iterdir() if p.is_dir())
+
+    def test_snap_duration_aligns_to_whole_frames(self) -> None:
+        self.assertAlmostEqual(snap_duration(0.83), 0.833333, places=5)
+        self.assertAlmostEqual(snap_duration(3.5), 3.5, places=5)
+        self.assertAlmostEqual(snap_duration(0.01), 1 / 24, places=5)
+        self.assertAlmostEqual(snap_duration(0.0), 1 / 24, places=5)
+        self.assertEqual(round(snap_duration(3.5) * 24), 84)
+
+    def test_plan_render_batches_even_split_40(self) -> None:
+        clips = list(range(40))
+        batches = plan_render_batches(clips, batch_size=16)
+        self.assertEqual([len(b) for b in batches], [14, 13, 13])
+        self.assertEqual([c for b in batches for c in b], clips)
+
+    def test_plan_render_batches_even_split_33(self) -> None:
+        clips = list(range(33))
+        batches = plan_render_batches(clips, batch_size=16)
+        self.assertEqual([len(b) for b in batches], [17, 16])
+        self.assertEqual([c for b in batches for c in b], clips)
+        self.assertEqual([len(b) for b in plan_render_batches([0], batch_size=16)], [1])
+        self.assertEqual(
+            [len(b) for b in plan_render_batches(list(range(48)), batch_size=16)],
+            [16, 16, 16],
+        )
+
+    def test_render_32_clips_keeps_single_pass(self) -> None:
+        cli = BatchRenderFakeCLI()
+        clips = self._clips(32)
+        res = self._planner(cli).render(clips)
+        self.assertEqual(len(cli.calls), 1)
+        cmd = cli.calls[0]
+        self.assertEqual(cmd[0], "ffmpeg")
+        self.assertIn("concat=n=32:v=1:a=1[v][a]", cmd[cmd.index("-filter_complex") + 1])
+        self.assertEqual(
+            cmd[-11:-1],
+            ["-c:v", "libx264", "-preset", "veryfast", "-threads", "4", "-c:a", "aac", "-movflags", "+faststart"],
+        )
+        self.assertNotIn("-f", cmd)
+        self.assertNotIn("-crf", cmd)
+        self.assertTrue(Path(res["path"]).is_file())
+        self.assertTrue(res["url"].startswith("/prod/movie/剪辑成片/"))
+        self.assertFalse((self.ws.exports_dir / ".segments").exists())
+        plan = build_render_plan(
+            clips, resolve_source=lambda p: Path(p).resolve(), probe_video=cli.probe_video
+        )
+        self.assertAlmostEqual(plan.duration, 64.0, places=5)
+
+    def test_render_40_clips_renders_three_batches_then_assembles(self) -> None:
+        cli = BatchRenderFakeCLI()
+        res = self._planner(cli).render(self._clips(40))
+        self.assertEqual(len(cli.calls), 4)
+        names = [Path(cmd[-1]).name for cmd in cli.calls]
+        self.assertEqual(names[:3], [".seg_00.mp4", ".seg_01.mp4", ".seg_02.mp4"])
+        self.assertTrue(names[3].startswith(".cut_"))
+        filters = [cmd[cmd.index("-filter_complex") + 1] for cmd in cli.calls[:3]]
+        self.assertEqual(
+            [f[f.index("concat=n=") : f.index(":v=1")] for f in filters],
+            ["concat=n=14", "concat=n=13", "concat=n=13"],
+        )
+        for cmd in cli.calls[:3]:
+            self.assertEqual(cmd[cmd.index("-crf") + 1], "16")
+        assemble = cli.calls[3]
+        self.assertEqual(assemble[assemble.index("-f") + 1], "concat")
+        self.assertEqual(assemble[assemble.index("-safe") + 1], "0")
+        self.assertNotIn("-crf", assemble)
+        self.assertTrue(cli.concat_text.startswith("ffconcat version 1.0"))
+        self.assertEqual(cli.concat_text.count("file '"), 3)
+        self.assertIn("seg_00.mp4", cli.concat_text)
+        self.assertIn("seg_02.mp4", cli.concat_text)
+        dest = Path(res["path"])
+        self.assertTrue(dest.is_file())
+        self.assertIn(dest.name, res["url"])
+        self.assertEqual(list(self.ws.exports_dir.glob(".cut_*.mp4")), [])
+        self.assertEqual(self._sessions(), [])
+
+    def test_render_batch_failure_keeps_finished_batches(self) -> None:
+        cli = BatchRenderFakeCLI(fail_on_call=2)
+        with self.assertRaises(ValueError):
+            self._planner(cli).render(self._clips(40))
+        self.assertEqual(len(cli.calls), 2)
+        sessions = self._sessions()
+        self.assertEqual(len(sessions), 1)
+        session = sessions[0]
+        self.assertTrue((session / "seg_00.mp4").is_file())
+        self.assertFalse((session / "seg_01.mp4").exists())
+        self.assertEqual(list(session.glob(".*seg_*.mp4")), [])
+        manifest = json.loads((session / "manifest.json").read_text(encoding="utf8"))
+        self.assertEqual(len(manifest["batches"]), 3)
+        self.assertTrue(manifest["batches"][0]["done"])
+        self.assertFalse(manifest["batches"][1]["done"])
+        self.assertEqual(manifest["batches"][0]["clips"], [[0, 14]])
+        self.assertEqual(manifest["batches"][0]["file"], "seg_00.mp4")
+
+    def test_render_resume_skips_finished_batches(self) -> None:
+        fail_cli = BatchRenderFakeCLI(fail_on_call=2)
+        with self.assertRaises(ValueError):
+            self._planner(fail_cli).render(self._clips(40))
+        retry = BatchRenderFakeCLI()
+        res = self._planner(retry).render(self._clips(40))
+        self.assertEqual(len(retry.calls), 3)  # 续跑第 2/3 批 + 1 次汇编
+        names = [Path(cmd[-1]).name for cmd in retry.calls]
+        self.assertEqual(names[:2], [".seg_01.mp4", ".seg_02.mp4"])
+        self.assertTrue(names[2].startswith(".cut_"))
+        self.assertFalse(any(name == ".seg_00.mp4" for name in names))
+        self.assertTrue(Path(res["path"]).is_file())
+        self.assertEqual(self._sessions(), [])
+
+    def test_render_rejects_batch_with_mismatched_params(self) -> None:
+        def override(path: Path):
+            if "seg_01" in path.name:
+                return VideoInfo(4.0, True, 1280, 720, 25.0, "yuv420p", 48000, 2)
+            return None
+
+        cli = BatchRenderFakeCLI(probe_override=override)
+        with self.assertRaisesRegex(ValueError, "参数不一致"):
+            self._planner(cli).render(self._clips(40))
+        sessions = self._sessions()
+        self.assertEqual(len(sessions), 1)
+        self.assertTrue((sessions[0] / "seg_00.mp4").is_file())
+        self.assertFalse((sessions[0] / "seg_01.mp4").exists())
+        self.assertFalse((sessions[0] / ".seg_01.mp4").exists())
+
+    def test_render_disk_gate_scales_with_clip_count(self) -> None:
+        cli = BatchRenderFakeCLI()
+        planner = self._planner(cli, free=int(1.5 * GIB))
+        with self.assertRaisesRegex(ValueError, "磁盘不足"):
+            planner.render(self._clips(120, end=5.0))
+        self.assertEqual(cli.calls, [])
+
+    def test_render_rejects_invalid_clip_arguments(self) -> None:
+        planner = self._planner(BatchRenderFakeCLI())
+        with self.assertRaises(ValueError):
+            planner.render("not-a-list")
+        with self.assertRaises(ValueError):
+            planner.render([])
+        with self.assertRaises(ValueError):
+            planner.render([{"path": ""}])
+        with self.assertRaisesRegex(ValueError, "最多 10000 段"):
+            planner.render(self._clips(10001))
+        with self.assertRaisesRegex(ValueError, "超出片长"):
+            build_render_plan(
+                [{"path": str(self.src), "start": 5.02, "end": 5.03}],
+                resolve_source=lambda p: Path(p).resolve(),
+                probe_video=BatchRenderFakeCLI().probe_video,
+            )
 
 
 if __name__ == "__main__":

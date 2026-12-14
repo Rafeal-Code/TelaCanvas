@@ -22,6 +22,20 @@ class VideoInfo:
     has_audio: bool
     width: int
     height: int
+    fps: float = 0.0
+    pix_fmt: str = ""
+    sample_rate: int = 0
+    channels: int = 0
+
+
+def _frame_rate_value(raw: object) -> float:
+    num, _, den = str(raw or "").partition("/")
+    try:
+        n = float(num)
+        d = float(den) if den else 1.0
+    except (TypeError, ValueError):
+        return 0.0
+    return n / d if n > 0 and d > 0 else 0.0
 
 
 def _default_runner(args: Sequence[str | Path], timeout: float = 60.0) -> subprocess.CompletedProcess[bytes]:
@@ -98,11 +112,17 @@ class MediaCLI:
         video = next((s for s in streams if s.get("codec_type") == "video"), None)
         if video is None:
             raise ValueError("未检测到视频流")
+        audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
         return VideoInfo(
             duration=float(info["format"]["duration"]),
-            has_audio=any(s.get("codec_type") == "audio" for s in streams),
+            has_audio=audio is not None,
             width=int(video["width"]),
             height=int(video["height"]),
+            fps=_frame_rate_value(video.get("r_frame_rate"))
+            or _frame_rate_value(video.get("avg_frame_rate")),
+            pix_fmt=str(video.get("pix_fmt") or ""),
+            sample_rate=int(float((audio or {}).get("sample_rate") or 0)),
+            channels=int((audio or {}).get("channels") or 0),
         )
 
     def sample_frames(
