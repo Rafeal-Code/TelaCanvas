@@ -1,11 +1,11 @@
 # STATE · 长篇 AI 视频方法调研
 
 - **调研目标**：系统性调研如何构建长篇（**≥10 分钟，暂定，可调整**）、叙事连贯、角色/场景一致的 AI 视频，评估已知方法，并把有价值的方法落到 Tela Canvas 现有架构。
-- **status**：round-7 完成「评估与审片」调研（L74–L89，采纳 9 / 试验 1 / 观望 4 / 放弃 2，3 份 proposal），并落地 **L62+L63+L64 成本预算预检服务端 MVP**（`estimate_cost`/`estimate_budget`、字节化 `_ensure_disk`、只读 `POST /prod/budget`）。JS 76/76；Python **84 例 / 82 通过 / 2 项基线失败**。
-- **updated_at**：2026-12-15T06:19+08:00
-- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `e810764`（round-6 收口）
+- **status**：round-8 完成「传统影视方法论」调研（L90–L102，采纳 6 / 试验 5 / 观望 1 / 放弃 1，2 份 proposal），并落地 **L78+L79+L80+L81 成片缺陷自检服务端 MVP**（`POST /prod/check`、`scan_defects`/`count_frames`/`stream_durations`/`hash_probe`、黑场抑制与接缝对账）。JS 76/76；Python **109 例 / 107 通过 / 2 项基线失败**。
+- **updated_at**：2026-12-15T07:13+08:00
+- **基线**：main `276168b`；分支 `explore/long-video`，本轮起点 `7ed97e2`（round-7 收口）
 - **共享盘**：`/trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/`
-- **本轮提交**：`cf589d8`（调研）、`148a3d4`（成本预检）、`bfa18b6` + `a302680`（合并）；收口 commit 以 `git log` 为准
+- **本轮提交**：`ce764ac`（调研）、`14b47a1`（成片缺陷自检）、`a674358` + `ed1e1d5`（合并）；收口 commit 以 `git log` 为准
 
 ## 0. 恢复与去重
 
@@ -28,6 +28,12 @@
 - **合并**：`git merge --no-ff` 两个分支为 `4b20c9f`（三父 `2391afe`/`bac01ad`/`fc0523f`），无冲突；协调侧合并后复跑 JS **76/76**。
 - 上一轮 status 为完成态（round-5 04:20 收口），本轮未 skip；未重复 #1–#5、#7 的既有 ledger 条目。
 
+### 0.4 round-7 与 round-8
+
+- **round-7 恢复**：`git clone <bundle>` 后位于 `explore/long-video`，HEAD `e810764`；覆盖共享盘 `research/` 后干净；调研 `cf589d8` 与实现 `148a3d4` 并行，`bfa18b6`/`a302680` 合并，`7ed97e2` 收口。
+- **round-8 恢复**：克隆后 HEAD `7ed97e2`；主仓库切 `main` 后 `git worktree add /workspace/explore-longvideo explore/long-video`，覆盖共享盘 `research/` 后 `git status` 干净。调研 `round8/research-filmcraft` 与实现 `round8/impl-check` 两分支均由 `7ed97e2` 起。
+- **round-8 合并**：`a674358`（调研）+ `ed1e1d5`（实现）；仅 `STATE.md` 末尾追加冲突，按「第 14 节在前、第 15 节在后」保留。
+
 ## 1. 方向池与覆盖情况
 
 | # | 方向 | 状态 | 说明 |
@@ -36,10 +42,11 @@
 | 2 | **角色与场景一致性** | **已覆盖（第 2 轮调研）+ L12–L16 全部落地** | 13 次检索；5 个方法采纳、4 试验、4 观望、2 放弃；3 份 proposal；已落地 L15 单帧导出接口、L12/L13 角色卡与场景卡、L16 规则检查清单、L14 按镜选图与 L15 接镜模式 |
 | 3 | 时长扩展与分段渲染 | **已覆盖（第 3 轮调研 + MVP 落地）** | 16 次检索 + 9 组本机实测；L27–L36（采纳 5 / 试验 4 / 观望 1）；`render_planner.py` 已支持 >32 段分批、清单续跑与参数闸门；Python 46/44、JS 54/54、Linux ffmpeg 冒烟通过。核心结论：32 段是内存闸门不是语法上限 |
 | 4 | 音频/对白/口型 | **已覆盖（第 4 轮调研 + 第 5 轮前端落地）** | 19 次检索（英 9/中 10）+ 7 组本机实测；L37–L47（采纳 4 / 试验 3 / 观望 3 / 放弃 1）；2 份 proposal；服务端 round-4、前端 round-5 已落地（配音表、逐句测时长、字幕表、SRT/混音入口）。核心结论：先逐句 TTS 测时长再定分镜，字幕/混音用现有 ffmpeg 零依赖即可，口型默认不做 |
-| 5 | **评估与审片** | **已覆盖（第 7 轮调研）** | 17 次检索（英 12/中 5）+ 6 组本机实测；L74–L89（采纳 9 / 试验 1 / 观望 4 / 放弃 2）；3 份 proposal；未写业务代码。核心结论：先便宜后昂贵、ffmpeg 零依赖覆盖技术缺陷、重模型指标只能外置、`verdict` 语义需统一 |
+| 5 | **评估与审片** | **已覆盖（第 7 轮调研 + 第 8 轮服务端落地）** | 17 次检索（英 12/中 5）+ 6 组本机实测；L74–L89（采纳 9 / 试验 1 / 观望 4 / 放弃 2）；3 份 proposal；`POST /prod/check` 服务端已落地（round-8，`14b47a1`），前端评分卡/报告未做。核心结论：先便宜后昂贵、ffmpeg 零依赖覆盖技术缺陷、重模型指标只能外置、`verdict` 语义需统一 |
 | 6 | 引擎能力适配 | 未覆盖 | `shots` 多镜头参数存在但 schema 未知；`video.p.seconds` 未探测 |
 | 7 | 交互与可编辑性 | **已覆盖（第 5 轮调研）** | 18 次检索（英 9 / 中 9）；L48–L61（采纳 7 / 试验 4 / 观望 2 / 放弃 1）；4 份 proposal；未写业务代码。核心结论：先做 take 栈、场分组、字幕台与 OTIO 导出，都不需要新依赖；逐段缓存与 EDL 先试验；FCPXML 与剪映草稿观望 |
 | 8 | **成本与资源预算** | **已覆盖（第 6 轮调研）** | 19 次检索（英 10/中 9）+ 6 组本机实测；L62–L73（采纳 9 / 试验 1 / 观望 2）；4 份 proposal；未写业务代码。核心结论：内容复杂度是码率第一变量、段缓存省不掉汇编、预览代理很便宜、NVENC/SeedVR2 待实机 |
+| 9 | **传统影视方法论** | **已覆盖（第 8 轮调研）** | 19 次检索（英 11/中 8）、62 条来源；L90–L102（采纳 6 / 试验 5 / 观望 1 / 放弃 1）；2 份 proposal（镜头语法与节奏检查、色彩脚本与光影连续性）；未写业务代码。核心结论：先落地结构（覆盖/场序列/节奏/场记）而非运镜；ASL 不能当节奏指标；帧差不能判连贯性；转场缺数据结构 |
 
 ## 2. 完成事项（历史留档 + 第 3–7 轮）
 
@@ -344,12 +351,13 @@
 
 ## 5. 下轮方向
 
-1. **零依赖审片闭环（首选）**：L78+L79+L80+L81 的 `/prod/check`（ffmpeg 原生滤镜 + dHash/MAD + 帧数对账）与 `js/review.js` 评分卡/报告；两份 proposal 文件无交集，可并行。顺带补成本预检前端卡片（`/prod/budget` 展示、空间不足文案）与 `disk_free_bytes` 的目录缺失兜底。
-2. **统一 `verdict` 数据模型**（L76+L83+L84+L85）：三档结论 + 离散等级 + 缺陷码 + 证据，先兼容旧自由文本，再让 take 选择与集级离群检测可用。
-3. **段缓存与配额（L66+L67+L73，依赖 L55）**：段键缓存 + GDSF/配额清理 + v2 manifest；服务端先行，前端只显示配额。
-4. **预览代理（L69）**：480p 预览 + 终渲回原片，验证浏览器播放与「预览不交付」约束。
-5. **引擎能力探测（方向池 #6，需实机）**：仍缺 Windows 机器与 Studio `/t/api/schema`；拿到样本再回填 L42/L24。
-6. **round-5 剩余**：场分组/场景浏览器（L53）、工程文件与 OTIO/CSV 导出（L48/L56/L60）、字幕台试听；均已有 proposal，可按排期插入。
+1. **审片闭环前端（首选）**：`js/review.js` 评分卡/复核队列/报告（L76+L83+L84+L85+L86），消费 `/prod/check` 的 `defects`，由 `trims` + `snap` 算预期切点；只展示、不写回节点。
+2. **传统影视结构落地（L90+L91+L100，再 L96+L97）**：`js/consistency.js` 增加景别/覆盖与轴线规则、`coverage()` 覆盖模式、`takes.js` 场记字段透传；随后做 `shotRhythm()` 与色彩脚本卡。
+3. **成本预检前端卡片**：`/prod/budget` 展示、空间不足文案、`disk_free_bytes` 目录缺失兜底。
+4. **段缓存与配额（L66+L67+L73，依赖 L55）**：段键缓存 + GDSF/配额清理 + v2 manifest；服务端先行，前端只显示配额。
+5. **预览代理（L69）**：480p 预览 + 终渲回原片，验证浏览器播放与「预览不交付」约束。
+6. **引擎能力探测（方向池 #6，需实机）**：仍缺 Windows 机器与 Studio `/t/api/schema`；拿到样本再回填 L42/L24。
+7. **round-5 剩余**：场分组/场景浏览器（L53）、工程文件与 OTIO/CSV 导出（L48/L56/L60）、字幕台试听；均已有 proposal，可按排期插入。
 
 ## 6. 待人类决策（已暂停，未自行决定）
 
@@ -383,6 +391,13 @@
 28. **集级门禁是否自动拦停**（round-7，L88 试验）：评分离群时只提示，还是阻止导出？±1.5 阈值来自二手页面，需真实评分分布标定。
 29. **是否允许成片抽帧送云端 VLM 做 rubric**（round-7）：涉及素材外发、费用与隐私；宿主内只做 ffmpeg/代理量，rubric 依赖 `/prod/ai` 的本地或已配置模型。
 30. **评分卡维度与 `verdict` 迁移**（round-7）：`take.verdict` 现为自由文本，统一为「三档 + 5–6 维离散等级 + 缺陷码」是否需要迁移旧数据？维度与权重需产品确认。
+31. **接缝静音检测阈值**（round-8，承 L78/L80）：`silencedetect d=1.0` 会漏掉 0.5 s 级接缝静音；是否降到 0.5 s，或接缝用 0.3 s、全片用 1.0 s 分档？
+32. **分镜是否允许显式元数据行**（round-8，L90/L100）：若要给每镜加景别/机位/场记字段，`createShotNodes` 会把元数据原样写进视频提示词；MVP 用英文关键词推断，显式行需 `@@` 前缀剥离，是否接受格式变更？
+33. **色彩脚本的存放位置**（round-8，L97）：放 `CARD_SECTIONS`（与角色卡/场景卡同区）还是独立字段？前者复用解析，后者语义更清楚。
+34. **`/prod/budget` 是否加 `spans`**（round-8，L96）：逐段实测时长是节奏曲线的前提，但会扩展当前只回聚合 `duration` 的契约。
+35. **`SCENE_SECONDS=48` 能否作默认场长**（round-8，L94）：来自单部影片统计，AI 片镜头更短；是否改为按体裁/项目配置？
+36. **场记编号是否替换「镜头 N」**（round-8，L100）：建议只增不改（保留现有镜号，新增 slate），避免旧画布与导出错位。
+37. **转场表达通道**（round-8，L95）：当前 `/prod/render` 只有 `concat` 硬切；J/L cut、淡入淡出是否需要扩展 `{id,start,end,path}` 数据结构？属渲染契约变更。
 
 ## 7. 本轮 proposal 与实现状态
 
@@ -403,16 +418,18 @@
 | `proposals/预览代理与终渲档位.md` | L69 + L70 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：480p 预览→终渲；NVENC 观望 |
 | `proposals/磁盘水位与重试预算.md` | L68 + L72 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-6）：两级水位、重试预算/断路器 |
 | `proposals/审片评分卡与复核台.md` | L76 + L83 + L84 + L85 | 前端画布工程师 | **调研完成，未实现**（round-7）：评分卡、复核队列、take 选择 |
-| `proposals/成片缺陷自检与接缝对账.md` | L78 + L79 + L80 + L81 | 服务端与媒体工程师 + 前端画布工程师 | **调研完成，未实现**（round-7）：`/prod/check` 零依赖闭环；需保留 manifest 摘要 |
+| `proposals/成片缺陷自检与接缝对账.md` | L78 + L79 + L80 + L81 | 服务端与媒体工程师 + 前端画布工程师 | **服务端已实现**（round-8，`14b47a1`）：`POST /prod/check`、`scan_defects`/`count_frames`/`stream_durations`/`hash_probe`、25 例；前端审片面板与预期切点待做 |
 | `proposals/QC 清单与交付审片报告.md` | L86 | 前端画布工程师 | **调研完成，未实现**（round-7）：QC 清单与报告导出 |
+| `proposals/镜头语法与节奏检查.md` | L90 + L91 + L94 + L96 + L100 | 前端画布工程师 | **调研完成，未实现**（round-8）：景别/覆盖、轴线、场序列预算、节奏曲线、场记字段 |
+| `proposals/色彩脚本与光影连续性.md` | L97 | 前端画布工程师 | **调研完成，未实现**（round-8）：色彩脚本卡与光影连续性检查 |
 
 ## 8. 复现命令
 
 ```bash
 cd /workspace/TelaCanvas            # 克隆目录；协调侧用 /workspace/explore-longvideo worktree
-node --test tests/js/*.test.mjs     # 本轮：62/62（round-5 前端 +8）
+node --test tests/js/*.test.mjs     # 本轮：76/76
 python3 -m venv .venv-test && .venv-test/bin/pip install -r requirements.txt
-.venv-test/bin/python -m unittest discover -s tests/py   # 本轮：67 例 / 65 通过 / 2 基线失败
+.venv-test/bin/python -m unittest discover -s tests/py   # 本轮：109 例 / 107 通过 / 2 基线失败
 .venv-test/bin/python server.py   # 浏览器打开 http://127.0.0.1:17888
 # 单帧导出契约（需 ffmpeg/ffprobe 在 PATH）
 curl -X POST http://127.0.0.1:17888/prod/frame -H 'Content-Type: application/json' \
@@ -422,6 +439,9 @@ curl -X POST http://127.0.0.1:17888/prod/frame -H 'Content-Type: application/jso
 node /tmp/e2e-chain.mjs
 # 长片分段渲染（>32 段）：请求不变，内部自动分批；中间片在 outputs/edits/.segments/
 curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/json' -d @clips.json
+# 成片缺陷自检（只读、锁外）
+curl -X POST http://127.0.0.1:17888/prod/check -H 'Content-Type: application/json' \
+  -d '{"path":"<Tela>/outputs/edits/cut_x.mp4","expect":{"cuts":[3.042,6.5],"fps":24,"duration":11.0}}'
 # 音频冒烟（本机 ffmpeg 7.1.5，素材在 /tmp/audio-smoke，不入库）
 # 1) 纯音频时长：ffprobe -v error -show_entries format=duration -of csv=p=0 line.wav
 # 2) BGM ducking：ffmpeg -i bgm.wav -i narr.wav -filter_complex "[0:a][1:a]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400[a]" -map "[a]" duck.wav
@@ -771,3 +791,10 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 风险：`d=1.0` 漏 0.5 s 级接缝静音（需人类决定是否降到 0.5 或分档）；1080p 10 分钟未采样（640×360 已 34 s，按像素线性估计到分钟级，单项超时已留 30–60× 余量）；Windows 上 `-count_frames`、中文路径、滤镜可用性未验证；`hash` 与 `freeze` 同源失效（纯静帧素材两者一起沉默）；`expect.frames` 被忽略，只认 `cuts`+`duration`。
 - 回退：删 `handle_prod` 的 `/check` 分支与 `_prod_check`、删 `media_cli` 的五个方法与四个解析器与相关常量、删 `tests/py/test_check.py`；`VideoInfo` 两个默认字段保留亦无副作用。前端从未调用 `prod("check")`，无数据迁移、无契约破坏。
 
+## 16. 第 8 轮收口
+
+- 合并：调研 `ce764ac` 与实现 `14b47a1` 同父 `7ed97e2`；`a674358` 合并调研，`ed1e1d5` 合并实现（STATE 冲突因双方末尾追加，按「第 14 节在前、第 15 节在后」保留两节），无其他冲突。
+- 协调侧验证：JS **76/76**；Python **109 例 / 107 通过 / 2 基线失败**（Windows junction、mie-template `Workbench` 签名漂移，与 round-7 一致）；`test_check` **25/25**。
+- 契约：`POST /prod/check` 只读、锁外（`ai_gate` 之前）；`/prod/render`、`/prod/capabilities`、`/prod/frame` 未改；未新增依赖、未改前端。
+- 已知限制：`silencedetect d=1.0` 漏 0.5 s 级接缝静音（待决策 #31）；`/prod/check` 的 1080p 10 分钟耗时未采样；Windows 的 `-count_frames`/中文路径未验证。
+- 共享盘：`repo.bundle`（`--all`）与 `research/` 已回写；`main` 仍 `276168b`，未 push。
