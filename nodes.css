@@ -112,6 +112,27 @@
   gap: 8px;
   margin: 12px 0;
 }
+.studioHint {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--selected);
+}
+.studioHint span {
+  flex: 1 1 240px;
+}
+.studioHint[hidden] {
+  display: none;
+}
+.studioHint button {
+  background: var(--action);
+  color: var(--actionText);
+}
 .readiness span {
   border: 1px solid var(--border);
   padding: 6px 8px;

@@ -199,8 +199,11 @@ class CanvasHost:
                 return web.json_response(
                     self.setup_manager.begin("mie", payload["source"], Path(directory))
                 )
-            plan = self.setup_manager.plan_model_download(
-                raw_status, payload.get("ids"), payload.get("source")
+            plan = await asyncio.to_thread(
+                self.setup_manager.plan_model_download,
+                raw_status,
+                payload.get("ids"),
+                payload.get("source"),
             )
             if plan["skipped"]:
                 return web.json_response({"skipped": True})
@@ -208,6 +211,14 @@ class CanvasHost:
                 session, plan["ids"], plan["source"]
             )
             return web.json_response(body, status=status_code)
+        except (ClientError, ConnectionError, asyncio.TimeoutError):
+            return web.json_response(
+                {
+                    "detail": "未连接 Tela Studio（17860）。"
+                    "请先在「全局设置 → 环境安装」安装或启动 Studio，再重试。"
+                },
+                status=503,
+            )
         except Exception as exc:
             return web.json_response(
                 {"detail": str(exc) or "连接 Studio 超时"}, status=400
@@ -260,8 +271,13 @@ class CanvasHost:
                     body=body, status=resp.status, content_type=resp.content_type
                 )
         except Exception as exc:
+            label = {"t": "Tela Studio", "m": "Mie 工作台", "c": "ComfyUI"}[name]
             return web.json_response(
-                {"detail": f"服务 {upstream_base} 暂未连接 · {exc}"}, status=502
+                {
+                    "detail": f"未连接 {label}（{upstream_base}）。"
+                    f"请在「全局设置 → 环境安装」检查或安装对应后端 · {exc}"
+                },
+                status=502,
             )
 
     # ---------- Library & Vault Routes (/lib/*, /vault/*) ----------

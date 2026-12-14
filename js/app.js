@@ -1911,8 +1911,24 @@ function studioPanel(mode) {
   };
 }
 
+let studioHintUnsub = null;
+
+function syncStudioActions() {
+  const dialog = $("#preferences");
+  if (!dialog) return;
+  const ready = Boolean(statusStore.studio?.version);
+  const hint = dialog.querySelector("#studioOfflineHint");
+  if (hint) hint.hidden = ready;
+  for (const action of ["prefs-studio-settings", "prefs-studio-models"]) {
+    const btn = dialog.querySelector(`[data-action="${action}"]`);
+    if (!btn) continue;
+    btn.disabled = !ready;
+    btn.title = ready ? "" : "请先安装或启动 Tela Studio";
+  }
+}
+
 function preferences() {
-  modalStart(
+  const preferencesDialog = modalStart(
     "preferences",
     "全局设置",
     `<div class="prefTabs"><button data-action="pref-tab" data-arg="0">外观</button><button data-action="pref-tab" data-arg="1">提示词模型</button><button data-action="pref-tab" data-arg="2">Tela Studio</button><button data-action="pref-tab" data-arg="3">环境安装</button></div>
@@ -1939,7 +1955,7 @@ function preferences() {
     <label>画布背景</label><select data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, localStorage.background || "dots")}</select>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
-    <section hidden><div id="modelCheck"></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
+    <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.4.15。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
   );
   $("#paintEditor")?.addEventListener("toggle", (e) => {
     if (e.target.open) {
@@ -1949,6 +1965,13 @@ function preferences() {
   });
   prefTab(0);
   renderPaint();
+  syncStudioActions();
+  studioHintUnsub?.();
+  studioHintUnsub = statusStore.subscribe(syncStudioActions);
+  preferencesDialog.onclose = () => {
+    studioHintUnsub?.();
+    studioHintUnsub = null;
+  };
 }
 
 function closePrefs() {
@@ -3561,6 +3584,7 @@ document.addEventListener("click", (e) => {
     case "prefs-studio-models": closePrefs(); return studioPanel("models");
     case "prefs-memory": closePrefs(); return memoryPanel();
     case "prefs-services": closePrefs(); return servicesPanel();
+    case "open-setup-tab": return prefTab(3);
     case "scan-local": return scanLocal();
     case "use-local": {
       const item = foundLocal[Number(idx)];
