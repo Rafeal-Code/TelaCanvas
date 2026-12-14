@@ -143,3 +143,101 @@
 - **未找到** 中文一手来源说明「角色卡/场景卡」在工业化 AI 长片里的标准字段；中文语料多为教程与厂商页，只能作为实践佐证，字段设计需自定。
 - 一致性评估的一手指标（ArcFace embedding、CLIP/DINO）全部依赖重模型；本仓库 `requirements.txt` 只有 aiohttp/psutil/Pillow，离线无法复现，故相关方法只能「观望」。
 - 所有厂商宣称（Kling O1「记住主角」、Seedance 2.5「长镜头一致」）均为宣传口径，无第三方复现；不可当作已验证能力写入方案。
+
+---
+
+# 第 3 轮（round-3）· 时长扩展与分段渲染
+
+- 轮次：3
+- 方向：让成片 ≥10 分钟——单次 32 段上限的突破、分段/中间片拼接、音画与时间戳不漂移、转场与长镜头、渲染可续跑
+- 规范：同前两轮；本轮额外要求「结论必须能在 `render_planner.py` / `media_cli.py` / `server.py` 现有结构内落地」，Windows 专属链路单独标注
+- 时间：2026-12-15 02:02–02:09（Asia/Shanghai，分钟级近似）
+- 检索次数：**16 次**（英文 8、中文 8），来源记录 50 条；另附本机 ffmpeg 实测 9 组（见本轮末「本机实测」）
+
+## 搜索记录
+
+| # | 时间 | 查询词 | URL | 来源类型 | 一句话摘要 | 可信度 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 89 | 02:02 | ffmpeg concat demuxer vs filter_complex concat long video many segments timestamp audio sync pitfalls | https://ffmpeg.org/ffmpeg-formats.html | 官方文档（FFmpeg formats） | concat demuxer 会调整时间戳使每个文件紧接上一个结束处；**用文件 duration 推算下一段起点，duration 不准（码率估算/截断）就会产生瑕疵**；另有 `outpoint`（排他）指令 | 高 |
+| 90 | 02:02 | 同上 | https://manpages.ubuntu.com/manpages//noble/en/man1/ffmpeg-formats.1.html | 官方手册镜像 | 同上条文可复核：「timestamps in the files are adjusted so that the first file starts at 0 and each next file starts where the previous one finishes」 | 高 |
+| 91 | 02:02 | 同上 | https://trac.ffmpeg.org/wiki/Concatenate | 官方 Wiki（搜索结果摘要） | **concat filter 要求每段流数量相同、帧尺寸相同、帧率一致、stream aspect ratio 一致**，不一致需先 `scale`/`scale2ref`；demuxer 要求 same codecs/time base | 高（Wiki 直连被拒，见抓取记录） |
+| 92 | 02:02 | 同上 | https://ffmpeg-cookbook.com/en/articles/concat-video/ | 社区文档站 | 两者对比表：demuxer 快、不重编码、要求同 codec/format；filter 必重编码、可跨 codec，但 **resolution 与 SAR 必须匹配** | 中高（与 #91 一致） |
+| 93 | 02:02 | 同上 | https://dev.to/getalphadrama/keeping-av-sync-tight-when-concatenating-multi-episode-vertical-mp4-clips-with-ffmpeg-55lo | 工程博客（DEV） | `-c copy` 只是把包线性追加，**不会把偏短的音轨对齐到前半段视频结尾**，跨集时音画偏移立刻叠加；修复要在 filter_complex 内重新对齐两路 | 中（现象描述具体，未给测量） |
+| 94 | 02:03 | ffmpeg concat -c copy 音画 问题 AAC priming | https://www.ffmpeg-micro.com/blog/ffmpeg-concat-audio-gap-isn-t-your-cut-it-s-aac-priming | 工程博客 | 每段 AAC 编码自带约 2112 个 priming 静音采样（48 kHz 约 44 ms，引 Apple TN2258），`-c copy` 拼接会把每个 priming 原样留下，接缝处出现 20–80 ms 静音或爆音 | 中（数字与 Apple 文档口径一致） |
+| 95 | 02:03 | 同上 | https://dev.to/aivideogt/ffmpeg-concat-c-copy-joined-my-clips-with-no-warning-a-2-second-hole-and-a-slow-motion-second-half-28l | 工程博客（DEV） | 反例：`-c copy` 无警告成功，但出现 2 秒空洞与后半段变慢；规则是「只有同机位同参数录制才安全」 | 中（症状与 #93/#96 一致） |
+| 96 | 02:03 | 同上 | https://programmer.ie/post/ffmpeg/ | 技术博客 | 症状表：concat 报 `Non-monotonic DTS` → 片段 codec/参数不一致 → 改用 concat filter 重编码 | 中 |
+| 97 | 02:03 | 同上 | https://blog.csdn.net/chaijunkun/article/details/116491526 | 中文技术博客（CSDN） | 精准拼接的先决条件是**每个片段内音频流时长等于视频流时长**；用 ffprobe 逐流看 `duration/start_time` | 中高（可操作） |
+| 98 | 02:03 | ffmpeg xfade 转场 acrossfade 多段 offset 交叉溶解 | http://raw.githubusercontent.com/FFmpeg/FFmpeg/master/doc/filters.texi | 官方源码文档（filters.texi） | `xfade` 的 `duration` 为转场时长（0–60，默认 1 秒），`offset` 为转场相对第一路输入的起始秒数，默认 0 | 高（官方 texi） |
+| 99 | 02:03 | 同上 | https://blog.csdn.net/chaijunkun/article/details/111579466 | 中文技术博客 | xfade 参数语义图解：offset 是「转场在 A 场何处开始起作用」，duration 是转场持续时长；多段串联时 offset 用累计时长推算 | 中高（与 #98 一致） |
+| 100 | 02:03 | 同上 | https://openwebsite.github.io/ffmpeg/ffmpeg-filters.html | 官方 filters 文档镜像 | `acrossfade=d=10:c1=exp:c2=exp`；`o=0` 表示不做重叠（先淡出再淡入），可与视频 xfade 对齐 | 高 |
+| 101 | 02:03 | 同上 | https://ffmpeg.org/doxygen/5.1/af__afade_8c_source.html | 官方源码（af_afade.c） | acrossfade 的 `nb_samples` 默认 44100、`duration` 上限 60 000 000 µs，说明交叉淡化按采样数实现，精度到采样 | 高 |
+| 102 | 02:04 | AI 视频 长片 分段生成 逐段拼接 工程实践 | https://dev.to/member_ecae9f8e/how-to-keep-audio-sync-098-correlation-when-auto-chunking-stitching-long-ai-videos-with-ffmpeg-2obf | 工程博客 | 自动切块经验：单块 ≤14 秒（模型 15 秒上限留余量），**余数 <4 秒要重新均分最后两块**，否则尾块缺运动上下文；目标音画相关 >0.98 | 中（参数是经验值，问题真实） |
+| 103 | 02:04 | 同上 | https://www.sitepoint.com/from-script-to-screen-a-developer-s-workflow-for-long-form-ai-video/ | 技术媒体（SitePoint） | 长片工作流：脚本 → 场景 → 静帧 → 动画 → 旁白 → 时间线；**拼之前必须把每段统一到同一分辨率/帧率/像素格式/codec**，否则卡顿、绿帧或直接报错 | 中高 |
+| 104 | 02:04 | 同上 | https://pixo.video/blog/ai-long-video-guide | 产品博客 | 10 分钟片的建议路径是先做 3 分钟验证风格与角色，再规模化；逐面板迭代而非一次成片 | 中（经验建议） |
+| 105 | 02:04 | 同上 | https://framesail.com/blog/long-form-video-with-claude-code | 厂商博客 | 一条可复现的长片流水线：剧本分场 → 每场静帧 → 图生视频 → 旁白与时长 → 上时间线（Remotion）→ 渲染器合成 | 中（工具链描述，未验证） |
+| 106 | 02:04 | 同上 | https://dev.to/aivideogt/merging-clips-with-ffmpeg-3-ways-it-breaks-with-mixed-sizes-frame-rates-and-missing-audio-and-37kf | 工程博客（DEV） | concat filter **不会替你缩放**，尺寸/SAR 不一致直接 `Failed to configure output pad on Parsed_concat_0`；缺音轨的段要补 `anullsrc`，采样率要统一 | 中高（与本仓库现有 filter 链一致） |
+| 107 | 02:05 | loudnorm single pass dynamic mode limitation two pass measured values linear mode true peak | https://loudnorm.xyz/ | 工具站文档 | 两遍法的理由：先测量再施加**恒定线性增益**，动态不被压缩；只有源已顶到峰值或 LRA 远宽于目标时才退回 dynamic（压缩式） | 中（工程解释，与 #108/#110 一致） |
+| 108 | 02:05 | 同上 | https://ffmpeg.org/doxygen/5.1/af__loudnorm_8c_source.html | 官方源码（af_loudnorm.c） | 默认 `I=-24`、`LRA=7`、`TP=-2`；提供 `measured_I/measured_LRA/measured_TP/measured_thresh` 供第二遍线性化 | 高 |
+| 109 | 02:05 | 同上 | https://pypi.org/project/ffmpeg-normalize/1.31.2/ | 开源工具文档 | 流程＝测量（第一遍）→ 施加增益（第二遍）；线性模式是常量增益，通常优先 | 中高 |
+| 110 | 02:05 | 同上 | https://dev.to/aivideogt/ffmpeg-loudnorm-to-14-lufs-the-96-khz-surprise-and-why-lineartrue-gets-ignored-49hc | 工程博客（DEV） | 两个具体坑：源峰值 -13.04 dBTP 时线性增益会顶破 -1 上限，`linear=true` 被忽略并退回动态；**loudnorm 内部升采样到 96 kHz，输出必须再接 aresample** | 中（与本机实测一致，见实测 E） |
+| 111 | 02:05 | 响度归一化 EBU R128 -14 LUFS 短视频 loudnorm 两遍 实践 | https://www.csmpte.com/photoworkspace/hisdata/file_new/file/5/13704/1370450328408.pdf | 行业技术文档（CSMPTE） | 中国电视节目响度按积分响度 **-23±2 LKFS** 控制，单声道/立体声/5.1 同一目标值 | 高（行业口径） |
+| 112 | 02:05 | 同上 | http://www.nrta.gov.cn/module/download/downfile.jsp?classid=0&filename=a07125ca738e45798714fc13ed640ecc.pdf | 广电行业标准报批稿（GY/T 262） | 定义 K 加权（头相关预滤波 + RLB）与 LKFS 单位，是 loudnorm 的算法来源 | 高 |
+| 113 | 02:05 | 同上 | https://www.audiokinetic.com/zh/public-library/2023.1.13_8732/?source=Help&id=monitoring_signal_level | 厂商技术文档（Wwise） | LUFS/LKFS 按 ITU-R BS.1770-4 定义，0 LUFS = 0 dBFS @1 kHz；-23 LUFS 为广播参考 | 高 |
+| 114 | 02:05 | 同上 | https://blog.csdn.net/BytePulse/article/details/161589737 | 中文技术博客 | Sora 2 多轨 BGM 场景用 Python 调 EBU R128 逐文件测量+归一化，再叠加；说明「逐段归一化」是常见做法 | 低（二手，方法通用） |
+| 115 | 02:06 | resumable chunked rendering render farm checkpoint manifest design long form animation | https://rmanwiki-26.pixar.com/space/REN26/19661833/Checkpointing+and+Recovery | 官方文档（RenderMan 26） | checkpoint 是内嵌恢复状态的图像快照，可按增量数或墙钟周期生成；中断后从最近 checkpoint 继续，完成时剥离状态 | 高 |
+| 116 | 02:06 | 同上 | https://documentation.chaos.com/space/APPSDK/132743908/Production+rendering | 官方文档（Chaos/V-Ray SDK） | 「resumable rendering」：进程态不能暂停，但下次运行会读取 `.vrimg`/`.vrprog` 里已有结果继续，连 Light Cache 一起存 | 高 |
+| 117 | 02:06 | 同上 | https://help.autodesk.com/cloudhelp/ENU/AR-Katana/files/tutorials/arnold_for_katana_tutorials_ka_Checkpoint+or+append+renders_html.html | 官方文档（Autodesk/Arnold） | 必须显式打开 `append`，否则无论磁盘上有多少 tile 都会从头渲；空文件/不完整文件则自动从头开始 | 高 |
+| 118 | 02:06 | 同上 | https://documentation.chaos.com/space/VC4D/116852322 | 官方文档（V-Ray for C4D） | 判定逻辑：找到 `.vrprog` 或部分完成的 `.vrimg` 就续渲，找不到就新建并开始记录 | 高 |
+| 119 | 02:06 | 同上 | https://helpx.adobe.com/after-effects/desktop/render-and-export/automate-rendering/automated-rendering-network-rendering.html | 官方文档（Adobe AE） | 成片可按「文件大小」或「静帧数量」切段输出，用于绕开存储/单文件上限——与「按段渲染再拼」同构 | 高 |
+| 120 | 02:06 | 同上 | https://lobehub.com/mcp/beeswaxpat-ffmpeg-render-pro | 开源工具页（MCP） | 长任务按固定帧间隔写 checkpoint，worker 从「≤ startFrame 的最近快照」跳入；即 manifest + 就近恢复 | 低（工具页，仅作模式佐证） |
+| 121 | 02:06 | 同上 | https://www.nonnofilm.jp/self/qa/preview-render/image-sequence-rendering.html | 厂商 FAQ（日文） | 序列帧渲染中断后已写出的图像仍在，可从下一张续渲；说明「产物即进度」是最简单的续跑机制 | 中 |
+| 122 | 02:07 | OpenTimelineIO EDL AAF editorial interchange timeline pipeline documentation | https://opentimelineio.readthedocs.io/en/latest/use-cases/shots-added-removed-from-cut.html | 官方文档（OTIO） | 用 OTIO 读剪辑部门的 EDL/AAF，比对两次剪辑版本的片段名，判断哪些镜头新增/删除，据此停掉不再需要的动画 | 高 |
+| 123 | 02:07 | 同上 | http://opentimeline.io | 官方仓库（ASWF） | OTIO 是剪辑时间线的开源交换 API/格式，官方 Python binding + adapter 插件（FCP XML、AAF、CMX 3600 EDL） | 高 |
+| 124 | 02:07 | 同上 | https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_18.5_New_Features_Guide.pdf | 厂商文档（DaVinci） | Resolve 支持 `.otio` 与打包媒体+元数据的 `.otioz` 两种 OTIO 形态 | 中高 |
+| 125 | 02:07 | 同上 | https://animallogic.com/wp-content/uploads/2023/06/Editorial-Pipeline-Conversion.pdf | 工作室技术报告（Animal Logic） | 整条剪辑管线迁到 OTIO，并为 AAF adapter 增加 editorial marker 支持，用于标记关注轨与媒体元数据 | 中高 |
+| 126 | 02:07 | PySceneDetect scene detection CLI validate rendered video shot boundaries | https://www.scenedetect.com/docs/cli.html | 官方文档（PySceneDetect 0.6.2） | `detect-adaptive`/`detect-content` 找硬切，`detect-threshold` 找淡入淡出；输出可对接 ffmpeg/mkvmerge 切分 | 高 |
+| 127 | 02:07 | 同上 | https://www.scenedetect.com/docs/head/cli.html | 官方文档（0.7.5-dev） | `list-scenes` 导出 CSV + `save-images` 抽首/中/尾帧；`time --start 10s` 可跳过片头再检测 | 高 |
+| 128 | 02:07 | 同上 | https://www.scenedetect.com/docs/latest/api/detectors.html | 官方文档（detectors） | 另有 `HashDetector`（帧哈希距离超阈值判定切点），适合做「接缝是否被观众看见」的粗筛 | 高 |
+| 129 | 02:07 | 同上 | https://pypi.org/project/scenedetect/0.6rc0/ | 开源包页 | CLI + Python library；可输出逐帧 stats 文件用于标定阈值 | 中高 |
+| 130 | 02:08 | 长镜头 隐藏剪辑 无缝转场 覆盖拍摄 电影 方法 | https://nofilmschool.com/oner-with-cuts | 行业媒体（No Film School） | 八个长镜头案例的障眼法：body-crossing（人体挡切）、Texas switch（替身交换）、利用布景遮挡镜头 | 中高（从业者总结） |
+| 131 | 02:08 | 同上 | https://www.indepthcine.com/videos/long-takes | 影评/教学（In Depth Cine） | 「invisible cut」定义：把长镜头拆成多个更易拍的短片，在剪辑里用不可见切点缝合 | 中高（与 #130 一致） |
+| 132 | 02:08 | 同上 | https://m.thepaper.cn/newsDetail_forward_5881678 | 中文媒体（澎湃） | 《1917》伪一镜到底：用黑场（主角昏迷转夜）与遮挡物合法藏切点 | 中（二手影评，方法具体） |
+| 133 | 02:08 | 同上 | http://m.toutiao.com/group/6851840271408169483 | 中文自媒体（仿拍解析） | 隐藏剪辑四件套：运动模糊、黑场、遮罩转场、Texas Switch | 低（自媒体，与 #130 交叉一致） |
+| 134 | 02:08 | 分段渲染 断点续渲 manifest 中间片 合成 视频 | https://www.nxrte.com/jishu/17839.html | 中文技术站 | FFmpeg 拼接后「文件时长不对」，常见解法是先把各段转成 TS 再拼（TS 无全局头、时间戳更宽容） | 中 |
+| 135 | 02:08 | 视频拼接 接缝 黑帧 静音 音画不同步 排查 | https://clipmerge.com/blog/keep-audio-in-sync-when-merging | 工具博客 | 症状归因表：某一段没有音轨 → 从该接缝起出现**恒定偏移**并保持到片尾；解法是给每段补静音 | 中（与本机实测 A/B 一致） |
+| 136 | 02:09 | variable frame rate AI generated video convert to constant frame rate | https://ffmpeg.org/ffmpeg.html | 官方文档（ffmpeg） | 输出侧 `-r` 会在编码前复制/丢帧以达成 CFR；`-fps_mode` 控制时间戳处理；streamcopy 下 `-r` 只改声明不改数据（可能产生非法文件） | 高 |
+| 137 | 02:09 | 同上 | https://ffmpeg.org/doxygen/trunk/vf__fps_8c.html | 官方源码（vf_fps.c） | `fps` 滤镜的职责就是「enforce given constant framerate」，把 VFR 重采样到固定帧率 | 高 |
+| 138 | 02:09 | 同上 | https://ffmpeg.org/ticket/6006 | 官方 issue（FFmpeg #6006） | 60→30 fps 转换出现「每三帧一帧错」的重复帧模式，说明 fps 重采样不是无损，会引入节奏抖动 | 高（官方 ticket，未修复状态） |
+
+## 抓取/交叉验证记录（round-3）
+
+| 时间 | 动作 | URL | 结果 |
+| --- | --- | --- | --- |
+| 02:02 | WebFetch 官方 Wiki | https://trac.ffmpeg.org/wiki/Concatenate | **失败**（拒绝访问，错误代码 8d404b6f750adefd，与 round-1 相同）。改用搜索结果里的原文摘录 + ffmpeg.org 官方 formats 文档交叉，结论不变 |
+| 02:07 | WebFetch 官方文档 | https://ffmpeg.org/ffmpeg-formats.html | 部分成功：返回 750 行被截断，只拿到目录与 `concat` 章节标题，未取到正文；`concat` demuxer 语义以搜索结果摘录（#89/#90）为准 |
+| 02:03–02:09 | 本机 ffmpeg 7.1.5 实测 | 见下节 | 9 组实验全部完成，用于替代/补强二手博客的结论 |
+
+## 本机实测（round-3，Linux + ffmpeg 7.1.5，非提交内容）
+
+> 目的：把「32 段上限到底是不是 ffmpeg 的硬限制」「二次拼接会不会漂移」从传闻变成可复现数字。脚本在 `/tmp/smoke/`，未入库。
+
+| # | 实验 | 命令要点 | 结果 |
+| --- | --- | --- | --- |
+| A | 32 段单次合成（现有上限，180p） | `build_render_plan` 原样调用 | 成功；输出 32.0 s，视频流 31.9583 s（=768 帧），音频 32.0 s |
+| B | 40 段单次合成（去掉 1–32 校验的等价副本） | 同 A，`n=40` | **成功**，40.0 s / 960 帧；耗时 1.26 s，RSS 638 MB。→ 32 不是 ffmpeg 的硬限制 |
+| C | 40 段 = 32+8 两批中间片 → concat demuxer `-c copy` | 两段均 x264/aac | 成功；960 帧、视频 PTS 间隔恒为 1/24；**音频包 1877 个（比单次多 1）且接缝处出现 1 个 0 间隔包**；总时长 40.021 s |
+| D | 同上清单 → 一次性重编码 | `-f concat` + x264/aac | 成功；960 帧，`avg_frame_rate` 归一为 24/1；总时长 40.041 s，音频 40.021 s |
+| E | 对 C 的成片做 `loudnorm` | `-af loudnorm=I=-16:TP=-1.5:LRA=11` | **输出采样率变成 96000 Hz**（loudnorm 内部升采样未回落），音频时长 40.079 s；必须补 `aresample=48000` |
+| F | 1080p 单次合成内存曲线 | 32 / 48 / 64 / 120 段，各 2 s | 32 段 11.5 s **3576 MB**；48 段 5191 MB；64 段 6988 MB；**120 段被 OOM kill（SIGKILL，本机可用约 9 GB）**。≈110 MB/段，线性 |
+| G | 120 段 = 4×30 批 → concat `-c copy` | 每批 ~11 s | 总耗时 44 s，峰值 RSS 3412 MB（= 单批 30 段），**5760 帧完全一致**；视频 PTS 间隔全为 1/24；音频比视频长 21.3 ms，接缝处 3 个 0 间隔包（正好等于接缝数），全局 A/V 起点偏移 21 ms |
+| H | 非整帧入出点累计 32 段 | 每段 `start=0.05,end=0.88`（0.83 s，24 fps 下 19.92 帧） | 输出 640 帧（每段被 `fps` 向上取整为 20 帧）；视频 26.667 s vs 音频 26.663 s，**累计差 4 ms**，无系统性漂移，但单段偏差可达 1 帧 |
+| I | 三段链式 `xfade` | 3×1 s，`duration=0.5`，`offset=0.5/1.0` | 输出 2.000 s / 48 帧，与 `Σd − (n−1)·d` 完全吻合；转场必须重编码，不能 `-c copy` |
+
+## 未找到 / 局限（round-3）
+
+- **未找到**「单次 filter_complex concat 的段数上限」的任何官方数字：ffmpeg 文档没有声明上限，实测 40 段可跑、120 段在 9 GB 内存下 OOM。因此本仓库的 `1–32` 是**产品策略值**，真正约束是内存与单文件风险，而不是语法限制——本轮 ledger 与 proposal 均按此口径写。
+- **未找到** Tela Studio / Mie 侧「一次能出多少秒、单镜最短多少秒」的公开参数，分段规划只能按本仓库 `p.seconds` 默认 5 秒推导，不能当引擎保证。
+- **未找到**任何同行评议论文给出「≥10 分钟单条 AI 成片」的可复现拼接方案；工程侧证据全部来自博客/工具文档，故本轮结论以本机实测为主、博客为辅。
+- **未找到**中文一手来源说明「分段渲染 manifest」的标准字段；DCC 侧（RenderMan/V-Ray/Arnold/AE）只提供「checkpoint/append/按大小切段」的机制类比，字段需自定。
+- AAC priming 的具体样本数（2112）只有二手博客与 Apple TN2258 转述，本机实测只能观测到「接缝多 1 个音频包、总长 +21 ms」，**无法直接验证 2112 这个数字**，已在 ledger 标注。
+- 所有 Windows 专属链路（`CREATE_NO_WINDOW`、Windows 路径、Studio 实际渲染）仍未验证；本轮所有实测都在 Linux + ffmpeg 7.1.5 上完成，Windows 上的 ffmpeg 版本差异（如 6.x 无 `-fps_mode`）需实机确认。

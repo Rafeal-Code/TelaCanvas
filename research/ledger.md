@@ -1,6 +1,6 @@
-# ledger · 长篇 AI 视频方法清单（第 1–2 轮）
+# ledger · 长篇 AI 视频方法清单（第 1–3 轮）
 
-> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。
+> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。
 
 评分口径：适配性 5 = 现有模块可直接承接、零外部依赖；1 = 需改模型/换引擎/推翻数据结构。
 结论四档：采纳（本轮落地）、试验（下轮做小样）、观望（条件不成熟）、放弃（与本仓库边界冲突）。
@@ -346,3 +346,138 @@
 - **落地成本**：高（外部模型 + 逐镜回填 + 质量验收）。
 - **风险局限**：换脸后表情/牙齿/侧脸易崩；伦理与肖像权风险；与「不引入外部素材」边界冲突。
 - **结论**：**观望**。仅作为「审片不过 → 局部修复」的备选路径记录。
+
+---
+
+# 第 3 轮：时长扩展与分段渲染
+
+评分口径同前两轮。本轮硬约束：**只动编排与媒体 CLI 层（分批、汇编、参数一致性、失败清理），不改前端交互、不改 `/prod/render` 外部契约、不新增依赖**。
+与 L10 的关系：L10 已确认「concat 可突破 32 段」，当时结论是「试验」。本轮不再重复立「concat 能不能用」，而是补齐 L10 没回答的三件事——**批多大、怎么汇编、接缝会不会漂**，并给出本机实测数字（见 `research/search-log.md` 本轮末「本机实测」）。
+
+## L27 分批渲染清单与断点续渲（chunk manifest）
+
+- **名称/出处/年份**：RenderMan 26「Checkpointing and Recovery」（Pixar 官方文档，2026）；V-Ray「Resumable Rendering」（Chaos 官方文档，2026：`.vrimg`/`.vrprog` 续渲）；Arnold for Katana「Checkpoint or append renders」（Autodesk 官方文档，2026：必须显式 `append` 否则从头渲）；After Effects「按文件大小/静帧数切段输出」（Adobe 官方文档，2026）。
+- **解决的问题**：10 分钟成片必须分多批合成，一旦第 4 批失败，前面 3 批的算力与时间全部作废；用户也无法知道「哪些段已经好了」。
+- **核心思路**：把剪辑清单按批切成若干组，每批渲染成一份参数完全一致的中间片；旁挂一个清单文件，记录批序号、源片段指纹（路径 + 入出点 + 输出参数哈希）、中间片路径与 probe 结果。重跑时指纹命中就复用中间片，只补渲染未命中的批。
+- **依赖**：ffmpeg / ffprobe（仓库已有，[media_cli.py](file:///workspace/explore-longvideo/media_cli.py#L172-L173)）、文件系统；无需新依赖。
+- **对本仓库适配性**：**5**。[RenderPlanner.render](file:///workspace/explore-longvideo/render_planner.py#L142-L188) 已经是「临时文件 → probe 校验 → 原子 rename → finally 清理」的模式（L155-L184），把它从「一个成片」推广成「一批一个中间片」不需要新机制；[build_render_plan](file:///workspace/explore-longvideo/render_planner.py#L58-L118) 已把每段统一到首段分辨率、`fps=24`、`setsar=1`、`format=yuv420p`、48 kHz 立体声（L89-L108），天然满足二次拼接的前提；中间片放在 `exports_dir`（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L141-L143)）的点目录下即可，因为 `edits` 已在 `generated_roots` 里（L192-L197），而 [production_catalog](file:///workspace/explore-longvideo/media_workspace.py#L715-L729) 只 glob 一层 `*.mp4` 且跳过点开头，不会把中间片当成作品列出来。
+- **落地成本**：中。`render_planner.py` 新增「切批 + 清单读写 + 命中判定」；测试要扩展 FakeCLI 记录调用次数（现有夹具见 [test_setup_and_render.py](file:///workspace/explore-longvideo/tests/py/test_setup_and_render.py#L229-L248)）。
+- **风险局限**：清单与磁盘不一致会「假命中」（源文件被移入回收区后指纹仍相同）；中间片占盘；Windows 上杀软扫描或文件占用会让 `rename` 偶发失败，需要重试或换名。DCC 的 checkpoint 是「单帧像素级状态」，本方法只是「段级产物级」续跑，粒度粗但实现简单，不要混淆两者。
+- **结论**：**采纳**。见 `research/proposals/分段渲染与长片合成.md`。
+
+---
+
+## L28 内存预算驱动的批大小（memory-bounded batch size）
+
+- **名称/出处/年份**：本机实测（ffmpeg 7.1.5，2026-12-15）：1080p 单次 `filter_complex concat` 32 段峰值 3576 MB、48 段 5191 MB、64 段 6988 MB、**120 段被 OOM kill**（可用约 9 GB）；40 段在 180p 下 1.26 s / 638 MB 可跑通。旁证：FFmpeg 官方 concat filter 文档（trac Wiki）只约束「同流数、同尺寸、同帧率、同 SAR」，**从未声明段数上限**。
+- **解决的问题**：`1–32` 这个数字既没有注释也没有依据；如果它只是产品拍的，那把上限直接调到 120 会在大分辨率下 OOM；如果它其实是内存保护，那 720p 时又过于保守。
+- **核心思路**：把「每次合成的段数」从硬编码常量改成「按可用内存 ÷ 每段近似占用」推导的批大小，并给一个绝对上限（默认 32，1080p 及以下）；内存不足时先减小批，而不是直接失败。
+- **依赖**：`psutil`（已在 `requirements.txt`，[system_probe.py](file:///workspace/explore-longvideo/system_probe.py#L15) 已 import，L166-L173 读 `virtual_memory().available`）。
+- **对本仓库适配性**：**5**。约束点只有两处：`build_render_plan` 的 [L65-L66](file:///workspace/explore-longvideo/render_planner.py#L65-L66) 与 `RenderPlanner.render` 的 [L143-L144](file:///workspace/explore-longvideo/render_planner.py#L143-L144)，都在同一个模块内；`psutil` 已经是运行时依赖，`SystemProbe` 已有可注入的探针写法（[system_probe.py](file:///workspace/explore-longvideo/system_probe.py#L44-L60) 的 `available_gb`），可以照抄注入风格做 `free_memory_fn`。
+- **落地成本**：低（一个常量 + 一个估算函数 + 一处循环）。
+- **风险局限**：**每段 110 MB 是本机 1080p 测试素材的经验值，不是模型**；解码器内存与码率、GOP、线程数、B 帧都相关，Windows 上会更保守；读「可用内存」是瞬时值，渲染期间会被 Studio 占用而变化。因此估算只用于「选批大小」，不能当作硬保证。
+- **结论**：**采纳**（作为批大小的启发式，保留 32 的保守默认；不做「自动调到 120」）。
+
+---
+
+## L29 整帧时长对齐（frame-grid duration snapping）
+
+- **名称/出处/年份**：本机实测（2026-12-15）：同一 24 fps 素材按 `start=0.05,end=0.88`（0.83 s，19.92 帧）切 32 段，输出 640 帧（每段被 `fps` 向上取整为 20 帧），视频 26.667 s vs 音频 26.663 s，**累计差 4 ms**；单段偏差最大 1 帧。旁证：FFmpeg 官方文档 `fps` 滤镜职责是「enforce given constant framerate」，输出侧 `-r` 会在编码前复制/丢帧。
+- **解决的问题**：`atrim=duration=D` 把音频精确裁到 D，而 `fps=24` 把视频取整到帧网格，两者天然不等长；段数越多，误差越可能累积成「音画偏移」或「最后一镜黑帧」。
+- **核心思路**：在规划阶段就把每段时长吸附到 `1/fps` 的整数倍（`round(D*fps)/fps`），音频与视频共用吸附后的 D；并在响应里回报吸附后的真实总长，而不是假装等于入出点之和。
+- **依赖**：无。
+- **对本仓库适配性**：**5**。[build_render_plan](file:///workspace/explore-longvideo/render_planner.py#L84-L89) 在 L88 算出 `duration = end - start`，L89 把它同时用于 `-t` 与后续 `atrim`（L105-L108），**只需在 L88 之后加一行吸附**，其它代码不用动；`RenderPlan`（[L17-L22](file:///workspace/explore-longvideo/render_planner.py#L17-L22)）目前没有总时长字段，可加一个 `duration` 供上层回报。
+- **落地成本**：极低。
+- **风险局限**：吸附会让成片总长与用户设定的入出点有 ≤半帧/段的偏差（120 段最坏约 2.5 秒），必须显式回报；若引擎实际帧率不是 24，吸附基准要跟着变（当前 `fps=24` 是硬编码在 L92，未来接 `p.fps` 时需一起改）。
+- **结论**：**采纳**。
+
+---
+
+## L30 中间片参数闸门（probe gate，防「非单调 DTS」）
+
+- **名称/出处/年份**：FFmpeg 官方 Wiki「Concatenate」（concat filter 要求同流数、同尺寸、同帧率、同 stream aspect ratio，否则需先 `scale`/`scale2ref`）；社区症状表（concat 报 `Non-monotonic DTS` → 片段 codec/参数不一致 → 改走 concat filter 重编码）；本机实测：`-c copy` 汇编后 `avg_frame_rate` 变成 `24.0000001`，重编码后归一为 `24/1`。
+- **解决的问题**：只要有**一段**中间片的分辨率、帧率、像素格式、采样率与其它段不同，二次拼接就报错或产出绿帧；而现在没有任何地方在「渲染完一批」时检查过这件事。
+- **核心思路**：每批中间片落盘后立刻 `ffprobe`，把 width/height/fps/pix_fmt/采样率/声道数与首批基准比对，不一致就删掉该批并抛出可读错误；最终汇编前再整体校验一次清单。
+- **依赖**：ffprobe（已有）。
+- **对本仓库适配性**：**5**。[MediaCLI.probe_video](file:///workspace/explore-longvideo/media_cli.py#L82-L106) 已经解析 `-show_streams`，但 [VideoInfo](file:///workspace/explore-longvideo/media_cli.py#L19-L23) 只保留 duration/has_audio/width/height，缺 fps、pix_fmt、sample_rate；`RenderPlanner.render` 在 [L181](file:///workspace/explore-longvideo/render_planner.py#L181) 已有「probe 临时文件」的校验点，扩展到这里即可。注意 `VideoInfo` 是 frozen dataclass，测试里用位置参数构造（[test_setup_and_render.py](file:///workspace/explore-longvideo/tests/py/test_setup_and_render.py#L196-L197)、`test_media_workspace.py` L50、`test_canvas_host.py` L39），新增字段必须带默认值放在末尾。
+- **落地成本**：低（VideoInfo 扩 3 个可选字段 + 一个比对函数）。
+- **风险局限**：`pix_fmt` 在不同 ffmpeg 版本里字符串可能不同（`yuv420p` vs `yuvj420p`），比对要归一；中间片若用硬件编码器（NVENC）输出 SAR 可能不同；probe 本身要多花一次进程启动（每批 <100 ms）。
+- **结论**：**采纳**。
+
+---
+
+## L31 终混一次重编码（final-pass re-encode，避开 `-c copy` 接缝）
+
+- **名称/出处/年份**：FFmpeg 官方格式文档（concat demuxer 用文件 duration 推算下一段起点，duration 不准会产生瑕疵）；AAC priming 工程分析（每段约 2112 个 priming 采样 ≈ 44 ms，`-c copy` 拼接会保留成 20–80 ms 静音/爆音）；本机实测：32+8 两段 `-c copy` 汇编后**音频包比单次合成多 1 个、接缝处出现 0 间隔包、音频比视频长 21.3 ms**；120 段（4×30 批）`-c copy` 汇编 **5760 帧正确、视频 PTS 恒为 1/24**，但音频同样多 21.3 ms、接缝 3 个 0 间隔包；同一清单改为「顺序读 + 一次性重编码」后 `avg_frame_rate` 归一为 `24/1`，240 s 成片耗时 43.6 s、峰值内存仅 **394 MB**（与段数无关）。
+- **解决的问题**：`-c copy` 最快但会留下接缝；每段都重编码又会反复代际损失。需要明确「中间片只负责规整，最终只编码一次」。
+- **核心思路**：中间片按统一参数编码；最终汇编用 `-f concat -safe 0 -i list.txt -map 0:v -map 0:a` 顺序解复用后**整体重编码一次**。因为 concat demuxer 是顺序读，内存与段数无关，这是唯一能同时满足「120 段」「不 OOM」「接缝无 AAC priming」的组合。
+- **依赖**：ffmpeg（已有）。
+- **对本仓库适配性**：**5**。[RenderPlanner.render](file:///workspace/explore-longvideo/render_planner.py#L157-L180) 已经把编码参数写死为 `libx264/veryfast/threads 4/aac/+faststart`，最终汇编可原样复用这段参数；只需把 `-filter_complex ... -map [v] -map [a]` 换成 concat demuxer 的输入与 `-map 0:v -map 0:a`。
+- **落地成本**：中（多一遍编码；实测 1080p 约 5.5× 实时，600 s 成片约 110 s）。
+- **风险局限**：两代编码有质量损失（中间片用 `-crf 18`、终片 `-crf 20` 可缓解，但会增大中间片体积）；总耗时约为单次合成的 2 倍；`-safe 0` 在 Windows 上是必须的（清单里是绝对路径）。
+- **结论**：**采纳**。
+
+---
+
+## L32 跨段响度归一化（EBU R128 / loudnorm 两遍）
+
+- **名称/出处/年份**：EBU R128 / ITU-R BS.1770-4（Wwise 文档口径）；GY/T 262《节目响度和真峰值音频电平测量算法》（广电行业标准报批稿，K 加权 + LKFS）；FFmpeg `loudnorm` 源码（默认 `I=-24`、`LRA=7`、`TP=-2`，支持 `measured_*` 第二遍线性化）；CSMPTE 技术文档（中国电视节目 -23±2 LKFS）。
+- **解决的问题**：不同镜头由不同任务生成，音量忽大忽小；无音轨镜头靠 `anullsrc` 补齐（[render_planner.py](file:///workspace/explore-longvideo/render_planner.py#L95-L104)），拼接后会出现「有声 → 绝对静音 → 有声」的落差。
+- **核心思路**：终混时先空跑一遍测量整片 IL/TP/LRA，再用 `measured_I/measured_TP/measured_LRA/measured_thresh` 做**线性增益**（尽量不压缩动态）；输出后必须接 `aresample=48000`，否则采样率会被留在 96 kHz。
+- **依赖**：ffmpeg 自带 `loudnorm`（无需新依赖）。
+- **对本仓库适配性**：**4**。音频链在 [build_render_plan L105-L108](file:///workspace/explore-longvideo/render_planner.py#L105-L108) 可插 `loudnorm`，但两遍法要求在渲染前多跑一次「只测量」的 ffmpeg（[MediaCLI.run_ffmpeg](file:///workspace/explore-longvideo/media_cli.py#L172-L173) 只有单次调用），并且仓库**没有目标响度配置**（前端参数面板无此项）。扣 1 分还因为：本机实测 loudnorm 输出采样率变成 96000 Hz，忘加 `aresample` 会直接改变音频时长。
+- **落地成本**：中（一次额外测量 + 一个可选参数 + 单测）。
+- **风险局限**：动态模式会压缩动态范围；纯静音段会让测量值失真（LRA 极端）；-16 LUFS 是网络口径，-23 LUFS 是广播口径，选错会被平台压限或听感偏小；两遍法对超长片要多花一次全片解码。
+- **结论**：**试验**（不进 MVP：会改变现有成片听感，需先与产品确认目标响度；本轮只记录参数与坑）。
+
+---
+
+## L33 段边界转场（xfade / acrossfade）
+
+- **名称/出处/年份**：FFmpeg `filters.texi`（`xfade`：`duration` 0–60 s 默认 1 s，`offset` 为相对第一路输入的起始秒数）；中文 xfade 参数图解（offset = 转场在 A 场何处开始，duration = 转场时长）；`acrossfade`（`d=`、`o=0` 可做不重叠的先淡出再淡入）；本机实测：3×1 s 段、`duration=0.5`、`offset=0.5/1.0` → 输出 2.000 s / 48 帧，与 `Σd−(n−1)·d` 完全吻合。
+- **解决的问题**：硬切会把 AI 片段之间的「换人/跳变」直接暴露；交叉溶解能掩盖接缝，也是「隐藏剪辑」最省事的一种。
+- **核心思路**：成对链式 `xfade`，第 k 个转场的 `offset = 前面所有段时长之和 − 转场时长`；音频用同 `d` 的 `acrossfade` 对齐；成片总时长按 `Σd−(n−1)·d` 重算并写回。
+- **依赖**：ffmpeg 自带滤镜；无新依赖。
+- **对本仓库适配性**：**3**。当前 [build_render_plan L112](file:///workspace/explore-longvideo/render_planner.py#L112) 是 `concat=n=N`，改成 xfade 要逐对串联；[RenderPlan](file:///workspace/explore-longvideo/render_planner.py#L17-L22) 没有「总时长」字段，转场后时长变化无处回报；前端剪辑清单 [clipList](file:///workspace/explore-longvideo/js/board-graph.js#L432-L434) 只有 `start/end`，**没有转场字段**，要做就得同时改 `trims` 数据结构与 `validateClipEdits`（L436-L447），这与本轮「不改前端交互」的边界冲突。
+- **落地成本**：中高（数据结构 + 时长重算 + 前端字段 + 转场预览）。
+- **风险局限**：转场必须在同一时间基与像素格式下做，链式 xfade 内存随段数增长（每个 xfade 要同时持两路）；两帧差异大时会出现重影/闪烁；转场吃掉时长会让「镜头表秒数」与成片不符。
+- **结论**：**试验**（下轮或独立任务；本轮不做，proposal 里列为「明确不做」）。
+
+---
+
+## L34 长镜头 / 隐藏剪辑（invisible cut、body-crossing、Texas switch）
+
+- **名称/出处/年份**：No Film School「How These 8 Movies Shot Long Takes」（2026 检索）：body-crossing（人体挡切）、Texas switch（替身交换）、布景遮挡；In Depth Cine「The Art of the Long Take」：把长镜头拆成多个短片再用不可见切点缝合；《1917》伪一镜到底的中文解析（黑场、遮挡物藏切点）；中文仿拍解析（运动模糊、黑场、遮罩转场、Texas Switch）。
+- **解决的问题**：分段渲染的接缝必然落在镜头边界；而「一镜到底」的段落又只能由多个 5–10 秒片段拼成，接缝正好在观众最注意的地方。
+- **核心思路**：在剧本/分镜阶段就为接缝设计遮挡：让主体或前景横穿画面、用门框/柱子/烟雾挡住镜头、或用黑场与闪光过渡；提示词把「本镜结尾被遮挡 / 下一镜开头从遮挡中露出」写成硬约束。
+- **依赖**：无（纯提示词与分镜规则）。
+- **对本仓库适配性**：**4**。[STORY_SKILL.board](file:///workspace/explore-longvideo/js/director.js#L28-L31) 已经要求「上一镜的落点要能接下一镜起点」「切点落在动作或视线变化处」，加一条「接缝遮挡」与现成句式同构；[consistency.js 的 auditShots](file:///workspace/explore-longvideo/js/consistency.js#L288-L353) 是固定规则表（7 条），加第 8 条「本镜是否写了结束遮挡」成本很低。扣 1 分：这条规则无法判断模型是否真的生成了遮挡，只能检查「写没写」。
+- **落地成本**：低（提示词 1 句 + 规则 1 条 + 单测）。
+- **风险局限**：规则化会误杀创意表达（故意硬切、闪回）；AI 未必按提示做出可信遮挡；「遮挡」在 5 秒片段里会吃掉有效表演时间。与 L15 首帧接镜互补——接镜解决「像素连续」，隐藏剪辑解决「观众不察觉」。
+- **结论**：**试验**（本轮只记录；属前端提示词范畴，不进服务端 proposal）。
+
+---
+
+## L35 剪辑清单交换（OpenTimelineIO / CMX 3600 EDL）
+
+- **名称/出处/年份**：OpenTimelineIO 官方文档与仓库（ASWF，2026：`.otio` 数据模型 + FCP XML/AAF/CMX 3600 adapter）；Animal Logic「Editorial Pipeline Conversion」（2023：整条剪辑管线迁 OTIO，扩 AAF adapter 支持 marker）；DaVinci Resolve 18.5 新功能指南（支持 `.otio`/`.otioz`）。
+- **解决的问题**：成片在外部 NLE 里通常还要再剪；仓库 `cut` 节点的顺序与入出点无法带出去，也无法把外部剪辑决策带回来。
+- **核心思路**：把剪辑清单导出成 EDL/OTIO（片段名、源时间码、入出点、记录时间码），交给 Resolve/Premiere 继续剪；反向导入可让外部剪辑结果回到画布。
+- **依赖**：`opentimelineio`（新 Python 依赖）；纯 CMX 3600 EDL 是文本格式，可零依赖生成。
+- **对本仓库适配性**：**3**。[clipList](file:///workspace/explore-longvideo/js/board-graph.js#L432-L434) 与 [validateClipEdits](file:///workspace/explore-longvideo/js/board-graph.js#L436-L447) 已经是「有序 + 入出点」的剪辑清单，语义与 EDL 事件一一对应；服务端 `/prod` seam（[server.py](file:///workspace/explore-longvideo/server.py#L454-L534)）加一个 GET 路由即可导出。但 OTIO 要新依赖，与「单进程轻宿主」冲突；EDL 只支持整数帧、单轨，表达不了转场与多轨。
+- **落地成本**：低（仅 EDL 文本导出）/ 高（OTIO + 双向同步）。
+- **风险局限**：EDL 的时间码有 drop/non-drop 之分，24 fps 下易错；中文文件名只能放进注释且编码不一；导出后成片与清单会「双份真相」，需要版本对账。
+- **结论**：**观望**（MVP 不做；若未来要交片给 NLE，先做零依赖的 CMX 3600 导出，再评估 OTIO）。
+
+---
+
+## L36 成片接缝自检（scene 检测对照预期切点）
+
+- **名称/出处/年份**：PySceneDetect 官方文档（`detect-content`/`detect-adaptive` 找硬切、`detect-threshold` 找淡入淡出、`HashDetector` 按帧哈希距离判定、`list-scenes` 导出 CSV 与首/中/尾帧）；FFmpeg 亦有 `select='gt(scene,0.3)'` 的 scene 元数据。
+- **解决的问题**：拼完之后没人知道接缝处有没有闪黑、重复帧、意外硬切；10 分钟成片人工逐段看成本太高。
+- **核心思路**：对成片跑一次切点检测，把检出的切点与清单里的预期边界比对：**多出来的切点 = 疑似接缝瑕疵（黑帧/闪烁）**，缺失的切点 = 某段被吞或时长吸附错位。
+- **依赖**：PySceneDetect（新依赖）或 ffmpeg `select` 元数据（零依赖）。
+- **对本仓库适配性**：**3**。[MediaCLI.exec_tool](file:///workspace/explore-longvideo/media_cli.py#L50-L61) 已封装外部进程，跑一条 ffmpeg 命令即可拿 scene 分数；但仓库**没有「预期切点表」**（要先有 L27 的清单），也没有展示报告的位置——现有审片是前端 `DirectorEngine` 的 AI 抽帧（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L763-L782) 一带），属于「看画面」而不是「查结构」。
+- **落地成本**：中（解析 stderr 元数据 + 和清单对账 + 报告文本）。
+- **风险局限**：运动镜头、快速摇移会误报；阈值必须按素材标定；scene 检测对溶解/淡入淡出天然不敏感（需换 `detect-threshold`）；只能证明「有异常切点」，不能证明「接缝好看」。
+- **结论**：**试验**（排在 L27 之后做，复用清单里的预期边界；本轮不实现）。
