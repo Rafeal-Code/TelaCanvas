@@ -544,7 +544,11 @@ function card(n) {
     "</div>" +
     body +
     (k === "file" ? fileNumber(n) : "") +
-    (g ? '<div class="port in"></div>' : "") +
+    (g
+      ? '<div class="port in"></div>'
+      : n.shot && n.links.includes(n.owner)
+        ? '<div class="port in" style="pointer-events:none"></div>'
+        : "") +
     '<div class="port out"></div></article>'
   );
 }
@@ -746,11 +750,14 @@ function lines() {
   }
 }
 function fit() {
-  if (!B.nodes.length) return;
-  let l = Math.min(...B.nodes.map((n) => n.x)),
-    t = Math.min(...B.nodes.map((n) => n.y)),
-    w = Math.max(...B.nodes.map((n) => n.x + el(n).offsetWidth)) - l,
-    h = Math.max(...B.nodes.map((n) => n.y + el(n).offsetHeight)) - t;
+  fitNodes(B.nodes);
+}
+function fitNodes(nodes) {
+  if (!nodes.length) return;
+  let l = Math.min(...nodes.map((n) => n.x)),
+    t = Math.min(...nodes.map((n) => n.y)),
+    w = Math.max(...nodes.map((n) => n.x + el(n).offsetWidth)) - l,
+    h = Math.max(...nodes.map((n) => n.y + el(n).offsetHeight)) - t;
   const margin = !vault.hidden && innerWidth > 860 ? vault.offsetWidth + 24 : 0;
   const end =
     !panel.hidden &&
@@ -1948,24 +1955,45 @@ function isLocal(base) {
 }
 let configNow,
   found = [];
+const deepSeekBase = "https://api.deepseek.com";
+const deepSeekModels = {
+  "deepseek-flash": "DeepSeek · Flash",
+  "deepseek-v4-pro": "DeepSeek · V4 Pro",
+};
+function providerType(cfg) {
+  if (isLocal(cfg.base)) return "local";
+  if (
+    !cfg.base ||
+    (cfg.base.replace(/\/+$/, "") === deepSeekBase &&
+      Object.hasOwn(deepSeekModels, cfg.model))
+  )
+    return "deepseek";
+  return "cloud";
+}
 async function loadProvider() {
   const panel = $("#provider");
   panel.textContent = "读取中…";
   configNow = await callTool("config");
-  const local = isLocal(configNow.base);
-  panel.innerHTML = `<label>写词服务</label><select id="sourceType" onchange="sourceChanged()"><option value="local">本地模型</option><option value="cloud">云端 · OpenAI 兼容接口</option></select>
+  panel.innerHTML = `<label>剧本、分镜与提示词服务</label><select id="sourceType" onchange="sourceChanged()"><option value="local">本地模型</option><option value="deepseek">DeepSeek 官方</option><option value="cloud">云端 · OpenAI 兼容接口</option></select>
  <div id="localArea">${button("scanLocal()", "自动查找本地模型", "search")}<div id="modelResults"></div></div>
- <label>接口地址</label><input id="modelURL" autocomplete="off">
- <label>模型名称</label><input id="modelName">
+ <div id="dsArea"><label>选择模型</label><select id="dsModel">${options(deepSeekModels, "deepseek-flash")}</select><small>使用 DeepSeek 官方接口，按用量计费。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">获取 API Key ↗</a></small></div>
+ <div id="customArea"><label>接口地址</label><input id="modelURL" autocomplete="off">
+ <label>模型名称</label><input id="modelName"></div>
  <div id="cloudArea"><label>API Key</label><input id="secret" type="password" autocomplete="new-password"><small>密钥由 Tela Studio 保存。更换接口会清除旧密钥，发送内容前会单独确认。</small></div>
  <div class="row modelActions"><button class="dark" onclick="saveProvider()">保存配置</button><button onclick="saveProvider(true)">保存并测试</button></div><small id="providerMsg"></small>`;
-  $("#sourceType").value = local ? "local" : "cloud";
+  $("#sourceType").value = providerType(configNow);
   sourceChanged();
   icons();
 }
 function sourceChanged() {
-  const local = $("#sourceType").value === "local",
-    same = local === isLocal(configNow.base);
+  const type = $("#sourceType").value,
+    local = type === "local",
+    ds = type === "deepseek",
+    same = !!configNow.base && type === providerType(configNow);
+  $("#dsArea").hidden = !ds;
+  $("#customArea").hidden = ds;
+  $("#dsModel").value = ds && same ? configNow.model : "deepseek-flash";
+  $("#providerMsg").textContent = "";
   $("#modelURL").value = same
     ? configNow.base
     : local
@@ -2004,20 +2032,30 @@ function useLocal(i) {
   $("#modelName").value = found[i].model;
 }
 async function saveProvider(test = false) {
-  const base = $("#modelURL").value.trim(),
+  const ds = $("#sourceType").value === "deepseek",
+    base = ds ? deepSeekBase : $("#modelURL").value.trim(),
     local = $("#sourceType").value === "local",
     msg = $("#providerMsg");
+  if (
+    ds &&
+    !$("#secret").value.trim() &&
+    !(configNow.hasKey && configNow.base?.replace(/\/+$/, "") === deepSeekBase)
+  )
+    return (msg.textContent = "请填写 DeepSeek API Key");
   if (isLocal(base) !== local)
     return (msg.textContent = "接口地址与本地或云端选择不匹配");
   msg.textContent = "保存中…";
   try {
     configNow = await callTool("save", {
       base,
-      model: $("#modelName").value,
-      key: $("#secret").value,
+      model: ds ? $("#dsModel").value : $("#modelName").value,
+      key: $("#secret").value.trim(),
       clear: local,
     });
     $("#secret").value = "";
+    $("#secret").placeholder = configNow.hasKey
+      ? "已保存，留空保留"
+      : "输入 API Key";
     msg.textContent = "已保存到 Tela Studio";
     if (test) {
       msg.textContent = "正在测试，首次启动可能需要一分钟…";
@@ -2184,6 +2222,7 @@ function duplicateNode(id) {
   delete n.targets;
   delete n.shots;
   delete n.video;
+  if (n.shot) n.links = n.links.filter((x) => x !== n.owner);
   delete n.shot;
   delete n.job;
   delete n.busy;
@@ -3318,7 +3357,8 @@ async function refresh() {
         ref = d.post?.requestBody?.content?.["application/json"]?.schema?.$ref;
       if (!ref) continue;
       names[key] ??= "Tela · " + key;
-      schema[key] = spec.components.schemas[ref.split("/").pop()]?.properties || {};
+      schema[key] =
+        spec.components.schemas[ref.split("/").pop()]?.properties || {};
     }
   studio = await api("/t/api/status").catch(() => ({}));
   B.nodes.forEach(syncPixels);
@@ -3763,20 +3803,16 @@ function referencePanel(n) {
  </section>`;
 }
 function prepWorkspace(n, b, area) {
-  const tab =
-      n.prepTab ||
-      (/^\s*#{1,4}\s*(镜头|分镜|shot)\s*\d+/im.test(n.md || "")
-        ? "md"
-        : "script"),
+  const tab = n.prepTab || (parseShots(n.md).length ? "md" : "script"),
     id = n.id;
   const tips = {
     script: "剧本会显示在这里，可以直接改写。",
-    md: "每镜以 ## 镜头 1 开头，下一行写英文提示词。",
+    md: "每镜另起一行，正文也可写在标题下方。\n镜头 1：列车进站\n镜头 2：车门打开",
     inventory: "AI 将按编号整理已有素材及可用细节。",
     missing: "缺少的角色、场景、道具和建议生成提示词。",
     questions: "点击追问，AI 会结合参考素材向你提问。",
   };
-  return `<div class="port in"></div><div class="prepGrid">
+  return `<div class="port in"></div><div class="port out" style="pointer-events:none"></div><div class="prepGrid">
  <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${referencePanel(n)}</div>
  <div class="prepManuscript"><div class="prepTabs">${Object.entries(prepTabs)
    .map(
@@ -3973,9 +4009,7 @@ function version(id, i) {
   if (i === "") return;
   snapshot();
   const n = get(id);
-  const key = /^#{1,4}\s*(镜头|分镜|shot)\s*\d+/im.test(n.versions[i])
-    ? "md"
-    : "script";
+  const key = parseShots(n.versions[i], false).length ? "md" : "script";
   n[key] = n.versions[i];
   n.prepTab = key;
   draw();
@@ -4003,37 +4037,97 @@ async function loadMD(id, e) {
     draw();
   }
 }
+function shotNumber(value) {
+  if (/^\d+$/.test(value)) return Number(value);
+  const digits = "零一二三四五六七八九";
+  const [a, b] = value.split("十");
+  return b === undefined
+    ? digits.indexOf(a)
+    : (a ? digits.indexOf(a) : 1) * 10 + digits.indexOf(b);
+}
+function parseShots(source = "", numbered = true) {
+  const md = (source || "")
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
+    .trim();
+  const headings =
+    /^[ \t]*(?:#{1,6}[ \t]*)?(?:[-*][ \t]+)?(?:\*\*)?[【\[]?[ \t]*(?:(?:镜头|分镜|shot)[ \t]*#?[ \t]*(\d+|[一二三四五六七八九十]{1,3})|第[ \t]*(\d+|[一二三四五六七八九十]{1,3})[ \t]*镜头?)[ \t]*[】\]]?(?:\*\*)?[ \t]*(?:[:：、.．\-—][ \t]*)?(?:\*\*)?[ \t]*/gim;
+  let parts = [...md.matchAll(headings)];
+  if (!parts.length && numbered) {
+    parts = [...md.matchAll(/^[ \t]*(\d+)(?:[、)）]|[.．](?!\d))[ \t]*/gm)];
+    if (parts[0]?.index || parts.some((m, i) => Number(m[1]) !== i + 1))
+      return [];
+  }
+  return parts.map((m, i) => ({
+    number: shotNumber(m[1] || m[2]),
+    text: md.slice(m.index + m[0].length, parts[i + 1]?.index).trim(),
+    prefix: i === 0 && md.slice(0, m.index).trim(),
+  }));
+}
+function shotSource(n) {
+  if (n.md?.trim()) return n.md;
+  return [n.script, n.idea].find((t) => parseShots(t, false).length);
+}
 function splitShots(n) {
-  const parts = [
-    ...(n.md || "").matchAll(/^#{1,4}\s*(?:镜头|分镜|shot)\s*(\d+)[^\n]*/gim),
-  ];
-  if (!parts.length || parts.length > 32)
-    throw Error("需要 1–32 个「## 镜头 1」标题");
-  const texts = parts.map((p, i) =>
-    n.md.slice(p.index + p[0].length, parts[i + 1]?.index).trim(),
-  );
-  if (texts.some((t) => !t)) throw Error("每个镜头标题下都需要提示词");
+  const source = shotSource(n);
+  const shots = parseShots(source);
+  if (!shots.length)
+    throw Error(
+      "未识别到分镜，请每镜另起一行，例如「镜头 1：列车进站」，或点击「生成分镜」",
+    );
+  if (shots.length > 32)
+    throw Error("一次最多拆 32 镜，当前有 " + shots.length + " 镜，请分批拆分");
+  const empty = shots.find((s) => !s.text);
+  if (empty)
+    throw Error(
+      "镜头 " + empty.number + " 缺少内容，请在编号后或下一行写画面描述",
+    );
   snapshot();
-  n.splitText = n.md;
+  n.splitText = source;
   n.shots = [];
-  let y = n.y,
-    x = Math.max(...B.nodes.map((m) => m.x + el(m).offsetWidth)) + 100;
-  texts.forEach((text, i) => {
-    const s = node("text", x, y),
-      v = node("video", x + 415, y, [
+  const existing = B.nodes.slice();
+  const pairs = shots.map(({ number, text }) => {
+    const s = node("text", 0, 0, [n.id]),
+      v = node("video", 0, 0, [
         s.id,
         ...n.links.filter((i) => n.carry?.[i] && isPic(get(i))),
       ]);
     s.text = text;
-    s.shot = "镜头 " + parts[i][1];
+    s.shot = "镜头 " + number;
     s.owner = n.id;
     s.video = v.id;
     v.owner = n.id;
     n.shots.push(s.id);
     B.nodes.push(s, v);
-    y += 900;
+    return [s, v];
   });
   draw();
+  // Measure rendered cards so wrapped controls and zoom-independent dimensions count.
+  const x = n.x + el(n).offsetWidth + 110;
+  const vx = x + Math.max(...pairs.map(([s]) => el(s).offsetWidth)) + 100;
+  const right = vx + Math.max(...pairs.map(([, v]) => el(v).offsetWidth));
+  const occupied = existing
+    .filter((m) => m.x + el(m).offsetWidth + 40 > x && m.x < right + 40)
+    .sort((a, b) => a.y - b.y);
+  let y = n.y;
+  for (const [s, v] of pairs) {
+    const h = Math.max(el(s).offsetHeight, el(v).offsetHeight);
+    for (const m of occupied) {
+      if (m.y >= y + h + 40) break;
+      y = Math.max(y, m.y + el(m).offsetHeight + 40);
+    }
+    s.x = x;
+    v.x = vx;
+    s.y = y + (h - el(s).offsetHeight) / 2;
+    v.y = y + (h - el(v).offsetHeight) / 2;
+    for (const m of [s, v]) {
+      el(m).style.left = m.x + "px";
+      el(m).style.top = m.y + "px";
+    }
+    y += h + 64;
+  }
+  lines();
+  save();
 }
 function clipList(n) {
   return n.links.map((id) => ({ id, start: 0, ...n.trims?.[id] }));
@@ -4137,7 +4231,7 @@ function jsonAnswer(t) {
 }
 const storyboardFormat =
   "输出 Markdown。每个镜头必须单独一行标题 ## 镜头 1，按数字递增。标题下一段只写可直接提交给视频生成器的英文提示词，包含主体、环境、动作、镜头和光线。各镜保持连续性。不加代码围栏或尾注。最多 8 镜。";
-async function askDirector(instruction, text, path, story) {
+async function askDirector(instruction, text, path, story, split = false) {
   const request = story ? prepRequest(story) : null;
   if (request?.extra) text += "\n" + request.extra;
   if (request?.refs.length)
@@ -4157,10 +4251,17 @@ async function askDirector(instruction, text, path, story) {
   }
   const cfg = await callTool("config"),
     cloud = !isLocal(cfg.base);
+  if (!cfg.base || !cfg.model || (cfg.base === deepSeekBase && !cfg.hasKey))
+    throw Error(
+      "请先在「全局设置 → 提示词模型」选择 DeepSeek 或其他模型，保存并测试",
+    );
   if (
-    cloud &&
+    (cloud || split) &&
     !confirm(
-      "向 " +
+      (split
+        ? "还没有分镜，将由 AI 生成分镜并拆成节点，不启动视频生成。\n"
+        : "") +
+        "向 " +
         cfg.base +
         " 的 " +
         cfg.model +
@@ -4171,10 +4272,10 @@ async function askDirector(instruction, text, path, story) {
           : request?.refs.length
             ? "、参考备注及 " + request.count + " 张参考画面（含视频抽帧）"
             : "") +
-        "？可能产生费用。",
+        (cloud ? "？可能产生费用。" : "？"),
     )
   )
-    throw Error("已取消云端调用");
+    throw Error("已取消模型调用");
   const answer = await send("ai", {
     refs: request?.refs,
     ...cfg,
@@ -4198,15 +4299,16 @@ function remember(n, t) {
     .trim()
     .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
     .trim();
-  const shots = md.split(/^##[ \t]+镜头[ \t]*(\d+)[ \t]*\r?$/gm);
+  const shots = parseShots(md);
   if (
-    shots[0] ||
-    shots.length < 3 ||
-    shots.length > 17 ||
-    shots.some((s, i) =>
-      i % 2
-        ? Number(s) !== (i + 1) / 2
-        : i && (!s.trim() || /^\s*(?:#|```)/m.test(s)),
+    !shots.length ||
+    shots.length > 8 ||
+    shots.some(
+      (s, i) =>
+        s.prefix ||
+        s.number !== i + 1 ||
+        !s.text ||
+        /^\s*(?:#|```)/m.test(s.text),
     )
   ) {
     n.rawReply = t;
@@ -4240,6 +4342,7 @@ async function work(id, action, arg) {
       text,
       path,
       stage ? n : null,
+      action === "split",
     );
     check();
     return t;
@@ -4329,8 +4432,15 @@ async function work(id, action, arg) {
       return;
     }
     if (action === "split") {
+      if (!shotSource(n)) {
+        if (!n.script?.trim() && !n.idea?.trim() && !n.links.length)
+          throw Error("先写剧本或创意，或在「分镜」页输入「镜头 1：画面描述」");
+        remember(n, await plan("board", storyboardFormat));
+      }
       splitShots(n);
-      jump(n);
+      const first = get(n.shots[0]);
+      selectNodes([n.id]);
+      fitNodes([n, first, get(first.video)]);
       note(
         n,
         "已创建 " + n.shots.length + " 个新镜头，旧节点保留。勾选后可托管。",
@@ -4410,8 +4520,8 @@ async function work(id, action, arg) {
         return;
       if (
         n.shots?.length &&
-        n.md &&
-        n.splitText !== n.md &&
+        shotSource(n) &&
+        n.splitText !== shotSource(n) &&
         !confirm(
           "分镜文稿已有改动，本次仍以画布上的镜头节点为准。继续吗？如需使用新稿请先重新拆分。",
         )
@@ -4492,11 +4602,8 @@ async function work(id, action, arg) {
         if (n.scriptGate ?? true)
           return pause("请审阅剧本，可直接编辑，批准后生成分镜");
       } else if (job.phase === "board") {
-        if (!/^#{1,4}\s*(镜头|分镜|shot)\s*\d+/im.test(n.md || ""))
-          remember(n, await plan("board", storyboardFormat));
-        if (
-          (n.md.match(/^#{1,4}\s*(镜头|分镜|shot)\s*\d+/gim) || []).length > 8
-        )
+        if (!shotSource(n)) remember(n, await plan("board", storyboardFormat));
+        if (parseShots(shotSource(n)).length > 8)
           throw Error("自动拆分超过 8 镜，请改为手动拆分后勾选");
         splitShots(n);
         job.queue = [...n.shots];
@@ -4610,7 +4717,7 @@ async function work(id, action, arg) {
     }
   } catch (e) {
     if (get(id) === n && !lock.stop) {
-      note(n, "已暂停 · " + e.message);
+      note(n, (action === "split" ? "未拆分 · " : "已暂停 · ") + e.message);
       draw();
     }
     toast(e.message);
@@ -4635,12 +4742,30 @@ async function renderCut(n, check) {
 $("#stats").onclick = hardware;
 fontSize(localStorage.telaSize || 16);
 background(localStorage.background || "dots");
-for (let b of db.boards)
+// Restore older shot branches unless the user already fed them back as references.
+for (let b of db.boards) {
+  const byID = new Map(b.nodes.map((n) => [n.id, n]));
   for (let n of b.nodes) {
+    if (
+      n.k === "text" &&
+      n.shot &&
+      !n.links.length &&
+      byID.get(n.owner)?.k === "story"
+    ) {
+      const seen = new Set();
+      function reachesShot(id) {
+        if (id === n.id) return true;
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return byID.get(id)?.links.some(reachesShot);
+      }
+      if (!reachesShot(n.owner)) n.links.push(n.owner);
+    }
     delete n.busy;
     if (!n.job) delete n.managed;
     if (n.batch) n.note = "已暂停 · 页面重新加载，请检查当前任务后继续";
   }
+}
 const workObserver = new ResizeObserver((entries) => {
   for (const { target } of entries) if (target.isConnected) cardMinimum(target);
   if (!drag) requestAnimationFrame(lines);
