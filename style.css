@@ -1279,10 +1279,10 @@ dialog small {
   --border: #dedede;
 }
 :root[data-theme="dark"] {
-  --sheet: #232323;
+  --sheet: #202020;
   --hover: #313131;
   --selected: #3b3b3b;
-  --border: #444;
+  --border: color-mix(in srgb, var(--ink) 15%, var(--sheet));
 }
 article.focus {
   z-index: 1;
@@ -1537,4 +1537,1123 @@ body.canvasGesture * {
   user-select: none !important;
   -webkit-user-select: none !important;
   cursor: grabbing !important;
+}
+/* Canvas production tools */
+#world {
+  will-change: transform;
+}
+.canvasGesture main {
+  cursor: grabbing;
+}
+.dragBand {
+  position: absolute;
+  top: 0;
+  left: 8px;
+  right: 8px;
+  height: 19px;
+  cursor: grab;
+  touch-action: none;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+}
+.dragBand:after {
+  content: "";
+  border-radius: 8px;
+  background: currentColor;
+  width: 36px;
+  height: 4px;
+  opacity: 0.2;
+}
+.dragBand:hover:after {
+  opacity: 0.65;
+  width: 64px;
+}
+.dragBand + .title {
+  cursor: default;
+  margin-top: 0;
+}
+.pixelNote {
+  display: block;
+  font-size: 0.82em;
+  line-height: 1.5;
+  color: var(--mut);
+  margin: 9px 0 2px;
+}
+.gen .row select::picker(select) {
+  min-width: 285px;
+}
+aside.matrix {
+  width: min(890px, 72vw);
+}
+.histBar,
+.takeTools,
+.workBtns,
+.shotRow,
+.timeline {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.histBar {
+  position: sticky;
+  top: -20px;
+  z-index: 1;
+  background: var(--sheet);
+  padding: 12px 0;
+}
+.histBar > * {
+  flex: 1;
+  min-width: 0;
+}
+.histBar button,
+.takeTools button {
+  width: auto;
+  white-space: nowrap;
+}
+.historyItems {
+  display: grid;
+  gap: 18px;
+}
+.matrix .historyItems {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 235px), 1fr));
+}
+.take {
+  min-width: 0;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 245px;
+}
+.take small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  padding: 10px 0 4px;
+}
+.takeTools button,
+.workBtns button,
+.shotRow button,
+.loadMD {
+  font-size: 0.85em !important;
+  padding: 8px !important;
+  gap: 5px;
+  width: auto;
+}
+.takeTools button:last-child {
+  margin-left: auto;
+}
+.take .media {
+  aspect-ratio: 16/9;
+  object-fit: contain;
+  width: 100%;
+  height: auto;
+  display: block;
+}
+.workNode {
+  width: 460px;
+}
+.workNode textarea {
+  display: block;
+  resize: vertical;
+  min-height: 3em;
+  height: auto;
+  line-height: 1.55;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  margin: 10px 0;
+  padding: 10px;
+  user-select: text;
+}
+.workBtns {
+  flex-wrap: wrap;
+  margin: 8px 0;
+}
+.workBtns label {
+  margin: 0;
+  font-size: 0.86em;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  padding: 6px;
+}
+.workBtns button,
+.loadMD,
+.shotRow button {
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+}
+.workNode input[type="checkbox"] {
+  margin: 0;
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+.workNode details {
+  border-block: 1px solid var(--edge);
+  padding: 10px 0;
+  margin: 12px 0;
+  max-height: 254px;
+  overflow: auto;
+}
+.workNode summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.workNode .workNote,
+.workNode small {
+  overflow-wrap: anywhere;
+  user-select: text;
+  font-size: 0.87em;
+  line-height: 1.6;
+}
+.workNote:empty {
+  display: none;
+}
+.shotRow {
+  margin: 7px 0;
+}
+.shotRow input[type="number"] {
+  width: 24%;
+  padding: 8px;
+}
+.shotRow button:first-of-type {
+  flex: 1;
+}
+.timeline {
+  margin: 12px 0;
+  gap: 3px;
+  overflow: auto;
+}
+.timeline button {
+  background: var(--edge);
+  border-radius: 5px;
+  min-width: 38px;
+}
+.timeline button:hover {
+  outline: 1px solid currentColor;
+  outline-offset: -2px;
+}
+.clipList {
+  max-height: 230px;
+  overflow: auto;
+}
+.scene canvas {
+  background: var(--edge);
+  border-radius: 10px;
+  width: 100%;
+}
+.workNode .media {
+  max-height: 200px;
+  object-fit: contain;
+}
+#choices {
+  overscroll-behavior: contain;
+}
+
+#batchStatus {
+  position: fixed;
+  bottom: 24px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: min(680px, 92vw);
+  max-height: 185px;
+  overflow: auto;
+  background: var(--sheet);
+  border: 1px solid var(--edge);
+  padding: 8px 16px 14px;
+  box-shadow: 0 6px 22px #0002;
+  border-radius: 16px;
+  z-index: 5;
+}
+#batchStatus .workBtns {
+  justify-content: center;
+}
+#batchStatus small {
+  display: block;
+  white-space: normal;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+body:has(#batchStatus) #hint {
+  display: none;
+}
+.gen selectedcontent span {
+  display: none;
+}
+.gen select > button {
+  padding: 0;
+  pointer-events: none;
+}
+.nativeSize:not(:empty) {
+  display: block;
+  line-height: 1.55;
+  padding: 8px 10px;
+  font-size: 0.85em;
+  border: 1px solid var(--edge);
+  border-radius: 9px;
+  margin-top: 8px;
+}
+.multiLora .row {
+  margin: 8px 0 14px;
+}
+.multiLora .row > * {
+  min-width: 0;
+}
+.multiLora .row > button {
+  flex: none;
+}
+.takeTools {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.takeTools button[title] {
+  padding: 6px !important;
+}
+/* Shared canvas surfaces, accent and contrast pairs */
+:root {
+  color-scheme: light;
+  --sheet: light-dark(#fff, #202020);
+  --surface: var(--sheet);
+  --canvas: light-dark(#f6f6f6, #131313);
+  --input: light-dark(#f4f4f4, #2b2b2b);
+  --ink: light-dark(#181818, #ececec);
+  --action: light-dark(#191919, #090909);
+  --actionText: white;
+  --key: light-dark(#202020, #e7e7e7);
+  --wire: light-dark(#959595, #9a9a9a);
+  --border: color-mix(in srgb, var(--ink) 15%, var(--sheet));
+  --hover: color-mix(in srgb, var(--ink) 8%, var(--sheet));
+  --selected: color-mix(in srgb, var(--key) 14%, var(--sheet));
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --sheet: #202020;
+}
+:root[data-palette="signal"] {
+  --sheet: light-dark(#fffef9, #202124);
+  --canvas: light-dark(#f2f1eb, #141518);
+  --input: light-dark(#f3f2ec, #2d2f33);
+  --ink: light-dark(#1c1d20, #f5f4ed);
+  --action: #ffda44;
+  --actionText: #191a1b;
+  --key: light-dark(#886000, #ffda44);
+  --wire: light-dark(#aa8a36, #bfa85d);
+}
+:root[data-palette="cobalt"] {
+  --sheet: light-dark(#fcfdff, #1d2431);
+  --canvas: light-dark(#edf1f8, #10151e);
+  --input: light-dark(#eef2fa, #283345);
+  --ink: light-dark(#17243c, #e5edfd);
+  --action: light-dark(#345ac0, #afc8ff);
+  --actionText: light-dark(#fff, #102247);
+  --key: light-dark(#2c53ba, #abc7ff);
+  --wire: light-dark(#849ccf, #839ccf);
+}
+:root[data-palette="clay"] {
+  --sheet: light-dark(#fffaf6, #2a2221);
+  --canvas: light-dark(#f5ece5, #191515);
+  --input: light-dark(#f5ede7, #382e2b);
+  --ink: light-dark(#34231f, #fff0e7);
+  --action: light-dark(#99472d, #edab8e);
+  --actionText: light-dark(#fff, #33170f);
+  --key: light-dark(#914026, #efb299);
+  --wire: light-dark(#bf8e7c, #be8b79);
+}
+:root body {
+  --mut: color-mix(in srgb, var(--ink) 68%, var(--sheet));
+  --edge: var(--border);
+  --accent: var(--key);
+  background: var(--canvas);
+  color: var(--ink);
+}
+:root body #view {
+  background-color: var(--canvas);
+  background-image: radial-gradient(
+    color-mix(in srgb, var(--ink) 15%, var(--canvas)) 0.85px,
+    transparent 1px
+  );
+}
+:root
+  body
+  :is(
+    header,
+    nav,
+    footer,
+    aside,
+    aside .title,
+    article,
+    dialog,
+    #monitor,
+    #choices,
+    #positions,
+    #stats,
+    .expanded #fields section,
+    .pathway button,
+    .histBar,
+    #hint,
+    #batchStatus,
+    .prefTabs .active
+  ) {
+  background-color: var(--sheet);
+  color: var(--ink);
+  border-color: var(--edge);
+}
+:root
+  body
+  :is(
+    input,
+    textarea,
+    select,
+    .media,
+    .pictures img,
+    .drop,
+    .trace,
+    .asset,
+    #assets .folderTile,
+    .well,
+    .prefTabs
+  ) {
+  background-color: var(--input);
+  color: var(--ink);
+  border-color: var(--edge);
+}
+:root body :is(article.promptNode textarea, article .title, .workNote) {
+  background: transparent;
+}
+:root body :is(aside p, pre, label, small, .title button, .status, #hint) {
+  color: var(--mut);
+}
+:root body :is(.title > svg, #stats b, .expanded h3, .workNote) {
+  color: var(--key);
+}
+:root
+  body
+  :is(
+    button:hover,
+    a:hover,
+    #branches summary:hover,
+    #assets .folderTile:hover,
+    .loadMD:hover
+  ) {
+  background-color: var(--hover);
+  color: var(--ink);
+}
+:root
+  body
+  :is(
+    .tabs .active,
+    #vault .active,
+    #branches .current,
+    .pathway b,
+    #positions [aria-pressed="true"],
+    .prepTabs [aria-pressed="true"],
+    .parambar button
+  ) {
+  background: var(--selected);
+  color: var(--key);
+}
+:root
+  body
+  :is(
+    .dark,
+    .prepManuscript .workBtns button:nth-child(2),
+    .prepFlow button:first-child
+  ) {
+  background: var(--action);
+  color: var(--actionText);
+  border: 1px solid color-mix(in srgb, var(--ink) 14%, var(--action));
+}
+:root
+  body
+  :is(
+    .dark,
+    .prepManuscript .workBtns button:nth-child(2),
+    .prepFlow button:first-child
+  ):hover {
+  background: color-mix(in srgb, var(--actionText) 12%, var(--action));
+}
+:root body article.focus {
+  outline-color: var(--key);
+}
+:root body .port {
+  border-color: var(--wire);
+  background: var(--sheet);
+}
+:root body .port:hover {
+  background: var(--key);
+  border-color: var(--key);
+}
+:root body .bad {
+  color: light-dark(#b52121, #ff9494);
+}
+:root body .ok {
+  background: light-dark(#248357, #65c392);
+}
+:root body .histBar {
+  display: grid;
+  grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr) auto;
+  gap: 6px;
+  top: -20px;
+  font-size: 0.9em;
+  z-index: 3;
+}
+:root body .histBar :is(select, button) {
+  padding: 8px 6px;
+  gap: 6px;
+  font-size: inherit;
+  white-space: nowrap;
+  width: 100%;
+  justify-content: space-between;
+}
+aside.historyView {
+  width: min(max(400px, 23em), 95vw);
+  container-type: inline-size;
+}
+aside.historyView.matrix {
+  width: min(940px, 83vw);
+}
+aside.historyView > .title {
+  position: static;
+  margin: 0;
+  padding: 6px 0;
+}
+@container (max-width:310px) {
+  :root body .histBar {
+    grid-template-columns: 1fr 1fr;
+  }
+  .histBar button {
+    grid-column: span 2;
+  }
+}
+.swatches {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.swatches button {
+  flex-direction: column;
+  gap: 7px;
+  font-size: 0.88em;
+  border: 1px solid var(--edge);
+  padding: 8px 4px;
+}
+.swatches button[aria-pressed="true"] {
+  border-color: var(--key);
+  box-shadow: 0 0 0 1px var(--key);
+  color: var(--key);
+}
+.swatches i {
+  width: 86%;
+  height: 20px;
+  border-radius: 4px;
+  background: linear-gradient(
+    110deg,
+    #272727 42%,
+    #939393 42% 67%,
+    #e7e7e7 67%
+  );
+}
+[data-swatch="signal"] i {
+  background: linear-gradient(
+    110deg,
+    #28292c 42%,
+    #edece4 42% 67%,
+    #ffda44 67%
+  );
+}
+[data-swatch="cobalt"] i {
+  background: linear-gradient(
+    110deg,
+    #1c263b 42%,
+    #6289df 42% 67%,
+    #ccdeff 67%
+  );
+}
+[data-swatch="clay"] i {
+  background: linear-gradient(
+    110deg,
+    #402824 42%,
+    #c4724e 42% 67%,
+    #f1d6bf 67%
+  );
+}
+.workNode.story {
+  width: max(878px, 49em);
+  padding: 22px 24px 16px;
+}
+.story > .title {
+  margin-bottom: 18px;
+}
+.prepGrid {
+  display: grid;
+  grid-template-columns: 34% minmax(0, 1fr);
+  gap: 24px;
+}
+.prepGrid > div {
+  min-width: 0;
+}
+.story strong,
+.prepTabs {
+  font-size: 0.92em;
+}
+.prepHeading,
+.prepTabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.prepHeading {
+  min-height: 32px;
+}
+.prepHeading button,
+.prepTabs button {
+  padding: 6px 9px;
+  gap: 4px;
+  font-size: 0.94em;
+  white-space: nowrap;
+}
+.prepHeading label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin: 0;
+  font-weight: 400;
+  font-size: 0.88em;
+}
+.prepRefs {
+  max-height: 220px;
+  overflow: auto;
+  margin: 8px 0;
+  scrollbar-width: thin;
+}
+.prepRefs .refEmpty {
+  width: 100%;
+  min-height: 150px;
+  border: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.prepRef {
+  display: grid;
+  grid-template-columns: 62px minmax(0, 1fr);
+  gap: 9px;
+  padding: 4px 0 9px;
+  border-top: 1px solid var(--edge);
+  font-size: 0.86em;
+}
+.prepThumb {
+  width: 62px;
+  height: 63px;
+  align-self: center;
+  padding: 0;
+  background: var(--input);
+  border-radius: 8px;
+  overflow: hidden;
+}
+.prepThumb :is(img, video) {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+}
+.prepRef input:not([type="checkbox"]) {
+  padding: 7px;
+  font-size: inherit;
+}
+.prepManuscript [data-prep] textarea {
+  height: 246px;
+  line-height: 1.75;
+  padding: 12px 14px;
+}
+.prepManuscript textarea,
+.prepGrid textarea {
+  font-size: 0.93em;
+}
+.prepManuscript > .workBtns {
+  margin-bottom: 0;
+}
+.prepFlow {
+  border-top: 1px solid var(--edge);
+  padding: 14px 0 5px;
+  margin-top: 18px;
+}
+.prepFlow select {
+  width: 9em;
+  font-size: 0.88em;
+}
+.story .workBtns button {
+  white-space: nowrap;
+}
+.story .workNote:empty {
+  display: none;
+}
+.story .workNote {
+  margin: 8px 0;
+}
+:root body .story .workNote {
+  color: var(--mut);
+}
+.story .shotRow button:first-child {
+  flex: 1;
+}
+:root[data-palette="signal"] body .story > .title:before {
+  content: "";
+  width: 6px;
+  height: 18px;
+  transform: skew(-15deg);
+  background: var(--action);
+}
+:root body .historyView .takeTools {
+  gap: 2px;
+}
+:root body .historyView .takeTools button {
+  font-size: 0.78em !important;
+  white-space: nowrap;
+}
+
+/* Editable appearance tokens */
+:root {
+  --node: var(--sheet);
+  --nodeHead: var(--ink);
+  --toolbar: var(--sheet);
+  --muted: color-mix(in srgb, var(--ink) 68%, var(--sheet));
+  --focus: var(--key);
+  --port: var(--wire);
+  --dots: color-mix(in srgb, var(--ink) 15%, var(--canvas));
+  --pulse: var(--key);
+  --fill: var(--key);
+  --track: var(--border);
+  --shine: var(--node);
+  --tempo: 1.75s;
+  --thickness: 2px;
+}
+:root body {
+  --mut: var(--muted);
+}
+:root body #view {
+  background-image: radial-gradient(var(--dots) 0.85px, transparent 1px);
+}
+:root[data-theme][data-palette]
+  body
+  :is(header, nav, footer, #stats, #positions) {
+  background-color: var(--toolbar);
+}
+:root body #view #cards article {
+  background: var(--node);
+  color: var(--ink);
+}
+:root body #view #cards article > .title {
+  color: var(--nodeHead);
+}
+:root body #view #cards article.focus {
+  outline: 1.5px solid var(--focus);
+}
+:root body #view #cards article .port {
+  border-color: var(--port);
+  background: var(--node);
+}
+:root body #view #cards article .port:hover {
+  background: var(--port);
+}
+:root
+  body
+  #cards
+  :is(
+    .dark,
+    .prepManuscript .workBtns button:nth-child(2),
+    .prepFlow button:first-child
+  ):hover {
+  background: color-mix(in srgb, var(--actionText) 14%, var(--action));
+  color: var(--actionText);
+}
+:root body :is(.asset, .trace, .prepRef):hover {
+  border-color: var(--border);
+}
+:root body :is(.title, .histBar, .takeTools, .prepHeading) {
+  box-shadow: none;
+}
+:root body :is(.title, #fields, .histBar) {
+  border-color: var(--border);
+}
+:root body #stats b:not(.bad) {
+  color: var(--ink);
+}
+:root body #stats b.bad {
+  color: light-dark(#b52121, #ff9494);
+}
+:root body #cards .workNote {
+  color: var(--muted);
+}
+#paintEditor {
+  margin: 14px 0;
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  padding: 12px;
+  scroll-margin-top: 8px;
+}
+#paintEditor summary {
+  font-size: 0.91em;
+  cursor: pointer;
+  font-weight: 600;
+}
+#paintLabel {
+  float: right;
+  font-weight: 400;
+  font-size: 0.83em;
+}
+#preferences:has(#paintEditor[open]) {
+  width: min(610px, 95vw);
+  max-height: 91vh;
+}
+#paintContent h4 {
+  margin: 16px 0 7px;
+  font-size: 0.91em;
+}
+#paintContent label {
+  font-size: 0.84em;
+  margin: 0;
+  display: block;
+}
+#paintContent :is(select, input) {
+  font: inherit;
+  min-width: 0;
+}
+#paintContent select {
+  margin-top: 5px;
+  padding: 7px 8px;
+}
+.paintBar,
+.tone,
+.previewStage {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.paintBar {
+  border-bottom: 1px solid var(--edge);
+  margin: 5px 0 12px;
+  padding-bottom: 8px;
+}
+#paintContent .paintBar button {
+  font-size: 0.8em;
+  padding: 6px 8px;
+}
+#paintContent .paintBar button:first-child {
+  background: #eee;
+  color: #171717;
+  outline: 1px solid #aaa;
+}
+.paintPairs,
+.paintMotion {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 16px;
+  margin-top: 10px;
+}
+.paintMotion {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+.paintPairs output {
+  float: right;
+  font-variant-numeric: tabular-nums;
+}
+.paintPairs input[type="range"] {
+  height: 18px;
+  padding: 0;
+  margin: 5px 0;
+}
+.tone {
+  padding: 3px 0;
+}
+#paintContent .tone input[type="color"] {
+  width: 28px;
+  height: 27px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 7px;
+  cursor: pointer;
+  flex: none;
+}
+.tone ::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+.tone ::-webkit-color-swatch {
+  border: 1px solid var(--border);
+  border-radius: 7px;
+}
+#paintContent .tone input[id^="hex-"] {
+  width: 74px;
+  font:
+    12px ui-monospace,
+    monospace;
+  padding: 7px 6px;
+  border-radius: 6px;
+}
+#paintContent .tone label {
+  flex: 1;
+  cursor: pointer;
+}
+.tone button {
+  padding: 4px;
+  color: var(--mut);
+}
+.previewStage {
+  margin: 12px 0 4px;
+  border-radius: 10px;
+  padding: 15px 8%;
+  background:
+    radial-gradient(var(--dots) 0.9px, transparent 1px) 0 0/16px 16px,
+    var(--canvas);
+  gap: 0;
+  position: sticky;
+  top: -20px;
+  z-index: 4;
+}
+.previewCard {
+  padding: 10px 12px;
+  background: var(--node);
+  color: var(--nodeHead);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  flex: 1;
+  font-size: 0.8em;
+  min-width: 0;
+}
+.previewCard span {
+  display: block;
+  margin-top: 4px;
+  color: var(--muted);
+}
+.previewCard:last-child {
+  border-color: var(--focus);
+}
+.previewStage svg {
+  width: 25%;
+  height: auto;
+  overflow: visible;
+}
+#paintWarning {
+  display: block;
+  font-size: 0.8em;
+}
+.wireBase,
+.wireFlow {
+  fill: none;
+  stroke-linecap: round;
+  pointer-events: none;
+  stroke-width: var(--thickness);
+  stroke: var(--wire);
+}
+.wireFlow {
+  display: none;
+  stroke: var(--pulse);
+  stroke-width: calc(var(--thickness) + 1px);
+}
+:root[data-flow="always"] .wireFlow,
+:root[data-flow="active"] .wireFlow.live {
+  display: inline;
+  stroke-dasharray: 6 54;
+  animation: transfer var(--tempo) linear infinite;
+}
+:root[data-motion="dash"] body .wireFlow {
+  stroke-dasharray: 9 11;
+}
+:root[data-motion="breath"] body .wireFlow {
+  stroke-dasharray: none;
+  animation-name: breathe;
+}
+@keyframes transfer {
+  to {
+    stroke-dashoffset: -60;
+  }
+}
+@keyframes breathe {
+  0%,
+  100% {
+    opacity: 0.14;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+:root body :is(.previewCard, .status) progress {
+  display: block;
+  width: 100%;
+  height: 6px;
+  background: var(--track);
+  color: var(--fill);
+  appearance: none;
+  accent-color: var(--fill);
+  margin: 9px 0;
+  border: none;
+  position: relative;
+  overflow: hidden;
+}
+:root body progress::-webkit-progress-bar {
+  background: var(--track);
+}
+:root body progress::-webkit-progress-value {
+  background: var(--fill);
+  transition: width 0.32s;
+}
+:root body progress::-moz-progress-bar {
+  background: var(--fill);
+}
+:root body progress:indeterminate {
+  outline: 1px dashed var(--fill);
+}
+:root body progress:indeterminate::-webkit-progress-bar {
+  background: linear-gradient(90deg, var(--track), var(--fill), var(--track));
+}
+:root[data-meter="glide"] body progress::after,
+:root[data-meter="stripe"] body progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+      100deg,
+      transparent 32%,
+      var(--shine) 50%,
+      transparent 68%
+    )
+    0 0/200% 100%;
+  opacity: 0.68;
+  animation: glide var(--tempo) linear infinite;
+}
+:root[data-meter="stripe"] body progress::after {
+  background: repeating-linear-gradient(
+    120deg,
+    transparent 0 5px,
+    var(--shine) 5px 8px
+  );
+  animation-name: stripes;
+  opacity: 0.37;
+}
+:root[data-meter="breath"] body progress {
+  animation: breathe var(--tempo) ease-in-out infinite;
+}
+@keyframes glide {
+  from {
+    background-position: 150% 0;
+  }
+  to {
+    background-position: -50% 0;
+  }
+}
+@keyframes stripes {
+  to {
+    background-position: 36.95px 0;
+  }
+}
+.canvasGesture :is(.wireFlow, progress) {
+  animation-play-state: paused !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  body .wireFlow,
+  body progress,
+  body progress::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  body .wireFlow,
+  body progress::after {
+    display: none !important;
+  }
+}
+@media (max-width: 565px) {
+  .paintPairs {
+    grid-template-columns: 1fr;
+  }
+  .paintMotion {
+    grid-template-columns: 1fr 1fr;
+  }
+  #paintLabel {
+    float: none;
+    display: block;
+    margin-top: 4px;
+  }
+}
+
+#marquee {
+  position: absolute;
+  z-index: 3;
+  pointer-events: none;
+  border: 1px solid var(--focus);
+  background: color-mix(in srgb, var(--focus) 9%, transparent);
+  border-radius: 4px;
+}
+#selectionInfo {
+  position: fixed;
+  bottom: 17px;
+  left: 50%;
+  transform: translateX(-50%);
+  padding: 9px 16px;
+  background: var(--sheet);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 11px;
+  pointer-events: none;
+  font-size: 0.9em;
+  z-index: 3;
+}
+body:has(#selectionInfo:not([hidden])) #hint,
+body:has(#batchStatus) #selectionInfo {
+  display: none;
+}
+body:has(#selectionInfo:not([hidden])) #cards article.focus {
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--focus) 12%, transparent);
+}
+
+#preferences:has(#paintEditor[open]) > .title {
+  position: sticky;
+  top: -22px;
+  background: var(--sheet);
+  padding-block: 12px;
+  z-index: 8;
+}
+#preferences:has(#paintEditor[open]) .previewStage {
+  top: 35px;
+}
+#paintEditor {
+  scroll-margin-top: 55px;
+}
+:root body #view #cards article .prepHeading input[type="checkbox"] {
+  width: 16px;
+}
+:root[data-theme] body #view #cards .promptNode textarea {
+  background-color: transparent;
+}
+:root[data-theme] body #view #cards .workNode textarea {
+  background-color: var(--input);
+}
+:root body #cards article .title > button:hover {
+  color: var(--key);
+}
+:root body #view #cards article .title > svg {
+  color: var(--key);
+}
+:root body #cards .workNode .prepHeading label {
+  color: var(--muted);
+}
+:root
+  body
+  #cards
+  .story
+  :is(
+    .prepManuscript .workBtns button:nth-child(2),
+    .prepFlow button:first-child
+  ):hover {
+  color: var(--actionText);
+  background: color-mix(in srgb, var(--actionText) 10%, var(--action));
+}
+:root body .prepTabs button[aria-pressed="true"] {
+  background-color: var(--selected);
+  color: var(--key);
+}
+#view .story textarea {
+  cursor: text;
 }

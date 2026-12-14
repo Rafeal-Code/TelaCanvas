@@ -25,6 +25,8 @@
     ><small id="saved">本地保存</small>
     <div class="sp"></div>
     <button id="stats">正在读取设备…</button><span class="sep"></span
+    ><button onclick="directorHome()">
+      <i data-lucide="clapperboard"></i>导演</button
     ><button onclick="historyPanel()"><i data-lucide="history"></i>历史</button
     ><button onclick="services()" id="health">服务</button>
   </header>
@@ -72,7 +74,8 @@
     </button>
   </footer>
   <div id="hint">
-    双击左键或单击右键添加节点　·　拖动画布平移　·　拖出圆点连接
+    双击左键或单击右键添加节点　·　拖动画布平移　·　Ctrl
+    拖框多选　·　拖出圆点连接
   </div>
   <aside hidden></aside>
   <aside id="vault" class="library" hidden></aside>
@@ -82,6 +85,12 @@
   <dialog id="memory"></dialog>
   <div id="choices" hidden></div>
   <div id="toast" hidden></div>
-  <input hidden type="file" multiple id="picker" accept="image/*,video/*,audio/*" />
+  <input
+    hidden
+    type="file"
+    multiple
+    id="picker"
+    accept="image/*,video/*,audio/*"
+  />
   <script src="ui.js"></script>
 </html>

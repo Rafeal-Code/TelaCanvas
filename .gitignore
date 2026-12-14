@@ -15,3 +15,7 @@ cpu.txt
 sensor-error.txt
 libraries.json
 studio_config.json
+
+*.starting
+回收区/
+场景/
