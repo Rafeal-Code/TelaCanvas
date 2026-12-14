@@ -1,7 +1,7 @@
 # ARCH · Tela Canvas 架构与长篇视频可扩展点
 
 > 基线：分支 `explore/long-video`，HEAD `2391afe`（round-5 收口）+ round-6 合并 `4b20c9f`；main 仍为 `276168b`。第 6 轮合并后 `js/app.js` 因 take 栈 +62 行，本文所有 `app.js` 行号仍按 `2391afe`，定位以函数名为准。
-> 第 2 轮按 `2bdd31d` 逐行复核；第 3 轮按 `cfb8f71` 复核渲染/媒体链路（第 7 节）；第 4 轮按 `69ec8db` 复核第 2/3 节与新增第 8 节；第 5 轮按 **`66eb815`** 复核第 1/2/3/4/7/8 节受影响行号（round-4 的音频改动使 `server.py`、`media_workspace.py`、`media_cli.py` 行号整体下移），并新增第 9 节「交互与可编辑性」；第 6 轮按 **`2391afe`** 复核第 7 节渲染链路（round-5 未改 Python，行号与 `66eb815` 一致），新增第 10 节「成本与资源预算」。
+> 第 2 轮按 `2bdd31d` 逐行复核；第 3 轮按 `cfb8f71` 复核渲染/媒体链路（第 7 节）；第 4 轮按 `69ec8db` 复核第 2/3 节与新增第 8 节；第 5 轮按 **`66eb815`** 复核第 1/2/3/4/7/8 节受影响行号（round-4 的音频改动使 `server.py`、`media_workspace.py`、`media_cli.py` 行号整体下移），并新增第 9 节「交互与可编辑性」；第 6 轮按 **`2391afe`** 复核第 7 节渲染链路（round-5 未改 Python，行号与 `66eb815` 一致），新增第 10 节「成本与资源预算」；第 7 轮按 **`e810764`**（含 take 栈）复核审片相关行号，新增第 11 节「评估与审片」，仅第 11 节保证行号对应该 HEAD。
 > Windows 专属链路仍未在 Linux 验证，已标注。
 
 ## 1. 运行时拓扑
@@ -371,3 +371,88 @@ POST /prod/render
 - 第 4 轮的**音频/字幕**不进入渲染预算（`/prod/mix` 独立锁）；混音与硬字幕的耗时为秒级，不是瓶颈。
 - 第 2 轮的**超分节点**（SeedVR2）在本章只做定性预算（L71），等实机采样。
 - 本章**不改**任何业务代码；所有落点都是 proposal 里的纯函数、可选参数与只读字段。
+
+## 11. 评估与审片专章（第 7 轮新增，行号按 `e810764` 实测）
+
+> 本章只回答两件事：**现在能审什么**、**10 分钟长片缺什么**。所有行号在含 take 栈的 `e810764` 上重新核对；`js/app.js` 因 round-5/6 插入 386 行，旧章节的行号引用请以函数名为准。
+
+### 11.1 现有审片能力盘点（真实调用链）
+
+| 能力 | 位置 | 关键事实 |
+| --- | --- | --- |
+| 审片提示词 | [js/director.js L509-L531](file:///workspace/explore-longvideo/js/director.js#L509-L531) | `reviewInstruction` = 「检查三张按时间排序的抽帧，返回 JSON {status, reason}」+ 本镜锚点 + 规则检查；`status` 四值：通过/返工/复用/待审 |
+| 批量审片分支 | [js/director.js L995-L1034](file:///workspace/explore-longvideo/js/director.js#L995-L1034) | 每次取 `target.path` 走 `ai(...)`；失败**不抛错**，降级为 `{status:"待审"}`（L1019-L1022）；结论写 `target.audit`、`target.msg` 与 `setTakeVerdict`（L1023-L1027） |
+| 审片闸门 | [js/director.js L1030-L1033](file:///workspace/explore-longvideo/js/director.js#L1030-L1033) | 非「通过」或 `shotGate`/`target.gate` 为真 → `pause` 等人工；**没有重试预算，也没有队列** |
+| 托管选项 | [js/app.js L1143](file:///workspace/explore-longvideo/js/app.js#L1143) | 「剧本确认 / 逐镜确认 / AI 抽帧审片 / SeedVR2 超分 / 导出前确认」五个开关；审片默认**关** |
+| 单节点审片 | [js/app.js L3808-L3836](file:///workspace/explore-longvideo/js/app.js#L3808-L3836) | `reviewOne` 用 `prompt()` 收要求、调 `askDirector`，把**整段自由文本**写进 `n.audit` 与 `take.verdict`（L3825-L3826）——与批量路径的结构化 `status` 词汇不一致 |
+| 抽帧来源 | [engine_adapters.py L306-L313](file:///workspace/explore-longvideo/engine_adapters.py#L306-L313) → [media_cli.py L163-L191](file:///workspace/explore-longvideo/media_cli.py#L163-L191) | `/prod/ai` 带 `path` 时固定抽 3 帧（0.12/0.5/0.88），`scale=512:-2`、MJPEG、base64；**`refs` 与 `path` 互斥**（L308-L309） |
+| 单帧导出 | [media_cli.py L193-L225](file:///workspace/explore-longvideo/media_cli.py#L193-L225)、[media_workspace.py L672-L686](file:///workspace/explore-longvideo/media_workspace.py#L672-L686)、[server.py L590-L608](file:///workspace/explore-longvideo/server.py#L590-L608) | `at` 是 0–1 比例，夹紧到 `duration-0.05`；输出 `frames/frame_<sha1>.png`，同源同 `at` 幂等 |
+| take 栈 | [js/takes.js L53-L97](file:///workspace/explore-longvideo/js/takes.js#L53-L97) | `takeVerdict` 只读取字符串；`setTakeVerdict` 写 `list[i].verdict`；`pushTake` 在产物完成时追加一版（[js/app.js L1976-L1982](file:///workspace/explore-longvideo/js/app.js#L1976-L1982)） |
+| 剪辑台 take 选择 | [js/app.js L1113-L1124](file:///workspace/explore-longvideo/js/app.js#L1113-L1124)、[js/takes.js L105-L125](file:///workspace/explore-longvideo/js/takes.js#L105-L125) | `take i/N` 下拉 + verdict 小字；`clipListWithTakes` 输出 `{id,start,end,path,url,take}`，`renderCut` 只把 `{id,start,end,path}` 发给服务端（[js/app.js L3632-L3638](file:///workspace/explore-longvideo/js/app.js#L3632-L3638)） |
+| 分镜期规则检查 | [js/consistency.js L288-L363](file:///workspace/explore-longvideo/js/consistency.js#L288-L363)、[js/app.js L1068-L1110](file:///workspace/explore-longvideo/js/app.js#L1068-L1110) | 7 条文本规则（缺角色/缺服装/缺场景/缺光向/过短/重复/「同上」），**只查文本，不查画面**；结果不阻断，只在拆镜前 `confirm` |
+| 渲染清单 | [render_planner.py L394-L412](file:///workspace/explore-longvideo/render_planner.py#L394-L412)、L470-L477 | 每批记 `index/clips/file/signature/duration/done`；**成功后 `rmtree` 删除会话（L215）**，清单不留档 |
+| 成片与目录 | [media_workspace.py L775-L794](file:///workspace/explore-longvideo/media_workspace.py#L775-L794)、L198-L203 | `production_catalog` 只列 `SeedVR2` 与 `剪辑成片` 的 `*.mp4`；`generated_roots` 含 `edits`，**不含 `frames/`** |
+| 串行锁 | [server.py L612-L628](file:///workspace/explore-longvideo/server.py#L612-L628) | `/prod/ai`、`/prod/render`、`/prod/scene` 共用 `ai_gate`；`/prod/frame` 在锁外（L590） |
+
+**一句话结论**：现有审片是「**逐镜、三帧、一次 LLM 调用、自由文本结论**」；技术层（黑帧/冻帧/静音/响度/帧数）完全空白，整片层（跨场连贯、集级门禁）完全空白，报告层（评分卡/导出）完全空白。
+
+### 11.2 10 分钟长片下的评估缺口
+
+1. **审片粒度错位**：120 镜 = 120 次「三帧 + 自由文本」调用；既没有抽样策略，也没有「先便宜检查、再贵模型」的分层，时间与 token 成本随镜数线性上升。
+2. **结论不可计算**：批量路径给 `status`，单节点路径给一段话，两者都写进同一个 `verdict` 字段；没有分数、没有缺陷码，无法排序、汇总、比较 take。
+3. **技术缺陷零覆盖**：黑场、冻帧、静音、爆音、帧数不符、音画不同步、接缝掉段，目前没有任何自动检查；`manifest` 的 `duration` 有值但**从未被读回来对账**。
+4. **接缝无预期切点表**：`_session_dir` 的清单在成功后删除（L215），`/prod/render` 响应又只有 `path/url`，所以「这条成片应该有 120 个切点」这一事实在渲染结束后就丢了。
+5. **一致性只有人工**：L19 的代理指标仍是「试验」且未实现；L21 的人脸/CLIP 指标仍是「观望」；`reviewInstruction` 只能让模型「看着像不像」，没有数值。
+6. **无整片叙事评审**：`auditShots` 是逐镜文本规则，`parseBeats` 只产出大纲；没有「场与场之间是否承接」的检查，审片永远发现不了跳场与因果断裂。
+7. **没有评分卡与报告**：`production_catalog` 只列文件名；交付时无法附一份「这条片哪些项通过、哪些项实测多少」的记录。
+8. **审片与 take 未联动**：L58 仍是「试验」，`pause` 之后只能人工点单镜重跑；返工原因不会回写提示词，也没有「最多 N 次」的预算。
+9. **长任务与审片抢锁**：审片走 `/prod/ai`，与 `/prod/render` 共用 `ai_gate`；10 分钟片渲染期间（≈4.7 min）连审片都做不了（第 7.4 节第 8 项、第 10.3 节第 6 项）。
+10. **没有交付口径**：没有响度、真峰、字幕存在性、可解码性、时长一致性的检查项表；`/prod/mix` 虽能挂字幕，但没人验证「字幕真的在」。
+
+### 11.3 扩展点（按侵入性排序）
+
+1. **纯函数评分卡层（极低风险）**：新增 `js/review.js`（零 DOM、零依赖、不抛异常）：`parseReview(json)`、`scorecard(review)`、`aggregate(reviews)`、`verdictOf(review)`、`reportMarkdown(cards)`。与 `story-plan.js`/`consistency.js`/`takes.js` 同一路径，`node:test` 直接覆盖。
+2. **verdict 归一（低风险）**：把 `verdict` 从「字符串」升级为「结构化对象 + 兼容旧字符串」；`takes.js` 的 `setTakeVerdict`/`takeVerdict` 增加对象分支，旧画布字符串仍可读。**不改 `clipList` 形状**。
+3. **审片指令模板化（低风险）**：`reviewInstruction` 增加「维度表 + 1–5 级判据 + 证据必填」段落，仍返回 JSON；`jsonAnswer` 已有解析与降级路径。
+4. **只读自检接口（中风险，新增路由）**：`POST /prod/check` 接收成片路径与可选预期切点，返回结构化缺陷；不触碰 `/prod/render` 契约，不复用 `ai_gate`（应像 `/prod/frame` 一样在锁外，或用独立 `check_gate`）。
+5. **报告导出（低风险，纯前端）**：`Blob` + `a.download` 生成 `review_<hex>.md`/`.json`/`.csv`，不新增路由、不写回节点（避免 `Object.assign` 污染）。
+6. **复核队列（低风险，前端）**：把「待审/返工」的 take 收进一个列表，支持按场号分组、逐条跳转、批量重跑（复用 L58 的 take 追加）。
+7. **集级门禁（低风险，需标定）**：`aggregate` 增加「离群镜头」统计（低于均值 N 分、极差超阈值），只提示不拦停。
+8. **重模型指标外置（高风险/需决策）**：ArcFace/CLIP/DINO/SyncNet/VBench 全部走外部 GPU 服务或 Studio 节点，宿主只保存「外部指标 URL + 数值」，不装权重（承 L21/L82 的观望结论）。
+
+### 11.4 建议契约（proposal 目标态，尚未实现）
+
+```http
+POST /prod/check
+{ "path": "<Tela>/outputs/edits/cut_<hex>.mp4",
+  "expect": { "cuts": [3.0, 6.5, 8.0], "fps": 24, "duration": 600.0 },
+  "checks": ["black", "freeze", "silence", "loudness", "sync", "frames"] }
+200 { "path": "...", "duration": 600.0, "frames": 14400,
+      "defects": [ { "code": "black", "start": 3.04, "end": 3.54,
+                     "severity": "error", "detail": "黑场 0.5 s" } ],
+      "checks": { "frames": {"ok": true, "got": 14400, "want": 14400},
+                  "loudness": {"ok": false, "i": -21.8, "target": -23.0, "tp": -16.1} },
+      "version": "check-v1" }
+400 { "detail": "成片不在生成目录" | "预期切点必须递增" | "<ffmpeg stderr 末 300 字>" }
+```
+
+- **响应不回写节点**：前端只在审片面板展示，避免 `Object.assign`（[js/app.js L3643](file:///workspace/explore-longvideo/js/app.js#L3643)）把 `defects/checks` 灌进画布节点。
+- **`path` 白名单复用 `resolve_generated_source`**（[media_workspace.py L637-L663](file:///workspace/explore-longvideo/media_workspace.py#L637-L663)），只允许 `generated_roots` 下的 mp4；不接受 `frames/`。
+- **`expect.cuts` 可选**：不传则只报「缺陷区间」，不判定「多切/少切」；传了才做接缝对账。
+- **不新增依赖**：`blackdetect`/`freezedetect`/`silencedetect`/`ebur128`/`-count_frames` 都是 ffmpeg/ffprobe 自带（本机实测 10 分钟总耗时 ≈15 s，640×360）。
+- **失败不阻断**：任一检查超时或解析失败，返回该项 `{"ok": null, "detail": "超时"}`，其余项照常返回；整体 200。
+
+### 11.5 复核流程建议（产品语义，非代码）
+
+1. **三档结论**：`通过` / `待审` / `返工`。取消「复用」（含义与「通过」重叠，且会把「用了旧 take」误记成质量结论）。
+2. **分层检查**：先跑零成本技术检查（黑/冻/静音/帧数/响度）→ 再跑单镜 rubric → 最后才跑整片叙事 rubric；任何一层失败都不必往上烧模型调用。
+3. **人工只复核异常**：默认只把「返工 + 待审 + 技术缺陷」推到人面前，`通过` 项折叠；10 分钟片的人工面从 120 镜降到个位数。
+4. **take 选择以「首选」为准**：AI 分数只做排序建议，`pick` 字段由人写；剪辑台按 `pick > 当前 take > 第 1 版` 解析。
+
+### 11.6 与既有专章的关系
+
+- 第 2 轮的**一致性锚点**（角色卡/场景卡/`s.sceneId`）是 L84 叙事 rubric 的输入，不需要新数据结构。
+- 第 3 轮的**分段渲染与 manifest** 是 L80 接缝对账的数据源，但清单在成功后删除，需要额外保留或重算。
+- 第 5 轮的 **take 栈**是 L85 的落点：审片结论与「首选」都挂在 take 上，不改 `clipList`/`/prod/render`。
+- 第 6 轮的**成本预算**给出审片的时间量级：技术检查 ≈15 s / 10 分钟片，VLM rubric 是 120 次调用，二者差两个数量级。
+- 本章**不改**任何业务代码；所有落点都是 proposal 里的纯函数、只读接口与导出产物。

@@ -566,3 +566,52 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 
 - 本轮另有一个「镜头版本（take）栈前端 MVP（L52）」实现任务，起点同为 `2391afe`，提交 `fc0523f`（`[round-6] 镜头版本: 节点 take 栈与剪辑台版本切换`），bundle 在共享盘 `round6-impl.bundle`。
 - 本调研任务的提交 `bac01ad` **不含**该实现；两者文件无交集（本任务只改 `research/`），由协调方合并。`proposals/段缓存与缓存配额.md` 的 take 配额可直接接该实现的 `js/takes.js`。
+
+## 11. 第 7 轮调研（评估与审片，round-7）
+
+> 本节只记录本轮调研事实；头部全局状态与既有章节由协调方收口，本文不改写。
+
+### 11.1 恢复
+
+- `git clone /trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/repo.bundle /workspace/TelaCanvas`：克隆后直接位于 `explore/long-video`，HEAD `e810764`（`[round-6] research: 收口第 6 轮状态`），`origin/main` = `276168b`；`git status` 干净。
+- 新建分支 `round7/research-eval` 工作；**未建 worktree**，`main` 未动、未 push。
+- 基线复核：`node --test tests/js/*.test.mjs` **76/76 通过**；`python -m unittest discover -s tests/py` **67 例 / 65 通过 / 2 失败**（`test_media_workspace` 的 junction 语义、`test_canvas_host` 的 mie-template 签名漂移），与 round-6 基线一致。
+
+### 11.2 检索与来源
+
+- **17 次检索（英 12 / 中 5）**，来源记录 **39 条**（编号 #268–#306），一手页面抓取 3 次（2 成功、1 不完整），本机实测 **6 组（A–F）**。
+- 来源分布：论文 11 篇（VBench、VBench++、VideoScore、UVE、Q-Align、Q-Eval-100K、G-Eval、FRABench、WCS、NR-VQA 综述、SyncNet 相关）；官方文档/规范 8 个（FFmpeg filters、Netflix 交付规范 ×2、EBU QC 条目库 ×2、ITU-R BT.1702 ×2、PySceneDetect ×2）；官方仓库 1 个（VBench）；行业实践/社区 15 条（中文为主：院线技审、省级广电评分表、央视赛事质控、短剧质检、ComfyUI 质检流水线等）。
+- 中文来源 5 次检索覆盖：VBench 中文解读、影视技审流程、无参考质量评价综述、AI 短剧智能审片、冻帧/黑场检测；英文覆盖：基准体系、MLLM 打分、MLLM 评分协议、ffmpeg 官方滤镜、平台交付规范、口型指标、LLM-as-judge、场景检测、光敏安全、场记/circle take、EBU 响度。
+
+### 11.3 ledger 与 ARCH
+
+- `research/ledger.md` 新增 **L74–L89 共 16 条**，结论分布：**采纳 9**（L76 离散等级评分协议、L78 ffmpeg 缺陷三件套、L79 dHash+MAD 重复检测、L80 接缝音画对账、L81 音画同步时长差、L83 VLM 评分卡、L84 叙事 rubric、L85 circle take 选择、L86 QC 清单与报告）、**试验 1**（L88 集级门禁）、**观望 4**（L74 VBench、L75 VideoScore、L82 SyncNet、L87 光敏安全）、**放弃 2**（L77 BRISQUE/NIQE、L89 FVD/FVMD）。
+- L19（代理指标）、L36（接缝自检）、L58（审片触发重生成）只作前置引用，未重复立条；本轮新增的是它们没覆盖的**结构化评分、技术缺陷、音画同步、叙事/整片评审、take 选择与 QC 报告**。
+- `research/ARCH.md` 新增第 11 节「评估与审片专章」：13 行现有能力盘点（全部按 `e810764` 核对行号）、10 项 10 分钟缺口、8 个扩展点、`POST /prod/check` 建议契约、4 条复核流程建议。
+- 关键盘点修正：`reviewInstruction` 目前只回 `{status, reason}`（`js/director.js` L509-L531）；单节点 `reviewOne` 把**自由文本**写进 `take.verdict`（`js/app.js` L3825-L3826），与批量路径的 `status` 词汇不一致；`manifest` 在渲染成功后即被 `rmtree` 删除（`render_planner.py` L215），接缝对账缺少「预期切点表」。
+
+### 11.4 proposal
+
+- 新增 3 份：`proposals/审片评分卡与复核台.md`（L76+L83+L84+L85）、`proposals/成片缺陷自检与接缝对账.md`（L78+L79+L80+L81）、`proposals/QC 清单与交付审片报告.md`（L86）。
+- 每份含 MVP 边界、文件/函数级改动点、接口与数据结构、验证方式（含本机实测数字）、实现角色、风险与回退；均**不新增依赖、不改 `/prod/render` 契约、不改 `clipList` 形状**。
+- 「零依赖审片闭环」由第 2 份承载：`/prod/check`（只读、锁外）+ ffmpeg 原生滤镜 + dHash/MAD 代理指标 + 复用 take/verdict 与 manifest 的帧数对账；第 1 份负责「评分卡 + 复核队列 + 报告」的前端闭环。
+
+### 11.5 关键结论
+
+1. **长篇审片的正确顺序是「先便宜后昂贵」**：技术缺陷（黑/冻/静音/帧数/响度）在 10 分钟 640×360 上合计约 **15 s**，而逐镜 VLM 审片是 120 次模型调用，两者差两个数量级；先用前者筛掉坏 take，再对幸存者跑 rubric，才可能把人工面从 120 镜压到个位数。**（本机实测 + 推断）**
+2. **ffmpeg 原生滤镜已经能覆盖一半的「审片」**：`blackdetect`/`freezedetect`/`silencedetect`/`ebur128`/`-count_frames` 零新依赖、结果可复核；实测能精确命中 0.5 s 黑场与 1.5 s 冻帧。**（本机实测）**
+3. **但「纯黑」会同时被判成「冻帧」**：11 s 合成片里黑场段 3.041–3.541 同时出现在 `freezedetect` 结果中，规则必须做黑场抑制；`blackdetect` 默认 `d=2.0` 会直接漏掉短视频里的短黑场，必须显式调小。**（本机实测）**
+4. **scene 分数与感知哈希都不能「拿默认参数就用」**：scene 阈值 0.25/0.1 在合成片上只报 2 个切点、0.05 才多报一个 0.05 分的弱切点，正常→冻帧的切点完全检不到；8×8 dHash 在 160px 上对非黑帧**全 0**，必须 16×16 且输入 ≥320px，并用灰度 MAD 兜底。**（本机实测）**
+5. **指标侧的重方法在宿主内没有位置**：VBench 官方安装要 torch+detectron2，VideoScore/Q-Align/SyncNet 要 8B 级或专用权重，BRISQUE/NIQE 要 NSS 特征栈，FVD 更是**集合级**指标（WCS 综述明确指出不能评单条视频）——它们只能外置到 Studio/ComfyUI/GPU 服务，宿主内应停在「rubric 词表 + ffmpeg/Pillow 代理量」。**（文献 + 本机依赖核对）**
+6. **评分卡的关键不是「加一个分」，而是把结论变成可计算的数据**：现在 `verdict` 一处是 `status`、一处是整段自由文本，既不能排序也不能汇总；统一成「三档结论 + 5–6 维离散等级 + 缺陷码 + 必填证据」后，take 选择、集级离群检测、报告导出与返工映射才成立。**（代码核对 + 推断）**
+
+### 11.6 局限与未验证
+
+- **全部实测都在合成素材上**（`testsrc2` + 正弦音），没有 AI 生成的人脸、快速运镜、溶解转场；误报率未知，`testsrc2` 的纹理与真实 AIGC 差异很大。
+- **耗时只代表 640×360**：10 分钟 1080p 的滤镜耗时、抽帧体积（29 MB → 更大）与 `-count_frames`（8.9 s → 更慢）未测。
+- **未跑任何重模型指标**：VBench/VideoScore/Q-Align/SyncNet/ArcFace 均未安装、未下载权重，结论只基于论文与官方安装说明，属「依赖门槛」判断而非效果比较。
+- **未找到**面向「≥10 分钟单条 AI 长片」的端到端评估论文或行业标准；现有基准都是模型级/集合级，院线技审只有定性口径。
+- **集级门禁阈值（±1.5）**来自产品页自述，分制/统计量未知，**不能照抄**；本机也没有真实评分分布可标定。
+- **光敏安全（BT.1702）未实现**：逐帧 `signalstats` 落盘实测 22.5 s + 12.2 MB，2 fps 抽帧又抓不到 >3 Hz 闪烁，MVP 只在报告里显式声明「未做」。
+- **Windows 实机未验证**：`blackdetect`/`freezedetect`/`ebur128` 只在 Linux ffmpeg 7.1.5 跑过；中文路径与 Windows 构建的滤镜可用性未知。
+- **未改任何业务源码/测试/依赖**；素材与脚本在 `/tmp/r7/`，**不入库**；`main` 未动、未 push。
