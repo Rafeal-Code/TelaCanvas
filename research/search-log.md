@@ -595,3 +595,107 @@
 - **未实测** AI 生成素材（含人脸、快速运镜、溶解转场）上的误报率：本轮全部用合成片，`testsrc2` 的纹理与真实 AIGC 差异很大；D 组的耗时只代表 640×360，1080p 会显著变慢。
 - **未实测** SyncNet/ArcFace/CLIP 类模型的显存与秒/帧：未安装、未下载权重，只引用官方/论文口径。
 - **未验证** Windows 实机的滤镜可用性与中文路径：`blackdetect`/`freezedetect`/`ebur128`/`subtitles` 均只在 Linux ffmpeg 7.1.5 上跑过；Windows 构建是否带 `libass`/`freetype` 未知（round-4 已列为遗留）。
+
+## 搜索记录（round-8，传统影视方法论）
+
+- 轮次：8
+- 方向：传统影视方法论（场面调度/镜头语法、连贯性剪辑、场与序列、色彩脚本、声音层次、previz、场记）
+- 规范：一手来源优先（教材/标准/官方文档）；二手（社区/厂商博客）需交叉验证；找不到也记录。
+- 时间均为 Asia/Shanghai（2026-12-15 上午），分钟级近似，按执行顺序记录。
+
+| # | 时间 | 查询词 | URL | 来源类型 | 一句话摘要 | 可信度 |
+| --- | --- | --- | --- | --- | --- | --- |
+| 307 | 07:00 | 180 degree rule eyeline match screen direction film continuity editing | http://www.csun.edu/~med61203/Film%20Art%20Editing.pdf | 大学讲义 PDF（CSUN，Film Art 配套） | 场景空间沿「动作轴线/中心线/180 线」建构；相机只能放在该线一侧的半圆内，否则屏幕方向反转 | 中高（讲义原文，教学口径） |
+| 308 | 07:00 | 同上 | https://open.library.okstate.edu/introfilmtv/part/editing/ | 开放教材（Oklahoma 州立，OER） | 系统给出 cut/dissolve/fade-in/out/wipe 的语义、overlapping 与 elliptical editing、analytical（whole-part-whole）与 constructive（part-part-part）两种场构建逻辑 | 高（教材原文，已抓取） |
+| 309 | 07:01 | 同上 | https://pdfs.semanticscholar.org/299b/6d482d919e6860d384ad705281a4a1a72285.pdf | 论文（"Showing Seeing in Film"） | 180° 规则是制作标准，限制相机待在动作线一侧的半圆内，防止动作方向反转 | 中高（论文 PDF） |
+| 310 | 07:01 | 同上 | https://qualifications.pearson.com/content/dam/pdf/BTEC-Nationals/Creative-Media-Production/2010/Specification/Unit_16_Film_and_Video_Editing_Techniques.pdf | 职业教育规范（Pearson BTEC） | 把剪辑惯例列为考纲条目：continuity、jump-cutting、parallel editing、180° rule、cut/dissolve/fade/wipe、cutaway、shot-reverse-shot、editing rhythm | 中高（考纲原文，说明这些是「应掌握」的行业基本项） |
+| 311 | 07:02 | shot size taxonomy extreme wide long medium close-up coverage master shot insert cutaway | https://nlpr.ia.ac.cn/2011papers/gjhy/gh121.pdf | 论文（中科院自动化所，电影镜头分类） | 把镜头分为 Wide（含 EWS/VWS/WS）、Mid、Close-Up、Extreme-Close-Up、Cut-In、Cut-Away、Two-Shot、OTS，用于自动分类 | 中高（论文分类表，说明该分类可计算） |
+| 312 | 07:02 | 同上 | https://www.intofilm.org/intofilm-production/1863/production-master-the-camera1.pdf | 产业教育 PDF（Into Film） | 景别定义：long/full 全身与环境、mid 腰部以上、close-up 面部或局部、extreme close-up 眼/嘴；并说明 shot-reverse-shot 依赖 180° 规则 | 中高（教育机构材料） |
+| 313 | 07:03 | 同上 | https://open.library.okstate.edu/introfilmtv/part/cinematography/ | 开放教材（OER） | 中景=腰部以上、常用于对话；特写=头部/面部、用于表情与反应镜 | 高（教材原文） |
+| 314 | 07:03 | 同上 | https://www.masterclass.com/articles/the-essentials-of-camera-shots-getting-the-right-shot-and-understanding-film-terminology | 商业教育文章 | 明确 coverage 的定义：两人对话场通常 = master + 两个 OTS + 两个 close-up 共 5 个机位 | 中（二手，但与 #322 交叉一致） |
+| 315 | 07:04 | 同上 | https://www.informit.com/content/images/0321238338/samplechapter/0321238338.pdf | 教材章节 PDF（Shots and Shot Plans） | master shot 的定义：一场戏从开头到结尾的中景或远景，可作为开场建立人物与环境 | 中高（出版教材样章） |
+| 316 | 07:05 | 30 degree rule jump cut match on action graphic match editing | https://www.sjsu.edu/people/drew.todd/courses/c1/s0/editing.pdf | 大学讲义 PDF（SJSU） | 连贯性剪辑清单：180° 系统、shot/reverse-shot、eyeline match、establishing/breakdown/reestablishing、match on action、crosscutting、30° 规则 | 中高（讲义原文） |
+| 317 | 07:05 | 同上 | https://ualresearchonline.arts.ac.uk/id/eprint/21187/2/6679.pdf | 论文（Attentional Theory of Cinematic Continuity，UAL 仓库） | 30° 规则：同主体新镜与旧镜夹角至少 30° 或景别显著不同，否则成为 jump cut；match-action 切点应与动作发起同刻、同屏幕位置 | 高（论文全文） |
+| 318 | 07:05 | 同上 | https://core.ac.uk/download/pdf/11305713.pdf | 论文（CORE 镜像） | 同上，另给出经典镜头序列：establishing → 逐渐靠近 → OTS/single → 正反打 → re-establishing | 中高（同一论文镜像，交叉验证） |
+| 319 | 07:06 | 同上 | https://filmanalysis.yale.edu/editing/ | 大学课程网站（Yale Film Analysis） | 逐条定义 cheat cut、crosscutting、cut-in/cut-away、dissolve、iris、jump cut、establishing/reestablishing、shot/reverse-shot、superimposition | 高（课程原文，已抓取） |
+| 320 | 07:07 | master shot coverage shot list over-the-shoulder insert cutaway | https://howtofilmschool.com/dictionary/coverage-film/ | 教学词条 | master=从开场到结束的广角、建立地理与 blocking；OTS=在一人身后朝另一人取景，维持连接与屏幕方向 | 中（教学站点） |
+| 321 | 07:07 | 同上 | https://storyflow.so/blog/how-to-make-a-shot-list-2026 | 商业博客（2026） | 两人对话场的典型覆盖是 5–8 个机位：master、双向 OTS、双向 single、insert | 低-中（产品博客，与 #314 一致） |
+| 322 | 07:08 | Pixar color script production process color keys light temperature | https://www.khanacademy.org/computing/pixar/art-of-lighting/introduction-to-virtual-lighting/v/master-light | Pixar 官方教学（Khan Academy 合作） | 每个场景挑几个镜头先画 color keys，确定光向、光色、大气与明度结构，再交给灯光组 | 高（Pixar 官方课程） |
+| 323 | 07:08 | 同上 | https://www.cgw.com/Publications/CGW/2010/Volume-33-Issue-7-July-2010-/More-Toys-Than-Ever-Before.aspx | 行业媒体（Computer Graphics World） | 《Toy Story 3》流程：color script → 每场 2–3 张 color keys（颜色/明度/情绪）→ master lighters 铺全序列 | 中高（产业报道，与 #322 互证） |
+| 324 | 07:09 | 同上 | https://www.productiondesignerscollective.org/how-do-you-define-production-design-for-animation/ | 行业访谈 | 先做全片 color script 映射每段的色彩与光，再逐镜设计光位与光质，产出 color keys 给 VFX | 中高（从业者一手叙述） |
+| 325 | 07:09 | 同上 | https://tothecut.com/guides/color-and-look/creating-a-colour-script-for-a-feature-film/ | 实操指南 | 为地点/关系/心境分配颜色；刻意让某色稀缺以增强冲击；每个节拍先定明暗三区再上色 | 中（二手指南，与 #323 一致） |
+| 326 | 07:10 | animatic previz storyboard timing workflow previsualization | https://www.adobe.com/uk/creativecloud/animation/discover/animatics.html | 厂商文档（Adobe） | animatic=会动的分镜，用于测试时长、节奏与叙事是否传达清楚；早期是拍下画稿再剪 | 中高（厂商定义，行业通用） |
+| 327 | 07:10 | 同上 | https://app.learn-one.autodesk.com/solutions/previsualization-software | 厂商文档（Autodesk） | previs 包括 storyboard、animatic、shot list、照片与 3D 预演，用于在正式制作前排除代价高昂的错误 | 中（厂商科普） |
+| 328 | 07:11 | 同上 | https://ic.media.mit.edu/Publications/Thesis/scottMS/HTMLscott/ | 学位论文（MIT） | storyboard 传达镜头流、布景与剪辑意图；是「电影人工作台」的核心数据结构 | 中高（论文） |
+| 329 | 07:11 | 同上 | https://www.merriam-webster.com/dictionary/animatic | 词典 | animatic 定义：带声轨的初步镜头/画面序列，用于在定稿前判断效果 | 中（词典，定义层面） |
+| 330 | 07:12 | script supervisor continuity log shot numbering take slating | https://www.adobe.com/uk/creativecloud/video/discover/shooting-script.html | 厂商文档（Adobe） | 场记负责连续性（服装/道具/视线），记录哪条 take 台词最好、哪些镜头需要 pickup 来衔接 | 中高（厂商文档，与 round-7 #290 同源但不同页） |
+| 331 | 07:12 | 同上 | https://www.studiobinder.com/blog/how-to-use-a-film-slate/ | 行业博客 | 场记板必备 Head ID：Scene / Take / Roll；这是剪辑识别素材的最小信息集 | 中（行业博客） |
+| 332 | 07:13 | 同上 | http://staylor-made.com/wp-content/uploads/2011/12/Video-Logging-Instructions.pdf | 表格说明 PDF | 场记表按「场/镜」编号，同场换机位用 27A/27B/27C 递增字母；记录时码与备注 | 中（工具说明，可与 #331 互证） |
+| 333 | 07:13 | 同上 | https://scriptease.app/templates/script-supervisor/ | 行业模板 | 连续性表覆盖 beats、wardrobe、hero props、screen direction、eyelines 与 resets | 中（模板产品页，字段名可参考） |
+| 334 | 07:14 | sound design layers dialogue ambience room tone foley music silence | http://eprints.bournemouth.ac.uk/36627/1/BFI%20Sound%20Design%20%26%20Mixing%20Handbook.pdf | 行业手册（BFI，开放仓库） | sound designer 统筹对白、Foley、Atmos 环境、音乐编辑与混音，是「声音的摄影指导」 | 高（行业手册原文） |
+| 335 | 07:14 | 同上 | https://ohiostate.pressbooks.pub/introfilm/chapter/sound-editing/ | 开放教材（OER） | split edit：前场声音延续到后场画面=L cut；后场声音先于画面=J cut，并给《Matrix》闹钟为例 | 高（教材原文） |
+| 336 | 07:15 | 同上 | https://dl.acm.org/doi/full/10.1145/3772318.3790870 | 论文（CHI 2026，SoundStager） | 声音分层：on/off-screen、diegetic/non-diegetic、soundmark/archetype；分层要同时考虑透视与叙事位置 | 中（会议论文页，未读全文） |
+| 337 | 07:15 | 同上 | https://www.adobe.com/creativecloud/video/discover/sfx-for-video.html | 厂商文档 | 建议给音效打 ambience/room tone/footsteps/dialogue 标签，并给所有音效加入淡入淡出 | 中（厂商实践建议） |
+| 338 | 07:16 | J-cut L-cut sound bridge split edit | https://helpx.adobe.com/in/premiere/desktop/edit-projects/trim-clips/perform-j-cuts-and-l-cuts.html | 官方文档（Adobe Premiere） | J cut=后场声音先于画面进入，制造预期；L cut=前场声音延续到后场画面 | 高（官方文档） |
+| 339 | 07:16 | 同上 | https://support.apple.com/zh-hk/guide/final-cut-pro/ver1632d82c/10.5/mac/10.15.6 | 官方文档（Apple FCP） | split edit 在时间线上呈 L/J 形，音频起止与画面错开 | 高（官方文档） |
+| 340 | 07:17 | github screenplay fountain format scene numbering shot list parser | https://fountainformat.com/ | 格式官方站 | Fountain 是纯文本剧本标记语言（John August & Stu Maschwitz），人可读、软件无关 | 高（格式官方站） |
+| 341 | 07:17 | 同上 | https://pkg.go.dev/github.com/rsdoiel/fountain | GitHub 包文档（Go） | Fountain 解析器把文档拆成元素，场景标题上带 `SceneNumber` 字段——说明「场号」在格式层是可寻址的 | 中高（包文档，含结构体字段） |
+| 342 | 07:18 | automatic shot scale classification film shot type detection dataset | https://arxiv.org/pdf/2008.03548 | 论文（SGNet，MovieShots） | 用「主体引导」双流网络分别分类景别与运镜；发布 MovieShots（46K 镜、7K 预告片） | 高（论文原文） |
+| 343 | 07:18 | 同上 | https://www.nature.com/articles/s41598-023-43281-w.pdf | 论文（Scientific Reports 2023，LWSRNet/FullShots） | 轻量弱语义网络做景别（6 类）与运镜（8 类）分类；FullShots 27K 镜 / 19 部影片，类别依 Arijon《Grammar of the Film Language》 | 高（期刊论文） |
+| 344 | 07:19 | 影视 景别 远景 全景 中景 近景 特写 定义 镜头语言 | https://aetc.sicnu.edu.cn/p/0/?StId=st_app_news_i_x505 | 高校教学讲义（四川师大） | 特写=肩部以上或局部，几乎无环境，用于强调与刻画内心 | 中高（高校讲义） |
+| 345 | 07:19 | 同上 | https://nic.upc.edu.cn/2012/0217/c183a4372/pagem.htm | 高校教学页面（中国石油大学华东） | 全景=事物全貌不含周围环境，交代环境与大幅度动作；中景=膝部以上，兼顾环境与交流 | 中（高校教学页面） |
+| 346 | 07:20 | 同上 | https://ysxy.masu.edu.cn/2026/0615/c2536a79849/page.htm | 高校教案（2025-2026） | 景别按呈现范围分为特写/近景/中景/全景/远景五级，各承担不同叙事与情感职能 | 中（教案） |
+| 347 | 07:20 | 轴线 180度 越轴 30度法则 视线匹配 | https://higher.smartedu.cn/course/6621a2efbb5c5a80256b330f | 国家高等教育智慧教育平台课程 | 轴线分方向/运动/关系三类；给出 6 种合理越轴法（运动镜头、远景、特写、主观镜头、齐轴镜头、改变主体运动方向） | 高（国家级平台课程大纲） |
+| 348 | 07:21 | 同上 | http://jclab.whu.edu.cn/whdxwzcs/syjh/jhkj/2425.shtml | 高校教学课件（武汉大学） | 机位保持在运动轴/方向轴同侧，则多镜头的方向与位置关系一致；否则称「跳轴」 | 中高（高校课件） |
+| 349 | 07:21 | 场面调度 走位 纵深 前景 后景 | https://cinehello.com/m/mstream/13889 | 行业社区（影视工业网） | 纵深调度=演员在前景与后景间移动，可用固定机位、摇摄、移动摄影三种拍法；摇摄可连接两个表演区 | 中（行业译文/经验） |
+| 350 | 07:22 | 同上 | https://www.6pian.cn/news/9655.html | 商业教学文章 | deep staging 让角色间距拉大以强调纵深；planar staging 把人物压在平面 | 低-中（二手，与 #349 一致） |
+| 351 | 07:22 | 同上 | https://satimas.com/film-blocking/ | 商业文章 | 场面调度=人物调度（位置/动作/路线）+ 镜头调度（位置/角度/距离/运动），人物调度是核心 | 低-中（商业站，但与教材口径一致） |
+| 352 | 07:23 | 色彩脚本 color script 动画电影 制作流程 | https://www.docin.com/touch_new/preview_new.do?id=4690153731 | 文档分享（转载教材） | 色彩剧本是一连串彩色场景画稿，由美术指导在故事板中择取关键草图，按情绪设定场景色彩组合 | 低（转载来源不明；仅作「中文术语存在」证据，结论不依赖它） |
+| 353 | 07:23 | 同上 | https://www.renderbus.com/share/post-id-1032/ | 行业媒体（渲染农场） | Pixar 流程四阶段：创意/预制作/制作/后制作；预制作阶段解决技术与美术方向 | 中（二手流程介绍） |
+| 354 | 07:23 | 同上 | https://storyboardworld.com/【分镜教程】色彩与光影的情感表达/ | 教学博客 | 逆光=剪影/神秘，顶光=眼窝阴影/压迫，光位与情绪有稳定对应 | 低-中（教学博客，作为词表参考） |
+| 355 | 07:24 | 动态分镜 animatic 预演 previz 流程 | https://fve.bfa.edu.cn/info/1098/3238.htm | 高校机构文章（北京电影学院） | Previz 分 Pitchviz/Techviz/on-set/Postviz；用低模与简单动画展示走位、取景、机位与运动 | 中高（院校机构文章） |
+| 356 | 07:24 | 同上 | https://icci.sjtu.edu.cn/news/view/552 | 高校讲座报道（上海交大 ICCI） | 同一套 previs 定义与工具链（iClone/Maya），强调在拍摄前预览 | 中（讲座报道） |
+| 357 | 07:25 | 同上 | https://www.163.com/dy/article/G9Q3VM2I05268BP2.html | 行业媒体（网易） | 动态分镜（Animatic）=加入时间因素的故事板，包含整段镜头序列的关键节奏；早期就是按时间排的故事板 | 中（二手，与 #326 互证） |
+| 358 | 07:25 | WH/T 105-2024 三维动画镜头预演制作流程规范 | https://hbba.sacinfo.org.cn/stdDetail/c3abc7045089cb7582f370cada63bcf2d9d6cd3813b2ff3e908390bce0d6b634 | 国家标准信息平台（全国标准信息公共服务平台） | WH/T 105-2024《三维动画镜头预演制作流程规范》：2024-12-11 发布、2025-03-11 实施，文化和旅游部批准，归口全国动漫游戏产业标准化技术委员会 | 高（官方标准平台） |
+| 359 | 07:26 | 同上 | https://travel.cnr.cn/dsyjdt/20241216/t20241216_527010621.shtml | 新闻（央广网） | 文旅部一次发布六项行业标准，含 WH/T 104-2024 与 WH/T 105-2024 | 中高（官方媒体，交叉验证 #358） |
+| 360 | 07:26 | 同上 | https://www.cnis.ac.cn/wap/dh/bydt/kydt_1/202412/t20241225_59278.html | 标准化机构（中国标准化研究院） | 摘编确认该标准「规定了三维动画制作中镜头预演工作的制作流程」 | 中高（机构舆情摘编） |
+| 361 | 07:27 | 场记 场号 镜号 场记单 连续性 | https://www.zdic.net/hans/%E5%A0%B4%E8%A8%98 | 词典（汉典） | 场记逐镜记录镜头号码、拍摄方法、长度、动作对白、音响、布景道具服装化妆等，供衔接、补拍、剪辑、配音使用 | 中高（词典词条，定义完整） |
+| 362 | 07:27 | 同上 | https://cinehello.com/morning/downloads/264760?client_id=625108 | 行业模板（影视工业网） | 场记单字段：场次/镜头/次数；无分镜本时按 1,2,3 排镜号，有分镜本时按分镜本记 | 中（模板说明） |
+| 363 | 07:27 | 同上 | https://www.1905.com/m/news/touch/1581590.shtml | 行业媒体（电影网） | 场记负责给素材「起名字」：几场几镜、何时拍、注意事项；多机位时一人对多机位 | 中（行业科普） |
+| 364 | 07:28 | 平均镜头长度 ASL 剪辑节奏 节奏曲线 | https://d3qi0qp55mx5f5.cloudfront.net/teaching/i/basic_pages_sidebar_downloads/Tsivian.pdf | 论文（Critical Inquiry，2008，Tsivian） | ASL 只能做影片间比较、看不到片内起伏；cinemetrics 逐镜存长度并画「涨落」，可看复杂剪辑模式 | 高（期刊论文 PDF） |
+| 365 | 07:28 | 同上 | http://journal2.cqupt.edu.cn/jcuptssecn/html/2023/6/20230617.html | 学术期刊（重庆邮电大学学报，2023） | 用 ASL 与镜头长度分析《桥》《雨》：镜头越短，诗意氛围越浓；节奏与情绪互补 | 中高（期刊论文） |
+| 366 | 07:29 | 同上 | https://www.ici.pku.edu.cn/info/1035/1281.htm | 高校研究机构（北京大学文化产业研究院，邱章红） | 《间接伤害》105 分钟 / 2263 镜 / 131 场 / 5 序列 → ASL≈3 s、平均场长≈48 s、平均序列≈21 min | 中高（学者文章，给出可复算的比值） |
+| 367 | 07:29 | 同上 | https://digitalhumanities.nju.edu.cn/en/student-homework/69ae7fa426fbb1f905/ | 高校课程作业（南京大学） | 《银翼杀手》ASL 6.1 s、中位 4.1 s、最长 65.6 s、最短 0.3 s；并给出好莱坞 ASL 历史曲线 | 中（学生作业，方法透明、数值可核） |
+| 368 | 07:30 | 影视剪辑 主镜头 过肩 插入镜头 空镜 覆盖 | https://www.intofilm.org/intofilm-production/1863/production-master-the-camera1.pdf | 产业教育 PDF | shot-reverse-shot 必须遵守 180° 规则，否则观众无法理解空间；用于两人对话的近景交替 | 中高（与 #312 同源，补充覆盖语义） |
+
+## 抓取/交叉验证记录（round-8）
+
+| 时间 | 动作 | URL | 结果 |
+| --- | --- | --- | --- |
+| 07:00 | WebFetch 教材正文 | https://open.library.okstate.edu/introfilmtv/part/editing/ | 成功：拿到 transitions（cut/dissolve/fade-in/out/wipe）、overlapping/elliptical editing、analytical（whole-part-whole，含 establishing/reestablishing）与 constructive（part-part-part）完整定义 |
+| 07:06 | WebFetch 课程页 | https://filmanalysis.yale.edu/editing/ | 成功：拿到 cheat cut、crosscutting、cut-in/cut-away、dissolve、iris、jump cut、establishing/reestablishing、shot/reverse-shot、superimposition 的定义与片例 |
+| 07:25 | 交叉验证标准 | https://hbba.sacinfo.org.cn/... + https://travel.cnr.cn/... | 成功：标准号、名称、发布日期（2024-12-11）、实施日期（2025-03-11）、批准部门（文化和旅游部）在官方平台与官方媒体两侧一致 |
+
+## 本机实测（round-8，Linux + ffmpeg 7.1.5，非提交内容）
+
+> 目的：验证「节奏曲线能不能只靠 clips 算」「转场能不能被零依赖检出」「帧差能不能判 match/跳切」。素材全部合成，脚本与产物在 `/tmp/r8/`，**不入库**。
+> 测试机：5 vCPU / 9 GB / 无 GPU；本轮环境**没有 Pillow / numpy / aiohttp**，帧分析用 ffmpeg `rawvideo gray` + 纯 Python 灰度统计。
+
+| # | 实验 | 命令要点 | 结果 |
+| --- | --- | --- | --- |
+| A | 节奏曲线只靠片段时长 | 8 段 6/2/9/3/7/1.5/5/4 s → concat 成 37.5 s；`ffprobe format=duration` 逐段 | ASL **4.69 s**、中位数 **4.5 s**、极差 **7.5 s**、最长 9 s、最短 1.5 s；成片 37.5 s = 900 帧 @24 fps。若按 `SHOT_SECONDS.default=5` 规划 8 镜为 40 s，**实际少 2.5 s（-6.3%）**——规划曲线与实测曲线必须分开标注 |
+| B | 淡入淡出能否零依赖检出 | `fps=4,signalstats,metadata=print:key=lavfi.signalstats.YAVG` 逐帧输出亮度 | 淡入淡出版：**24.9→50.9→78.1→104.3→121.9**（1 s 单调上升），片尾 **122.0→113.4→86.0→59.4→33.5**；无淡变版全程 **119.8–122.0**。4 fps 就够区分，无需逐帧 `signalstats` |
+| C | 切点帧差能否判 match cut / jump cut | 控制场景：白色方块在灰底上运动；A 段末与 B 段首比较灰度 MAD，并跟踪亮块质心 | match（动作延续）边界 MAD **0.57**、0.5 s 质心位移 **+30 px**；jump（同构图静止）边界 MAD **0.57**、位移 **0 px**；换景别/机位（crop+scale）边界 MAD **22.44**。**结论：帧差无法区分「好 match」与「坏跳切」，只有质心方向/速度连续性有区分力**，且要求有可追踪主体 |
+
+- 关键结论（供 ledger/ARCH 引用）：①节奏指标用 clips 的时长即可算，零依赖、毫秒级；但前端只有规划时长，实测要服务端补字段；②淡入淡出是**可检出**的（4 fps 亮度曲线），但宿主当前**不能生成**（`concat` 硬切）；③任何「用帧差判连贯性」的方案都不成立，L92/L93 只能停在文本层 + 人工首尾帧。
+
+## 未找到 / 局限（round-8）
+
+- **未找到** 面向「AI 生成长片」的传统影视方法论适配论文：现有来源都是真人电影/动画的教材、标准与产业实践，没有一篇讨论「单镜 5 秒、无真实拍摄、不可重拍」条件下的覆盖/轴线/转场。
+- **未找到** 中文公开的「色彩脚本」一手教材页面：中文结果多为转载与商业博客（#352 来源不明），最终结论只依赖 Pixar 官方课程（#322）与产业报道（#323/#324）。
+- **未验证** WH/T 105-2024 的**正文条款**：只确认了标准号、名称、发布/实施日期与归口单位；标准全文需付费/授权，未读到「预演分几个阶段、每阶段交付什么」的细则。
+- **未验证** 模型对景别/轴线/色温提示词的遵从度：本轮没有任何 AI 生成样片，所有「适配性」判断都基于代码结构与教材定义，不是效果对比。
+- **未实测** `shotSizeOf` 词表在真实英文分镜上的召回：没有语料，只有构造用例。
+- **未实测** 48 秒/场的普适性：来自一部 105 分钟电影（#366），不是规范；AI 片镜头更短，场长分布会不同。
+- **未验证** Windows 实机：本轮全部实验在 Linux ffmpeg 7.1.5 上完成；本轮环境缺 Pillow/aiohttp，Python 基线未能复跑（JS 76/76 已复跑）。
+

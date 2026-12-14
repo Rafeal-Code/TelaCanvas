@@ -3,6 +3,8 @@
 > 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。第 4 轮（L37–L47）：音频/对白/口型/字幕。第 5 轮（L48–L61）：交互与可编辑性。第 6 轮（L62–L73）：成本与资源预算。第 7 轮（L74–L89）：评估与审片。
 > 第 5 轮行号按 HEAD `66eb815`；第 6 轮行号按 HEAD `2391afe` 实测；**第 7 轮行号按 HEAD `e810764`（含 take 栈）实测**。链接里的 worktree 路径沿用前几轮写法（`/workspace/explore-longvideo`），实际文件与行号以本仓库 HEAD 为准。
 
+> 第 8 轮（L90–L102）：传统影视方法论。行号按 HEAD `7ed97e2` 实测；本轮未建 worktree，链接路径为 `/workspace/TelaCanvas`（与前几轮 `explore-longvideo` 指向同一份代码）。每条新增条目附「与既有条目的区别」，用来回答「为什么不是 L6/L16/L36/L85 的重复」。
+
 评分口径：适配性 5 = 现有模块可直接承接、零外部依赖；1 = 需改模型/换引擎/推翻数据结构。
 结论四档：采纳（本轮落地）、试验（下轮做小样）、观望（条件不成熟）、放弃（与本仓库边界冲突）。
 
@@ -1182,3 +1184,185 @@
 - **落地成本**：不可行（宿主内）。
 - **风险局限**：小样本上方差极大；对单条长片无意义；容易被「统计上合理但内部矛盾」的样本骗过。
 - **结论**：**放弃**。不进入任何审片路径。
+
+---
+
+## L90 景别体系与覆盖拍摄（master / OTS / insert / cutaway）
+
+- **名称/出处/年份**：经典镜头语法（远景/全景/中景/近景/特写五级）与 coverage；Oklahoma 州立开放教材《Introduction to Film & TV》Cinematography 章（景别定义）与 Editing 章（analytical / constructive editing、establishing / reestablishing shot）、Into Film《Master the camera》教学 PDF、InformIT《Shots and Shot Plans》章、MasterClass「Camera Shots」、HowToFilmSchool「Coverage」词条（2015–2024，教材与产业教育口径）。
+- **解决的问题**：分镜每镜只有一段英文提示词，没有景别与覆盖结构；同一场对话戏可能全是中景，剪辑时没有可切的正反打与插入，只能硬拼。
+- **核心思路**：一场戏按 coverage 组合配镜——主镜头交代空间与走位、过肩建立对话、单人近景给反应、插入给信息、切出给省略；景别承担固定职能（远/全=交代，中=对话，近/特=情绪）。
+- **依赖**：无（纯文本层，不引入视觉分类模型）。
+- **对本仓库适配性**：**4**。`STORY_SKILL.board` 已写「用景别变化引导注意」（[js/director.js L29](file:///workspace/TelaCanvas/js/director.js#L29)），场景卡第 4 列已是「可用机位」（[js/consistency.js L132](file:///workspace/TelaCanvas/js/consistency.js#L132)、L151），但 `STORYBOARD_FORMAT` 只要求「一段英文提示词」（L60-L61），`parseShots` 只按标题切段（L93-L110），没有任何字段承载景别；`AUDIT_CODES` 的 7 条规则也不查覆盖（L252-L260）。
+- **落地成本**：低。纯函数 `coverage()`（按场统计 master / OTS / single / insert 缺项）+ 分镜提示词加一句覆盖要求 + 复用现有检查面板多一行。
+- **风险局限**：文本声明 ≠ 画面事实，模型对 wide/medium/close 的遵从度未验证；`rememberStoryboard` 的 8 镜上限（L234-L247）会让「一场 5–8 个机位」刚好卡满，长片必须按场分批；覆盖清单会鼓励机械配镜。
+- **与既有条目的区别**：L6 是 VideoGen-of-Thought 的「五维约束 + 逐镜自校验」（角色/背景/因果/运镜/光照的跨镜一致性），L16 是「分镜一致性清单」（角色/服装/场景/光向/禁用词），两者都不管**景别结构**；L90 只回答「这场戏有没有可剪的覆盖」。
+- **结论**：**采纳**（只做「场级覆盖清单 + 缺项提示」，不阻断；见 `proposals/镜头语法与节奏检查.md`）。
+
+---
+
+## L91 180° 轴线 / 视线匹配 / 运动方向（screen direction）
+
+- **名称/出处/年份**：连贯性剪辑三件套（axis of action / 180° rule、eyeline match、screen direction）；Yale《Film Analysis》Part 4 Editing（cheat cut、cut-in/cut-away、eyeline match）、Oklahoma 州立开放教材 Editing 章、CSUN《Film Art》讲义 PDF（轴线与 180° 系统）、国家高等教育智慧教育平台「轴线原则」课程（方向/运动/关系三类轴线，6 种合理越轴法）、武汉大学教学课件（跳轴定义）。
+- **解决的问题**：同场相邻两镜若机位跨轴，观众会以为人物换了位置、或两人看向同一侧；现在只有提示词里一句「逐镜核对轴线」（L31），没有任何可判定规则，模型也不保证遵守。
+- **核心思路**：在场景卡上显式声明轴线与机位侧（如 `A→B｜东侧`），逐镜检查三件事：视线方向词是否与上一镜互补、主体运动方向是否连续、是否带「越轴」豁免标记；违反报 `cross-axis`。
+- **依赖**：无。
+- **对本仓库适配性**：**4**。`parseScenes` 已保留「可用机位」列（[js/consistency.js L132](file:///workspace/TelaCanvas/js/consistency.js#L132)、L151），`shotAnchorLine` 已把场景锚点注入每镜（L236-L250），`AUDIT_CODES` 只有 7 条且**没有轴线**（L252-L260）；加一条规则即可复用现有 `auditPanelHtml` 展示（[js/app.js L1068-L1076](file:///workspace/TelaCanvas/js/app.js#L1068-L1076)）。
+- **落地成本**：低（1 条规则 + 场景卡约定 + 提示词一句）。
+- **风险局限**：中文方向词歧义大（「画面左侧」/「向左走」/「从右入画」）；空镜与主观镜天然无视线；规则易误报，必须留「本镜有意越轴」的豁免标记；真正的判定要看画面，文本只能抓「没写」。
+- **与既有条目的区别**：L6 只在提示词里要求模型自查轴线，没有判定；L16 的规则表不含轴线；L91 把轴线变成**可计算字段 + 规则码**，并把越轴从「错误」改成「需声明」。
+- **结论**：**采纳**（规则 + 场景卡约定，配 L16 的检查面板）。
+
+---
+
+## L92 30° 规则与跳切（30-degree rule / jump cut）
+
+- **名称/出处/年份**：30° 规则（同主体相邻两镜机位至少变化 30°，否则成 jump cut）；San José 州立大学《Film Form, Part IV: EDITING》讲义、UAL《The Attentional Theory of Cinematic Continuity》（含 30° 规则与 jump cut 的经典表述）、Yale《Film Analysis》「jump cut」词条。
+- **解决的问题**：AI 分镜很容易连续两镜写「同一机位同一景别」，剪起来就是跳切；现有规则只查文本复制（`DUPLICATE` 比对前 16 字，[js/consistency.js L309-L321](file:///workspace/TelaCanvas/js/consistency.js#L309-L321)），查不出「构图相同但文字不同」。
+- **核心思路**：用「景别词 + 机位/角度词 + 主体朝向」三元组近似判断相邻镜是否只差 <30°；若景别相同且无角度变化词，报 `jump-cut` 风险，提示改机位或改景别。
+- **依赖**：无（中英词表）。
+- **对本仓库适配性**：**2**。仓库没有机位角度数据（video 节点只有 `aspect/mp/seconds`，[js/board-graph.js L134](file:///workspace/TelaCanvas/js/board-graph.js#L134)），运镜是自由英文；本机实验 C 组还证明**切点帧差无法区分「好 match」与「坏跳切」**，只能靠文本词表，误报率不可控。
+- **落地成本**：低（词表 + 规则），但标定成本高。
+- **风险局限**：词表覆盖不了「同侧 45° 摇」这类合法变化；蒙太奇式跳切会被误杀；中英混写要两套词表。
+- **与既有条目的区别**：L16 的 `duplicate` 只查文字复制；L92 查的是「构图近似导致的跳切风险」；也不重复 L36（成片接缝检测，属于物理瑕疵）。
+- **结论**：**试验**（先在一份真实分镜上量误报率，再决定是否进默认规则）。
+
+---
+
+## L93 动作匹配 / match cut（cut on action）
+
+- **名称/出处/年份**：match on action / matched exit-entrance、graphic match；UAL《The Attentional Theory of Cinematic Continuity》（match-action 的注意机制与「切点落在动作发起处」）、Yale《Film Analysis》（cut-in / cut-away、eyeline）、Oklahoma 州立教材（overlapping / elliptical editing）。
+- **解决的问题**：分镜每镜独立生成，「手伸向门把」下一镜「门已开」，中间动作缺一段，剪起来是跳的；提示词只写了一句「上一镜的落点要能接下一镜起点」（L31），没有检查。
+- **核心思路**：相邻镜做「落点—起点」配对：抽上一镜末句与下一镜首句的动作/持物/朝向，要求共享至少一个动作名词或状态词；不匹配则提示补过渡镜或改写下一镜首句。
+- **依赖**：无。
+- **对本仓库适配性**：**3**。文本可做；但本机实验 C 组显示切点帧差对 match 与 jump 都是 0.57，**画面层无法自动判定**，只能做文本配对 + 人工看首尾帧（`export_frame` 已有，[media_cli.py L193-L225](file:///workspace/TelaCanvas/media_cli.py#L193-L225)；`/prod/frame` [server.py L594-L612](file:///workspace/TelaCanvas/server.py#L594-L612)）。
+- **落地成本**：低（纯函数 + 首尾帧对照入口）。
+- **风险局限**：中文动词同义（推/递/塞）需要词表；AI 单镜内部动作常不完整，配对通过也不代表生成正确；跨场不能要求配对。
+- **与既有条目的区别**：L16 查「有没有写角色/服装/光向」，不查**镜间动作落点**；L36 查成片接缝的物理瑕疵；L93 查叙事动作是否连续。
+- **结论**：**试验**（文本配对先上，帧对照只做人工入口）。
+
+---
+
+## L94 场 / 序列结构（进入—升级—退出）与场景预算
+
+- **名称/出处/年份**：scene / sequence 结构（analytical editing 的 whole-part-whole；sequence 为同一目标下数场升级）；量化参照为北京大学文化产业研究院邱章红对《间接伤害》的统计（105 分钟 / 2263 镜 / 131 场 / 5 序列 → 平均镜长 3 秒、平均场长 48 秒、平均序列 21 分钟）；Oklahoma 州立教材 Editing 章。
+- **解决的问题**：现有规划只到「三幕 + 节拍 + 总镜数」（`planLongVideo`，[js/story-plan.js L55-L83](file:///workspace/TelaCanvas/js/story-plan.js#L55-L83)），没有「场」这一层；10 分钟按 5 秒/镜是 120 镜，但没人知道该分几场、每场几镜、每场有没有转折。
+- **核心思路**：场是「目标—阻力—选择—结果」的最小单位，序列是同一目标下 3–5 场的升级；按 48 秒/场估算 10 分钟约 12–13 场、每场 9–10 镜，正好逼近 8 镜/批上限，因此**分批单位应是「场」而不是「8 镜」**。
+- **依赖**：无。
+- **对本仓库适配性**：**4**。`parseBeats` 已产出「幕-节拍｜地点·时段｜秒数｜变化」（[js/director.js L259-L287](file:///workspace/TelaCanvas/js/director.js#L259-L287)），`parseScenes` 已有场号（[js/consistency.js L126-L156](file:///workspace/TelaCanvas/js/consistency.js#L126-L156)）；缺的只是「场级预算 + 每场转折检查」纯函数。
+- **落地成本**：低。
+- **风险局限**：48 秒是单部影片统计而非规范；AI 片常用 5–10 秒镜头，场长分布会不同；「转折」判定仍要靠 LLM 或人。
+- **与既有条目的区别**：L1 是 logline→节拍的分层生成，L2 是三幕时长占比，L84 是跨场叙事 rubric；L94 补的是**场/序列这一级的预算与结构检查**，并给出「按场分批」的工程结论。
+- **结论**：**采纳**（预算与检查进 proposal；「按场分批」作为实现建议，不改渲染器）。
+
+---
+
+## L95 转场语法（淡入淡出 / 叠化 / 擦除 / J-L cut）
+
+- **名称/出处/年份**：转场语法；Oklahoma 州立教材 Editing 章（cut / dissolve / fade-in/out / wipe 的语义）、Yale《Film Analysis》（dissolve / iris / superimposition）、Adobe Premiere 与 Apple Final Cut Pro 官方文档（J-cut / L-cut 即 split edit）、Ohio State《Close-Ups》Sound and Editing 章。
+- **解决的问题**：现在成片只有硬切：`build_render_plan` 把每段 `concat` 起来（[render_planner.py L424](file:///workspace/TelaCanvas/render_planner.py#L424)），剪辑台只传 `{id,start,end,path}`（[js/app.js L3633-L3638](file:///workspace/TelaCanvas/js/app.js#L3633-L3638)），没有任何转场字段；而「十年后」「同一时刻另一地」这类叙事需要淡入淡出、叠化与声音先入。
+- **核心思路**：转场是语法不是特效：cut=同时同地、dissolve=时间省略或情绪连接、fade=段落结束、J/L cut=声音先于/晚于画面；要落地必须由渲染器支持 `xfade`/`afade`，或由生成端把转场烧进镜头首尾。
+- **依赖**：ffmpeg `xfade`/`fade`/`afade`（自带），但要改渲染命令与剪辑台数据。
+- **对本仓库适配性**：**2**。`/prod/render` 契约被冻结（round-3/6/7 反复强调不得改），`clipList` 形状固定为 `{id,start,end,path}`（[js/takes.js L105-L125](file:///workspace/TelaCanvas/js/takes.js#L105-L125)），音频与视频同段同长（render_planner L405-L422 用同一个 `duration` 做 `apad/atrim`），**J/L cut 在当前数据结构里无法表达**。
+- **落地成本**：中高（渲染器 + 数据模型 + 前端）。
+- **风险局限**：`xfade` 会重编码且改变总长，接缝与时长对账要重算；AI 单镜首尾帧不可控，叠化可能叠出鬼影；淡入淡出能被 4 fps 亮度曲线廉价检出（本机实验 B：淡入 24.9→121.9、无淡变稳定 120–122），但「检出」不等于「生成」。
+- **与既有条目的区别**：L36 是「成片接缝检测」（找瑕疵），L95 是「转场语法根本没有表达通道」；L48–L61 讨论时间线与导出格式，没有讨论转场语义。
+- **结论**：**观望**（MVP 只在分镜提示词里允许「首帧/末帧为黑」这类可烧录转场，不改渲染契约）。
+
+---
+
+## L96 节奏曲线（镜头长度分布，而非平均镜长）
+
+- **名称/出处/年份**：cinemetrics 的镜头长度分布与节奏曲线；Yuri Tsivian《"What Is Cinema?" An Agnostic Answer》（Critical Inquiry，2008）明确指出 ASL 只能做影片间比较、看不到片内起伏，cinemetrics 逐镜存长度并画「涨落」；重庆邮电大学学报（2023）用 ASL 与镜头长度分析诗意纪录片；南京大学计量电影学作业（《银翼杀手》ASL 6.1 s、中位数 4.1 s、最长 65.6 s、最短 0.3 s）。
+- **解决的问题**：L3 把 ASL 当规划常数（总秒数 / 平均镜长），但成片节奏是分布：高潮段应更短、段落收尾应更长；只看平均值会把「全程 5 秒」当成合理。
+- **核心思路**：用每镜时长序列算 6 个量——ASL、中位数、极差、最长/最短、前/中/后三分段 ASL、连续短镜（≤2 s）计数；把它们与幕/场对齐，检查高潮段 ASL 是否显著低于建置段。
+- **依赖**：无（规划值即可；实测值需 ffprobe）。
+- **对本仓库适配性**：**4**。分镜时长在 `p.seconds`（[js/board-graph.js L134](file:///workspace/TelaCanvas/js/board-graph.js#L134)）与剪辑入出点 `trims`（[js/board-graph.js L432-L434](file:///workspace/TelaCanvas/js/board-graph.js#L432-L434)）里都有，`clipList` 已带 `start/end`；但前端拿不到**实测**时长，`/prod/budget` 只回聚合 `duration` 与 `clips` 计数（[render_planner.py L313-L327](file:///workspace/TelaCanvas/render_planner.py#L313-L327)）。
+- **落地成本**：低（纯函数 + 一条曲线/柱状图）。
+- **风险局限**：规划时长 ≠ 引擎实际产出（引擎可用时长未探测，L3 已注明）；AI 镜头多为 5 秒整，分布天然平坦，曲线会「看起来合格」；用规划值做节奏评审有自证倾向。
+- **与既有条目的区别**：L3 只给平均值与镜头数；L96 评的是**分布与段落间变化**，并明确区分「规划曲线」与「实测曲线」。
+- **结论**：**采纳**（先做规划曲线；实测曲线等 `/prod/budget` 增可选字段再说）。
+
+---
+
+## L97 色彩脚本（color script）与光影连续性
+
+- **名称/出处/年份**：color script / color keys；Pixar 生产流程公开材料（Khan Academy「Master Lighting」：每个场景挑几个镜头画 color keys，定光向、光色、大气与明度结构；CGW 对《Toy Story 3》lighting 的报道：color script → color keys → master lighters）、Production Designers Collective 访谈、To The Cut 实用指南（为地点/关系/心境分配颜色，并刻意让某色稀缺）。
+- **解决的问题**：场景卡只有「光向与主色」一列（[js/consistency.js L132](file:///workspace/TelaCanvas/js/consistency.js#L132)），没有全片色彩走向；`auditShots` 只查「有没有写光」（`NO_LIGHT`，L349-L351），不查光向/色温是否与上一镜冲突。
+- **核心思路**：用一张「场号 × 时段 × 光源方向 × 色温 × 主色 × 情绪」表当 color script；逐镜检查画面描述里的时段/光向/色温词是否与表一致，跨场比较防止同一天内夜/日、冷/暖乱跳。
+- **依赖**：无。
+- **对本仓库适配性**：**4**。场景卡已解析 `time/light/props`（[js/consistency.js L126-L156](file:///workspace/TelaCanvas/js/consistency.js#L126-L156)），`shotAnchorLine` 会把「场景 + 光向」注入每镜（L236-L250）；缺的是「全片色彩表」这一层与色温词表。
+- **落地成本**：低（新字段 + 2 条规则 + 一张表）。
+- **风险局限**：中文色温词模糊（冷白/暖黄/夕照）；AI 生成对色温指令的遵从度有限；色彩脚本本质是美术判断，规则只能查「声明冲突」，查不出「不好看」。
+- **与既有条目的区别**：L16 只查「本镜有没有写光向」，不看跨镜/跨场的光影走向；L97 引入**全片色彩表**与色温一致性规则。
+- **结论**：**采纳**（见 `proposals/色彩脚本与光影连续性.md`）。
+
+---
+
+## L98 声音设计层次（环境声 / room tone / foley / 音乐 / 静音）
+
+- **名称/出处/年份**：声音设计分层；BFI《Sound Design & Mixing Handbook》（Bournemouth 开放仓库：sound designer 统筹对白、Foley、Atmos 环境、音乐编辑与混音）、Ohio State《Close-Ups》Sound 章、Adobe「SFX for video」（ambience / room tone / footsteps 标签与淡入淡出）、CHI 2026《SoundStager》（on/off-screen、diegetic/non-diegetic 与 soundmark / archetype 分层）。
+- **解决的问题**：参考素材里「音频只读备注」（[js/app.js L775](file:///workspace/TelaCanvas/js/app.js#L775)），`/prod/mix` 只接旁白 + 一条 BGM + ducking + loudnorm（[server.py L734-L738](file:///workspace/TelaCanvas/server.py#L734-L738)），没有环境声 / room tone / foley 的输入与层级；静音也不是可设计的叙事手段。
+- **核心思路**：把声音拆成 5 层——对白（已有）、环境底噪（room tone，全片连续）、环境事件（按场）、foley（按镜）、音乐（按段落），静音作为「抽掉环境底噪」的显式状态；每层独立增益与 ducking 规则。
+- **依赖**：ffmpeg `amix` / `volume` / `adelay`（自带）。
+- **对本仓库适配性**：**3**。`/prod/mix` 已有 ducking/loudnorm 骨架（L722-L782），但加 3 层意味着改 mix 请求结构与 `_mix_command`；对白这层已被 L37–L47 占满，环境/foley 没有任何数据入口。
+- **落地成本**：中（mix 扩展 + 层级 UI + 多轨对账）。
+- **风险局限**：多层 `amix` 会互相掩蔽，响度目标（-16/-23/-27，待决策第 12 项）未定；AI 生成视频自带音频（`audio_mode: "generate"`，[js/board-graph.js L214](file:///workspace/TelaCanvas/js/board-graph.js#L214)），与外部环境声会打架；静音段会被 `silencedetect` 判成缺陷（L78），需要白名单。
+- **与既有条目的区别**：L37–L47 是「对白驱动」的 TTS/口型/字幕/混音链路；L98 是**非对白层**（环境/拟音/音乐/静音）的设计与数据模型，并指出「静音」与现有审片规则冲突。
+- **结论**：**试验**（先只做「环境声一层 + 静音标记」，不动多轨）。
+
+---
+
+## L99 previz / animatic（静帧 + 时长先做动态分镜）
+
+- **名称/出处/年份**：animatic / previs；文化和旅游部行业标准 **WH/T 105-2024《三维动画镜头预演制作流程规范》**（2024-12-11 发布、2025-03-11 实施，全国标准信息公共服务平台可查）、北京电影学院「可视化动态预览」文章（Previz / Pitchviz / Techviz / Postviz 分类）、上海交大 ICCI 讲座、Autodesk「What Is Previs?」、Adobe「Animatics」、MIT《The Moviemaker's Workspace》。
+- **解决的问题**：现在从分镜直接进视频生成，5 秒 × 120 镜的节奏问题要到成片才发现；单帧导出（`/prod/frame`）只用来审片，没有被用来「先看节奏」。
+- **核心思路**：先用每镜一张关键帧 + 规划时长拼成 animatic（静帧按秒数停留、可加临时配音/音乐），确认节奏与转场后再烧视频；animatic 是「时间轴上的分镜」，不追求画质。
+- **依赖**：ffmpeg（静帧 loop + concat）；单帧导出已有。
+- **对本仓库适配性**：**3**。`export_frame`（[media_cli.py L193-L225](file:///workspace/TelaCanvas/media_cli.py#L193-L225)）与 `/prod/frame`（[server.py L594-L612](file:///workspace/TelaCanvas/server.py#L594-L612)）已能按比例抽帧，`sample_frames` 默认抽 3 帧（[media_cli.py L163-L191](file:///workspace/TelaCanvas/media_cli.py#L163-L191)）；但 `/prod/render` 只接受视频（`_validate_clips` + `probe_video`，[render_planner.py L376-L400](file:///workspace/TelaCanvas/render_planner.py#L376-L400)），图片拼时间轴需要新只读路由或先转成短静帧视频。
+- **落地成本**：中（新只读路由，或纯前端 canvas 预览）。
+- **风险局限**：静帧节奏与真实运镜节奏不同，容易「animatic 通过、成片不对」；每镜取首帧还是中帧会影响判断；WH/T 105-2024 是三维动画流程标准，只能借流程不能借指标。
+- **与既有条目的区别**：L16/L36 都是「文本/成片」检查，L99 是**生成前的时序预演**；L48–L61 的时间线编辑的是已生成素材，不是预演。
+- **结论**：**试验**（先做「前端静帧播放器」：不入库、不调渲染）。
+
+---
+
+## L100 场记 / script supervisor（场号镜号规范、连续性记录、补拍）
+
+- **名称/出处/年份**：script supervisor / continuity log；Adobe《Shooting scripts》（场记记录连续性、哪条 take 台词最好、哪些需要 pickup）、StudioBinder《How to Use a Film Slate》（scene / take / roll 的 Head ID）、Timecode Log Sheets 说明（同场换机位用 27A / 27B / 27C 标号）、scriptease 场记模板（beats / wardrobe / hero props / screen direction / eyelines / resets）、汉典「场记」词条与影视工业网场记单模板（镜号 / 次数 / 景别 / 方法 / 长度）。
+- **解决的问题**：画布里「镜头 N」是拆镜顺序（[js/director.js L455](file:///workspace/TelaCanvas/js/director.js#L455)），场号来自场景卡（`s.sceneId`，L459），但两者没有稳定的「场-镜」编号；take 上没有景别、机位、连续性备注，返工时不知道要接哪一版、哪一件道具。
+- **核心思路**：用 `场号-镜号` 两级编号（同场加机位字母），take 上补场记字段——景别、机位侧、视线、持物、服装状态、连续性备注、pickup 标记；剪辑台按场号分组、按镜号排序。
+- **依赖**：无。
+- **对本仓库适配性**：**5**。`take` 已有 `{path,url,at,seed,verdict}`（[js/takes.js L59-L74](file:///workspace/TelaCanvas/js/takes.js#L59-L74)），`sceneId` 与 `s.shot` 都在（[js/director.js L431-L459](file:///workspace/TelaCanvas/js/director.js#L431-L459)）；只缺字段与展示，不动 `clipList` / `/prod/render`。
+- **落地成本**：低（字段 + 分组 UI + 导出）。
+- **风险局限**：场记字段靠人填，AI 托管时容易空；编号一旦改会与旧画布 `s.shot` / `n.shots` 顺序错位，需要兼容读取；字段过多会让节点更高。
+- **与既有条目的区别**：L85 解决「哪条 take 最好」（circle take / pick），L100 解决「怎么编号、记什么、返工接哪一条」；L53 是幕/场分组浏览，L100 是场记数据规范。
+- **结论**：**采纳**。
+
+---
+
+## L101 自动景别 / 运镜识别（SGNet / LWSRNet）
+
+- **名称/出处/年份**：镜头类型自动分类；SGNet《A Unified Framework for Shot Type Classification Based on Subject Centric Lens》（arXiv:2008.03548，MovieShots 46K 镜）、LWSRNet《A lightweight weak semantic framework for cinematographic shot classification》（Scientific Reports 13:16089，2023；FullShots 27K 镜 / 19 部影片，景别 6 类 + 运镜 8 类，依 Arijon《Grammar of the Film Language》）。
+- **解决的问题**：想知道成片每一镜到底是什么景别/运镜，用来核对分镜与成片是否一致、统计覆盖与节奏。
+- **核心思路**：用 CNN / 3D-CNN 对每镜分类景别与运镜；训练数据是电影镜头的人工标注。
+- **依赖**：PyTorch + 权重 + GPU；数据集不随包发布。
+- **对本仓库适配性**：**1**。宿主是「单进程 Python + 无 GPU」定位（ARCH 第 1 节），仓库不装权重；本轮环境连 Pillow / aiohttp 都没有，更不可能跑 torch。
+- **落地成本**：不可行（宿主内）。
+- **风险局限**：模型在 AI 生成素材（畸变、非标准构图）上的泛化未知；分类正确也不等于覆盖合理。
+- **与既有条目的区别**：L77/L89 是「质量/分布」指标，L101 是「镜头属性」分类；L90 用文本清单替代它，不需要视觉模型。
+- **结论**：**放弃**（宿主内）；若确需，外置到 Studio/GPU 服务，只回 `{shot, scale, movement}`。
+
+---
+
+## L102 纵深调度与走位（deep / planar staging）
+
+- **名称/出处/年份**：blocking / staging；影视工业网《纵深调度的几种手法》（前景↔后景移动的三种拍法：固定机位、摇摄、移动摄影）、牛片网《电影镜头入门》（deep staging 与 planar staging，角色间距强调纵深）、豆瓣剧组常用语（横向/纵深/斜向/上下调度）、InformIT《Shots and Shot Plans》（master shot 与 staging）。
+- **解决的问题**：分镜只描述「主体位置 + 一个动作」（L30），没有走位与前后景关系；同一场戏全是平面构图，AI 生成容易「两人并排站」。
+- **核心思路**：在分镜提示词里显式写调度类型（纵深/平面）、起止位置（前景→后景）与一个可拍的位移；场景卡补「可用表演区」。
+- **依赖**：无。
+- **对本仓库适配性**：**3**。`STORY_SKILL.board` 已要求「起始构图、主体位置、一个关键动作」（[js/director.js L30](file:///workspace/TelaCanvas/js/director.js#L30)），场景卡有陈设与机位（[js/consistency.js L132](file:///workspace/TelaCanvas/js/consistency.js#L132)），但没有前后景/表演区字段；文本可加，画面遵从度未知。
+- **落地成本**：低（提示词一句 + 场景卡可选列）。
+- **风险局限**：运镜与走位同时写会让模型顾此失彼；「从前景走到后景」这类连续位移在 5 秒单镜里常失败；会与「接镜模式」锁死运镜冲突（[js/director.js L474-L479](file:///workspace/TelaCanvas/js/director.js#L474-L479)）。
+- **与既有条目的区别**：L90 管景别与覆盖，L102 管**镜内空间调度**（人物与摄影机在场景里的走位）；L16 不查走位。
+- **结论**：**试验**（只加分镜提示词一句 + 场景卡可选列，先看 10 镜样片）。

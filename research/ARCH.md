@@ -456,3 +456,103 @@ POST /prod/check
 - 第 5 轮的 **take 栈**是 L85 的落点：审片结论与「首选」都挂在 take 上，不改 `clipList`/`/prod/render`。
 - 第 6 轮的**成本预算**给出审片的时间量级：技术检查 ≈15 s / 10 分钟片，VLM rubric 是 120 次调用，二者差两个数量级。
 - 本章**不改**任何业务代码；所有落点都是 proposal 里的纯函数、只读接口与导出产物。
+
+---
+
+## 12. 传统影视方法论专章（第 8 轮新增，行号按 `7ed97e2` 实测）
+
+> 前 11 章回答「怎么规划、怎么一致、怎么渲染、怎么审」。本章回答一个更基础的问题：**这套画布懂不懂镜头语法**。结论先行：提示词层已经写了不少正确的话（轴线、落点、光向），但**没有一条能判定**；数据层缺景别、场/序列、节奏、色彩脚本、场记与转场六类字段。本章只盘点与设计，不改业务代码。
+
+### 12.1 现有能力盘点（真实调用链）
+
+| 能力 | 位置 | 关键事实 |
+| --- | --- | --- |
+| 导演技能文本 | [js/director.js L21-L33](file:///workspace/TelaCanvas/js/director.js#L21-L33) | `STORY_SKILL.board` 已要求「用景别变化引导注意」「切点落在动作或视线变化处」（L29）、「逐镜核对轴线、视线、运动方向、左右手、持物状态、光向和时间」「上一镜的落点要能接下一镜起点」（L31）——**全是自然语言要求，无字段、无判定** |
+| 分镜输出契约 | [js/director.js L60-L61](file:///workspace/TelaCanvas/js/director.js#L60-L61) | `STORYBOARD_FORMAT`：`## 镜头 N` + 一段英文提示词（主体/环境/动作/镜头/光线），最多 8 镜；**没有景别、机位、时长、转场字段** |
+| 页签与资产卡 | [js/director.js L35-L42](file:///workspace/TelaCanvas/js/director.js#L35-L42)、L44-L50 | 6 个 `PREP_TABS`；角色卡/场景卡走 `CARD_SECTIONS` 不进页签，理由写在注释里（避免页签与导入正则连锁改动） |
+| 场景卡解析 | [js/consistency.js L126-L156](file:///workspace/TelaCanvas/js/consistency.js#L126-L156) | 列序为「场号 地点·时段｜光向与主色｜关键陈设｜可用机位」；`angles` 已解析但**只进锚点，没有任何规则消费它** |
+| 拆镜与锚点 | [js/director.js L93-L110](file:///workspace/TelaCanvas/js/director.js#L93-L110)、L431-L459、[js/consistency.js L236-L250](file:///workspace/TelaCanvas/js/consistency.js#L236-L250) | `parseShots` 按标题切段；每镜写 `s.shot = "镜头 N"`、`s.sceneId`；`shotAnchorLine` 注入 ≤120 字锚点（角色外形/服装 + 场景光向/陈设） |
+| 节拍与场次 | [js/director.js L259-L300](file:///workspace/TelaCanvas/js/director.js#L259-L300)、[js/story-plan.js L55-L95](file:///workspace/TelaCanvas/js/story-plan.js#L55-L95) | `parseBeats` 产出「幕-节拍｜地点·时段｜秒数｜变化」；`planLongVideo` 只分三幕与总镜数，**没有「场」这一级预算** |
+| 分镜期规则检查 | [js/consistency.js L252-L363](file:///workspace/TelaCanvas/js/consistency.js#L252-L363) | 7 条：`banned-ref`/`duplicate`/`no-cast`/`no-wardrobe`/`no-scene`/`no-light`/`too-short`；**没有轴线、景别覆盖、跳切、节奏、色温冲突** |
+| 时长与节奏 | [js/story-plan.js L4](file:///workspace/TelaCanvas/js/story-plan.js#L4)、L55-L83；[js/board-graph.js L134](file:///workspace/TelaCanvas/js/board-graph.js#L134)；[js/app.js L784-L790](file:///workspace/TelaCanvas/js/app.js#L784-L790) | 只有 `SHOT_SECONDS` 常数与 `video.p.seconds=5`；「长篇目标/分钟」只输出一行 briefing；**没有任何镜头长度分布统计** |
+| 生成参数 | [js/board-graph.js L134](file:///workspace/TelaCanvas/js/board-graph.js#L134)、L185-L217 | video 默认 `{aspect,mp,seconds}`；原生画板带 `audio_mode:"generate"`（生成视频自带音轨，与外部声音会打架） |
+| 审片提示词 | [js/director.js L508-L531](file:///workspace/TelaCanvas/js/director.js#L508-L531) | `reviewInstruction` 只让模型看三张抽帧判「通过/返工/复用/待审」；锚点与规则检查是上下文，**不是评分维度** |
+| 单节点审片 | [js/app.js L3808-L3836](file:///workspace/TelaCanvas/js/app.js#L3808-L3836) | `reviewOne` 把整段自由文本写进 `n.audit` 与 take verdict，与批量路径的 `status` 词汇不一致（round-7 已记录） |
+| 剪辑与合成 | [js/app.js L3632-L3646](file:///workspace/TelaCanvas/js/app.js#L3632-L3646)、[render_planner.py L424](file:///workspace/TelaCanvas/render_planner.py#L424) | 剪辑台只传 `{id,start,end,path}`；渲染器用 `concat=n=N:v=1:a=1` **硬切拼接**，无 `xfade`/`fade`，音视频同段同长 |
+| 声音链路 | [js/app.js L843-L865](file:///workspace/TelaCanvas/js/app.js#L843-L865)、[server.py L588-L593](file:///workspace/TelaCanvas/server.py#L588-L593)、L722-L782 | 配音表 + 测时长；`/prod/mix` 接 narration / bgm / ducking / loudnorm / 软字幕；**没有环境声、room tone、foley 层**；参考音频「只读备注」L775 |
+| 单帧与抽帧 | [media_cli.py L163-L225](file:///workspace/TelaCanvas/media_cli.py#L163-L225)、[server.py L594-L612](file:///workspace/TelaCanvas/server.py#L594-L612) | `sample_frames` 固定 0.12/0.5/0.88 三帧；`export_frame` 按 0–1 比例导出 PNG，幂等；**目前只服务审片，不做预演** |
+| take 与场记 | [js/takes.js L59-L97](file:///workspace/TelaCanvas/js/takes.js#L59-L97)、[js/app.js L1113-L1124](file:///workspace/TelaCanvas/js/app.js#L1113-L1124) | take = `{path,url,at,seed,verdict}`；剪辑台只有 `take i/N` 下拉 + verdict 小字；**没有景别/机位/连续性/补拍字段** |
+| 成片清单 | [media_workspace.py L775-L794](file:///workspace/TelaCanvas/media_workspace.py#L775-L794) | `production_catalog` 只列 SeedVR2 与剪辑成片的 `*.mp4`，无任何镜头级元数据 |
+
+**一句话结论**：现有系统是「**提示词里懂电影、数据结构里不懂电影**」。所有镜头语法都以自然语言形式存在，既不能被规则检查，也不能被统计、排序、复现或审片。
+
+### 12.2 10 分钟长片下的缺口
+
+1. **没有景别与覆盖结构**：120 镜全是「一段英文提示词」，同场戏可能没有主镜头、没有正反打、没有插入，剪辑时无料可切。
+2. **轴线不可判定**：`STORY_SKILL` 要求「逐镜核对轴线」，但场景卡的「可用机位」列没有规则消费，规则表 7 条里没有一条与方向有关。
+3. **没有场/序列层**：从「三幕」直接跳到「8 镜/批」，中间的「场」既没有预算也没有转折检查；按 48 秒/场估算，10 分钟约 12–13 场，每场 9–10 镜，**刚好超过 8 镜/批**。
+4. **没有节奏指标**：只有 `SHOT_SECONDS.default=5` 与总镜数，看不到高潮段是否更短、段落收尾是否更长；`/prod/budget` 虽有实测时长，但只回聚合值。
+5. **没有全片色彩表**：场景卡一次只写一场的光向与主色，跨场的光影走向（同一天内日夜跳变、冷暖乱切）无人检查。
+6. **没有转场表达通道**：渲染器只有 `concat` 硬切，剪辑台数据结构里没有转场字段，J/L cut 无法表达。
+7. **没有非对白声音层**：环境声、room tone、foley、静音都没有入口；`/prod/mix` 只有对白 + 一条 BGM。
+8. **没有预演**：静帧导出只用于「审片看三帧」，没有被用来「先拼节奏再生成」。
+9. **没有场记**：`镜头 N` 是拆镜顺序，不是稳定的场-镜编号；take 上没有景别/机位/连续性/补拍标记，返工只能靠记忆。
+10. **审片只看「像不像」**：`reviewInstruction` 没有「景别是否按覆盖、轴线是否连续、动作是否匹配、光色是否跳」这些可评审的电影语法维度。
+
+### 12.3 扩展点（按任务要求的五类归口，侵入性从低到高）
+
+**（a）导演提示词（零数据结构，最低风险）**
+- `STORY_SKILL.board` 增两句：本场覆盖要求（主镜头/过肩/插入/切出至少各一，按戏需要取舍）、镜内调度类型（纵深或平面 + 起止位置）。只改常量字符串，`storyInstruction` 原样带出（L66-L77），不动任何解析。
+- 风险：提示词变长会稀释指令；8 镜上限下覆盖与「一镜一事件」冲突，必须写清「覆盖优先于凑满 8 镜」。
+
+**（b）分镜格式（中风险，建议延后）**
+- 不建议改 `STORYBOARD_FORMAT`（L60-L61）的「一段英文提示词」结构：一旦加入元数据行，`createShotNodes` 会把它原样写进镜头文本节点（L442-L455），污染视频提示词。
+- 折中方案：**先做关键词推断**（`wide/medium/close/extreme close/over-the-shoulder/insert/cutaway` 中英词表），零格式改动即可算覆盖；若第二阶段确需显式字段，用行首 `@@` 前缀并在 `createShotNodes` 里剥离，`parseShots` 的 `text` 仍保持纯提示词。
+
+**（c）一致性规则（低风险，收益最高）**
+- 在 `js/consistency.js` 的 `AUDIT_CODES` 增 4 条：`no-master`（本场无主镜头）、`cross-axis`（方向/视线冲突且无豁免）、`jump-cut`（同景别无角度变化，试验）、`light-clash`（与色彩表冲突）。
+- 规则自动进入现有 `storyAudit`（[js/app.js L792-L799](file:///workspace/TelaCanvas/js/app.js#L792-L799)）与 `auditPanelHtml`（L1068-L1076），**不需要新 UI**；只提示不阻断，与 L16 的现有语义一致。
+
+**（d）审片 rubric（低风险，复用现有 JSON 契约）**
+- `reviewInstruction`（L508-L531）的 JSON 从 `{status,reason}` 扩为 `{status,reason,grammar:{coverage,axis,action,light}}`，每个维度 1–3 档 + 必填证据；解析仍走 `jsonAnswer`（L79-L81），旧字段保留，`target.audit` 拼接方式不变。
+- 与 round-7 的评分卡 proposal 合并即可，不新开一套评分体系。
+
+**（e）前端字段（低-中风险）**
+- 场记字段挂 take：`pushTake` 已接受任意附加字段（L59-L74），只需在 `takeMarkHtml`（[js/app.js L1113-L1124](file:///workspace/TelaCanvas/js/app.js#L1113-L1124)）加一行小字与一个「场记」折叠区。
+- 色彩脚本表：建议作为 `CARD_SECTIONS` 的第三项（与角色卡/场景卡同级），复用 `prepExport` / `parseMarkdownImport` 的通用 `# 标题` 机制（[js/director.js L135-L156](file:///workspace/TelaCanvas/js/director.js#L135-L156)）；代价是 `SECTION_LABELS` 与导入正则的连锁改动（注释 L44 已警告），需要一条导入回归用例。
+- 节奏曲线：`story-plan.js` 加 `shotRhythm(durations)` 纯函数，结果渲染成 `longPlanHtml`（L784-L790）下方的一行摘要 + 迷你柱状图，不引入图表库。
+
+### 12.4 建议数据结构（proposal 目标态，尚未实现）
+
+```text
+# 场景卡（沿用现有 4 列，不新增列；轴线写在「可用机位」里）
+S1 站台·夜｜顶灯冷白、湿地面反光｜铁栅栏、长椅、电子屏｜东侧；轴:A→B；越轴需标「有意越轴」
+
+# 色彩脚本（一行一场，6 列）
+场号｜时段｜主光源方向｜色温｜主色｜情绪
+S1｜夜｜顶光+湿地面反射｜5600K/2800K 混合｜青灰+琥珀｜疏离
+S2｜夜｜台灯单侧｜2800K｜暖黄+深棕｜亲密
+
+# 场记字段（挂在 take 上，不新增第二套存储）
+{ path, url, at, seed, verdict,
+  slate: "S1-3B", size: "中景", side: "东侧", eyeline: "向画面右",
+  props: ["车票"], note: "左手持票，袖口有水", pickup: false }
+
+# 覆盖清单（纯函数输出，只读）
+{ scene: "S1", master: 1, ots: 2, single: 2, insert: 1, cutaway: 0, missing: ["cutaway"] }
+
+# 节奏曲线（纯函数输出，明确标注来源）
+{ source: "planned" | "probed", asl: 4.7, median: 4.5, spread: 7.5,
+  longest: 9.0, shortest: 1.5, thirds: [5.8, 4.9, 3.4], shortRun: 2 }
+```
+
+- **不改** `clipList` 形状（`{id,start,end,path}`）、**不改** `/prod/render` 请求/响应、**不新增依赖**。
+- 若要「实测节奏」，唯一安全的做法是给 `/prod/budget` **新增** `spans: [float]`（additive，不改既有 `clips` 计数字段），而不是新增路由；本轮不实现。
+
+### 12.5 与既有专章的关系
+
+- 第 2 章的**角色卡/场景卡**是本章所有规则的输入（景别/轴线/色彩表都以场景卡为锚），不需要新数据结构。
+- 第 5 章的**take 栈与场分组**是场记字段（L100）的落点；第 7 章的**审片 rubric** 是镜头语法维度（12.3d）的容器。
+- 第 3/6 章的**渲染与预算**给出边界：`concat` 硬切（L424）与冻结的 `/prod/render` 契约决定了转场（L95）只能观望。
+- 第 11 章的**缺口清单**（审片粒度、结论不可计算）在本章得到互补答案：镜头语法是「文本层可算、画面层不可算」的一半，另一半仍要靠抽帧与人工。
+- 本章**不改**任何业务代码；所有落点都写在 `proposals/镜头语法与节奏检查.md` 与 `proposals/色彩脚本与光影连续性.md` 里。
