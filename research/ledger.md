@@ -481,3 +481,151 @@
 - **落地成本**：中（解析 stderr 元数据 + 和清单对账 + 报告文本）。
 - **风险局限**：运动镜头、快速摇移会误报；阈值必须按素材标定；scene 检测对溶解/淡入淡出天然不敏感（需换 `detect-threshold`）；只能证明「有异常切点」，不能证明「接缝好看」。
 - **结论**：**试验**（排在 L27 之后做，复用清单里的预期边界；本轮不实现）。
+
+---
+
+# 第 4 轮：音频 / 对白 / 口型 / 字幕
+
+评分口径同前三轮。本轮硬约束：**只做编排层与媒体 CLI 层能承载的音频能力；不引入 torch 级重依赖、不在运行时依赖 HuggingFace、不改 `main`、不改 `/prod/render` 现有契约**。与 L32/L33 的关系：L32 已评估「整片响度归一化」，L33 已评估「段边界转场」；本轮不再重复，只补齐它们没有覆盖的 **对白时间线、TTS 时长、字幕、口型与混音**。
+本轮所有行号按 `69ec8db` 实测；本机实验见 `research/search-log.md` 的「本机实测（round-4）」。
+
+## L37 音频先行：逐句时长驱动分镜（audio-first / voice-driven storyboard）
+
+- **名称/出处/年份**：影视解说智能生产链路（腾讯云开发者社区，2026：脚本→配音→字幕时间轴/镜头匹配→字幕烧录）；VoxClone 长视频多语言旁白管线（DEV Community，2026：切句→逐段 TTS→FFmpeg 归一/拼接→校验总时长并对齐时间线）；Viibeo（2026：每个场景一句台词、每场景一个音频文件）；Hypeart（2026：TTS 后由自动对齐器把语音节拍对齐到场景切点）；中文语速口径：GF 0025—2021（正常 200–220 字/分）与央视报道（日常 160–170、播音约 300 字/分）。
+- **解决的问题**：当前分镜先按固定 5 秒/镜规划，成片总时长只有渲染完才知道；若先出画面再配旁白，只能事后拉伸/裁剪画面，长片会出现大量「画面等声音」或「声音被截断」。
+- **核心思路**：先写「每镜一句」的旁白/对白，逐句合成并测出真实时长，再把「该句时长 + 句间停顿」写回镜头的 `seconds`，最后按这个时间线生成/剪辑画面。镜头切点因此落在句读边界，而不是固定 5 秒网格。
+- **依赖**：任意 TTS（可先由用户外部生成）+ `ffprobe`；不需要新 Python 依赖。
+- **对本仓库适配性**：**5**。[planLongVideo](file:///workspace/explore-longvideo/js/story-plan.js#L55-L83) 已经接受 `shotSeconds` 参数，`storyboardBriefing`/`storyboardBudgetClause` 也会把秒数写进提示词（L86-L105），只是现在 `shotSeconds` 是全局单值；[video 节点默认 `seconds: 5`](file:///workspace/explore-longvideo/js/board-graph.js#L122-L135)，而 [createShotNodes](file:///workspace/explore-longvideo/js/director.js#L402-L480) 建节点时**没有把逐镜秒数写进 `v.p.seconds`**，这正是最小改动点。`parseShots`（L92-L109）目前只解析「镜头 N：文本」，不解析时长，需新增可选的秒数/台词分隔。
+- **落地成本**：中（纯函数解析 + 拆镜时写 `v.p.seconds` + 规划摘要；不改服务端）。
+- **风险局限**：TTS 语速会随文本/音色漂移，实测时长必须回写而不是估算；Studio 的 `seconds` 是否有最小/最大与帧对齐未知（`board-graph.js` L563-L566 只对 `mie` 的帧数做了 17 帧步进换算，不能套到 `video`）；逐镜重生成成本高，长片应先做「音频锁定」再批量出画面；若旁白一句话超过引擎单镜上限（如 10 秒），必须拆句而不是硬塞。
+- **结论**：**采纳**。见 `research/proposals/音频先行与逐句配音.md`。
+
+---
+
+## L38 逐句 TTS + ffprobe 实测时长（segment-level timing，不依赖 token 时间戳）
+
+- **名称/出处/年份**：Piper 模型时长字幕报告（loudness.ai，2026：按句切段合成、精确静音拼接，再用 duration 输出反推逐词时间）；VoxClone 管线（2026：每段一个音频文件，最后归一/拼接并校验总时长）；SegmentFault 中文实践（2026：批量 TTS 后生成 SRT，含分段合并与 FFmpeg 压制）；本机实测 E/F（2026-12-15：两条 1.0 s WAV 用 `adelay` 放到 0.5 s/3.0 s，`amix` 后精确 6.000 s；纯音频 ffprobe 可直接读 `duration/sample_rate/channels`）。
+- **解决的问题**：大多数开源 TTS 不提供词级/句级时间戳；如果等「token 级时间戳」才能做字幕与镜头对齐，可选引擎会被砍掉一大半。反过来，只要**按句合成**，每句的时长就是天然的时间戳。
+- **核心思路**：把旁白按「一镜一句」切分，逐句合成独立 WAV；用 `ffprobe` 读每句 `duration`；按「上一句结束 + 停顿」累加得到每句的 `start/end`，同时写入 SRT 与镜头时间线。词级高亮是可选增强，不是 MVP 前置条件。
+- **依赖**：TTS + `ffprobe`（仓库已有）；无新依赖。
+- **对本仓库适配性**：**5**。[MediaCLI.probe_video](file:///workspace/explore-longvideo/media_cli.py#L96-L126) 已经解析 format/streams，但 **L111-L113 在无视频流时直接抛「未检测到视频流」**，所以 TTS 的 WAV 不能复用它；`VideoInfo`（L20-L28）已有 `duration/has_audio/sample_rate/channels`，新增一个 `probe_audio` 或放宽 `probe_video` 即可。[stage_media](file:///workspace/explore-longvideo/media_workspace.py#L570-L600) 已支持 `wav/mp3/m4a/flac/ogg`（`MEDIA_TYPES` L27-L33），但会把外部音频复制进 `outputs/uploads/canvas_*`，TTS 产物更适合放独立 `outputs/audio/`。
+- **落地成本**：低（一个 `probe_audio` + 一个时间线纯函数 + SRT 写入）。
+- **风险局限**：逐句合成会丢失跨句韵律，句尾/句首需要 3–12 ms 淡入淡出与固定停顿，否则接缝可闻；每句一次进程/请求，120 句的长片要控制并发；TTS 返回的采样率可能不是 48 kHz，混音前必须 `aformat` 统一；`duration` 是容器时长，含编码器 priming，和听感长度有毫秒级差异。
+- **结论**：**采纳**（作为音频链路的 MVP 主路径）。
+
+---
+
+## L39 Piper / piper1-gpl：本地 ONNX TTS（CPU 可跑）
+
+- **名称/出处/年份**：Rhasspy Piper（MIT，原仓库 2025-10-06 归档）；OHF-Voice `piper1-gpl`（GPL-3.0，2026-12 仍活跃，包名迁移到 `piper_tts`）；piper-plus 第三方包页（2026：从 VITS duration predictor 取音素级 timing）；Piper 模型时长字幕报告（loudness.ai，2026）。
+- **解决的问题**：需要一个不依赖云、不依赖 torch、能在单进程 Python 宿主旁边跑的中文/英文 TTS；同时希望能拿到音素/词级时间。
+- **核心思路**：用 ONNX Runtime 跑 VITS 小模型，每个音色一个 20–100 MB 的 `.onnx`；按句合成，语速用 `length_scale`/`--length-scale` 调整；若需要音素时间，从 VITS duration predictor 的输出反推（piper-plus 的做法），而不是再引入强制对齐模型。
+- **依赖**：`piper-tts`（Python 包）+ `onnxruntime` + espeak-ng 数据；音色模型需单独下载/随包分发；Windows wheel 与 `piper-phonemize` 可用性未验证。
+- **对本仓库适配性**：**3**。[MediaCLI.exec_tool](file:///workspace/explore-longvideo/media_cli.py#L58-L74) 已经是可注入的外部进程封装，新增 `tts` 子进程与 ffmpeg 同构；但仓库定位是「单进程轻宿主」，引入 `onnxruntime`（数十 MB）与音色文件属于运行时膨胀；原 Piper 已归档，后继 `piper1-gpl` 是 **GPL-3.0**，若分发闭源安装包需法务确认；模型下载通常走 HuggingFace，与「用户明确避免 HuggingFace」冲突，只能由用户手动放置或改用非 HF 镜像。
+- **落地成本**：中（适配器 + 音色管理 + 失败回退；不含模型体积）。
+- **风险局限**：中文音色质量与覆盖不如 IndexTTS2/Edge；GPL 传染性；Windows 上 espeak-ng 数据与 `piper-phonemize` 的 wheel 需要实机确认；`length_scale` 只能整体缩放，不能精确到「必须 4.2 秒」。
+- **结论**：**试验**（作为可选本地适配器；不把权重放进仓库，不作为默认引擎）。
+
+---
+
+## L40 Edge-TTS：在线免费 + WordBoundary 直出 SRT
+
+- **名称/出处/年份**：`rany2/edge-tts` 官方仓库（2026：Microsoft Edge 在线 TTS，无需 Edge/API key，`--write-subtitles` 输出 SRT，支持 `--rate/--volume/--pitch`，不支持自定义 SSML）；Go 版 `SubMaker.Feed/GetSRT/MergeCues`（2026）；中文博客的 `WordBoundary` offset/duration 用法（2023）。
+- **解决的问题**：零模型、零显存、中文音色自然，且直接给出词边界，可省掉逐句合成与对齐。
+- **核心思路**：调用 Edge 在线语音服务，边收音频边收 `WordBoundary`/`SentenceBoundary` 事件；音频落 MP3，事件按句合并成 SRT；长文按标点切段，避免单次请求过长。
+- **依赖**：网络 + Microsoft 服务；`edge-tts` pip 包很小；无本地模型。
+- **对本仓库适配性**：**3**。接入成本最低：一个 `/prod/tts` 适配器即可，词边界可直接生成字幕；但它是**在线服务**，与「Windows 本地运行」的定位有张力——文本会离开本机，服务可能限流/变更，且用户明确要求「本地可跑」。仓库已有 17860/17870/8191/8192 外部服务先例，可作为**显式可选的在线适配器**，默认关闭并提示隐私。
+- **落地成本**：低（一个适配器 + 开关 + 失败回退）。
+- **风险局限**：ToS/可用性/隐私；不支持自定义 SSML，无法精确控制停顿与音色参数；长文需要自行切分；离线不可用。
+- **结论**：**试验**（可选在线适配器；不进默认链路）。
+
+---
+
+## L41 IndexTTS2：token 数精确控时长的零样本 TTS
+
+- **名称/出处/年份**：IndexTTS2 论文（arXiv:2506.21619，2025/2026）；官方项目页（0.75x/1.0x/1.25x 目标时长 demo）；第三方 `indextts2.org` 部署页（2026）。
+- **解决的问题**：自回归 TTS 很难精确控制时长，而配音/口型/字幕需要「这句话必须占 4.2 秒」；IndexTTS2 把「生成 token 数」作为可控变量。
+- **核心思路**：T2S 模块接受可选的 speech token 数，在指定 token 数下生成固定长度语义序列；不指定时按自然韵律自由生成；情感与音色通过 style/timbre prompt 解耦。
+- **依赖**：PyTorch、数 GB 权重、GPU 推荐；权重在 HuggingFace/ModelScope。
+- **对本仓库适配性**：**2**。能力最匹配「精确时长」，但与「单进程轻宿主、避免 HuggingFace、零/低重依赖」三条同时冲突；只能按 SeedVR2 的模式做成**外部 GPU 服务**（仓库已有 8192 外部服务先例），本轮不新建服务。
+- **落地成本**：高（独立环境 + 权重 + 服务封装 + 显存排队）。
+- **风险局限**：显存/延迟；权重许可与商用条款需核实；长句仍可能吞字/重复；token 数与秒数的换算依赖模型帧率，需标定。
+- **结论**：**观望**（记录为「精确时长」的上限方案；若未来允许外部 GPU 服务再评估）。
+
+---
+
+## L42 引擎原生音频驱动 / 口型（Studio `audio_mode` + `audio_file`）
+
+- **名称/出处/年份**：本仓库前端参数表（`audio_mode` 枚举 `generate/forced/custom_file/none`，[js/app.js](file:///workspace/explore-longvideo/js/app.js#L2848-L2852)）；`prepareMedia` 已把 `audio_file` 列入需要 `/tools/stage` 的键（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L1579-L1594)）；`studioAdapter.buildInput`（[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L302-L343)）。
+- **解决的问题**：如果 Studio 的 video 任务本身支持「给一段音频，生成对口型/跟随音频的视频」，那就不需要后期 Wav2Lip/LatentSync，也不需要把画面导出再送外部模型。
+- **核心思路**：把画布上的音频 file 节点映射为 `audio_file`，并按产品意图设 `audio_mode="custom_file"`；默认仍用 `generate`/`none`。先在实机抓 Studio schema 与一条成功任务，确认字段名、音频格式/时长限制、是否真的做口型。
+- **依赖**：Studio 17860 的 schema 与任务样本；无新 Python 依赖。
+- **对本仓库适配性**：**3**。参数与暂存键确实存在，但适配层**没有把音频引用写进 `audio_file`**：`buildInput` 只处理 `images` 与 `refs`，`refs` 里若混入音频会被塞进 `ref_items`（L325-L328），这是一处具体缺口；`isAllowedConnection` 对 video 目标放行音频（[js/board-graph.js](file:///workspace/explore-longvideo/js/board-graph.js#L248-L269)），所以 UI 上能连，但语义没接上。
+- **落地成本**：低-中（前端映射 + 服务端无需改；真正成本在实机探测）。
+- **风险局限**：schema/语义未知，可能只是「生成时附带音轨」而非口型；字段名随 Studio 版本漂移；音频驱动会锁死表演，和角色表/多参考可能互斥；失败时没有可信回退。
+- **结论**：**试验**（先探测，不默认开启；探测结果回填 ARCH 与 L24）。
+
+---
+
+## L43 Wav2Lip：后期口型的低成本基线
+
+- **名称/出处/年份**：MuseTalk 论文（arXiv:2410.10122，2024/2026）给出的对比：Wav2Lip 在 HDTF 的 FID 11.55，明显差于 MuseTalk 的 6.52；HighSync 论文（arXiv:2605.16918，2026）静音测试中 Wav2Lip 0.84、MuseTalk 0.68、LatentSync 0.81。
+- **解决的问题**：已有成片、只想改嘴型时，重生成整镜太贵；Wav2Lip 类方法可以直接用音频替换嘴部。
+- **核心思路**：检测人脸/嘴部区域，按音频 mel 生成 96×96 嘴部帧，再与原帧融合；流程简单、速度快，但只改嘴，不改表情/头部姿态。
+- **依赖**：PyTorch、人脸检测器、预训练权重；需要独立环境或外部服务。
+- **对本仓库适配性**：**1**。仓库没有 torch，也没有人脸检测；把 Wav2Lip 塞进单进程宿主会直接破坏「轻宿主」定位；且 96×96 的嘴部在 1080p 长片里会明显糊，侧脸/遮挡/牙齿场景不可用。
+- **落地成本**：中（独立环境 + 逐镜裁脸/回贴 + 人工验收）。
+- **风险局限**：画质与身份保持差；快速运动/遮挡/侧脸崩；只改嘴不改变表演；权重许可需逐个核实（不少镜像标注为仅研究用途）；逐镜处理 120 镜的耗时不可忽略。
+- **结论**：**放弃**（不作为默认路线；仅作为「已有成片、只修一处嘴型」的最后兜底记录）。
+
+---
+
+## L44 LatentSync / MuseTalk：高质量后期口型
+
+- **名称/出处/年份**：LatentSync 官方仓库（ByteDance，2024-12 首发，1.6 于 2025-06；推理最低显存 1.5=8 GB、1.6=18 GB）；LatentSync 论文（arXiv:2412.09262）；MuseTalk 论文（arXiv:2410.10122，实时 30 fps 级、256×256）；sync.so 与 AIFilms 的二手参数表（2026：1.5 8–10 GB、256×256、4090 约 12 fps、OpenRAIL++）。
+- **解决的问题**：Wav2Lip 画质不够；LatentSync 用音频条件 latent diffusion + SyncNet 监督，MuseTalk 用时空采样做实时配音，目标是「看起来像原片在说这句话」。
+- **核心思路**：逐镜检测人脸并裁剪到 256/512，按音频生成嘴部区域，再按仿射变换贴回原帧；LatentSync 额外用 TREPA 降闪烁，MuseTalk 用时空采样提速度。
+- **依赖**：PyTorch + 8–18 GB 显存 + HuggingFace 权重 + InsightFace/人脸对齐；必须独立 GPU 服务。
+- **对本仓库适配性**：**2**。能力上可以按 SeedVR2 的外部服务模式接（仓库已有 8192 外部服务与 `/seed/*` 代理先例），但本轮没有该服务，且单进程宿主不能内嵌；另外它只处理裁剪人脸，长片里的大远景/侧脸/遮挡镜头仍需逐镜判断是否适用。
+- **落地成本**：高（GPU 服务 + 逐镜裁脸/回贴 + 质量验收 + 失败回退）。
+- **风险局限**：显存与速度（1.6 的 512 模型 18 GB，长片 120 镜耗时很长）；裁剪边界与原始运动不一致会出现「脸在动、背景不跟」；静音段仍可能唇动（论文已指出泄漏问题）；OpenRAIL++ 等许可需法务确认；1080p 回贴后仍需超分/锐化。
+- **结论**：**观望**（只有产品明确要「说话特写」时才值得立项；需人类决策 GPU 服务与授权）。
+
+---
+
+## L45 字幕：SRT/ASS 生成、软字幕与 libass 烧录
+
+- **名称/出处/年份**：FFmpeg `subtitles`/`ass` 滤镜（libass；官方 filters 文档与 ffmpeg-cookbook 教程，2026）；Aegisub ASS Override Tags 官方文档（`\an`、`\pos`、`\fad` 等）；CapCut 官方帮助（自动字幕→导出 SRT，保留时间码）；本机实测 C/D（2026-12-15：中文 SRT 在 180p 上烧录成功、成片 6.000 s；`mov_text` 软字幕成功，流 2 为 subtitle）。
+- **解决的问题**：长篇必须同时有「可编辑字幕」与「平台可播的成片」；当前 `render_planner` 只合成画面/音轨，没有任何字幕产物。
+- **核心思路**：由逐句时间线生成 SRT（零依赖文本写入）；需要样式时生成 ASS；最终汇编二选一：①软字幕 `-c:s mov_text`（不重编码视频、可开关）；②硬字幕 `-vf subtitles=...`（libass 烧录，平台兼容最好但不可逆）。
+- **依赖**：ffmpeg；硬字幕要求构建带 `--enable-libass`，并需要 CJK 字体；软字幕无额外依赖。
+- **对本仓库适配性**：**5**。[_assemble](file:///workspace/explore-longvideo/render_planner.py#L481-L517) 已经是「最终一次重编码」的天然挂载点；`production_catalog`（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L715-L729)）只列 `*.mp4`，字幕 sidecar 不会污染作品列表，但也意味着需要新的 `outputs/subtitles/` 与读取白名单；`/prod` seam（[server.py](file:///workspace/explore-longvideo/server.py#L454-L536)）加 GET/POST 路由即可。
+- **落地成本**：低（SRT 写入 + 路由 + 可选烧录参数）。
+- **风险局限**：Windows 发行版 ffmpeg 可能不带 libass；`force_style` 的字体名在中文 Windows 上要匹配「微软雅黑」等实际字体；路径含盘符/空格/中文时 `subtitles=` 的转义很容易错；硬字幕会二次编码并放大压缩瑕疵；软字幕在部分平台/播放器不显示。
+- **结论**：**采纳**（sidecar SRT + 可选 `mov_text` 软字幕；硬字幕烧录列为**试验**，需实机确认 libass 与字体）。
+
+---
+
+## L46 旁白/BGM 混音与 ducking（sidechaincompress）
+
+- **名称/出处/年份**：FFmpeg `sidechaincompress` 官方源码（`af_sidechaincompress.c`，两输入 main+sidechain）；ffmpeg-cookbook / SuperClonica 教程（2026：`asplit` 复制旁白作 key，`sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400`，再 `amix normalize=0`）；本机实测 A/B（2026-12-15：BGM 在旁白段被压低 **10.26 dB**，空隙恢复；`loudnorm` 后补 `aresample=48000` 保持 6.000 s / 48 kHz）。
+- **解决的问题**：旁白与 BGM 同时存在时，BGM 会盖住人声；手动关键帧在 10 分钟长片里不可维护。现有 `build_render_plan` 只处理每个片段自带的音轨或静音，没有「全片旁白 + BGM」这一层。
+- **核心思路**：先把逐句旁白按时间线拼成一条与成片等长的 narration 轨；BGM 作为 main 输入，narration 作为 sidechain key，用 `sidechaincompress` 在说话时自动压低 BGM；再用 `amix normalize=0` 合并，最后可选 `loudnorm` 统一响度。
+- **依赖**：ffmpeg 自带滤镜；无新依赖。
+- **对本仓库适配性**：**4**。[_assemble](file:///workspace/explore-longvideo/render_planner.py#L481-L517) 的最终重编码可以增加 `-i narration -i bgm` 与 filter；但 `build_render_plan` 的音频链是「逐段 aformat/apad/atrim/concat」（L155-L170），不适合承载全片旁白；`/prod/render` 只接受 `{clips}`（[server.py](file:///workspace/explore-longvideo/server.py#L518-L519)），要加音频就得新路由或可选字段，且响应被前端 `Object.assign` 整体写回（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L3342-L3351)），多字段会污染节点。
+- **落地成本**：中（时间线拼接 + 混音 filter + 响度策略 + 新路由/契约）。
+- **风险局限**：`threshold` 是线性值不是 dB，参数不当会全程压或完全不压；`amix normalize=0` 有削波风险，需要 `volume`/`alimiter`；loudnorm 动态模式会改变听感，且实测会把采样率留到 96 kHz；BGM 版权；原片段自带的人声/音效会与旁白打架，需要「保留/压低/静音」三选一。
+- **结论**：**采纳**（作为音频 MVP 的后处理；默认关闭，需显式参数与试听）。
+
+---
+
+## L47 强制对齐：aeneas / WhisperX（给已有音频补词级字幕）
+
+- **名称/出处/年份**：aeneas 官方仓库（AGPLv3，1.7.3，2017：文本+音频→同步映射，纯强制对齐，不做 ASR）；WhisperX 论文（arXiv:2303.00747）与官方仓库（2026：VAD 预切 + Whisper 批处理 + wav2vec2 对齐，large-v2 <8 GB 显存、70x 实时、pyannote 说话人分离）。
+- **解决的问题**：如果音频是外部配音/真人录制的，没有逐句时间戳；或者想给已有成片补词级字幕，就需要把已知文本对齐到音频。
+- **核心思路**：aeneas 用 MFCC + DTW 把文本片段对齐到音频（轻、老、AGPL）；WhisperX 先 ASR 再 wav2vec2 强制对齐（准、重、需要 GPU/权重）。
+- **依赖**：aeneas（Python/C + espeak，AGPL）；WhisperX（torch + faster-whisper + wav2vec2 + pyannote，权重多来自 HuggingFace）。
+- **对本仓库适配性**：**2**。如果 L38 的「逐句合成」成立，绝大多数场景不需要强制对齐；aeneas 的 AGPL 与年久失修、WhisperX 的 torch/GPU/HF 依赖都与「轻宿主」冲突；只有「用户自带整段旁白 WAV」时才可能需要，且应作为外部可选工具。
+- **落地成本**：中-高（独立环境 + 模型 + 语言/噪声调参）。
+- **风险局限**：音乐/噪声/口音会让对齐漂移；aeneas 对中文支持有限；WhisperX 的说话人分离还需 pyannote 授权；对齐错误会直接体现在字幕上。
+- **结论**：**观望**（不作为 MVP；若未来支持「整段外部旁白」再评估 aeneas/WhisperX 的外部调用）。

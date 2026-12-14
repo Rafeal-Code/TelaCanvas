@@ -241,3 +241,96 @@
 - **未找到**中文一手来源说明「分段渲染 manifest」的标准字段；DCC 侧（RenderMan/V-Ray/Arnold/AE）只提供「checkpoint/append/按大小切段」的机制类比，字段需自定。
 - AAC priming 的具体样本数（2112）只有二手博客与 Apple TN2258 转述，本机实测只能观测到「接缝多 1 个音频包、总长 +21 ms」，**无法直接验证 2112 这个数字**，已在 ledger 标注。
 - 所有 Windows 专属链路（`CREATE_NO_WINDOW`、Windows 路径、Studio 实际渲染）仍未验证；本轮所有实测都在 Linux + ffmpeg 7.1.5 上完成，Windows 上的 ffmpeg 版本差异（如 6.x 无 `-fps_mode`）需实机确认。
+
+---
+
+# 第 4 轮：音频 / 对白 / 口型 / 字幕
+
+> 本轮检索 19 次（英文 9 / 中文 10，含 1 次 Windows SAPI 官方文档补充），另抓取 8 个一手页面。原则：论文、GitHub 仓库、官方文档优先；厂商博客与工具页只作工程旁证。所有「支持时间戳 / 精确时长」的结论都区分「引擎原生能力」与「分段合成 + ffprobe 的工程近似」，后者是本仓库 MVP 的主路径。
+> 起点 HEAD `69ec8db`（round-3 收口）；本轮只做调研与 proposal，不改业务代码。
+
+## 搜索记录（round-4）
+
+| # | 时间 | 轮次 | 查询词 | URL | 来源类型 | 一句话摘要 | 可信度 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 139 | 02:35 | round-4 | open source TTS word-level timestamps local Piper Kokoro comparison 2026 | https://picovoice.ai/blog/on-device-tts/ | 厂商基准博客 | Piper 在 CPU 上约 0.35x core-hour，峰值内存 2.6 GB、首字延迟 1720 ms；GPLv3 分支与 Rhasspy 原 MIT 版并存 | 中（厂商自测，指标口径有限） |
+| 140 | 02:35 | round-4 | 同上 | https://www.sevenlabs.site/blogs/best-self-hosted-tts-models-2026 | 第三方对比博客 | Kokoro Apache-2.0、纯 CPU、无克隆、8 语言；适合高吞吐旁白，但未列时间戳能力 | 低-中（二手，仅作横向参考） |
+| 141 | 02:37 | round-4 | IndexTTS2 duration control zero-shot TTS arXiv 2025 | https://arxiv.org/abs/2506.21619 | 论文（arXiv） | 首个自回归零样本 TTS 支持「指定 token 数精确控时长」与自由生成双模式；情感与音色解耦 | 高（一手论文） |
+| 142 | 02:37 | round-4 | 同上 | https://index-tts.github.io/index-tts2.github.io/ | 官方项目页 | 给出 0.75x / 1.0x / 1.25x 目标时长对比样例，明确用于配音时长控制 | 高（官方 demo） |
+| 143 | 02:38 | round-4 | LatentSync vs Wav2Lip vs MuseTalk lip sync comparison 2025 | https://arxiv.org/pdf/2412.09262 | 论文（LatentSync） | 音频条件 latent diffusion + SyncNet 监督；256/512 两代，主打唇部区域而非整帧 | 高 |
+| 144 | 02:38 | round-4 | 同上 | https://arxiv.org/pdf/2410.10122v3.pdf | 论文（MuseTalk） | MuseTalk 实时配音，HDTF FID 6.52、CSIM 0.86；对比 Wav2Lip FID 11.55，画质差距明显 | 高 |
+| 145 | 02:39 | round-4 | 同上 | https://sync.so/blog/what-is-latentsync | 厂商博客（二手） | LatentSync 1.6 512px 推理约 18 GB 显存，1.5 约 8 GB；只处理裁剪人脸；2025-06 后无新 release | 中（与官方仓库交叉一致） |
+| 146 | 02:39 | round-4 | 同上 | https://studio.aifilms.ai/blog/latentsync-1-6-musetalk-1-5-open-source-lip-sync-dubbing | 厂商博客（二手） | LatentSync 1.5 需 8–10 GB、256×256、4090 约 12 fps、OpenRAIL++ 许可 | 中（参数与官方 README 一致） |
+| 147 | 02:41 | round-4 | 长篇 AI 视频 配音 对白 时长 对齐 分镜 工作流 | https://cloud.tencent.com/developer/article/2657577 | 中文技术社区 | 影视解说五环节：脚本→配音合成→字幕时间轴/镜头匹配→字幕烧录→分发；配音先于剪辑 | 中（工程总结，非论文） |
+| 148 | 02:41 | round-4 | 同上 | https://www.sitepoint.com/from-script-to-screen-a-developer-s-workflow-for-long-form-ai-video/ | 英文技术博客 | 长片工作流强调先把片段统一到同一分辨率/帧率/像素格式再拼接，与本仓库 round-3 结论一致 | 中 |
+| 149 | 02:41 | round-4 | 同上 | https://dev.to/voxclonestudio/building-a-multilingual-voiceover-pipeline-for-long-videos-with-voxclone-and-ffmpeg-11bb | 英文技术博客 | 长视频旁白：切句→逐段 TTS→FFmpeg 归一/拼接→校验总时长并对齐视频时间线；每段一个音频文件 | 中（方法可复现） |
+| 150 | 02:43 | round-4 | edge-tts word boundary SubMaker subtitle timestamps GitHub | https://github.com/rany2/edge-tts | 官方仓库 | 在线 Edge TTS，无需 Edge 或 API key；`--write-subtitles` 直接输出 SRT；支持 `--rate/--volume/--pitch`；不支持自定义 SSML | 高（README 实测口径） |
+| 151 | 02:43 | round-4 | 同上 | https://pkg.go.dev/github.com/bytectlgo/edge-tts/pkg/edge_tts | 第三方库文档 | `SubMaker.Feed(chunk)` / `GetSRT()` / `MergeCues(words)`，WordBoundary 事件转字幕 | 中（第三方实现，语义与官方一致） |
+| 152 | 02:43 | round-4 | 同上 | https://www.cnblogs.com/v3ucn/archive/2023/03/07/17186731.html | 中文博客 | Python 侧 `chunk["type"]=="WordBoundary"` 取 offset/duration，再 `create_sub` 写 WebVTT | 中（代码片段具体） |
+| 153 | 02:45 | round-4 | Piper TTS phoneme timing lip sync subtitle | https://github.com/rhasspy/piper | 官方仓库（已归档） | 原 Rhasspy Piper 为 MIT、本地 ONNX VITS；仓库于 2025-10-06 归档，README 仍可读 | 高（归档事实明确） |
+| 154 | 02:45 | round-4 | 同上 | https://pypi.org/project/piper-plus/ | 第三方包页 | 从 VITS duration predictor 抽音素级 timing，声称用于 lip-sync、字幕同步、卡拉 OK；非官方分支 | 低-中（未核源码与许可） |
+| 155 | 02:45 | round-4 | 同上 | https://loudness.ai/assets/research/tts-text-preparation-v1/LA-RB-2026-002-en.pdf | 技术报告 | Piper 按句切段合成、精确静音拼接，再用模型 duration 输出反推逐词时间；一句话一条字幕 | 中高（方法与数字具体，非同行评议） |
+| 156 | 02:47 | round-4 | 本地 TTS 中文 时间戳 字幕 对齐 开源 | https://lobehub.com/mcp/gollum-code-tts-mcp-server | 工具目录页 | 中文 TTS 聚合：Edge-TTS 在线 + Piper 离线，按引擎输出词级/音素级字幕 | 低（工具页，仅作生态佐证） |
+| 157 | 02:47 | round-4 | 同上 | https://segmentfault.com/a/1190000048451270 | 中文技术社区 | Python 批量 TTS 并生成 SRT，含分段合并与 FFmpeg 压制源码 | 中（工程实践） |
+| 158 | 02:48 | round-4 | ffmpeg 硬字幕 ASS SRT 烧录 libass 教程 | https://ffmpeg-cookbook.com/en/articles/subtitles/ | 教程 | `-vf subtitles=sub.srt` 由 libass 渲染；Windows 盘符路径要前向斜杠、冒号转义并整体单引号 | 中高（与官方滤镜语义一致） |
+| 159 | 02:48 | round-4 | 同上 | https://www.baeldung.com/linux/subtitles-ffmpeg | 教程 | 必须先启用 libass；`subtitles=subtitle.srt` 是最小命令 | 中 |
+| 160 | 02:50 | round-4 | ffmpeg sidechaincompress ducking voiceover background music | https://ffmpeg.org/doxygen/4.2/af__sidechaincompress_8c_source.html | 官方源码 | `af_sidechaincompress.c` 实现两输入（main + sidechain）压缩器 | 高 |
+| 161 | 02:50 | round-4 | 同上 | https://superclonica.com/en/guides/ffmpeg-text-to-speech | 教程 | `asplit` 复制旁白作 key，`sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400` 压低 BGM，再 `amix normalize=0` | 中（命令可复现） |
+| 162 | 02:51 | round-4 | WhisperX forced alignment word-level timestamps subtitle | https://arxiv.org/html/2303.00747 | 论文（WhisperX） | VAD 预切 + 30 s 分块批处理 Whisper + wav2vec2 强制对齐，得到词级时间戳 | 高 |
+| 163 | 02:51 | round-4 | 同上 | https://github.com/m-bain/whisperX | 官方仓库 | large-v2 约 70x 实时、<8 GB 显存；wav2vec2 对齐；pyannote 说话人分离 | 高 |
+| 164 | 02:53 | round-4 | 口型同步 开源 Wav2Lip LatentSync 显存对比 | https://github.com/bytedance/LatentSync | 官方仓库 | 推理最低显存：1.5 为 8 GB、1.6 为 18 GB；数据管线把视频切 5–10 s、人脸对齐到 256×256 | 高 |
+| 165 | 02:53 | round-4 | 同上 | https://arxiv.org/html/2606.11180 | 论文（对比表） | HighSync 表中 LatentSync FID 25.39、SSIM 0.7928、Sync-C 8.78；静音测试暴露唇动泄漏 | 中高（第三方论文对比） |
+| 166 | 02:53 | round-4 | 同上 | https://xiaohu.ai/en/article/ampixa-talkinghead/ | 中文 AI 媒体 | talkinghead 169 MB、Apache-2.0、M4 Pro 实时 25 fps，说明小模型口型路线在进步 | 中（二手，作趋势参考） |
+| 167 | 02:54 | round-4 | AI 视频 先配音 后生成画面 旁白 工作流 | https://hypeart.ai/glossary/free-ai-video-generator-with-voiceover/ | 厂商术语页 | 典型流水线：脚本→神经 TTS→自动对齐器把语音节拍对齐到场景切点 | 低-中（术语页） |
+| 168 | 02:54 | round-4 | 同上 | https://www.viibeo.com/blog/how-an-ai-video-maker-turns-prompts-into-videos | 厂商博客 | 每个场景一句台词→每场景一个音频文件；渲染器最后合并 | 低（产品博客） |
+| 169 | 02:56 | round-4 | IndexTTS2 时长控制 中文 配音 字幕 对齐 | https://indextts2.org/ | 第三方项目页 | `pip install indextts`、`IndexTTS(model_dir, cfg_path)`；非官方站点，API 可能与官方仓库不同 | 低（仅作部署参考） |
+| 170 | 02:56 | round-4 | 同上 | https://arxiv.org/abs/2506.21619 | 论文（交叉） | 与 #141 同一论文，确认「token 数→时长」是模型内能力而非后处理 | 高 |
+| 171 | 02:57 | round-4 | 剪映 自动字幕 导出 SRT 配音 对齐 教程 | https://www.capcut.com/resource/how-to-import-and-export-srt-subtitles-in-capcut | 官方帮助 | 桌面/网页均可导入/导出 SRT；自动字幕生成后可导出保留时间码的字幕文件 | 中高（官方帮助） |
+| 172 | 02:57 | round-4 | 同上 | https://www.capcut.com/resource/how-to-transcribe-instagram-reels-to-text | 官方帮助 | Export→Caption export；SRT 含编号、起止时间与文本 | 中 |
+| 173 | 02:58 | round-4 | CosyVoice2 时间戳 字幕 开源 配音 | https://help.aliyun.com/zh/isi/user-guide/siso-text-to-speech-synthesis-for-cosyvoice/ | 官方云文档 | 流式 TTS 返回字幕 `begin_time/end_time/end_index`（毫秒），可直接做逐句字幕 | 高（云服务能力，非本地） |
+| 174 | 02:58 | round-4 | 同上 | https://arxiv.org/html/2412.10117v2 | 论文（CosyVoice 2） | 流式/非流式统一框架、FSQ tokenizer；流式无损于离线模式 | 高 |
+| 175 | 02:59 | round-4 | Microsoft VibeVoice long-form multi-speaker TTS GitHub 2025 | https://arxiv.org/html/2508.19205 | 论文（VibeVoice） | 7.5 Hz 连续 tokenizer，单次可合成最长 90 分钟、最多 4 说话人 | 高 |
+| 176 | 02:59 | round-4 | 同上 | https://microsoft.github.io/VibeVoice/ | 官方项目页 | 面向播客式长音频与多说话人；另有 Realtime 0.5B 流式模型 | 高 |
+| 177 | 03:00 | round-4 | 中文 播音 语速 每分钟 字数 标准 | https://news.cctv.com/science/20070419/103796.shtml | 中文媒体（央视） | 日常语速 160–170 字/分，演讲约 240，播音约 300，体育解说可达 360 | 中（媒体转述） |
+| 178 | 03:00 | round-4 | 同上 | http://www.moe.gov.cn/jyb_sjzl/ziliao/A19/202111/W020211118507389477190.pdf | 官方标准（GF 0025—2021） | 正常语速 200–220 字/分，稍快 220–240 字/分；可作为字幕/旁白时长估算下界 | 高（官方标准） |
+| 179 | 03:01 | round-4 | Windows SAPI 5 SpVoice word boundary event python comtypes | https://learn.microsoft.com/en-us/previous-versions/Windows/desktop/ee125631(v=vs.85) | 官方文档（SAPI 5.4） | `SpVoice.Word(StreamNumber, StreamPosition, CharacterPosition, Length)`，词边界事件带字符位置与长度，不直接给音频秒数 | 高 |
+| 180 | 03:01 | round-4 | 同上 | https://documentation.help/SAPI-5/Enum_SPEVENTENUM.htm | SDK 文档（镜像） | `SPEI_WORD_BOUNDARY` / `SPEI_SENTENCE_BOUNDARY` 事件存在；时间仍要结合流位置或分段合成得到 | 中高（与 MS Learn 交叉） |
+
+## 抓取/交叉验证记录（round-4）
+
+| 时间 | 动作 | URL | 结果 |
+| --- | --- | --- | --- |
+| 02:43 | WebFetch 官方 README | https://github.com/rany2/edge-tts | 成功：确认「在线」「无需 API key」「`--write-subtitles` 输出 SRT」「rate/volume/pitch」「不支持自定义 SSML」 |
+| 02:45 | WebFetch 官方 README | https://github.com/rhasspy/piper | 成功：页面明确标注「archived by the owner on Oct 6, 2025」，MIT 许可；原仓库不再维护 |
+| 02:46 | WebFetch 官方 README | https://github.com/OHF-Voice/piper1-gpl | 成功：GPL-3.0、活跃维护（2026-12 仍有提交）、包名迁移到 `piper_tts`；确认它是原 Piper 的 GPL 后继而非同一许可 |
+| 02:47 | WebFetch 官方 README | https://github.com/hexgrad/kokoro | 成功：82M 参数、Apache-2.0 权重、需要 torch 与 espeak-ng；API 只有 `speed`，未见词级时间戳 |
+| 02:53 | WebFetch 官方 README | https://github.com/bytedance/LatentSync | 成功：推理最低显存 1.5=8 GB、1.6=18 GB；数据管线 5–10 s 切段、人脸 256×256；权重在 HuggingFace |
+| 02:51 | WebFetch 官方仓库 | https://github.com/m-bain/whisperX | 成功：wav2vec2 词级对齐、pyannote 说话人分离、large-v2 <8 GB 显存、70x 实时 |
+| 02:52 | WebFetch 官方仓库 | https://github.com/readbeyond/aeneas | 成功：AGPLv3、1.7.3（2017-03-15）、纯强制对齐（文本+音频→同步映射），不做 ASR |
+| 02:48 | WebFetch 官方文档 | https://aegisub.org/docs/latest/ass_tags/ | 成功：ASS override tags 官方说明；可用于字幕样式（`\an`、`\pos`、`\fad` 等） |
+| 02:50 | WebFetch 官方滤镜文档 | https://ffmpeg.org/ffmpeg-filters.html#sidechaincompress | **部分失败**：返回 64 KB 但被截断为目录 + 前置章节，未取到 `sidechaincompress` 正文；改用 `ffmpeg -h filter=sidechaincompress` 本机读取参数（threshold/ratio/attack/release/level_sc/makeup），并与官方源码文件名交叉 |
+| 03:01 | WebFetch 官方文档 | https://learn.microsoft.com/en-us/previous-versions/Windows/desktop/ee125631(v=vs.85) | 成功：Word 事件参数为 StreamNumber/StreamPosition/CharacterPosition/Length，确认不是音频时间戳 |
+
+## 本机实测（round-4，Linux + ffmpeg 7.1.5，非提交内容）
+
+> 目的：把「字幕烧录、软字幕、ducking、逐句时间线」从教程结论变成可复现数字。脚本与素材在 `/tmp/audio-smoke/`，**不入库**。
+
+| # | 实验 | 命令要点 | 结果 |
+| --- | --- | --- | --- |
+| A | 旁白触发 BGM ducking | `[1:a][0:a]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400`，分别测旁白段 1.2–1.8 s 与空隙 2.6–3.2 s 的 BGM RMS | BGM 原始两段均 **-36.13 dB**；duck 后旁白段 **-46.38 dB**、空隙 **-36.13 dB**，即约 **10.26 dB** 衰减，释放后完全恢复 |
+| B | 混音 + 响度 + 采样率 | `amix=inputs=2:duration=first:normalize=0` → `loudnorm=I=-16:TP=-1.5:LRA=11` → `aresample=48000` | 输出 6.000 s、48 kHz 双声道；再次印证 round-3 L32：loudnorm 后必须补 `aresample=48000` |
+| C | SRT 硬字幕烧录（中文） | `-vf "subtitles=zh.srt:force_style='FontName=Noto Sans CJK SC,FontSize=20,...'"`，180p/24 fps | 成功；成片 6.000 s，抽帧与无字幕版不同，底部可见「第一句旁白：列车进站。」；180p 下 FontSize 20 偏小，1080p 需按比例放大 |
+| D | 软字幕（mov_text） | `-i base.mp4 -i zh.srt -c:v copy -c:a copy -c:s mov_text` | 成功；输出流 0=h264、1=aac、2=mov_text，时长 6.000 s；不需要 libass |
+| E | 逐句音频时间线 | 两条 1.0 s 的 WAV，分别 `adelay=500|500`、`adelay=3000|3000`，`amix=inputs=3:duration=longest:normalize=0,atrim=0:6` | 输出 6.000 s；证明「逐句合成 + 延迟放置」可以不用 concat 也能得到精确时间线 |
+| F | 纯音频 ffprobe | `ffprobe -show_format -show_streams narr.wav` | 只有 audio 流，`sample_rate=48000`、`channels=2`、`duration=6.000000`；而当前 [probe_video](file:///workspace/explore-longvideo/media_cli.py#L96-L126) 在无视频流时抛「未检测到视频流」，所以 TTS 时长必须新增 `probe_audio` 或放宽 `VideoInfo` |
+| G | 滤镜可用性 | `ffmpeg -filters` | 本机构建 `--enable-libass`，`subtitles`/`ass`/`sidechaincompress`/`amix`/`adelay`/`loudnorm` 均存在；Windows 发行版是否带 libass 未验证 |
+
+## 未找到 / 局限（round-4）
+
+- **未找到** Tela Studio `audio_mode` / `audio_file` 的一手 schema 或成功任务样本；只能确认前端参数表与暂存键存在（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L1579-L1594)、L2850），**不能断言 Studio 已支持音频驱动口型**。
+- **未找到**「中文、CPU-only、本地离线、可精确控时长、带词级时间戳、零重依赖」同时满足的开源 TTS；IndexTTS2 最接近「精确时长」，但需要 torch 与数 GB 权重；Piper 轻但原仓库已归档、后继为 GPL。
+- **未找到** piper-plus 的源码级时间戳契约与许可证说明，只能按第三方包页记录，不据此下「可用」结论。
+- **未找到**云口型服务（Kling / Runway / Hedra 等）本轮的一手价格与授权页；为避免凭记忆断言，ledger 只评估「后期开源模型」与「引擎原生参数」两条路线，云服务列为待人类决策。
+- **未验证** Windows 专属链路：`piper-phonemize` 的 Windows wheel、发行版 ffmpeg 是否带 libass、系统 CJK 字体（微软雅黑）在 `force_style` 下的匹配、SAPI `Word` 事件在写文件模式下的时间可得性。
+- **未验证** 中文语速的单一权威值：央视口径 160–300 字/分、GF 0025—2021 给 200–240 字/分；本轮按 **4.0–4.5 字/秒（240–270 字/分）** 做规划启发式，并明确它不是引擎保证。
+- **未验证** 逐句合成在长对白中的韵律连续性；报告只证明「时间可控」，听感仍需人工试听。
