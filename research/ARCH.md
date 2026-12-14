@@ -1,23 +1,23 @@
 # ARCH · Tela Canvas 架构与长篇视频可扩展点
 
-> 基线：分支 `explore/long-video`，HEAD `69ec8db`（main `276168b` + 第 1/2/3 轮功能 commit + 调研留档）。
-> 第 2 轮已按 `2bdd31d` 逐行复核；第 3 轮按 `cfb8f71` 复核了**渲染/媒体链路**（第 7 节）；第 4 轮按 `69ec8db` 复核了第 2/3 节过期行号，并新增第 8 节「音频/字幕链路」。
+> 基线：分支 `explore/long-video`，HEAD `66eb815`（round-4 服务端音频链路之后；main 未动）。
+> 第 2 轮按 `2bdd31d` 逐行复核；第 3 轮按 `cfb8f71` 复核渲染/媒体链路（第 7 节）；第 4 轮按 `69ec8db` 复核第 2/3 节与新增第 8 节；第 5 轮按 **`66eb815`** 复核第 1/2/3/4/7/8 节受影响行号（round-4 的音频改动使 `server.py`、`media_workspace.py`、`media_cli.py` 行号整体下移），并新增第 9 节「交互与可编辑性」。
 > Windows 专属链路仍未在 Linux 验证，已标注。
 
 ## 1. 运行时拓扑
 
-- 单进程 `CanvasHost`（[server.py](file:///workspace/explore-longvideo/server.py#L60-L604)）同时承载两个 aiohttp Application：
-  - 主应用 17888：`create_main_app`（[server.py](file:///workspace/explore-longvideo/server.py#L513-L554)），路由 `/ports`、`/metrics`、`/paths`、`/setup/*`、`/graph`、`/{engine:t|m|c}/*` 代理、`/lib/*` 素材库、`/vault/*`、`/seed/*`、`/tools/*`、`/prod/*`、静态兜底（L539-L553）。
-  - 原生设置代理 17891：`create_native_app`（[server.py](file:///workspace/explore-longvideo/server.py#L556-L604)），转发给 Studio 原生设置（仅 Windows 可用）。
-- 同源策略：`local_guard`（[server.py](file:///workspace/explore-longvideo/server.py#L515-L517)）调用 `_check_local_request`（L111）校验 Host；`native_guard`（L560）拒绝跨站 `Sec-Fetch-Site` 与危险路径 token。
-- `/prod` 是业务 seam（[server.py](file:///workspace/explore-longvideo/server.py#L454-L534)）：`/capabilities`、`/catalog`、`/book`、`/movie/*`、`/frame/<name>` 走 GET；`/trash`、`/cpu`、`/ai`、`/render`、`/scene` 走 POST；`/ai`、`/render`、`/scene` 共用 `self.studio.ai_gate` 串行锁（L510-L526）。
+- 单进程 `CanvasHost`（[server.py](file:///workspace/explore-longvideo/server.py#L129-L1106)）同时承载两个 aiohttp Application：
+  - 主应用 17888：`create_main_app`（[server.py](file:///workspace/explore-longvideo/server.py#L1017-L1058)），路由 `/ports`、`/metrics`、`/paths`、`/setup/*`、`/graph`、`/{engine:t|m|c}/*` 代理、`/lib/*` 素材库、`/vault/*`、`/seed/*`、`/tools/*`、`/prod/*`、静态兜底（L1043-L1057）。
+  - 原生设置代理 17891：`create_native_app`（[server.py](file:///workspace/explore-longvideo/server.py#L1060-L1106)），转发给 Studio 原生设置（仅 Windows 可用）。
+- 同源策略：`local_guard`（[server.py](file:///workspace/explore-longvideo/server.py#L1019-L1021)）调用 `_check_local_request`（L181）校验 Host；`native_guard`（L1064）拒绝跨站 `Sec-Fetch-Site` 与危险路径 token。
+- `/prod` 是业务 seam（[server.py](file:///workspace/explore-longvideo/server.py#L523-L636)）：`/capabilities`、`/catalog`、`/book`、`/movie/*`、`/frame/<name>`、`/audio/<name>`、`/subtitle/<name>` 走 GET（L526-L566）；`/trash`、`/cpu`、`/ai`、`/render`、`/scene`、`/tts`、`/subtitle`、`/mix`、`/frame` 走 POST（L567-L628）；`/ai`、`/render`、`/scene` 共用 `self.studio.ai_gate` 串行锁（L612-L628，锁定义在 [engine_adapters.py L103](file:///workspace/explore-longvideo/engine_adapters.py#L103)），`/mix` 用独立 `mix_gate`（[server.py L175](file:///workspace/explore-longvideo/server.py#L175)、L585-L589）。
 
 ## 2. 前端模块划分（原生 ESM，无框架）
 
 | 模块 | 职责 | 关键位置（本轮实测） |
 | --- | --- | --- |
-| [js/app.js](file:///workspace/explore-longvideo/js/app.js) | 视图渲染、DOM 事件分发、装配纯模块 | `referencePanelHtml` L742-L765；`longPlanHtml` L766-L788；`prepWorkspaceHtml` L811-L845；`workCardHtml` L846-L892；`askDirector` L3295 起；参数渲染 `controlHtml` L2819-L2881；`restoreTake` L3085；`renderCut` L3342-L3351 |
-| [js/director.js](file:///workspace/explore-longvideo/js/director.js) | 叙事领域：导演技能、分镜解析、拆镜、托管状态机 | `STORY_SKILL` L20-L32；`PREP_TABS` L34-L42；`STORYBOARD_FORMAT` L59-L60；`OUTLINE_FORMAT` L62-L63；`storyInstruction` L65-L76；`parseShots` L92-L109；`prepBrief` L116-L132；`decodePrep` L198-L225；`rememberStoryboard` L227-L256；`parseBeats` L258-L286；`referenceList` L301-L322；`prepRequest` L324-L348；`createShotNodes` L402-L480；`DirectorEngine` L534 起，`execute` L645，批处理主循环 L660-L1050，AI 审片 L1002-L1017 |
+| [js/app.js](file:///workspace/explore-longvideo/js/app.js) | 视图渲染、DOM 事件分发、装配纯模块 | 侧栏 `show()` L433-L440；`referencePanelHtml` L742-L765；`longPlanHtml` L766-L788；`prepWorkspaceHtml` L811-L845；`workCardHtml` L846-L892（剪辑台 UI 在 L876-L889）；参数渲染 `controlHtml` L2819-L2881；任务完成写回 L1694-L1718；`askDirector` L3295 起；`restoreTake` L3085-L3114；`renderCut` L3342-L3351；剪辑台单镜操作 L3729-L3744；入出点输入 L3840-L3849 |
+| [js/director.js](file:///workspace/explore-longvideo/js/director.js) | 叙事领域：导演技能、分镜解析、拆镜、托管状态机 | `STORY_SKILL` L20-L32；`PREP_TABS` L34-L42；`STORYBOARD_FORMAT` L59-L60；`OUTLINE_FORMAT` L62-L63；`storyInstruction` L65-L76；`parseShots` L92-L109；`prepBrief` L116-L132；`decodePrep` L198-L225；`rememberStoryboard` L227-L256；`parseBeats` L258-L286；`referenceList` L301-L322；`prepRequest` L324-L348；`createShotNodes` L402-L480（`s.sceneId` L458、`shots` 重置 L426、`push` L469）；`placeShotPairs` L482-L505；`reviewInstruction` L508-L530；`DirectorEngine` L534 起，`execute` L645，批处理主循环 L660-L1050（单镜重跑 L802-L812、批次选择 L822-L859、`edit` 建剪辑台 L927-L942），AI 审片 L1002-L1017 |
 | [js/story-plan.js](file:///workspace/explore-longvideo/js/story-plan.js) | 时长预算纯函数（第 1 轮） | `SHOT_SECONDS` L4；`ACT_RATIO` L7；`planLongVideo` L55-L83；`storyboardBriefing` L86-L95；`storyboardBudgetClause` L98-L105 |
 | [js/board-graph.js](file:///workspace/explore-longvideo/js/board-graph.js) | 画布数据模型、节点类型、布局、剪辑清单校验 | `isPic` L113；`fileTitle` L115-L120；`createNode` L122-L170（`video` 默认 L134，`mie` 默认 L136-L147，`hd` 默认 L148-L160）；`createNativeBoard` L185-L217；`isAllowedConnection` L248-L269；`clipList` L432-L435；`validateClipEdits` L436-L448 |
 | [js/engines.js](file:///workspace/explore-longvideo/js/engines.js) | 多后端适配与状态 | `seedvrAdapter` L137；`mieAdapter`；`studioAdapter.buildInput` L302-L343（`fl2va` L317-L319，`shots` L320-L321，`inpaint` L322-L324，默认 multiref L325-L328）；`validate` L345-L359；`ENGINE_ADAPTERS` L442 |
@@ -27,12 +27,12 @@
 ## 3. 数据流：叙事 → 镜头 → 成片
 
 1. 创作节点保存 `idea / script / outline / md / inventory / missing / questions`（页签定义 [js/director.js](file:///workspace/explore-longvideo/js/director.js#L34-L42)；角色卡/场景卡另走 `CARD_SECTIONS` L44-L48）。
-2. 点「追问 / 分幕大纲 / 写剧本 / 盘点素材 / 按意见修改 / 生成分镜」→ `DirectorEngine.execute`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L645)）→ `askDirector`（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L3295)）→ `POST /prod/ai`（[server.py](file:///workspace/explore-longvideo/server.py#L512-L517)）→ `StudioGateway.chat_director`（[engine_adapters.py](file:///workspace/explore-longvideo/engine_adapters.py#L289-L325)）。系统提示 = `"你是影视导演。" + 托管工作手册 + storyInstruction`（L315）；有 `refs` 时另走 `prepare_story_material` 拼「参考清单」（L317-L325）。
+2. 点「追问 / 分幕大纲 / 写剧本 / 盘点素材 / 按意见修改 / 生成分镜」→ `DirectorEngine.execute`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L645)）→ `askDirector`（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L3295)）→ `POST /prod/ai`（[server.py](file:///workspace/explore-longvideo/server.py#L615-L619)）→ `StudioGateway.chat_director`（[engine_adapters.py](file:///workspace/explore-longvideo/engine_adapters.py#L289-L325)）。系统提示 = `"你是影视导演。" + 托管工作手册 + storyInstruction`（L315）；有 `refs` 时另走 `prepare_story_material` 拼「参考清单」（L317-L325）。
 3. 分镜回稿先过 `rememberStoryboard`：从 1 连续编号、每镜有正文、**最多 8 镜**（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L227-L256)）。分镜提示词格式见 `STORYBOARD_FORMAT`（L59-L60），长篇预算子句由 `boardTask()` 拼在末尾（L697-L703）。
 4. 「拆为镜头」→ `createShotNodes`：每镜生成 `text` 提示词节点 + `video` 生成节点；`storyNode.carry[id]` 为真的图片会按镜筛选后连入视频节点（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L402-L480)，连线在 L434-L447）；上限 **32 镜**（L408-L410），旧节点保留（L427）。
 5. 视频节点提交时 `studioAdapter.buildInput` 决定参考图怎么用：`fl2va` → 前两张图作 `first_frame`/`last_frame`；`shots` → 塞 `ref_items`；`inpaint` → `canvas_path`/`mask_path`；其余 → `ref_items` 且强制 `multiref`（[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L302-L343)）。`fl2va` 另有「只接受首尾两帧」校验（L345-L359）。
 6. 托管批处理：`script → board → video → review → (hd → reviewHD) → next → edit → export`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L660-L1050)），每阶段经 ports seam 调 AI、`runStageNode`、`renderCut`；AI 抽帧审片在 L1002-L1017。
-7. 剪辑台 `cut` 节点按 `clipList` 顺序取入出点（[js/board-graph.js](file:///workspace/explore-longvideo/js/board-graph.js#L432-L447)）→ `renderCut`（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L3342-L3351)，发 `{clips}`、把 `{path,url}` 整体 `Object.assign` 回节点）→ `POST /prod/render`（[server.py](file:///workspace/explore-longvideo/server.py#L518-L519)）→ `RenderPlanner.render`（[render_planner.py](file:///workspace/explore-longvideo/render_planner.py#L200-L270)）→ `build_render_plan` 生成 ffmpeg `filter_complex`（L109-L176），输出到 `outputs/edits`。细节见第 7 节。
+7. 剪辑台 `cut` 节点按 `clipList` 顺序取入出点（[js/board-graph.js](file:///workspace/explore-longvideo/js/board-graph.js#L432-L447)）→ `renderCut`（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L3342-L3351)，发 `{clips}`、把 `{path,url}` 整体 `Object.assign` 回节点）→ `POST /prod/render`（[server.py](file:///workspace/explore-longvideo/server.py#L620-L621)）→ `RenderPlanner.render`（[render_planner.py](file:///workspace/explore-longvideo/render_planner.py#L200-L219)）→ `build_render_plan` 生成 ffmpeg `filter_complex`（L109-L178），输出到 `outputs/edits`。细节见第 7 节。
 
 ## 4. 长篇（≥10 分钟）的硬边界
 
@@ -41,12 +41,12 @@
 | AI 分镜 ≤8 镜 | 提示词 L59-L60 + 校验 L227-L256 | 5 秒/镜时一次只覆盖约 40 秒 |
 | 手动拆镜 ≤32 镜 | [js/director.js](file:///workspace/explore-longvideo/js/director.js#L408-L410) | 32×5 秒 ≈ 2.7 分钟 |
 | 单次合成 ≤32 段 | [render_planner.py](file:///workspace/explore-longvideo/render_planner.py#L117-L118)、L223-L231 | 600 秒需至少 4 段中间片再拼；**第 3 轮实测：32 段不是 ffmpeg 上限，而是 1080p 下 ≈3.6 GB 的内存闸门**（见第 7 节） |
-| 参考素材 ≤12 份 / ≤12 帧 | [js/director.js](file:///workspace/explore-longvideo/js/director.js#L330-L335)；服务端同样限制 12（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L738-L742)） | 角色卡 + 场景卡 + 关键道具很快触顶；**音频引用占 0 帧但占 1 份名额** |
-| 每个视频参考按 3 帧计 | 错误文案 L335；`prepare_story_material` 按视频 3 帧累加（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L762-L773)） | 一个视频参考就吃掉 3/12 预算 |
+| 参考素材 ≤12 份 / ≤12 帧 | [js/director.js](file:///workspace/explore-longvideo/js/director.js#L330-L335)；服务端同样限制 12（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L801-L802)） | 角色卡 + 场景卡 + 关键道具很快触顶；**音频引用占 0 帧但占 1 份名额** |
+| 每个视频参考按 3 帧计 | 错误文案 L335；`prepare_story_material` 按视频 3 帧累加（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L825-L835)） | 一个视频参考就吃掉 3/12 预算 |
 | 镜头时长无预算 | `video` 默认 `seconds: 5`（[js/board-graph.js](file:///workspace/explore-longvideo/js/board-graph.js#L134)）；分镜提示词无时长字段 | 总时长只能成片后才知道 |
-| 无幕/场层级 | `story.shots` 是扁平 id 数组（L426-L469） | 长篇无法按幕分批推进与局部重做 |
+| 无幕/场层级 | `story.shots` 是扁平 id 数组（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L426-L469)）；每镜已有 `s.sceneId`（L458），**但没有按场聚合的视图与批量操作** | 长篇无法按场浏览、按场重做或按场交付（第 9.2 节）；幕信息只在大纲 `parseBeats` 里有 |
 | 一致性只有文本约束 | `STORY_SKILL.board` 要求「复述角色外形」「逐镜核对轴线/光向」（L20-L32），但无校验、无资产 | 角色/场景漂移只能靠人眼与重跑 |
-| 声音只有备注 | 音频引用只读 `note`，服务端明确「不得声称听过」（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L784-L787)） | 对白/旁白无法参与分镜与时长规划 |
+| 声音只有备注 | 音频引用只读 `note`，服务端明确「不得声称听过」（[media_workspace.py](file:///workspace/explore-longvideo/media_workspace.py#L844-L847)） | 对白/旁白无法参与分镜与时长规划 |
 
 按 5 秒/镜估算：600 秒 ≈ 120 镜 ≈ 15 批 AI 分镜、4 段合成。
 
@@ -54,8 +54,8 @@
 
 ### 5.1 现有可复用的三个锚点
 
-1. **文本锚点**：`prepBrief`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L89-L103)）把创作节点全部字段拼成 AI 上下文。新增 `cast` / `scenes` 字段即可让「角色卡/场景卡」自动进入每一次调用（生成分镜、修改、盘点），不需要新接口。
-2. **视觉锚点**：参考面板已能把画布上的图片/视频/音频连入创作节点，并给每份素材写 `notes`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L263-L284)；UI 在 [js/app.js](file:///workspace/explore-longvideo/js/app.js#L735-L750)）；`carry` 决定拆镜时是否把该图连进每个视频节点（L743 复选框 → L344 连线）。
+1. **文本锚点**：`prepBrief`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L116-L132)）把创作节点全部字段拼成 AI 上下文。新增 `cast` / `scenes` 字段即可让「角色卡/场景卡」自动进入每一次调用（生成分镜、修改、盘点），不需要新接口。
+2. **视觉锚点**：参考面板已能把画布上的图片/视频/音频连入创作节点，并给每份素材写 `notes`（[js/director.js](file:///workspace/explore-longvideo/js/director.js#L301-L322)；UI 在 [js/app.js](file:///workspace/explore-longvideo/js/app.js#L742-L765)）；`carry` 决定拆镜时是否把该图连进每个视频节点（「随镜头」复选框 L749-L756 → 拆镜连线 [js/director.js L434-L440](file:///workspace/explore-longvideo/js/director.js#L434-L440)）。
 3. **生成锚点**：`fl2va` 首尾帧（[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L317-L319)、校验 L349-L357）与 `multiref` 多参考（L325-L328），两者互斥。
 
 ### 5.2 缺口
@@ -64,15 +64,15 @@
 - `carry` 是**全量布尔**：勾一张就等于勾进所有镜头，无法按「该镜是否出现该角色」筛选；参考图也没有角色/视角标签。
 - 没有**接镜手段**：相邻镜之间只能靠文字描述衔接，无法把上一镜尾帧喂给下一镜。
 - 没有**检查**：`rememberStoryboard` 只查编号与长度，不查「角色是否复述」「服装是否一致」。
-- 没有**度量**：审片靠 AI 主观 verdict（L763-L782），无可对比数值。
+- 没有**度量**：审片靠 AI 主观 verdict（[js/director.js L1002-L1017](file:///workspace/explore-longvideo/js/director.js#L1002-L1017)），无可对比数值。
 
 ### 5.3 扩展点（按侵入性排序，本轮结论）
 
 1. **纯函数层（低风险）**：新增 `js/consistency.js`（零 DOM、零依赖），承载 `parseCast`/`castBrief`/`auditShots`/`shotAnchors`，可被 `node:test` 直接覆盖。与第 1 轮 `story-plan.js` 同一路径。
-2. **字段与提示词（低风险）**：`cast`/`scenes` 字段 + `prepBrief` 注入 + `STORY_SKILL.board` 增加「按角色卡复述」子句；UI 挂在 `prepWorkspaceHtml` 左栏（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L772-L773)）。
+2. **字段与提示词（低风险）**：`cast`/`scenes` 字段 + `prepBrief` 注入 + `STORY_SKILL.board` 增加「按角色卡复述」子句；UI 挂在 `prepWorkspaceHtml` 左栏（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L811-L845)）。
 3. **carry 升级（中低风险）**：布尔 → `{role, view}`，`createShotNodes` 按镜筛选；需兼容旧画布（`true` 视为通用）。
-4. **首帧链（中风险）**：新增 `/prod/frame` 导出单帧（走 `handle_prod`，[server.py](file:///workspace/explore-longvideo/server.py#L454-L534)，路由块 L474-L506；**服务端已实现**，见 STATE 第 2 节）；前端在拆分后按「接镜模式」建 file 节点并连到下一镜 `video`，同时把该节点 `video_submode` 置 `fl2va`。
-5. **审片增强（中风险）**：review 指令带上角色卡与场景卡（当前只传提示词 + 三帧，L767-L770），让 AI 按卡核对而不是自由发挥。
+4. **首帧链（中风险）**：新增 `/prod/frame` 导出单帧（走 `handle_prod`，[server.py](file:///workspace/explore-longvideo/server.py#L523-L636)，路由块 L590-L608；**服务端已实现**，见 STATE 第 2 节）；前端在拆分后按「接镜模式」建 file 节点并连到下一镜 `video`，同时把该节点 `video_submode` 置 `fl2va`。
+5. **审片增强（中风险）**：review 指令带上角色卡与场景卡（当前只传提示词 + 三帧，[js/director.js L508-L530](file:///workspace/explore-longvideo/js/director.js#L508-L530)、调用点 L1002-L1017），让 AI 按卡核对而不是自由发挥。
 6. **引擎侧（高风险/需实机）**：Studio `shots`（多镜头 JSON）参数的 schema 未知，`video_submode` 枚举含 `shots`（[js/app.js](file:///workspace/explore-longvideo/js/app.js#L2796)）、参数标签为「多镜头 JSON」（L2688），但适配层误把它当参考图容器（[js/engines.js](file:///workspace/explore-longvideo/js/engines.js#L320-L321)）。**未验证前不改**。
 
 ## 6. 本轮改造落点
@@ -81,7 +81,7 @@
   - `proposals/角色卡与场景卡.md`（L12 + L13）
   - `proposals/随镜参考与首帧链接镜.md`（L14 + L15）
   - `proposals/分镜一致性检查清单.md`（L16）
-- 其中 `随镜参考与首帧链接镜.md` 第 6 节（单帧导出）**服务端已实现**：`MediaCLI.export_frame`（`media_cli.py` L138-L170）、`MediaWorkspace.frames_dir`/`frame_dest`/`resolve_frame_file`（`media_workspace.py` L143、L659-L680）、`POST|GET /prod/frame`（`server.py` L474-L506）。
+- 其中 `随镜参考与首帧链接镜.md` 第 6 节（单帧导出）**服务端已实现**：`MediaCLI.export_frame`（`media_cli.py` L193-L225）、`MediaWorkspace.frames_dir`/`frame_dest`/`resolve_frame_file`（`media_workspace.py` L147、L672-L686）、`POST|GET /prod/frame`（`server.py` L543-L547、L590-L608）。
 - 待人类决策：Studio `shots` schema、是否引入人脸 embedding 指标、是否允许外部/云模型。
 
 ## 7. 渲染与媒体链路专章（第 3 轮新增；行号按 `69ec8db` 复核）
@@ -92,11 +92,11 @@
 | --- | --- | --- |
 | 前端剪辑清单 | [js/board-graph.js L432-L447](file:///workspace/explore-longvideo/js/board-graph.js#L432-L447) | `clipList` 只产出 `{id, start, end?}`，**没有转场/淡入淡出字段**；`validateClipEdits` 只校验索引、有限数、`end > start` |
 | 前端提交 | [js/app.js L3342-L3351](file:///workspace/explore-longvideo/js/app.js#L3342-L3351) | 请求体 `{clips}`；响应被 `Object.assign(n, result)` 写回画布节点，**响应多一个字段就会污染节点** |
-| 路由 | [server.py L518-L519](file:///workspace/explore-longvideo/server.py#L518-L519) | 一行转发 `payload["clips"]`；无独立超时，整段持有 `ai_gate`（L510-L512），渲染期间 `/prod/ai`、`/prod/scene` 会被「已有创作任务」挡住 |
-| 规划 | [render_planner.py L109-L179](file:///workspace/explore-longvideo/render_planner.py#L109-L179) | 单批 1..32 段校验（L117-L118）；首段定 width/height 并向下取偶，或用 `size=` 统一多批画幅；每段 `-ss/-t`，时长经 `snap_duration` 吸附整帧并拒绝越界；视频链 `scale/pad/setsar=1/fps=24/format=yuv420p/setpts`；无音轨补 `anullsrc`；音频链 `aformat 48k stereo/apad/atrim/asetpts`；最后 `concat=n=N:v=1:a=1`；`RenderPlan.duration` 记录吸附后总长 |
-| 执行 | [render_planner.py L200-L517](file:///workspace/explore-longvideo/render_planner.py#L200-L517) | `render`（L200）先校验 1..10000 段（L223-L231）并按片长估算磁盘（L233-L244）；≤32 段走 `_render_single`（L274-L300，命令/命名/画质与旧版一致）；>32 段由 `_render_batches`（L371）写 `seg_XX.mp4` + `manifest.json`，再 `_assemble`（L481）用 `-f concat -safe 0` 顺序读并一次重编码；临时名 `.<name>`，`probe` 后 `rename`，`finally` 清理 |
-| CLI | [media_cli.py L96-L126](file:///workspace/explore-longvideo/media_cli.py#L96-L126) | `probe_video` 返回 `VideoInfo`（L20-L28）：duration/has_audio/width/height + `fps/pix_fmt/sample_rate/channels`（带默认值），供批级签名闸门；仍只调用一次 ffprobe |
-| 输出位置 | [media_workspace.py L141-L143、L192-L197、L715-L729](file:///workspace/explore-longvideo/media_workspace.py#L141-L143) | 成片在 `outputs/edits`；`edits` 属于 `generated_roots`；`production_catalog` 只列该目录一层的 `*.mp4` 且跳过点开头 |
+| 路由 | [server.py L620-L621](file:///workspace/explore-longvideo/server.py#L620-L621) | 一行转发 `payload["clips"]`；无独立超时，整段持有 `ai_gate`（L612-L614），渲染期间 `/prod/ai`、`/prod/scene` 会被「已有创作任务」挡住 |
+| 规划 | [render_planner.py L109-L178](file:///workspace/explore-longvideo/render_planner.py#L109-L178) | 单批 1..32 段校验（L117-L118）；首段定 width/height 并向下取偶，或用 `size=` 统一多批画幅；每段 `-ss/-t`，时长经 `snap_duration` 吸附整帧并拒绝越界；视频链 `scale/pad/setsar=1/fps=24/format=yuv420p/setpts`；无音轨补 `anullsrc`；音频链 `aformat 48k stereo/apad/atrim/asetpts`；最后 `concat=n=N:v=1:a=1`；`RenderPlan.duration` 记录吸附后总长 |
+| 执行 | [render_planner.py L200-L513](file:///workspace/explore-longvideo/render_planner.py#L200-L513) | `render`（L200）先校验 1..10000 段（L223-L231）并按片长估算磁盘（L233-L244）；≤32 段走 `_render_single`（L274-L299，命令/命名/画质与旧版一致）；>32 段由 `_render_batches`（L371）写 `seg_XX.mp4` + `manifest.json`，再 `_assemble`（L481）用 `-f concat -safe 0` 顺序读并一次重编码；临时名 `.<name>`，`probe` 后 `rename`，`finally` 清理 |
+| CLI | [media_cli.py L104-L134](file:///workspace/explore-longvideo/media_cli.py#L104-L134) | `probe_video` 返回 `VideoInfo`（L20-L29）：duration/has_audio/width/height + `fps/pix_fmt/sample_rate/channels`（带默认值），供批级签名闸门；仍只调用一次 ffprobe；`probe_audio` 在 L136-L161 |
+| 输出位置 | [media_workspace.py L146-L149、L198-L203、L775-L794](file:///workspace/explore-longvideo/media_workspace.py#L146-L149) | 成片在 `outputs/edits`；`edits` 属于 `generated_roots`；`production_catalog` 只列该目录一层的 `*.mp4` 且跳过点开头 |
 
 ### 7.2 `/prod/render` 契约（外部，不得破坏）
 
@@ -107,7 +107,7 @@ POST /prod/render  { "clips": [ {"path": "...", "start": 1.2, "end": 4.8 } ] }
 ```
 
 - `start` 可省略（默认 0），`end` 可省略（默认源片长），两者都是秒；`end` 必须 `> start` 且 `<= 片长+0.04`。
-- 响应只有 `path`/`url` 两个键，`url` 由 `/prod/movie/剪辑成片/<name>` 路由提供（[server.py L468-L473](file:///workspace/explore-longvideo/server.py#L468-L473)、[media_workspace.py L642-L654](file:///workspace/explore-longvideo/media_workspace.py#L642-L654)）。
+- 响应只有 `path`/`url` 两个键，`url` 由 `/prod/movie/剪辑成片/<name>` 路由提供（[server.py L537-L542](file:///workspace/explore-longvideo/server.py#L537-L542)、[media_workspace.py L648-L663](file:///workspace/explore-longvideo/media_workspace.py#L648-L663)）。
 
 ### 7.3 32 段边界的真实性质（本轮实测）
 
@@ -138,14 +138,14 @@ POST /prod/render  { "clips": [ {"path": "...", "start": 1.2, "end": 4.8 } ] }
 | 音频参考分类 | [js/director.js L301-L322](file:///workspace/explore-longvideo/js/director.js#L301-L322) | `referenceList` 已把 `mp3/ogg/m4a/flac/wav` 标为 `kind:"音频"`（L316-L318），与图片/视频/文本区分 |
 | 音频参考 UI | [js/app.js L742-L765](file:///workspace/explore-longvideo/js/app.js#L742-L765) | 参考面板给音频显示音乐图标；备注框 placeholder 是「仅备注，如轻快钢琴」（L757）；没有播放、转写、时长或对白字段 |
 | 参考预算 | [js/director.js L324-L348](file:///workspace/explore-longvideo/js/director.js#L324-L348) | 音频进入 `refs` 但不计入 `frameCount`（只算视频 3 帧、图片 1 帧，L330-L333）；`mediaRefs.length > 12` 仍会占名额 |
-| 服务端参考处理 | [media_workspace.py L738-L788](file:///workspace/explore-longvideo/media_workspace.py#L738-L788) | 图片编码、视频抽 3 帧；音频只生成标签「只能依据用户备注，不得声称听过」（L784-L787） |
-| 素材类型与暂存 | [media_workspace.py L27-L33、L570-L600](file:///workspace/explore-longvideo/media_workspace.py#L27-L33) | `MEDIA_TYPES` 支持 `wav/mp3/m4a/flac/ogg`；`/tools/stage`（[server.py L412-L436](file:///workspace/explore-longvideo/server.py#L412-L436)）可把音频复制到 `outputs/uploads/canvas_*` |
-| 生成目录白名单 | [media_workspace.py L192-L199、L629-L642](file:///workspace/explore-longvideo/media_workspace.py#L192-L199) | `generated_roots` 只有 videos/images/swaps/upscales/edits + SeedVR2 + Mie；`GENERATED_SUFFIXES` 不含音频，所以音频不能走 `resolve_generated_source` |
-| 音频探测 | [media_cli.py L96-L126](file:///workspace/explore-longvideo/media_cli.py#L96-L126) | `probe_video` 在 L111-L113 对「无视频流」直接报错；`VideoInfo`（L20-L28）已有 `duration/has_audio/sample_rate/channels`，但没有音频专用入口 |
+| 服务端参考处理 | [media_workspace.py L798-L848](file:///workspace/explore-longvideo/media_workspace.py#L798-L848) | 图片编码、视频抽 3 帧；音频只生成标签「只能依据用户备注，不得声称听过」（L844-L847） |
+| 素材类型与暂存 | [media_workspace.py L27-L35、L576-L600](file:///workspace/explore-longvideo/media_workspace.py#L27-L35) | `MEDIA_TYPES` 支持 `wav/mp3/m4a/flac/ogg`；`/tools/stage`（[server.py L497-L504](file:///workspace/explore-longvideo/server.py#L497-L504)）可把音频复制到 `outputs/uploads/canvas_*` |
+| 生成目录白名单 | [media_workspace.py L198-L203、L637-L646](file:///workspace/explore-longvideo/media_workspace.py#L198-L203) | `generated_roots` 只有 videos/images/swaps/upscales/edits + SeedVR2 + Mie；`GENERATED_SUFFIXES` 不含音频，所以音频不能走 `resolve_generated_source` |
+| 音频探测 | [media_cli.py L104-L134、L136-L161](file:///workspace/explore-longvideo/media_cli.py#L104-L134) | `probe_video` 在 L121-L122 对「无视频流」直接报错；`VideoInfo`（L20-L29）已有 `duration/has_audio/sample_rate/channels`；**round-4 已新增 `probe_audio`（L136-L161）** |
 | 引擎音频参数 | [js/app.js L2819-L2881、L1579-L1594](file:///workspace/explore-longvideo/js/app.js#L2819-L2881) | 参数枚举含 `audio_mode: generate/forced/custom_file/none`（L2850）；`prepareMedia` 会把 `audio_file` 送 `/tools/stage`（L1586）；但 `studioAdapter.buildInput` 没有从音频引用写 `audio_file`（[js/engines.js L302-L343](file:///workspace/explore-longvideo/js/engines.js#L302-L343)），音频若混在 `refs` 里会被塞进 `ref_items` |
 | 成片音轨 | [render_planner.py L155-L170](file:///workspace/explore-longvideo/render_planner.py#L155-L170) | 每段有音轨就 `aformat`，没有就 `anullsrc` 补静音，最后 `concat`；没有全片旁白/BGM/ducking 层 |
-| 最终汇编 | [render_planner.py L481-L517](file:///workspace/explore-longvideo/render_planner.py#L481-L517) | `-f concat -safe 0` 顺序读中间片，一次重编码；这是字幕烧录/混音唯一合适的挂载点，但当前只输出 `path/url` |
-| 作品目录 | [media_workspace.py L715-L729](file:///workspace/explore-longvideo/media_workspace.py#L715-L729) | `production_catalog` 只列 `SeedVR2` 与 `剪辑成片` 的 `*.mp4`；SRT/WAV 不会出现在作品列表，也没有对应 GET 路由 |
+| 最终汇编 | [render_planner.py L481-L513](file:///workspace/explore-longvideo/render_planner.py#L481-L513) | `-f concat -safe 0` 顺序读中间片，一次重编码；这是字幕烧录/混音唯一合适的挂载点，但当前只输出 `path/url` |
+| 作品目录 | [media_workspace.py L775-L794](file:///workspace/explore-longvideo/media_workspace.py#L775-L794) | `production_catalog` 只列 `SeedVR2` 与 `剪辑成片` 的 `*.mp4`；SRT/WAV 不会出现在作品列表，也没有对应 GET 路由 |
 
 ### 8.2 缺口（按对长篇的影响排序）
 
@@ -155,20 +155,22 @@ POST /prod/render  { "clips": [ {"path": "...", "start": 1.2, "end": 4.8 } ] }
 4. **没有字幕产物**：没有 SRT/ASS 写入器，也没有 `subtitles`/`mov_text` 的挂载参数。
 5. **没有全片混音层**：`build_render_plan` 的音频是「逐段拼接」，无法把一条与成片等长的旁白轨、BGM、ducking 一次性混进去。
 6. **音频引用语义断裂**：前端能连音频、Studio 有 `audio_file`/`audio_mode` 参数，但适配层没有把两者接起来；音频是否真的驱动口型未验证。
-7. **`ai_gate` 仍会挡住长任务**：`/prod/tts` 若逐句合成 120 条，不能整段持有 `ai_gate`；`/prod/mix`/字幕更不应与创作任务共用串行锁（[server.py L510-L522](file:///workspace/explore-longvideo/server.py#L510-L522)）。
+7. **`ai_gate` 仍会挡住长任务**：`/prod/tts` 若逐句合成 120 条，不能整段持有 `ai_gate`；`/prod/mix`/字幕更不应与创作任务共用串行锁（[server.py L612-L628](file:///workspace/explore-longvideo/server.py#L612-L628)；`/tts`、`/subtitle`、`/frame` 已在锁外，`/mix` 用独立 `mix_gate`）。
 
 ### 8.3 扩展点（按侵入性排序，本轮结论）
 
-1. **音频探测（极低风险）**：新增 `MediaCLI.probe_audio`（或给 `probe_video` 加 `allow_audio_only`），返回 `duration/sample_rate/channels/codec`；`VideoInfo` 已有大部分字段，注意 frozen dataclass 的默认值位置。
-2. **音频目录与路由（低风险）**：`MediaWorkspace.audio_dir = outputs/audio`，加入 `_media_allowed_roots`（`outputs_dir` 已覆盖，无需改白名单）；新增 `audio_dest`/`resolve_audio_file`（名字白名单 + 父目录校验，照抄 [frame_dest/resolve_frame_file](file:///workspace/explore-longvideo/media_workspace.py#L666-L680) 的写法）；`production_catalog` 保持只列 mp4。
-3. **逐句时间线（低风险）**：纯函数 `plan_voice_timeline(lines, durations, gap)` → `{cues, total, shots}`；输出 SRT 与每镜 `seconds`；前端拆镜时写 `v.p.seconds`，不改服务端契约。
-4. **字幕写入（低风险）**：零依赖 SRT 写入器（时间码 `HH:MM:SS,mmm`，UTF-8 BOM 可选）；ASS 只在需要样式时生成；`/prod/subtitle` 只负责落盘与读取。
-5. **混音/ducking（中风险）**：在 `RenderPlanner._assemble` 增加可选音频输入（narration/BGM）与 `sidechaincompress`/`amix`/`loudnorm` 链；`/prod/render` 契约不变，新增 `/prod/mix` 或可选字段二选一，需产品确认。
-6. **TTS 适配器（中风险）**：`audio_engine.py` 以子进程/HTTP 适配器形式接 Piper（本地）或 Edge-TTS（在线，显式开关）；不在宿主内嵌 torch。
+> 第 1/2/4/5 项的**服务端**已在 round-4 落地（`probe_audio`、`outputs/audio|subtitles`、`/prod/tts|subtitle|mix`、`mix_gate`）；第 3 项（逐句时间线纯函数）与前端配音表/字幕台仍未落地，见第 9 节与 `proposals/字幕配音编辑台.md`。
+
+1. **音频探测（极低风险，已实现）**：`MediaCLI.probe_audio`（[media_cli.py L136-L161](file:///workspace/explore-longvideo/media_cli.py#L136-L161)）返回 `duration/sample_rate/channels/codec`。
+2. **音频目录与路由（低风险，已实现）**：`audio_dir`/`subtitles_dir`（[media_workspace.py L148-L149](file:///workspace/explore-longvideo/media_workspace.py#L148-L149)）、`audio_dest`/`resolve_audio_file`（L712-L725）、`subtitle_dest`/`resolve_subtitle_file`（L727-L740）；`GET /prod/audio|subtitle/<name>`（[server.py L548-L566](file:///workspace/explore-longvideo/server.py#L548-L566)）；`production_catalog` 仍只列 mp4。
+3. **逐句时间线（低风险，未实现）**：纯函数 `plan_voice_timeline(lines, durations, gap)` → `{cues, total, shots}`；输出 SRT 与每镜 `seconds`；前端拆镜时写 `v.p.seconds`，不改服务端契约。
+4. **字幕写入（低风险，已实现）**：`/prod/subtitle` 落盘 SRT/ASS（[server.py L580-L583、L678-L716](file:///workspace/explore-longvideo/server.py#L580-L583)）；ASS 只生成最小合法头，不含样式编辑。
+5. **混音/ducking（中风险，已实现）**：`/prod/mix`（[server.py L584-L589、_prod_mix](file:///workspace/explore-longvideo/server.py#L584-L589)）独立 `mix_gate`；`burn:true` 仍拒绝。
+6. **TTS 适配器（中风险，仅 external）**：`/prod/tts` 当前只接受 `engine:"external"`（[server.py L640-L643](file:///workspace/explore-longvideo/server.py#L640-L643)）；edge/piper 待人类决策。
 7. **引擎原生音频（需实机）**：抓 Studio schema + 一条含 `audio_file` 的成功任务，确认 `audio_mode` 语义；确认后再改 `studioAdapter.buildInput`，并把音频从 `ref_items` 分流。
 8. **后期口型（高风险/需人类决策）**：LatentSync/MuseTalk 只能按外部 GPU 服务接（参考 SeedVR2 8192 模式）；Wav2Lip 判为不做。
 
-### 8.4 建议契约（proposal 目标态，尚未实现）
+### 8.4 契约（服务端已实现，前端未接）
 
 ```http
 POST /prod/tts      { "lines": [ {"id":"1","text":"...","voice":"","rate":0} ], "engine": "edge|piper|external" }
@@ -186,3 +188,72 @@ POST /prod/mix      { "video":"<成片>", "narration":"<可选 wav>", "bgm":"<�
 - `GET /prod/audio/<name>`、`GET /prod/subtitle/<name>` 只允许 `[A-Za-z0-9_.-]+` 且父目录必须是新目录；与 `/prod/frame/<name>` 同一安全模板。
 - 三个 POST 都不应长持有 `ai_gate`；`/prod/tts` 逐句串行或小并发，`/prod/mix` 与渲染同级的独立锁更合适（架构债，见第 7.4 节第 8 项）。
 - 与 `/prod/render` 的关系：`render` 继续只负责「画面 + 片段音轨」；`mix` 只负责「成片 + 旁白 + BGM + 字幕」；两者通过 `outputs/edits/*.mp4` 衔接，避免污染前端 `Object.assign` 的节点字段。
+
+## 9. 交互与可编辑性专章（第 5 轮新增，行号按 `66eb815` 实测）
+
+### 9.1 现有可复用锚点
+
+| 能力 | 位置 | 关键事实 |
+| --- | --- | --- |
+| 迷你时间线（剪辑台） | [js/app.js L876-L889](file:///workspace/explore-longvideo/js/app.js#L876-L889) | 按 `end-start` 分配 `flex` 的按钮条 + 逐段入/出点 number 输入 + 「AI 调整」「导出 MP4」；**这就是时长比例的雏形**，但只有按钮条，没有播放头/轨道/滚动 |
+| 剪辑数据模型 | [js/board-graph.js L432-L447](file:///workspace/explore-longvideo/js/board-graph.js#L432-L447) | `clipList(n)` = `links` 顺序 + `trims[id]`；`validateClipEdits` 只查索引唯一/有限数/`end>start`；**没有转场、没有 take、没有场号/镜号** |
+| 剪辑操作 | [js/app.js L3729-L3744](file:///workspace/explore-longvideo/js/app.js#L3729-L3744)（移动/删除）、[L3840-L3849](file:///workspace/explore-longvideo/js/app.js#L3840-L3849)（改入出点）、[L3429-L3448](file:///workspace/explore-longvideo/js/app.js#L3429-L3448)（AI 调整） | 每次都先 `snapshot()` 再改；AI 调整会**重写 `n.links` 与 `n.trims`**，失败时保留原时间线 |
+| 单段预览 | [js/app.js L3540-L3558](file:///workspace/explore-longvideo/js/app.js#L3540-L3558) | 用上游 `url` + `currentTime`/`ontimeupdate` 播一段；是时间线视图可直接复用的最小播放器 |
+| 产物写回（版本缺口所在） | [js/app.js L1694-L1718](file:///workspace/explore-longvideo/js/app.js#L1694-L1718) | 完成时直接覆盖 `n.url`/`n.path` 并 `store.undoStack.clear()`（L1698）；**旧产物在节点上不留痕** |
+| 历史与复原 | [js/app.js L2985-L3042](file:///workspace/explore-longvideo/js/app.js#L2985-L3042)（Studio 历史 + `/prod/catalog`）、[L3085-L3114](file:///workspace/explore-longvideo/js/app.js#L3085-L3114)（`restoreTake`） | 历史面板可看旧产物，但「复原为新画布」是**另开一块画布**，不是原节点的第 N 个 take |
+| 持久化 | [js/app.js L145、L161-L165](file:///workspace/explore-longvideo/js/app.js#L145)；[js/board-graph.js L649-L672、L674-L730](file:///workspace/explore-longvideo/js/board-graph.js#L649-L672) | 只存 `localStorage.telaBoards`；`UndoStack(40)` 存整块画布 JSON 全量快照 |
+| 场号 | [js/director.js L458](file:///workspace/explore-longvideo/js/director.js#L458)；[js/consistency.js L126-L156、L199-L229](file:///workspace/explore-longvideo/js/consistency.js#L126-L156) | 拆镜时已把 `s.sceneId` 写到镜头节点；`parseScenes`/`findScene`/`detectSceneId` 可直接做聚合键 |
+| 渲染复用 | [render_planner.py L303-L321](file:///workspace/explore-longvideo/render_planner.py#L303-L321)（会话键）、[L405-L412](file:///workspace/explore-longvideo/render_planner.py#L405-L412)（manifest）、[L418-L424](file:///workspace/explore-longvideo/render_planner.py#L418-L424)（三重命中）、[L215](file:///workspace/explore-longvideo/render_planner.py#L215)（成功即删） | 复用只到**批**级别，且键是整份 clips 的 sha1；改一镜即全片失效 |
+
+### 9.2 缺口（按对长篇的影响排序）
+
+1. **重跑即覆盖**：没有 take 概念，节点只有一个 `path`；`undoStack` 在任务完成时被清空（app.js L1698），所以「刚才那版」不可回退。
+2. **没有场/幕聚合**：120 镜平铺在画布上，`story.shots` 是扁平数组；场号只有 `s.sceneId` 这个字段，没有视图、没有批量操作、没有「只渲染第 3 场」。
+3. **时间线不是视图**：剪辑台是节点内部的一行按钮（app.js L876-L889），30 镜以上没有滚动、缩放、播放头，也无法看出「这是第几场第几镜」。
+4. **没有可交付的剪辑描述**：产物只有 mp4；`production_catalog`（media_workspace L775-L794）只列 mp4，外部精剪/调色无法接手（第 9.5 节讨论格式）。
+5. **工程不可携带**：只有 `localStorage`，换机器/清缓存即丢；`UndoStack(40)` 是内存快照，刷新即失效。
+6. **改一镜整片重渲**：`_session_dir` 对整份 clips 取 sha1（render_planner L303-L321），任何入点改动都会换 key；`<32` 段的单批路径完全没有缓存。
+7. **字幕/配音没有编辑面**：round-4 的服务端已能落 SRT 与逐句音频，但前端没有 cue 表、试听与波形。
+8. **剪辑台不认 take/场号**：`clipList` 只产出 `{id,start,end}`，时间线与「镜头/场/take」之间没有稳定引用。
+
+### 9.3 扩展点（按侵入性排序，本轮结论）
+
+1. **纯函数层（极低风险）**：新增 `js/timeline.js`（零 DOM/零依赖）：`buildTimeline(cut, getNode, story)` → `{items:[{nodeId, take, start, end, frames, sceneId, shotNo}], total}`；`toOtio()`/`toEdl()`/`toCsv()` 纯函数，`node:test` 直接覆盖。与第 1 轮 `story-plan.js`、第 2 轮 `consistency.js` 同一路径。
+2. **节点字段（低风险）**：`video` 节点加 `takes[]`/`take`（L52）；`cut` 节点复用 `trims` 的写法加 `takeRefs`（或直接存在 `trims[id].take`）；旧画布无字段时按 `path` 兜底。
+3. **侧栏视图（低风险）**：复用 `show()`（app.js L433-L440）新增「时间线」「场景浏览器」「字幕台」三个视图；`show()` 会先清掉 `matrix/historyView/library/editor/expanded` 五类类名，新视图只需加一个类名与对应 CSS，不重排页签。
+4. **导出（低风险，前端即可）**：`.otio`/`.csv` 用 `Blob` + `a.download`，不新增路由；若要服务端落盘，再新增 `outputs/edits` 下的白名单扩展（`/prod/movie` 只接受 `.mp4`，不能复用，见 media_workspace L648-L663）。
+5. **渲染缓存下沉（中风险）**：把 manifest 的键从「整份 clips」改为「单段键 + 参数」，`<32` 段也走缓存路径；需要清理策略（L55，proposal 里只做试验）。
+6. **工程文件（低风险）**：`store.db` 导出/导入（L56），带 `version` 与缺失素材清单；导入全量转义。
+7. **双视图联动（中风险）**：时间线选择 → 画布 `selectNodes`/`fitNodes`（已有 ports，app.js L3411-L3414）；播放头 → 画布高亮当前镜（L51）。
+
+### 9.4 时间线数据模型约定（本轮结论，不改现有字段）
+
+- **基准**：内部以**帧整数 @ 24 fps** 为准（`FRAME_RATE`，render_planner L19；`snap_duration` L54-L58 已是同一思想）；`clipList` 的 `start/end`（秒）继续作为 UI 输入，导出前统一换算成帧。
+- **引用**：片段引用 = `{nodeId, take}`；场号 = `s.sceneId`（director.js L458）；镜号 = `s.shot`（导演节点里的「镜头 N」）；稳定 ID 用 `node.id`（12 位），可写进 OTIO `metadata`。
+- **边界换算**：OTIO `RationalTime(value, rate=24)`；EDL 非丢帧 24 fps 时码；FCPXML 有理数（Apple 示例用 `1000/30000s`）；SRT 用 `HH:MM:SS,mmm`（服务端 `_prod_subtitle`，server.py L678-L716）。
+- **不外泄**：OTIO/CSV 里只放路径、帧号、场号、take 序号与生成参数摘要；不放 API key、绝对用户目录以外的隐私信息。
+
+### 9.5 建议契约（proposal 目标态，尚未实现）
+
+```http
+# 方案 A（MVP，推荐）：前端生成并下载，不经服务端
+Blob: <Tela>/outputs/edits/timeline_<hex>.otio   (text/plain; application/json)
+Blob: <Tela>/outputs/edits/manifest_<hex>.csv
+
+# 方案 B（可选，需新增白名单）：服务端落盘
+POST /prod/timeline { "format":"otio|csv", "fps":24, "name":"可选",
+                      "clips":[{"path":"...","start":0,"end":5,"frames":120,
+                                "sceneId":"S03","shot":"镜头 12","take":2}] }
+200 { "path":"<Tela>/outputs/edits/timeline_<hex>.otio" }
+400 { "detail":"格式仅支持 otio/csv" | "片段缺少路径" | "帧率仅支持 24" }
+```
+
+- 方案 A 不触碰 `handle_prod` 与路径白名单，风险最低；方案 B 需要新的后缀白名单（`.otio`/`.csv`），且 **不能** 走 `/prod/movie`（media_workspace L648-L663 只接受 mp4）。
+- 无论 A/B，都不写回节点：导出是只读动作，避免再次出现 `Object.assign` 污染。
+
+### 9.6 与既有专章的关系
+
+- 第 2 轮的**角色卡/场景卡**给了「场号」这一稳定键（`s.sceneId`），第 9 节的「场景浏览器」直接吃它，不需要新数据结构。
+- 第 4 轮的**音频/字幕服务端**给了 `/prod/audio|subtitle` 与 `outputs/audio|subtitles`，第 9 节的「字幕配音编辑台」只补前端。
+- 第 3 轮的**分段渲染**给了 manifest 与批级复用，第 9 节的「逐段缓存」是把它下沉到段级（L55，试验）。
+- 本轮**不改** `server.py` 路由、不改 `clipList`/`trims` 字段、不改 `/prod/render` 契约；所有改动都落在新增纯函数、节点附加字段与侧栏视图。
