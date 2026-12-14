@@ -12,9 +12,8 @@ from aiohttp import web, ClientSession, ClientTimeout
 here = Path(__file__).resolve().parent
 os.chdir(here)
 sys.path.insert(0, str(here.parent / "MieTela"))
-mie = None
-if (here.parent / "MieTela" / "app" / "server.py").is_file():
-    from app import server as mie
+import canvas_setup as setup
+
 app = web.Application(client_max_size=512 * 1024**2)
 origin = "http://127.0.0.1:17888"
 
@@ -66,7 +65,18 @@ async def handle(r):
         or r.headers.get("Sec-Fetch-Site") == "cross-site"
     ):
         raise web.HTTPForbidden()
-    if path in ["/", "/ui.js", "/style.css", "/icons.js"]:
+    if path in [
+        "/",
+        "/ui.js",
+        "/style.css",
+        "/icons.js",
+        "/studio-tools.js",
+        "/nodes.css",
+        "/skins.css",
+        "/story-skill.js",
+        "/setup-ui.js",
+        "/setup-ui.css",
+    ]:
         return web.FileResponse(
             path[1:] or "index.html", headers={"Cache-Control": "no-store"}
         )
@@ -76,9 +86,66 @@ async def handle(r):
         return web.json_response(
             {"projects": (here.parent / "MieTela" / "projects").as_posix() + "/"}
         )
+    if path == "/setup/check":
+        return web.json_response(await asyncio.to_thread(setup.diagnostics))
+    if path == "/setup/progress":
+        return web.json_response(setup.state.copy())
+    if path in ("/setup/install", "/setup/models"):
+        if (
+            r.method != "POST"
+            or r.headers.get("Origin") != origin
+            or r.content_type != "application/json"
+        ):
+            raise web.HTTPForbidden()
+        try:
+            d = await r.json()
+            if path == "/setup/install" and d.get("kind") == "studio":
+                return web.json_response(setup.begin("studio", d["source"], None))
+            async with ClientSession(timeout=ClientTimeout(total=60)) as c:
+                async with c.get(
+                    "http://127.0.0.1:17860/api/status", allow_redirects=False
+                ) as response:
+                    status = await response.json()
+                directory = status["config"].get("models_dir")
+                if not directory:
+                    raise ValueError("请打开 Studio 原生设置，先选择模型目录")
+                models = Path(directory)
+                if path == "/setup/install":
+                    if d.get("kind") != "mie":
+                        raise ValueError("未知安装项")
+                    return web.json_response(setup.begin("mie", d["source"], models))
+                src = d["source"]
+                if src not in ("auto", "huggingface", "hf_mirror", "modelscope"):
+                    raise ValueError("未知模型源")
+                catalog = {f["id"]: f for f in status["models"]["catalog"]}
+                ids = list(dict.fromkeys(d["ids"]))
+                if not ids or any(k not in catalog for k in ids):
+                    raise ValueError("请重新检测模型列表")
+                ids = [k for k in ids if not catalog[k]["installed"]]
+                if not ids:
+                    return web.json_response({"skipped": True})
+                size = sum(catalog[k].get("size_gb") or 0 for k in ids)
+                if setup.available(models) < size + 1:
+                    raise ValueError("模型盘空间不足，请先腾出空间")
+                if status["task"]["running"]:
+                    raise ValueError("Studio 正在执行任务，请稍后重试")
+                async with c.post(
+                    "http://127.0.0.1:17860/api/download-models",
+                    json={"model_ids": ids, "download_source": src},
+                    allow_redirects=False,
+                ) as response:
+                    return web.json_response(
+                        await response.json(), status=response.status
+                    )
+        except Exception as e:
+            return web.json_response(
+                {"detail": str(e) or "连接 Studio 超时"}, status=400
+            )
     if path == "/graph":
-        if mie is None:
-            raise web.HTTPServiceUnavailable(text="未安装 MieTela 工作台")
+        try:
+            from app import server as mie
+        except ImportError:
+            raise web.HTTPServiceUnavailable(text="Mie 工作台未安装或缺少依赖")
         sid = r.query["sid"]
         if not re.fullmatch(r"s_[\w-]+", sid):
             raise web.HTTPBadRequest()
@@ -128,18 +195,40 @@ async def handle(r):
                 data = await res.read()
                 if tail == "api/status" and res.ok:
                     s = json.loads(data)
-                    return web.json_response(
-                        {
-                            k: s[k]
-                            for k in (
-                                "version",
-                                "models",
-                                "video_size_map",
-                                "image_size_map",
-                            )
-                            if k in s
-                        }
+                    safe = {
+                        k: s[k]
+                        for k in (
+                            "version",
+                            "models",
+                            "video_size_map",
+                            "image_size_map",
+                        )
+                        if k in s
+                    }
+                    env = s.get("env", {})
+                    safe["environment"] = {
+                        k: env.get(k)
+                        for k in (
+                            "driver",
+                            "gpus",
+                            "active_gpu_device",
+                            "tela_exe_ok",
+                            "cublas_ok",
+                            "cuda_missing_dlls",
+                            "ffmpeg_ok",
+                            "ffmpeg_has_libx264",
+                            "commit_avail_gb",
+                            "pagefile_gb",
+                        )
+                    }
+                    safe["environment"]["engine"] = env.get("doctor", {}).get(
+                        "tela_version"
                     )
+                    folder = s.get("config", {}).get("models_dir")
+                    safe["modelFree"] = (
+                        setup.available(Path(folder)) if folder else None
+                    )
+                    return web.json_response(safe)
                 return web.Response(
                     body=data, status=res.status, content_type=res.content_type
                 )
@@ -148,4 +237,5 @@ async def handle(r):
 
 
 app.router.add_route("*", "/{path:.*}", handle)
-web.run_app(app, host="127.0.0.1", port=17888, access_log=None)
+if __name__ == "__main__":
+    web.run_app(app, host="127.0.0.1", port=17888, access_log=None)

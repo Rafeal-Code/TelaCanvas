@@ -2,17 +2,22 @@
 
 在 Windows 本地用节点连接提示词、参考素材、Tela 生成任务和后续视频超分。前端使用浏览器，Python 服务只监听本机。项目不包含模型权重、Tela 引擎、ComfyUI 工作台、私人素材或生成记录。
 
-## 运行
+## 首次启动
 
-使用 Windows 10/11、Python 3.13（含 Tkinter）和近期版本的 Chrome 或 Edge。终端进入本仓库，运行
+1. 在 Windows x64 上把压缩包完整解压到可写、路径较短的目录，建议使用容量充足的 SSD。双击「启动画布.cmd」。
+2. 选择国内镜像或官方直连。启动脚本下载并核验 uv，优先使用可用的 Python 3.13，也可按需下载 Python，随后安装独立画布环境。首次启动需要联网。出错请查看 bootstrap.log，切换源重试。
+3. 浏览器打开 http://127.0.0.1:17888 。首次未检测到 Studio 会进入「全局设置 → 环境安装」。核对 GPU、驱动、系统内存、磁盘、服务与缺项。没有兼容的生成后端仍可编辑画布。
+4. 先安装 Tela Studio，待服务就绪后到「全局设置 → Tela Studio」选择工作流或展开单项列表。确认下载量、模型盘和下载源后点击「下载所选」。模型盘可在完整原生设置中修改。不要在下载过程中更换模型目录。
+5. 需要抽卡和高清重建时再安装 Mie 二阶段。安装前先确定 Studio 模型目录，安装器会把这个目录写入 MieTela/extra_model_paths.yaml。然后在模型页选择 Mie 二阶段，补齐权重。以后更改 Studio 模型根目录需同步修改该映射并重启 Mie。
+6. 安装时保持服务运行。再次启动继续使用同一目录和浏览器。不要移动已创建的 Python 虚拟环境。已有同名目录受保护，安装器仅继续自己标记的未完成安装。
 
-```powershell
-py -3.13 -m venv .venv
-.\.venv\Scripts\python.exe -m pip install -r requirements.txt
-.\.venv\Scripts\python.exe launch.py
-```
+## 下载与兼容性
 
-以后可直接双击 `启动画布.cmd`。入口为 http://127.0.0.1:17888 。没有生成后端也可以编辑画布和浏览素材。显示服务未连接时，检查相应端口和仓库目录中的日志。
+- 后端直连使用 GitHub、PyPI、PyTorch，镜像使用 gh-proxy.com、阿里云 PyPI 和南京大学 PyTorch 镜像。组件压缩包按固定版本和 SHA-256 验证。镜像由第三方运营，可能有同步延迟。校验失败请切换渠道，勿跳过校验。
+- 固定组件来自 [Tela Studio 0.4.15](https://github.com/panxxpan/Tela-H3-Studio)、[Tela 0.5.20](https://github.com/sfumato-ai/tela)、[ComfyUI 0.43](https://github.com/Comfy-Org/ComfyUI) 和 [ComfyUI-Mie-Tela](https://github.com/MieMieeeee/ComfyUI-Mie-Tela)。各组件和模型的许可证以原项目为准。工作台辅助节点内的 H3 放大代码及许可证见 mie-template/custom_nodes/MieTela-H3Upscale。
+- 画布调用本地 Studio 的模型下载器。可选官方 Hugging Face、HF-Mirror、ModelScope 或自动选源。个别模型仅提供部分来源。下载完会重扫目录、更新工作流选项并复检，保留用户已明确选择的参数。Studio 还可能安装下载 SDK、CUDA 运行库和 FFmpeg。
+- 预留 4 GB 给 Studio、12 GB 给可选的 Mie 环境，模型权重、下载缓存和输出另计。内存和显存需求取决于工作流。Mie 使用 CUDA 13 版 PyTorch 和 INT8 文本编码器，低内存设备优先尝试 Studio INT4 短视频。无 NVIDIA GPU 或驱动不兼容时，安装模型本身不能解决硬件限制。
+- 运行日志位于画布目录。安装错误看 install.log，服务错误看 17860.log、17870.log、8191.log 等。安装过程中失败可以重新打开「环境安装」继续。未能识别 GPU 时先确认 NVIDIA 驱动及 nvidia-smi，端口冲突时请检查已有服务。
 
 ## 生成环境
 
@@ -22,19 +27,19 @@ py -3.13 -m venv .venv
 workspace/
   TelaCanvas/
   Tela/            # 含 studio/、outputs/ 和已配置的模型
-  MieTela/         # 可选，含 app/server.py 和 Start-MieTela.ps1
+  MieTela/         # 可选，含 app/server.py 与 ComfyUI 或外部启动脚本
   SeedVR2/         # 可选，含 Start-SeedVR2.ps1、input/、output/
 ```
 
-- **Tela Studio** 使用 17860 端口。启动器会尝试调用相邻的 `Tela/studio/.venv/Scripts/python.exe`。如使用独立启动器，请先打开 Studio。外部素材使用 FFprobe 检查，请将 FFmpeg 和 FFprobe 加入 PATH。建议使用纯英文的工作目录。测试过的 Studio 版本为 0.4.9。
+- **Tela Studio** 使用 17860 端口。启动器会尝试调用相邻的 `Tela/studio/.venv/Scripts/python.exe`。如使用独立启动器，请先打开 Studio。外部素材使用 FFprobe 检查，请将 FFmpeg 和 FFprobe 加入 PATH。建议使用纯英文的工作目录。内置安装器使用 Studio 0.4.15。
 - **Mie 两阶段** 依赖兼容的 MieTela 工作台（17870）和专用 ComfyUI（8191），需要支持会话、预览和高清重建 API。仅安装 ComfyUI 节点不会提供工作台 API。可用环境变量 `MIE_PYTHON` 指定工作台 Python。
-- **SeedVR2** 使用 8192 端口。节点、模型名称和分块参数见 `seed.json`。请先配置模型和原生节点。默认等待人工审核，自动衔接时保持一个画布窗口打开。
+- **SeedVR2** 使用 8192 端口。节点、模型名称和分块参数见 `seed.json`。请先配置模型和原生节点。独立版需单独配置。节点显示按输入宽高比与长边限制换算的预计尺寸，未接素材时显示 16:9 示例。
 - **硬件读数** 需要 NVIDIA 驱动提供的 nvidia-smi。CPU 温度脚本只适用于支持 Lenovo GameZone WMI 的机型，需单独授权。图表仅用于观察，不会自动停机。
 - **提示词** 可使用本地六段模板。AI 扩写需在 Studio 配置可用模型。云端扩写会把草稿及选中的参考图发给所选服务商。
 
 ## 画布操作
 
-左键双击或右键单击空白处添加节点，拖动空白处平移，滚轮缩放。拖出节点端口可以选择上游或下游。提示词节点右下角可调整宽高，双击手柄重置。多图引用可在缩略图下重新排序。新式下拉菜单依赖浏览器的可自定义 select 支持，旧浏览器使用系统菜单。
+左键双击或右键单击空白处添加节点，拖动空白处平移，滚轮缩放。拖出节点端口可以选择上游或下游。所有节点右下角可调整宽高，双击手柄重置。多图引用可在缩略图下重新排序。新式下拉菜单依赖浏览器的可自定义 select 支持，旧浏览器使用系统菜单。
 
 画布保存在当前浏览器的本地存储。清理网站数据会清除画布。目录树中移动文件会改变磁盘上的真实位置，请留意外部项目的路径引用。运行时仅接入可信素材目录，不要将本地服务端口 17888–17892 暴露到公网。关闭浏览器不会结束后台推理。
 
@@ -51,7 +56,22 @@ node controls-test.cjs
 
 ## 创作与画布
 
-- Ctrl 加左键拖框多选，拖动节点顶部可整组移动。外观设置提供四套配色、单项调色和动效设置。
+- Ctrl 加左键拖框多选，拖动节点顶部可整组移动。外观设置提供蓝图 21、活版手记和录音棚三套皮肤、四套经典配色、单项调色和动效设置。
 - 导演台支持图片、视频抽帧和文本参考，音频只读取备注。需要支持视觉的模型。云端调用会先确认。托管时请保持页面打开，参阅[托管手册](托管工作手册.md)。
 - 导演和剪辑服务使用本机 17892 端口。视频处理需要 PATH 中的 FFmpeg 和 FFprobe，导出场景需要 Blender。历史删除会移动真实文件到项目回收区。
 - 原生放大预设依赖兼容的 Tela Studio、引擎和模型。部分 Studio 版本会拒绝 Turbo 3+1 的步数配置。本仓库不包含外部后端补丁。
+
+## 主题配色协作
+
+打开「全局设置 → 外观」，先选主题和明暗模式。展开「自定义配色与动效」即可实时预览和导出 JSON。明暗模式分别保存，分享时请各导出一份。要更改所有人首次使用的默认颜色，请直接改 CSS。
+
+| 位置 | 修改内容 |
+| --- | --- |
+| [skins.css](skins.css) | 在 `:root[data-palette="frontier"]`、`press`、`studio` 中分别调整蓝图 21、活版手记、录音棚。文件开头的 `data-swatch` 控制设置里的缩略图 |
+| [style.css](style.css) | 搜索 `Shared canvas surfaces` 查看经典配色和继承关系 |
+| [ui.js](ui.js) | `palettes` 控制主题名和顺序。前四项是经典色，新皮肤加到末尾。保留旧 ID，避免用户自定义颜色失效 |
+| [nodes.css](nodes.css) 与 [setup-ui.css](setup-ui.css) | 节点尺寸、按钮换行、模型与安装面板。优先复用主题变量 |
+
+`light-dark(浅色值, 深色值)` 的第一项用于白天。先调 `--canvas`、`--sheet`、`--input` 与 `--ink`，再配对检查 `--action` 和 `--actionText`。强调色用 `--key`，连线和端口用 `--wire`、`--port`。完整变量名见 `paintGroups`。
+
+本机自定义色会覆盖 CSS 默认值。验收时用新浏览器配置或恢复当前主题默认色，检查明暗两版、选中节点、连线、下载按钮和风险提示。安装 playwright-core 后运行 `node appearance-test.cjs` 检查主题切换。

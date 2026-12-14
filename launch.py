@@ -1,6 +1,6 @@
+import subprocess as sp
 import os
 import socket
-import subprocess as sp
 import sys
 import time
 import webbrowser
@@ -47,34 +47,82 @@ def start(port, cmd, folder):
         pass
 
 
-studio_python = root / "Tela" / "studio" / ".venv" / "Scripts" / "python.exe"
-if studio_python.is_file():
-    start(17860, [studio_python, "-m", "studio.app"], "Tela")
-if (root / "MieTela" / "Start-MieTela.ps1").is_file():
-    start(
-        8191,
-        [
-            "powershell.exe",
-            "-NoProfile",
-            "-ExecutionPolicy",
-            "Bypass",
-            "-File",
-            "Start-MieTela.ps1",
-        ],
-        "MieTela",
-    )
-if (root / "MieTela" / "app" / "server.py").is_file():
-    start(
-        17870,
-        [os.getenv("MIE_PYTHON", sys.executable), "app/server.py", "--port", "17870"],
-        "MieTela",
-    )
+target = sys.argv[-1] if "--backend" in sys.argv else "all"
+studio = root / "Tela"
+mie = root / "MieTela"
+
+
+def boot(port, cmd, folder):
+    try:
+        start(port, cmd, folder)
+    except OSError as e:
+        with (here / f"{port}.log").open("a", encoding="utf8") as f:
+            print(e, file=f)
+
+
+studio_python = studio / "studio/.venv/Scripts/python.exe"
+if (
+    target in ("all", "studio", "--backend")
+    and studio_python.is_file()
+    and not (studio / ".canvas-installing").exists()
+):
+    boot(17860, [studio_python, "-m", "studio.app"], "Tela")
+if (
+    target in ("all", "mie", "--backend")
+    and (mie / "app/server.py").is_file()
+    and not (mie / ".canvas-installing").exists()
+):
+    mie_py = os.getenv("MIE_PYTHON", sys.executable)
+    if (mie / ".canvas-installed").is_file():
+        mie_py = mie / ".venv/Scripts/python.exe"
+        boot(
+            8191,
+            [
+                mie_py,
+                "ComfyUI/main.py",
+                "--base-directory",
+                mie,
+                "--extra-model-paths-config",
+                mie / "extra_model_paths.yaml",
+                "--listen",
+                "127.0.0.1",
+                "--port",
+                "8191",
+                "--disable-auto-launch",
+                "--disable-all-custom-nodes",
+                "--whitelist-custom-nodes",
+                "ComfyUI-Mie-Tela",
+                "MieTela-H3Upscale",
+                "MieTela-Workbench",
+                "--offline",
+                "--disable-assets",
+                "--cache-none",
+                "--disable-pinned-memory",
+                "--reserve-vram",
+                "1.0",
+            ],
+            "MieTela",
+        )
+    elif (mie / "Start-MieTela.ps1").is_file():
+        boot(
+            8191,
+            [
+                "powershell.exe",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                "Start-MieTela.ps1",
+            ],
+            "MieTela",
+        )
+    boot(17870, [mie_py, "app/server.py", "--port", "17870"], "MieTela")
 if "--backend" not in sys.argv:
-    start(17892, [sys.executable, "production.py"], "TelaCanvas")
-    start(17891, [sys.executable, "tools_host.py"], "TelaCanvas")
-    start(17890, [sys.executable, "vault.py"], "TelaCanvas")
-    start(17889, [sys.executable, "bridge.py"], "TelaCanvas")
-    start(17888, [sys.executable, "server.py"], "TelaCanvas")
+    start(17892, [sys.executable, "production.py"], here)
+    start(17891, [sys.executable, "tools_host.py"], here)
+    start(17890, [sys.executable, "vault.py"], here)
+    start(17889, [sys.executable, "bridge.py"], here)
+    start(17888, [sys.executable, "server.py"], here)
     for _ in range(50):
         if alive(17888):
             break

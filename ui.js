@@ -150,6 +150,7 @@ const get = (id) => B.nodes.find((n) => n.id === id),
 function save() {
   localStorage.telaBoards = JSON.stringify(db);
   $("#saved").textContent = "已自动保存";
+  queuePressure();
 }
 function snapshot() {
   undoStack.push(JSON.stringify(B));
@@ -424,7 +425,7 @@ function setVal(id, k, v) {
   }
   syncPixels(n);
   B.nodes
-    .filter((m) => m.k === "hd" && m.links.includes(n.id))
+    .filter((m) => ["hd", "seedvr"].includes(m.k) && m.links.includes(n.id))
     .forEach(syncPixels);
   requestAnimationFrame(lines);
 }
@@ -487,15 +488,18 @@ function card(n) {
                     ? f("frames", "帧数")
                     : f("seconds", "时长 / 秒")))
             : k === "seedvr"
-              ? f("resolution", "短边像素") + f("batch_size", "每批帧数")
+              ? f("resolution", "输出短边（像素）") +
+                f("batch_size", "每批帧数")
               : k === "hd"
                 ? f("target_mp", "目标 MP") + f("denoise", "降噪强度")
                 : "") +
           "</div>" +
           pixelNote(
             n,
-            ["hd", "image", "video", "mie"].includes(k)
-              ? { hd: "target_mp", image: "megapixels" }[k] || "mp"
+            ["hd", "image", "video", "mie", "seedvr"].includes(k)
+              ? { hd: "target_mp", image: "megapixels", seedvr: "resolution" }[
+                  k
+                ] || "mp"
               : "",
           ) +
           pictureStrip(n) +
@@ -520,9 +524,6 @@ function card(n) {
     "px;top:" +
     n.y +
     "px;" +
-    (k === "text"
-      ? "width:" + (n.width || 342) + "px;height:" + (n.height || 222) + "px;"
-      : "") +
     '"><div class="title">' +
     icon(glyph[k] || "box") +
     (g
@@ -543,21 +544,18 @@ function card(n) {
     "</div>" +
     body +
     (k === "file" ? fileNumber(n) : "") +
-    (k === "text"
-      ? '<button class="grip" aria-label="调整提示词节点大小" title="拖动调整宽高，双击恢复" onpointerdown="resizePrompt(event)" ondblclick="resetPrompt(this)"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>'
-      : "") +
     (g ? '<div class="port in"></div>' : "") +
     '<div class="port out"></div></article>'
   );
 }
-function resetPrompt(button) {
+function resetNode(button) {
   const node = get(button.closest("article").id);
   snapshot();
   delete node.width;
   delete node.height;
   draw();
 }
-function resizePrompt(e) {
+function resizeNode(e) {
   if (e.button !== 0) return;
   e.preventDefault();
   e.stopPropagation();
@@ -567,10 +565,7 @@ function resizePrompt(e) {
   const width = card.offsetWidth,
     height = card.offsetHeight,
     z = B.z;
-  selected = n.id;
-  document
-    .querySelectorAll("article")
-    .forEach((a) => a.classList.toggle("focus", a === card));
+  selectNodes([n.id]);
   let moved = false;
   grip.setPointerCapture(e.pointerId);
   grip.onpointermove = (event) => {
@@ -578,16 +573,12 @@ function resizePrompt(e) {
       snapshot();
       moved = true;
     }
-    n.width = Math.max(
-      300,
-      Math.round(width + (event.clientX - e.clientX) / z),
-    );
+    n.width = Math.max(1, Math.round(width + (event.clientX - e.clientX) / z));
     n.height = Math.max(
-      210,
+      1,
       Math.round(height + (event.clientY - e.clientY) / z),
     );
-    card.style.width = n.width + "px";
-    card.style.height = n.height + "px";
+    sizeCard(card, n);
     lines();
   };
   grip.onlostpointercapture = () => {
@@ -670,9 +661,20 @@ function draw() {
         "afterbegin",
         '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>',
       );
+    sizeCard(a, n);
+    a.insertAdjacentHTML(
+      "beforeend",
+      `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复" onpointerdown="resizeNode(event)" ondblclick="event.stopPropagation();resetNode(this)"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`,
+    );
+    if (gen(n))
+      a.querySelector(".run").insertAdjacentHTML(
+        "beforebegin",
+        '<div class="pressure"></div>',
+      );
     if (n.k === "scene") paintScene(n);
   }
   icons();
+  B.nodes.forEach((n) => cardMinimum(el(n)));
   transform();
   lines();
   save();
@@ -1324,6 +1326,9 @@ async function run(id, owner = B) {
     return toast("FL2VA 只接受首尾两帧，多张参考图请使用 Pika 4+2");
   if (k === "hd" && !p.attempt_id)
     return toast("需要先生成或从历史导入 Mie 预览");
+  if (isM(n) || k === "seedvr") {
+    if (!allowPressure(n, localPressure(n))) return;
+  }
   n.busy = true;
   n.msg = "正在检查…";
   if (owner === B) status(n);
@@ -1353,11 +1358,14 @@ async function run(id, owner = B) {
       if (owner === B) status(n);
       await prepareMedia(p);
       if (["video", "image", "swap", "upscale"].includes(k)) {
-        let q = await api("/t/api/preview-cmd", { task: k, params: p });
+        let q = await studioPreview(k, p);
+        const report = studioReport(n, q);
+        if (owner === B) showPressure(n, report);
+        if (!allowPressure(n, report)) throw Error("已暂停，请检查节点参数");
         if (q.readiness?.ready === false)
           throw Error(q.readiness.reasons.join(" · "));
-        if (q.has_errors || q.has_hard_errors)
-          throw Error("预检未通过 " + JSON.stringify(q.conflicts));
+        if (report.level === "error")
+          throw Error("预检未通过 " + report.messages.join(" · "));
       }
       let res = await api("/t/api/generate/" + k, p);
       job = res.tasks?.[0];
@@ -1559,7 +1567,7 @@ const labels = {
   mp: "像素 MP",
   megapixels: "分辨率",
   seconds: "时长（秒）",
-  resolution: "短边像素",
+  resolution: "输出短边（像素）",
   max_resolution: "最长边上限（0 不限）",
   batch_size: "每批帧数",
   temporal_overlap: "重叠帧",
@@ -1605,6 +1613,9 @@ const palettes = {
   signal: "界标黄",
   cobalt: "雾蓝",
   clay: "陶土",
+  frontier: "蓝图 21",
+  press: "活版手记",
+  studio: "录音棚",
 };
 const paintGroups = {
   画布与面板: {
@@ -1690,6 +1701,7 @@ function renderPaint() {
 function applyPalette(k) {
   if (!Object.hasOwn(palettes, k)) k = "graphite";
   rootUI.dataset.palette = localStorage.canvasPalette = k;
+  rootUI.dataset.art = localStorage.telaArt || "on";
   document
     .querySelectorAll("[data-swatch]")
     .forEach((a) => a.setAttribute("aria-pressed", a.dataset.swatch === k));
@@ -1883,9 +1895,18 @@ function preferences() {
     "preferences",
     "全局设置",
     `
- <div class="prefTabs"><button onclick="prefTab(0)">外观</button><button onclick="prefTab(1)">提示词模型</button><button onclick="prefTab(2)">Tela Studio</button></div>
+ <div class="prefTabs"><button onclick="prefTab(0)">外观</button><button onclick="prefTab(1)">提示词模型</button><button onclick="prefTab(2)">Tela Studio</button><button onclick="prefTab(3)">环境安装</button></div>
  <section><label>明暗模式</label><select id="scheme" onchange="setTheme(this.value)">${options({ system: "跟随系统", light: "白天", dark: "黑夜" }, localStorage.themeChoice)}</select>
- <label>主题配色</label><div class="swatches">${Object.entries(palettes)
+ <label>主题皮肤</label><div class="swatches skins">${Object.entries(palettes)
+   .slice(4)
+   .map(
+     ([k, v]) =>
+       `<button data-swatch="${k}" aria-pressed="${localStorage.canvasPalette === k}" onclick="applyPalette('${k}')"><i></i>${v}</button>`,
+   )
+   .join("")}</div>
+ <label class="artSetting"><input type="checkbox" ${rootUI.dataset.art === "on" ? "checked" : ""} onchange="rootUI.dataset.art=localStorage.telaArt=this.checked?'on':'off'"> 显示画布装饰</label>
+ <label>经典配色</label><div class="swatches">${Object.entries(palettes)
+   .slice(0, 4)
    .map(
      ([k, v]) =>
        `<button data-swatch="${k}" aria-pressed="${localStorage.canvasPalette === k}" onclick="applyPalette('${k}')"><i></i>${v}</button>`,
@@ -1898,7 +1919,7 @@ function preferences() {
  <label>画布背景</label><select onchange="background(this.value)">${options({ dots: "点阵", plain: "纯色" }, localStorage.background || "dots")}</select>
  <hr>${button("closePrefs();openLib()", "管理素材库", "folder-open")}${button("closePrefs();refBoard()", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
  <section hidden id="provider"></section>
- <section hidden>${button("closePrefs();studioPanel('settings')", "完整原生设置", "settings")}${button("closePrefs();studioPanel('models')", "模型下载与管理", "download")}${button("closePrefs();memoryPanel()", "释放内存与显存", "cpu")}${button("closePrefs();services()", "服务与同步", "server")}<p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。关闭窗口后会刷新模型列表。</p></section>`,
+ <section hidden><div id="modelCheck"></div><div class="studioActions">${button("closePrefs();studioPanel('settings')", "完整原生设置", "settings")}${button("closePrefs();studioPanel('models')", "模型下载与管理", "download")}${button("closePrefs();memoryPanel()", "释放内存与显存", "cpu")}${button("closePrefs();services()", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
   );
   prefTab(0);
   renderPaint();
@@ -1914,6 +1935,9 @@ function prefTab(i) {
     .querySelectorAll(".prefTabs button")
     .forEach((s, j) => s.classList.toggle("active", i === j));
   if (i === 1 && !$("#provider").innerHTML) loadProvider();
+  if (i === 2) detectModels();
+  if (i === 3) inspectSystem();
+  $("#preferences").classList.toggle("showStudio", i >= 2);
 }
 function isLocal(base) {
   try {
@@ -2467,7 +2491,10 @@ function nativeBoard(mode) {
     mp: "custom",
     size: "960x544",
     seconds: turbo ? 5.875 : 5,
-    latent_upscaler: "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
+    latent_upscaler:
+      studio.models?.available_latent_upscalers?.find(
+        (x) => x.variant === "3d_conv_v1",
+      )?.filename || "minimax_h3_latent_upscaler_3d_conv_v1_fp16.safetensors",
     latent_upscaler_mode: "split",
     latent_upscaler_s1: turbo ? 3 : 4,
     latent_upscaler_s2: turbo ? 1 : 2,
@@ -3284,23 +3311,32 @@ function reuse(i, text) {
 async function refresh() {
   window.mieProjects = (await api("/paths").catch(() => ({}))).projects;
   let spec = await api("/t/openapi.json").catch(() => null);
-  if (spec)
+  if (spec?.paths && spec.components?.schemas)
     for (let [path, d] of Object.entries(spec.paths)) {
       if (!path.startsWith("/api/generate/")) continue;
       let key = path.split("/").pop(),
         ref = d.post?.requestBody?.content?.["application/json"]?.schema?.$ref;
       if (!ref) continue;
       names[key] ??= "Tela · " + key;
-      schema[key] = spec.components.schemas[ref.split("/").pop()].properties;
+      schema[key] = spec.components.schemas[ref.split("/").pop()]?.properties || {};
     }
   studio = await api("/t/api/status").catch(() => ({}));
   B.nodes.forEach(syncPixels);
+  queuePressure(true);
   health = await api("/m/api/health").catch(() => ({}));
   $("#health").innerHTML =
     '<span class="dot ' +
     (studio.version && health.ok ? "ok" : "") +
     '"></span>服务';
-  if (!health.ok || !studio.version) setTimeout(refresh, 12000);
+  if (!studio.version && !localStorage.telaSetupNotice) {
+    localStorage.telaSetupNotice = "1";
+    if (!$("dialog[open]")) {
+      preferences();
+      prefTab(3);
+    }
+  }
+  clearTimeout(refresh.timer);
+  if (!health.ok || !studio.version) refresh.timer = setTimeout(refresh, 15000);
 }
 function services() {
   prod("book")
@@ -3457,6 +3493,7 @@ async function enableTemp() {
   toast("请在 Windows 授权窗口确认，随后等待读数");
 }
 function pixels(n, k, v) {
+  if (n.k === "seedvr" && k === "resolution") return seedOutput(n);
   if (k === "mp" && v === "custom") {
     const [w, h] = (n.p.size || "960x544").split("x").map(Number);
     return w && h
@@ -3506,7 +3543,7 @@ function pixelOption(n, k, x) {
   return esc(value) + (extra ? "<span>（" + esc(extra) + "</span>" : "");
 }
 function pixelNote(n, k) {
-  return ["mp", "megapixels", "target_mp"].includes(k)
+  return ["mp", "megapixels", "target_mp", "resolution"].includes(k)
     ? `<small class="pixelNote" data-mp="${k}" data-id="${n.id}">${esc(pixels(n, k, n.p[k]))}</small>`
     : "";
 }
@@ -3892,6 +3929,7 @@ function workCard(n) {
     const shots = childrenOf(n);
     body =
       prepWorkspace(n, b, area) +
+      `<details class="skillInfo"><summary>导演技能 · 剧本拆解　已启用</summary><pre>${esc(Object.values(storySkill).join("\n\n"))}</pre></details>` +
       `${n.rawReply ? "<details><summary>查看原回复</summary><pre>" + esc(n.rawReply) + "</pre></details>" : ""}
  <details ${shots.length || n.batch ? "open" : ""}><summary>托管与审核 · ${shots.length} 镜</summary>
  <div class="workBtns">${check("scriptGate", "剧本确认", true)}${check("shotGate", "逐镜确认", true)}${check("reviewAI", "AI 抽帧审片")}${check("hd", "SeedVR2 超分")}${check("cutGate", "导出前确认", true)}</div>
@@ -4105,8 +4143,18 @@ async function askDirector(instruction, text, path, story) {
   if (request?.refs.length)
     instruction +=
       "\n编号优先以备注中的「画布参考」为准。所有描述都以用户的实际画面为准。";
-  if (request?.refs.length && !(await prod("capabilities")).story_refs)
-    throw Error("请更新导演服务");
+  let send = prod;
+  if (request?.refs.length) {
+    const features = await prod("capabilities").catch(() => null);
+    if (!features?.story_refs) {
+      const alt = (path, d) => api("http://127.0.0.1:17893/" + path, d);
+      if (!(await alt("capabilities").catch(() => null))?.story_refs)
+        throw Error(
+          "导演服务仍在运行旧版本，重启电脑后打开 Canvas 即可读取参考。未发送素材。",
+        );
+      send = alt;
+    }
+  }
   const cfg = await callTool("config"),
     cloud = !isLocal(cfg.base);
   if (
@@ -4117,6 +4165,7 @@ async function askDirector(instruction, text, path, story) {
         " 的 " +
         cfg.model +
         " 发送本次创作文本和工作手册" +
+        (story ? "、导演技能" : "") +
         (path
           ? "及三张视频抽帧"
           : request?.refs.length
@@ -4126,7 +4175,7 @@ async function askDirector(instruction, text, path, story) {
     )
   )
     throw Error("已取消云端调用");
-  const answer = await prod("ai", {
+  const answer = await send("ai", {
     refs: request?.refs,
     ...cfg,
     instruction,
@@ -4145,7 +4194,28 @@ function note(n, t) {
   lines();
 }
 function remember(n, t) {
-  setPrepResult(n, "md", t);
+  const md = t
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
+    .trim();
+  const shots = md.split(/^##[ \t]+镜头[ \t]*(\d+)[ \t]*\r?$/gm);
+  if (
+    shots[0] ||
+    shots.length < 3 ||
+    shots.length > 17 ||
+    shots.some((s, i) =>
+      i % 2
+        ? Number(s) !== (i + 1) / 2
+        : i && (!s.trim() || /^\s*(?:#|```)/m.test(s)),
+    )
+  ) {
+    n.rawReply = t;
+    throw Error(
+      "分镜需从 1 连续编号，每镜有正文，最多 8 镜。原稿未改动，可查看原回复。",
+    );
+  }
+  delete n.rawReply;
+  setPrepResult(n, "md", md);
 }
 async function work(id, action, arg) {
   const n = get(id);
@@ -4163,19 +4233,20 @@ async function work(id, action, arg) {
     if (lock.stop || B !== lock.board || get(id) !== n)
       throw Error("托管已中止，未继续提交");
   };
-  const ai = async (...args) => {
+  const ai = async (instruction, text, path, stage) => {
     note(n, "正在等待模型…");
     const t = await askDirector(
-      args[0],
-      args[1],
-      args[2],
-      n.k === "story" && !args[2] ? n : null,
+      stage ? storyInstruction(stage, instruction) : instruction,
+      text,
+      path,
+      stage ? n : null,
     );
     check();
     return t;
   };
   try {
     const brief = () => prepBrief(n);
+    const plan = (stage, instruction) => ai(instruction, brief(), null, stage);
     if (n.batch && !["continue", "end", "download"].includes(action))
       throw Error("请先结束现有托管，再修改计划");
     if (["ask", "draft", "inventory", "revise", "board"].includes(action)) {
@@ -4191,7 +4262,7 @@ async function work(id, action, arg) {
           : "按最新意见修改剧本，同步检查所需素材。" + prepInstruction,
         board: storyboardFormat,
       };
-      const t = await ai(prompts[action], brief());
+      const t = await plan(reviseBoard ? "board" : action, prompts[action]);
       if (action === "ask") {
         n.questions = [n.questions, n.feedback, t].filter(Boolean).join("\n");
         n.feedback = "";
@@ -4415,14 +4486,14 @@ async function work(id, action, arg) {
     while (n.batch === job) {
       check();
       if (job.phase === "script") {
-        decodePrep(n, await ai(prepInstruction, brief()), false);
+        decodePrep(n, await plan("draft", prepInstruction), false);
         job.phase = "board";
         draw();
         if (n.scriptGate ?? true)
           return pause("请审阅剧本，可直接编辑，批准后生成分镜");
       } else if (job.phase === "board") {
         if (!/^#{1,4}\s*(镜头|分镜|shot)\s*\d+/im.test(n.md || ""))
-          remember(n, await ai(storyboardFormat, brief()));
+          remember(n, await plan("board", storyboardFormat));
         if (
           (n.md.match(/^#{1,4}\s*(镜头|分镜|shot)\s*\d+/gim) || []).length > 8
         )
@@ -4570,13 +4641,14 @@ for (let b of db.boards)
     if (!n.job) delete n.managed;
     if (n.batch) n.note = "已暂停 · 页面重新加载，请检查当前任务后继续";
   }
-const workObserver = new ResizeObserver(() => {
+const workObserver = new ResizeObserver((entries) => {
+  for (const { target } of entries) if (target.isConnected) cardMinimum(target);
   if (!drag) requestAnimationFrame(lines);
 });
 const watchCards = new MutationObserver(() => {
   workObserver.disconnect();
   document
-    .querySelectorAll("article.workNode")
+    .querySelectorAll("#cards article")
     .forEach((a) => workObserver.observe(a));
 });
 watchCards.observe($("#cards"), { childList: true });

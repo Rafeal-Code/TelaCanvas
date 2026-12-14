@@ -1,0 +1,131 @@
+#preferences.showStudio {
+  width: min(810px, 96vw);
+  max-height: 94vh;
+}
+#preferences .prefTabs {
+  flex-wrap: wrap;
+}
+#preferences .prefTabs button {
+  white-space: nowrap;
+}
+#setupPanel {
+  line-height: 1.6;
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+.checkLine {
+  display: grid;
+  grid-template-columns: 5em 1.4em 1fr;
+  padding: 7px 0;
+  border-bottom: 1px solid var(--edge);
+}
+.pass {
+  color: light-dark(#09725c, #63e3bc);
+}
+.attention {
+  color: light-dark(#985006, #ffd486);
+}
+.setupTop,
+.bundles {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 12px 0;
+}
+.bundles {
+  justify-content: start;
+}
+#preferences .setupTop select {
+  width: auto;
+  max-width: 100%;
+}
+#preferences :is(.setupTop, .bundles) button:not(.dark) {
+  color: var(--key);
+  background: var(--selected);
+  padding: 7px 10px;
+}
+#preferences :is(.setupTop, .pkg) .dark,
+#preferences .bundles button[aria-pressed="true"] {
+  background: var(--action);
+  color: var(--actionText);
+}
+#preferences button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.pkgGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
+  gap: 12px;
+}
+.pkg,
+#downloadHub {
+  padding: 14px;
+  border: 1px solid var(--edge);
+  border-radius: 10px;
+  margin: 8px 0;
+}
+.pkg {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pkg p {
+  margin: 0;
+  flex: 1;
+}
+#downloadHub .setupTop:first-child {
+  margin-top: 0;
+}
+#downloadHub summary {
+  cursor: pointer;
+}
+#downloadHub progress {
+  display: block;
+  width: 100%;
+  margin: 8px 0;
+}
+#downloadProgress,
+#installProgress {
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+  color: var(--key);
+  max-height: 150px;
+  overflow: auto;
+}
+.pendingModels {
+  max-height: 25vh;
+  overflow: auto;
+}
+.pendingModels label:not([hidden]) {
+  display: grid;
+  grid-template-columns: 22px 1fr auto;
+  align-items: center;
+  gap: 8px;
+  border-top: 1px solid var(--edge);
+  margin: 0;
+  padding: 8px;
+  cursor: pointer;
+  color: var(--ink);
+}
+.pendingModels label:has(:checked) {
+  background: var(--selected);
+}
+.pendingModels small {
+  display: block;
+}
+.pendingModels input[type="checkbox"] {
+  width: 16px !important;
+  height: 16px;
+  accent-color: var(--key);
+}
+#modelCheck .modelList {
+  max-height: 24vh;
+}
+#cards article .pixelNote[data-mp="resolution"] {
+  font-size: 0.88em;
+  color: var(--key);
+  line-height: 1.7;
+}

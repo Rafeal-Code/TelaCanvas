@@ -19,3 +19,4 @@ studio_config.json
 *.starting
 回收区/
 场景/
+.packages/

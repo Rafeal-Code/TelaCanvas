@@ -381,7 +381,7 @@ async def ai(d):
         else:
             url = base + "/chat/completions"
             if images:
-                msg[-1]["content"] = [dict(type="text", text=d["text"])] + [
+                msg[-1]["content"] = [dict(type="text", text=text)] + [
                     dict(
                         type="image_url",
                         image_url=dict(url="data:image/jpeg;base64," + s),

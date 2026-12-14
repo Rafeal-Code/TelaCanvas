@@ -1,0 +1,210 @@
+#cards article {
+  display: flex;
+  flex-direction: column;
+  min-width: var(--minimum, 10em);
+  overflow-wrap: anywhere;
+}
+#cards article > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+#cards article.promptNode {
+  width: 342px;
+  min-height: 222px;
+}
+#cards article > :is(.media, .drop, textarea, .prepGrid) {
+  flex-grow: 1;
+}
+#cards article > .title {
+  white-space: nowrap;
+  min-width: max-content;
+}
+#cards
+  article
+  :is(
+    .row,
+    .shotRow,
+    .prepHeading,
+    .prepTabs,
+    .writeButtons,
+    .workBtns,
+    .pictures
+  ) {
+  flex-wrap: wrap;
+}
+#cards article .row > div {
+  flex: 1 0 5.6em;
+}
+#cards
+  article
+  :is(.workBtns, .prepHeading, .prepTabs, .shotRow, .writeButtons, .title)
+  button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+#cards article .prepGrid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 21em), 1fr));
+}
+#cards article .prepManuscript {
+  display: flex;
+  flex-direction: column;
+}
+#cards article .prepManuscript [data-prep]:not([hidden]) {
+  display: flex;
+  flex: 1;
+}
+#cards article .prepManuscript [data-prep] textarea {
+  height: auto;
+  min-height: 15em;
+}
+#cards article .prepGrid > div {
+  min-width: 0;
+}
+#cards article .clipList {
+  max-height: none;
+}
+#cards article .resizeHandle {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  cursor: nwse-resize;
+  touch-action: none;
+  width: 21px;
+  height: 21px;
+  padding: 2px;
+  margin: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  z-index: 2;
+}
+#cards article .resizeHandle:hover {
+  color: var(--key);
+  background: var(--selected);
+}
+#cards article .resizeHandle svg {
+  pointer-events: none;
+}
+#preferences.showStudio {
+  width: min(760px, 96vw);
+  max-height: 92vh;
+}
+#modelCheck {
+  font-size: 0.9em;
+  overflow-wrap: anywhere;
+}
+#modelCheck .row {
+  justify-content: space-between;
+}
+#modelCheck .row > * {
+  flex: none;
+}
+#modelCheck button,
+.studioActions button,
+.pressure button {
+  background: var(--selected);
+  color: var(--key);
+}
+.readiness,
+.studioActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 12px 0;
+}
+.readiness span {
+  border: 1px solid var(--border);
+  padding: 6px 8px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.readiness .available {
+  color: light-dark(#096e54, #77dec0);
+  background: #16b27e12;
+}
+#modelCheck input {
+  margin: 10px 0;
+}
+.modelList {
+  max-height: 32vh;
+  overflow: auto;
+}
+.modelList summary,
+.pressure summary {
+  cursor: pointer;
+  font-weight: 600;
+  padding: 6px 0;
+}
+.modelRow:not([hidden]) {
+  display: grid;
+  grid-template-columns: 22% minmax(0, 1fr) 5em;
+  gap: 10px;
+  align-items: center;
+  border-top: 1px solid var(--border);
+  padding: 8px 0;
+  font-size: 0.93em;
+}
+.modelRow small {
+  text-align: right;
+}
+.pressure {
+  font-size: 0.83em;
+  line-height: 1.55;
+  color: var(--muted);
+  margin-top: 7px;
+  user-select: text;
+}
+.pressure[data-level="warn"],
+.pressure[data-level="error"] {
+  background: light-dark(#fff4da, #3d3020);
+  color: light-dark(#774205, #ffda91);
+  padding: 6px 11px 10px;
+  border-radius: 8px;
+}
+.pressure[data-level="error"] {
+  background: light-dark(#ffefea, #47242c);
+  color: light-dark(#9c261a, #ffc0b4);
+}
+.pressure p {
+  margin: 5px 0;
+}
+.pressure button {
+  width: 100%;
+  font-weight: 600;
+  margin-top: 5px;
+  border: 1px solid var(--border);
+}
+#cards .writeButtons button {
+  flex: 1 0 max-content;
+}
+#cards .shotRow button:first-of-type {
+  flex: 1 0 max-content;
+}
+#cards .shotRow input[type="number"] {
+  flex: 1 0 5em;
+}
+#cards .story .prepRefs {
+  max-height: none;
+}
+#cards .workNode pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+#cards article .timeline {
+  flex-wrap: wrap;
+}
+#cards .workNode .media {
+  max-height: none;
+}
+#cards article .pictureStrip {
+  flex-wrap: wrap;
+}
+#cards article .workBtns label {
+  max-width: 100%;
+}
+#cards article .workBtns .sp:empty {
+  min-width: 0;
+}
+#cards article .run {
+  margin-top: 12px;
+}
