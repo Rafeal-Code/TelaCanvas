@@ -1,7 +1,7 @@
 # ARCH · Tela Canvas 架构与长篇视频可扩展点
 
-> 基线：分支 `explore/long-video`，HEAD `66eb815`（round-4 服务端音频链路之后；main 未动）。
-> 第 2 轮按 `2bdd31d` 逐行复核；第 3 轮按 `cfb8f71` 复核渲染/媒体链路（第 7 节）；第 4 轮按 `69ec8db` 复核第 2/3 节与新增第 8 节；第 5 轮按 **`66eb815`** 复核第 1/2/3/4/7/8 节受影响行号（round-4 的音频改动使 `server.py`、`media_workspace.py`、`media_cli.py` 行号整体下移），并新增第 9 节「交互与可编辑性」。
+> 基线：分支 `explore/long-video`，HEAD `2391afe`（round-5 收口；main 仍为 `276168b`）。
+> 第 2 轮按 `2bdd31d` 逐行复核；第 3 轮按 `cfb8f71` 复核渲染/媒体链路（第 7 节）；第 4 轮按 `69ec8db` 复核第 2/3 节与新增第 8 节；第 5 轮按 **`66eb815`** 复核第 1/2/3/4/7/8 节受影响行号（round-4 的音频改动使 `server.py`、`media_workspace.py`、`media_cli.py` 行号整体下移），并新增第 9 节「交互与可编辑性」；第 6 轮按 **`2391afe`** 复核第 7 节渲染链路（round-5 未改 Python，行号与 `66eb815` 一致），新增第 10 节「成本与资源预算」。
 > Windows 专属链路仍未在 Linux 验证，已标注。
 
 ## 1. 运行时拓扑
@@ -259,3 +259,115 @@ POST /prod/timeline { "format":"otio|csv", "fps":24, "name":"可选",
 - 第 4 轮的**音频/字幕服务端**给了 `/prod/audio|subtitle` 与 `outputs/audio|subtitles`，第 9 节的「字幕配音编辑台」只补前端。
 - 第 3 轮的**分段渲染**给了 manifest 与批级复用，第 9 节的「逐段缓存」是把它下沉到段级（L55，试验）。
 - 本轮**不改** `server.py` 路由、不改 `clipList`/`trims` 字段、不改 `/prod/render` 契约；所有改动都落在新增纯函数、节点附加字段与侧栏视图。
+
+## 10. 成本与资源预算专章（第 6 轮新增，行号按 `2391afe` 实测）
+
+### 10.1 现有闸门与成本相关实现（盘点）
+
+| 闸门/能力 | 位置 | 现状 | 缺口 |
+| --- | --- | --- | --- |
+| `ai_gate` 串行锁 | [server.py L612-L628](file:///workspace/explore-longvideo/server.py#L612-L628) | `/prod/ai`、`/prod/render`、`/prod/scene` 共用一把锁；忙时直接 400「已有创作任务」 | 渲染 10 分钟片期间创作接口全被挡（round-3 已知架构债，未改） |
+| `mix_gate` 独立锁 | [server.py L175](file:///workspace/explore-longvideo/server.py#L175)、L584-L589 | `/prod/mix` 有自己的锁，不占 `ai_gate` | 与渲染可并行，但两者都要抢 CPU/磁盘 |
+| 磁盘闸门 `_ensure_disk` | [render_planner.py L233-L244](file:///workspace/explore-longvideo/render_planner.py#L233-L244) | `max(1 GB, 段数 × 8 s × 1 MB/s × 2.5)`；不足则 400 并给 GB | **内容无关**：AI 风格高估 8–25×，高细节素材低估约 4×（本轮实测） |
+| 内存闸门 `_batch_size` | [render_planner.py L257-L270](file:///workspace/explore-longvideo/render_planner.py#L257-L270) | `psutil.virtual_memory().available < 批大小 × 200 MB + 1 GB` 就减半，下限 4 | 只看可用内存，不看显存/磁盘；16 段/批在 1080p 实测峰值 1.89 GB |
+| 断点续跑 manifest | [render_planner.py L303-L321](file:///workspace/explore-longvideo/render_planner.py#L303-L321)、L405-L424、L470-L477 | 会话键 = 整份 clips + 参数 sha1；每批记录 `done/signature/duration`，三重命中即复用 | 键粒度过粗（改一镜全失效）；成功后 `rmtree`（L215），跨次零缓存 |
+| 参数一致性闸门 | [render_planner.py L331-L340](file:///workspace/explore-longvideo/render_planner.py#L331-L340)、L460-L466 | 每批 probe 后比对宽/高/帧率/像素格式/采样率/声道 | 未包含编码器/preset/CRF；引入硬件编码会漏检 |
+| 请求体上限 | [server.py L1024](file:///workspace/explore-longvideo/server.py#L1024) | `client_max_size=512 MB` | 与 10 分钟片无关（clips 只是路径），但大 base64 请求会打满内存 |
+| 忙状态查询 | [server.py L526-L529](file:///workspace/explore-longvideo/server.py#L526-L529) | `/prod/capabilities` 只返回 `story_refs` 与 `busy` | 没有「预计需要多少盘/多少时间」 |
+| 前端磁盘感知 | [js/app.js L2706](file:///workspace/explore-longvideo/js/app.js#L2706) | 监控浮层显示「磁盘剩余 X GB」 | 只展示，不参与预检；没有配额概念 |
+| 内存/显存释放 | [js/app.js L2407](file:///workspace/explore-longvideo/js/app.js#L2407)、[engine_adapters.py L392-L444](file:///workspace/explore-longvideo/engine_adapters.py#L392-L444) | 手动「立即释放」：Mie/SeedVR2 `/free` + Ollama 卸载 + 空工作集 | 不自动；渲染前后都不会触发 |
+| 回收区 | [media_workspace.py L154](file:///workspace/explore-longvideo/media_workspace.py#L154)、L744-L773 | 删除只是 `rename` 到 `回收区/`，可恢复 | **只移不删**，长期占盘；`production_catalog`（L775-L794）的 `trash` 会一直增长 |
+| 超分压力提示 | [js/engines.js L98-L129](file:///workspace/explore-longvideo/js/engines.js#L98-L129) | 纯前端经验：`resolution>1088→1088`、`batch_size>5→5`、`target_mp>2→2` | 与真实显存/耗时无关；没有磁盘/时间预算 |
+| take 写回 | [js/app.js L1694-L1718](file:///workspace/explore-longvideo/js/app.js#L1694-L1718) | 完成即覆盖 `url/path` 并清空 `undoStack` | 没有 take 数上限，也没有每镜磁盘配额（L52 未实现） |
+| 重试 | [js/director.js L1028-L1032](file:///workspace/explore-longvideo/js/director.js#L1028-L1032) | 审片不通过/`shotGate` 时 `pause` 等人工 | 没有重试次数、没有全局预算、没有熔断 |
+| 渲染入口 | [js/app.js L3598-L3607](file:///workspace/explore-longvideo/js/app.js#L3598-L3607) → [server.py L620-L621](file:///workspace/explore-longvideo/server.py#L620-L621) | `{clips}` 同步阻塞；响应被 `Object.assign` 写回节点 | 无进度、无 ETA、无「预览/终渲」档位 |
+
+### 10.2 成本模型（本机实测常数，Linux 5 vCPU / 9 GB / 无 GPU）
+
+> 口径：素材为 1080p24、`testsrc2` + 轻模糊/轻噪点（「AI 风格」）；另用高噪点素材做上界。所有数字是**本机实测外推**，不是引擎或 Windows 承诺。脚本与素材在 `/tmp/cost-r6/`，不入库。
+
+**体积**：`bytes ≈ 总时长 × w × h × fps × bpp / 8`，`bpp` 与分辨率近似无关（720p/1080p 同为 0.019，480p 0.024，2160p 0.016）：
+
+| 场景 | CRF | preset | bpp | 1080p 10 分钟 |
+| --- | --- | --- | --- | --- |
+| 中间片（多批） | 16 | veryfast | 0.057 | ≈ 214 MB |
+| 终片（单批/汇编） | 23 | veryfast | 0.019 | ≈ 78 MB |
+| 高质量终片 | 18 | veryfast | 0.042 | ≈ 172 MB |
+| 小体积终片 | 28 | veryfast | 0.010 | ≈ 41 MB |
+| 预览代理 | 28 | veryfast | 0.016 @480p | ≈ 11.5 MB |
+| 高细节上界 | 16 | veryfast | 1.47 | ≈ 5.5 GB |
+
+**耗时**：`t ≈ 段数 × 0.15 s + 总时长 × k(分辨率,preset) × m(路径) + 汇编`：
+
+- `k(1080p, veryfast) = 0.196 s/s`；720p `0.13`；480p `0.09`；2160p `0.72`（同内容重编码实测 1.96 s / 1.30 s / 0.92 s / 7.19 s 每 10 s）。
+- preset 乘子：ultrafast `0.58`、veryfast `1.0`、medium `1.89`、slow `2.42`（1080p crf23 实测 1.14/1.96/3.70/4.74 s）。
+- `m`：单批 `1.0`；多批且重编码汇编 `≈2.1 + 汇编`（80 s 实测 37.49 s）。
+- 汇编：重编码 `0.16 s/s`（80 s → 12.78 s）；`-c copy` `≈0.004 s/s`（0.33 s），但体积停在中片、音频 +21 ms。
+
+**10 分钟成片对照（1080p/24，veryfast，含 5 s/镜 ×120）**：
+
+| 档位 | 时间 | 峰值磁盘 | 说明 |
+| --- | --- | --- | --- |
+| 预览代理 480p | ≈ 55 s | ≈ 12 MB | 只用于看全片/审片，交付仍回原片 |
+| 1080p 终片（单批 ≤32 段） | ≈ 2.0 min + 0.15 s×120 | ≈ 78 MB | 120 段必然走多批 |
+| 1080p 终片（多批 + 重编码汇编） | **≈ 4.7 min** | **≈ 78 MB + 214 MB 中间片** | 本轮实测 80 s 用 37.5 s，线性外推 |
+| 1080p 只改一镜（段缓存命中） | 一段 1 s + **汇编 1.6 min** | 同会话 | 受 10.3 第 4 项限制 |
+| 1080p 只改一镜（`-c copy` 汇编） | ≈ 3 s | 约 2.8× 终片 | 有 +21 ms/接缝级音频外溢 |
+| 2160p 终片 | ≈ 7 min+ | ≈ 270 MB | 4× 像素：体积 3.5×、时间 3.7× |
+
+### 10.3 缺口（按对长篇的影响排序）
+
+1. **没有预检估算**：用户只看到「磁盘剩余」，不知道「这条片要多少盘、多久」。渲染前唯一反馈是 400 文案。
+2. **`_ensure_disk` 与内容无关**：固定 1 MB/s 对 AI 风格高估 8–25×（实测 0.13 MB/s 终片），对高细节素材低估约 4×（实测 1.47 bpp ≈ 9.1 MB/s）；且用「段数 × 8 s」而不是真实时长。
+3. **没有缓存配额与清理**：成功即 `rmtree`，跨次零复用；若要开启缓存，没有上限、没有 LRU/GDSF、没有「回收区只移不删」的兜底。
+4. **汇编下限未建模**：段级缓存只能省批编码，`_assemble` 仍重编码整条时间线（10 分钟 ≈ 1.6 min），「改一镜秒级重渲」在当前架构下**不成立**。
+5. **重试没有预算**：托管遇到审片不通过就停，人工反复点「重跑」会线性放大生成时间与磁盘（每个 take 一份产物）。
+6. **`ai_gate` 长渲染挡创作**：4.7 min 渲染期间 `/prod/ai` 全被串行锁挡住（第 7.4 节第 8 项）。
+7. **回收区是配额黑洞**：`archive_or_restore` 只 `rename`（L744-L773），删除不释放空间；`production_catalog` 还把 `trash` 全量返回给前端。
+8. **超分没有预算**：只有 `estimateLocalPressure` 的像素级经验（engines.js L98-L129），既无显存也无时间；官方 H100 门槛与社区 2–3 s/帧都未在本机验证。
+9. **没有进度/ETA**：`/prod/render` 是同步阻塞调用；manifest 已是进度真相，但没有读接口。
+10. **硬件编码未探测**：本机 `h264_nvenc`/`h264_qsv` 均因无设备失败；`ENCODE_ARGS` 是全局常量，换编码器会影响批参数签名。
+
+### 10.4 扩展点（按侵入性排序，本轮结论）
+
+1. **纯函数预算层（极低风险）**：`render_planner.estimate_cost(clips, *, size, crf, preset, content_bpp)` → `{bytes, seconds, batches, intermediate_bytes}`；`node:test`/`unittest` 直接覆盖。与 `snap_duration`/`plan_render_batches` 同一路径（L54-L73），不碰 ffmpeg。
+2. **字节化磁盘闸门（低风险）**：`_ensure_disk` 改为 `Σ(段时长 × probe 码率) × 2.5 + 保底`；`build_render_plan` 已经在 probe（L131），多批路径每批也 probe（L425-L430），只需把结果累加。400 文案保持「磁盘不足，需要约 N GB」。
+3. **缓存配额（低风险）**：manifest 每条加 `bytes`/`last_used`；成功时调用 `trim_cache(limit)` 而不是无条件 `rmtree`；上限 `min(盘 × 10%, 32 GB)` + 保留 10 GB 空闲（L67）。
+4. **汇编档位（中风险）**：`render` 增加可选 `assemble="reencode"|"copy"`，默认 `reencode`；`copy` 走现有 `_assemble` 的 list.txt，只是去掉编码参数。需要接缝音画验收（实测 +21 ms）。
+5. **预检与配额可见（低风险）**：`/prod/capabilities` 增加只读 `budget` 字段；前端在剪辑台显示「预计 X MB / Y 秒，剩余 Z GB」。
+6. **take 配额（低风险）**：节点 `takes[]` 加保留上限；超过时只标「已归档」不静默删（L52 proposal 已有字段）。
+7. **重试预算（低风险）**：托管 `job` 加 `retries`/`budget`/`consecutiveFailures`，在 `pause` 前判断（director.js L1028-L1032）。
+8. **超分预算（低-中）**：先做「定性 + 样本实测填表」，不写死秒/帧；`seedvr` 节点参数已有（board-graph L124-L133）。
+9. **`render_gate` 拆分（架构债，需决策）**：把 `/prod/render` 从 `ai_gate` 拆出，允许边渲边写下一批分镜；属契约/并发语义变更。
+10. **进度接口（契约变更，观望）**：`GET /prod/render/<key>` 读 manifest；需产品确认是否值得新增外部接口。
+
+### 10.5 建议契约（proposal 目标态，尚未实现）
+
+```http
+GET /prod/capabilities
+200 { "story_refs": true, "busy": false,
+      "budget": { "disk_free_gb": 214.3,
+                  "cache_used_gb": 0.9, "cache_limit_gb": 12.8,
+                  "estimate": { "clips": 120, "seconds": 281.0,
+                                "final_mb": 78.0, "intermediate_mb": 214.0,
+                                "batches": 8, "content_bpp": 0.057 } } }
+
+POST /prod/render
+{ "clips": [...],
+  "quality": "final",            // final（默认）| preview
+  "assemble": "reencode" }       // reencode（默认）| copy
+200 { "path": ".../cut_<hex>.mp4", "url": "/prod/movie/剪辑成片/cut_<hex>.mp4" }   // 响应不变
+400 { "detail": "磁盘不足，需要约 N GB（剩余 M GB）" }
+```
+
+- `quality`/`assemble` 都是**可选**，缺省时行为与当前完全一致；响应仍只有 `path`/`url`，避免污染前端 `Object.assign`。
+- `budget` 只读，失败不影响 `/capabilities` 的既有字段；计算放在 `asyncio.to_thread`（磁盘扫描不能阻塞事件循环）。
+- 预算常数必须带版本号（`model_version`），Windows 实机采样后再校准。
+
+### 10.6 与既有专章的关系
+
+- 第 3 轮的**分段渲染**给了批与 manifest；本章不改它，只把「批/汇编/缓存」的成本显式化（L62–L64）。
+- 第 5 轮的 **L52 take 栈 / L55 段缓存** 在本章得到容量与杠杆的量化（L73）；L55 的「试验」结论不变，但新增「汇编下限」这一反例。
+- 第 4 轮的**音频/字幕**不进入渲染预算（`/prod/mix` 独立锁）；混音与硬字幕的耗时为秒级，不是瓶颈。
+- 第 2 轮的**超分节点**（SeedVR2）在本章只做定性预算（L71），等实机采样。
+- 本章**不改**任何业务代码；所有落点都是 proposal 里的纯函数、可选参数与只读字段。
