@@ -524,12 +524,12 @@
   border-color: var(--key);
   color: var(--key);
 }
-#cards article.focus .run {
+#cards article.current .run {
   background: var(--action);
   border-color: var(--action);
   color: var(--actionText);
 }
-#cards article.focus .run:hover {
+#cards article.current .run:hover {
   background: var(--action-hover);
   border-color: var(--action-hover);
   color: var(--actionText);
@@ -563,7 +563,15 @@
   background: var(--key);
   box-shadow: 0 0 0 4px var(--accent-soft);
 }
-#cards article.focus .port {
+#cards article.current .port {
   border-color: var(--key);
   background: var(--key);
+}
+#cards article .status progress {
+  height: 5px;
+  margin: 6px 0 7px;
+  border-radius: 3px;
+}
+#cards article.gen > .pixelNote[data-mp] {
+  color: var(--faint);
 }

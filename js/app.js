@@ -914,7 +914,7 @@ function workCardHtml(n) {
       )
       .join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}`;
   }
-  return `<article id="${id}" class="workNode ${n.k} ${selected === id ? "focus" : ""}" style="left:${n.x}px;top:${n.y}px"><div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</article>`;
+  return `<article id="${id}" class="workNode ${n.k} ${selected === id ? "focus current" : ""}" style="left:${n.x}px;top:${n.y}px"><div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</article>`;
 }
 
 function kindLabel(n) {
@@ -996,8 +996,8 @@ function cardHtml(n) {
 
   const titleText = n.shot || names[k];
   return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k} ${
-    selected === id ? "focus" : ""
-  }" style="left:${n.x}px;top:${n.y}px;">${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
+    selected === id ? "focus " : ""
+  }${selected === id ? "current" : ""}" style="left:${n.x}px;top:${n.y}px;">${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
     k === "file" ? fileNumberHtml(n) : ""
   }${
     g
@@ -1102,7 +1102,7 @@ function draw() {
       `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" data-resize="1" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`,
     );
     if (isGen(n)) {
-      a.querySelector(".run")?.insertAdjacentHTML("beforebegin", '<div class="pressure"></div>');
+      a.querySelector(".nodeActions")?.insertAdjacentHTML("beforebegin", '<div class="pressure"></div>');
     }
     if (n.k === "scene") paintScene(n);
   }
@@ -1410,6 +1410,7 @@ document.body.append(countMark);
 function reflectSelection() {
   for (const a of document.querySelectorAll("#cards article")) {
     a.classList.toggle("focus", marked.has(a.id) || a.id === selected);
+    a.classList.toggle("current", a.id === selected);
   }
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
@@ -2645,7 +2646,7 @@ async function pollMetrics() {
   const vram =
     "显存 " +
     (d.total ? `${(d.used / 1024).toFixed(1)} / ${Math.round(d.total / 1024)} GB` : "—");
-  $("#stats").innerHTML = `<b class="${hot ? "bad" : ""}">${vram}</b><span class="extra">${txt}　 ${gpu}　 ${ram}</span>`;
+  $("#stats").innerHTML = `<b class="${hot ? "bad" : ""}">${vram}</b><span class="extra">${txt}　 ${gpu}　 ${ram}</span><i class="chev">›</i>`;
   $("#stats").title = `${txt}\n${gpu}\n${vram}\n${ram}\n点击查看设备监控`;
   metricSeries.push({
     ...d,

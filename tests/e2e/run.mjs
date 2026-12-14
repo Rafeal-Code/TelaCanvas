@@ -5,6 +5,7 @@
 
 import { createMockHost } from "./mock-host.mjs";
 import { runRecoverySuite } from "./recovery.spec.mjs";
+import { runCanvasUiSuite } from "./canvas-ui.spec.mjs";
 
 const host = createMockHost();
 const server = await host.listen();
@@ -12,8 +13,13 @@ const base = `http://127.0.0.1:${server.address().port}`;
 console.log(`mock host ${base}`);
 
 let counts;
+let uiCounts;
 try {
   counts = await runRecoverySuite({
+    base,
+    chromePath: process.env.CHROME_PATH || "",
+  });
+  uiCounts = await runCanvasUiSuite({
     base,
     chromePath: process.env.CHROME_PATH || "",
   });
@@ -21,4 +27,6 @@ try {
   await host.close();
 }
 
-console.log(`cases ${counts.cases} · assertions ${counts.assertions}`);
+console.log(
+  `cases ${counts.cases + uiCounts.cases} · assertions ${counts.assertions + uiCounts.assertions}`,
+);

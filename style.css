@@ -3016,3 +3016,9 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   border-color: var(--line);
   box-shadow: var(--shadow);
 }
+:root body #stats .chev {
+  font-style: normal;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--faint);
+}
