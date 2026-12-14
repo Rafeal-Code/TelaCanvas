@@ -785,7 +785,7 @@ export class DirectorEngine {
         const roles = firstShot.roles || {};
         p.setNote(
           n,
-          `已创建 ${n.shots.length} 个新镜头，旧节点保留。本镜参考：角色 ${roles["角色"] || 0}、场景 ${roles["场景"] || 0}，按 ${REF_BUDGET} 张预算截断 ${firstShot.truncated || 0} 张。勾选后可托管。`,
+          `已创建 ${n.shots.length} 个新镜头，旧节点保留。本镜参考：角色 ${roles["角色"] || 0}、场景 ${roles["场景"] || 0}，按 ${REF_BUDGET} 张预算截断 ${firstShot.truncated || 0} 张。勾选后可托管。${summary.voice?.note ? " " + summary.voice.note : ""}`,
         );
         return;
       }

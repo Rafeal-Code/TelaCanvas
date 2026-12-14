@@ -74,7 +74,14 @@ import {
   parseCast,
   parseScenes,
 } from "./consistency.js";
-import { planLongVideo, storyboardBriefing } from "./story-plan.js";
+import { planLongVideo, SHOT_SECONDS, storyboardBriefing } from "./story-plan.js";
+import {
+  applyVoiceDurations,
+  cuesFromTimeline,
+  parseVoiceLines,
+  shotNumberOf,
+  voiceTimeline,
+} from "./voice.js";
 import {
   EngineStatusStore,
   estimateLocalPressure,
@@ -795,6 +802,255 @@ function castPanelHtml(n, id) {
   </details>`;
 }
 
+// ---------- Voice Table & Subtitle/Mix Panels ----------
+
+const fmtSec = (v) => `${Number(Number(v).toFixed(2))} 秒`;
+const gainOf = (raw, fallback) => {
+  const n = Number(raw);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
+
+// Measured durations live on the story node keyed by lineId; text edits invalidate them.
+function voiceLinesFor(n) {
+  const stale = Boolean(n.voiceSource) && n.voiceSource !== String(n.voiceLines ?? "");
+  const parsed = parseVoiceLines(n.voiceLines ?? "");
+  const lines = parsed.lines.map((line) => {
+    const item = stale ? null : n.voiceItems?.[line.lineId];
+    return {
+      ...line,
+      sourcePath: line.path,
+      path: String(item?.path || ""),
+      duration: Number(item?.duration) || 0,
+    };
+  });
+  return { lines, errors: parsed.errors, stale };
+}
+
+const voiceTotal = (lines) =>
+  lines.reduce((sum, line) => sum + (Number(line.duration) || 0), 0);
+
+function voicePanelHtml(n, id) {
+  const { lines, errors, stale } = voiceLinesFor(n);
+  const measured = lines.filter((line) => line.duration > 0);
+  const head = !measured.length
+    ? ""
+    : measured.length === lines.length
+      ? ` · ${fmtSec(voiceTotal(measured))}`
+      : ` · 已测 ${measured.length}/${lines.length} 句 · ${fmtSec(voiceTotal(measured))}`;
+  const rows = lines
+    .map(
+      (line) =>
+        `<div class="voiceRow"><b>第 ${line.index} 句</b><span>镜头 ${line.shot}${line.speaker ? " · " + esc(line.speaker) : ""}</span><div class="sp"></div><span>${line.duration > 0 ? fmtSec(line.duration) : line.sourcePath ? "未测" : "缺音频"}</span></div>`,
+    )
+    .join("");
+  return `<details class="castPanel voicePanel" ${n.voiceLines ? "open" : ""}><summary>配音表${lines.length ? ` · ${lines.length} 句` : ""}${head}</summary>
+    <label>配音表<textarea rows="4" placeholder="镜头 1｜林默｜列车进站了。｜男声·低沉｜0｜D:\\audio\\line1.wav" data-input="node-prop" data-node="${id}" data-prop="voiceLines">${esc(n.voiceLines)}</textarea></label>
+    <div class="workBtns">${actionBtn("voice-measure", "测时长", "timer", { node: id })}</div>
+    <small>每行「镜号｜说话人｜台词｜音色｜语速｜音频路径」。语速写 -5% 或 5；路径留空的行不计时长。仅读取已有音频，不合成、不上传。</small>
+    ${stale ? '<small class="voiceWarn">配音表已修改，旧时长不再写镜，请重新「测时长」。</small>' : ""}
+    ${errors.length ? `<ul class="voiceErrors">${errors.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
+    ${rows ? `<div class="voiceRows">${rows}</div>` : ""}
+  </details>`;
+}
+
+// /tools/stage copies out-of-root audio into outputs/uploads; already-staged files are returned as-is.
+async function stageAudio(paths) {
+  try {
+    const map = await callTool("stage", { files: [...new Set(paths.filter(Boolean))] });
+    const out = {};
+    for (const [key, value] of Object.entries(map || {})) {
+      if (typeof value === "string" && value) out[key] = value;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+async function measureVoice(n) {
+  const { lines } = voiceLinesFor(n);
+  if (!lines.length) throw Error("配音表为空，请按「镜号｜说话人｜台词」写至少一行");
+  const usable = lines.filter((line) => line.sourcePath);
+  const missing = lines.filter((line) => !line.sourcePath).map((line) => line.index);
+  if (!usable.length) throw Error("没有填写音频路径的行，无法测时长");
+  const request = (staged) =>
+    prod("tts", {
+      engine: "external",
+      lines: usable.map((line) => ({
+        id: line.lineId,
+        path: staged[line.sourcePath] || line.sourcePath,
+      })),
+    });
+  // Never keep old numbers once a new measurement starts.
+  delete n.voiceItems;
+  n.voiceSource = "";
+  let result;
+  try {
+    result = await request({});
+  } catch (e) {
+    if (!/不在允许目录|不在已接入的目录|素材不存在/.test(e.message)) throw e;
+    const staged = await stageAudio(usable.map((line) => line.sourcePath));
+    if (!Object.keys(staged).length) throw e;
+    result = await request(staged);
+  }
+  n.voiceItems = Object.fromEntries(
+    (result.items || []).map((item) => [
+      String(item.id),
+      { path: item.path, url: item.url, duration: Number(item.duration) || 0 },
+    ]),
+  );
+  n.voiceSource = String(n.voiceLines ?? "");
+  const total = Number(result.total) || 0;
+  const skipped = missing.length ? `；第 ${missing.join("、")} 句未提供音频，已跳过` : "";
+  setNodeNote(n, `已测 ${(result.items || []).length} 句 · 合计 ${fmtSec(total)}${skipped}`);
+  toast(`配音时长已更新 · ${fmtSec(total)}`);
+  draw();
+}
+
+function applyStoryVoice(n, pairs) {
+  const { lines, stale } = voiceLinesFor(n);
+  if (!lines.length) return null;
+  if (stale) return { note: "配音表已修改，未写镜；请重新测时长后再拆分。" };
+  if (!lines.some((line) => line.duration > 0)) return null;
+  const timeline = voiceTimeline(lines);
+  const entries = pairs.map(([s, v]) => ({ shot: shotNumberOf(s.shot), target: s, video: v }));
+  try {
+    const { applied, skipped } = applyVoiceDurations(entries, timeline, {
+      min: SHOT_SECONDS.min,
+      max: SHOT_SECONDS.max,
+    });
+    const parts = [];
+    if (applied.length) parts.push(`已按配音时长写 ${applied.length} 镜（合计 ${fmtSec(timeline.total)}）`);
+    if (skipped.length) parts.push(`${skipped.length} 镜未测时长，保持默认 ${SHOT_SECONDS.default} 秒`);
+    return { applied, skipped, note: parts.length ? `${parts.join("；")}。` : "" };
+  } catch (e) {
+    toast(e.message);
+    return { error: e.message, note: `配音未写镜：${e.message}` };
+  }
+}
+
+function storyForCut(n) {
+  for (const id of n.links || []) {
+    const clip = get(id);
+    const shot = (clip?.links || []).map(get).find((x) => x?.owner);
+    const story = shot ? get(shot.owner) : null;
+    if (story?.k === "story") return story;
+  }
+  return null;
+}
+
+function cutTimeline(n) {
+  const story = storyForCut(n);
+  if (!story) return null;
+  const { lines, stale } = voiceLinesFor(story);
+  if (stale || !lines.some((line) => line.duration > 0)) return null;
+  return { story, timeline: voiceTimeline(lines) };
+}
+
+function cutCues(n) {
+  if (Array.isArray(n.subCues)) return n.subCues;
+  const found = cutTimeline(n);
+  return found ? cuesFromTimeline(found.timeline) : [];
+}
+
+function subtitlePanelHtml(n, id) {
+  const cues = cutCues(n);
+  const audio = store.current.nodes.filter(
+    (x) => x.k === "file" && /\.(mp3|wav|m4a|flac|ogg)$/i.test(x.path || ""),
+  );
+  const rows = cues
+    .map(
+      (cue, i) =>
+        `<div class="subRow"><b>${i + 1}</b><input type="number" min="0" step="0.1" title="开始（秒）" value="${esc(cue.start)}" data-change="sub-cue" data-node="${id}" data-idx="${i}" data-prop="start"><input type="number" min="0" step="0.1" title="结束（秒）" value="${esc(cue.end)}" data-change="sub-cue" data-node="${id}" data-idx="${i}" data-prop="end"><input class="subText" maxlength="200" title="字幕文本" value="${esc(cue.text)}" data-change="sub-cue" data-node="${id}" data-idx="${i}" data-prop="text"><button title="删除此条" data-action="sub-cue-remove" data-node="${id}" data-idx="${i}">${icon("x")}</button></div>`,
+    )
+    .join("");
+  const bgmOptions = audio
+    .map((a) => {
+      const name = String(a.path).split(/[\\/]/).at(-1);
+      return `<option value="${esc(a.path)}" ${a.path === n.bgmPath ? "selected" : ""}>${esc(name || a.path)}</option>`;
+    })
+    .join("");
+  return `<details class="subPanel" ${cues.length ? "open" : ""}><summary>字幕与混音 · ${cues.length} 条</summary>
+    <div class="workBtns">${actionBtn("subtitle-gen", "从配音表生成", "captions", { node: id })}${actionBtn("subtitle-export", "导出 SRT", "download", { node: id })}</div>
+    <div class="subTable">${rows || "<small>还没有字幕。先在上游创作节点的「配音表」测时长，再点「从配音表生成」。</small>"}</div>
+    <small>时间按配音表句序累计（含句间停顿），需与剪辑顺序一致；改动 start / end / text 会写回本节点。</small>
+    <div class="mixRow"><label>BGM<select data-change="mix-bgm" data-node="${id}"><option value="">不使用</option>${bgmOptions}</select></label><input placeholder="或手填 BGM 路径" value="${esc(n.bgmPath)}" data-input="node-prop" data-node="${id}" data-prop="bgmPath"></div>
+    <div class="mixRow"><label>旁白<input type="number" min="0" max="2" step="0.05" value="${esc(n.narrationGain ?? 0.8)}" data-input="node-prop" data-node="${id}" data-prop="narrationGain"></label><label>BGM<input type="number" min="0" max="2" step="0.05" value="${esc(n.bgmGain ?? 0.25)}" data-input="node-prop" data-node="${id}" data-prop="bgmGain"></label><label><input type="checkbox" ${n.ducking ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="ducking"> ducking</label></div>
+    <div class="workBtns">${actionBtn("mix-export", "混音导出", "audio-lines", { node: id })}</div>
+    <small>混音读取已导出的 MP4，另存为 mix_*.mp4，不改动本节点成片路径。硬字幕未启用；旁白与 BGM 都不填时不会提交。</small>
+    ${n.subPath ? `<small>字幕 · ${esc(n.subPath)}${n.subUrl ? ` · ${esc(n.subUrl)}` : ""}</small>` : ""}
+    ${n.mixPath ? `<small>混音 · ${esc(n.mixPath)}</small>` : ""}${n.mixUrl ? mediaHtml(n.mixUrl) : ""}
+  </details>`;
+}
+
+function subtitleCues(n) {
+  const cues = cutCues(n).filter((cue) => String(cue.text ?? "").trim());
+  cues.forEach((cue, i) => {
+    if (!(Number(cue.end) > Number(cue.start)))
+      throw Error(`第 ${i + 1} 条字幕时间无效（结束需大于开始）`);
+  });
+  return cues.map((cue) => ({
+    start: Number(cue.start),
+    end: Number(cue.end),
+    text: String(cue.text).trim(),
+    speaker: String(cue.speaker ?? "").trim() || undefined,
+  }));
+}
+
+async function exportSubtitle(n, quiet = false) {
+  const cues = subtitleCues(n);
+  if (!cues.length) throw Error("字幕为空，请先生成或填写");
+  const result = await prod("subtitle", { cues, format: "srt" });
+  n.subPath = result.path;
+  n.subUrl = result.url;
+  if (!quiet) {
+    setNodeNote(n, "已导出字幕 · " + result.path);
+    draw();
+    toast("字幕已写入 " + result.path);
+  }
+  return result;
+}
+
+async function mixCut(n) {
+  if (!n.path) throw Error("请先「导出 MP4」，混音需要生成目录内的成片");
+  const found = cutTimeline(n);
+  const narration = found
+    ? cuesFromTimeline(found.timeline)
+        .filter((cue) => cue.path)
+        .map((cue) => ({ path: cue.path, start: cue.start }))
+    : [];
+  const bgm = String(n.bgmPath || "").trim();
+  if (!narration.length && !bgm) throw Error("没有旁白音频或 BGM，混音没有内容");
+  const payload = { video: n.path };
+  if (narration.length) payload.narration = { cues: narration, gain: gainOf(n.narrationGain, 0.8) };
+  if (bgm) payload.bgm = { path: bgm, gain: gainOf(n.bgmGain, 0.25), loop: true };
+  if (n.ducking) payload.ducking = { threshold: 0.02, ratio: 10, attack: 20, release: 400 };
+  if (cutCues(n).some((cue) => String(cue.text ?? "").trim())) {
+    const sub = await exportSubtitle(n, true);
+    // HEAD 服务端 _mix_subtitle 只接受字幕文件名或绝对路径字符串；burn 固定不传（默认 false）。
+    payload.subtitle = sub.path;
+  }
+  setNodeNote(n, "正在混音…");
+  const result = await prod("mix", payload);
+  n.mixPath = result.path;
+  n.mixUrl = result.url;
+  setNodeNote(n, "已混音 · " + result.path);
+  draw();
+  toast("混音完成 · " + (result.url || result.path));
+}
+
+async function withNote(n, label, fn) {
+  try {
+    await fn();
+  } catch (e) {
+    if (n && get(n.id) === n) {
+      setNodeNote(n, `${label}失败 · ${e.message}`);
+      draw();
+    }
+    toast(e.message);
+  }
+}
+
 // 检查结果默认收起，点按钮展开；只存节点 id，避免写入画布数据
 const openAudits = new Set();
 
@@ -821,7 +1077,7 @@ function prepWorkspaceHtml(n, b, area) {
     questions: "点击追问，AI 会结合参考素材向你提问。",
   };
   return `<div class="port in"></div><div class="port out" style="pointer-events:none"></div><div class="prepGrid">
-    <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${castPanelHtml(n, id)}${longPlanHtml(n, id)}${referencePanelHtml(n)}</div>
+    <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${castPanelHtml(n, id)}${voicePanelHtml(n, id)}${longPlanHtml(n, id)}${referencePanelHtml(n)}</div>
     <div class="prepManuscript"><div class="prepTabs">${Object.entries(PREP_TABS)
       .map(
         ([k, t]) =>
@@ -885,7 +1141,7 @@ function workCardHtml(n) {
             )
             .join("")}${actionBtn("move-clip", "", "arrow-up", { node: id, idx: i })}${actionBtn("remove-clip", "", "x", { node: id, idx: i })}</div>`,
       )
-      .join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}`;
+      .join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
   return `<article id="${id}" class="workNode ${n.k} ${selected === id ? "focus" : ""}" style="left:${n.x}px;top:${n.y}px"><div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</article>`;
 }
@@ -3369,6 +3625,8 @@ function splitShotsOnCanvas(n) {
   }
   snapshot();
   const { pairs, existing, summary } = createShotNodes(store.current, n, get, uid);
+  const voice = applyStoryVoice(n, pairs);
+  if (voice) summary.voice = voice;
   draw();
   const measure = (node) => ({
     width: el(node)?.offsetWidth || 320,
@@ -3683,6 +3941,44 @@ document.addEventListener("click", (e) => {
       return;
     case "jump": return jump(get(nodeId));
     case "work": return director.execute(nodeId, workAct, arg);
+    case "voice-measure": {
+      const n = get(nodeId);
+      return n ? withNote(n, "测时长", () => measureVoice(n)) : undefined;
+    }
+    case "subtitle-gen": {
+      const n = get(nodeId);
+      if (!n) return;
+      const found = cutTimeline(n);
+      if (!found) return toast("未找到配音时长，请先在上游创作节点的配音表「测时长」");
+      snapshot();
+      n.subCues = cuesFromTimeline(found.timeline);
+      n.subPath = "";
+      n.subUrl = "";
+      store.notify("subtitle-gen");
+      draw();
+      toast(`已生成 ${n.subCues.length} 条字幕`);
+      return;
+    }
+    case "subtitle-export": {
+      const n = get(nodeId);
+      return n ? withNote(n, "导出字幕", () => exportSubtitle(n)) : undefined;
+    }
+    case "sub-cue-remove": {
+      const n = get(nodeId);
+      if (!n) return;
+      snapshot();
+      const cues = cutCues(n).map((cue) => ({ ...cue }));
+      cues.splice(Number(idx), 1);
+      n.subCues = cues;
+      n.subPath = "";
+      n.subUrl = "";
+      store.notify("sub-cue-remove");
+      return draw();
+    }
+    case "mix-export": {
+      const n = get(nodeId);
+      return n ? withNote(n, "混音", () => mixCut(n)) : undefined;
+    }
     case "story-audit": {
       const n = get(nodeId);
       if (!n) return;
@@ -3846,6 +4142,28 @@ document.addEventListener("change", async (e) => {
       n.trims[a][prop] = target.value === "" ? null : Number(target.value);
       store.notify("trim-clip");
       return draw();
+    }
+    case "sub-cue": {
+      snapshot();
+      const n = get(nodeId);
+      if (!n) return;
+      const cues = cutCues(n).map((cue) => ({ ...cue }));
+      const cue = cues[Number(idx)];
+      if (!cue) return;
+      cue[prop] = prop === "text" ? target.value : Number(target.value);
+      n.subCues = cues;
+      n.subPath = "";
+      n.subUrl = "";
+      save();
+      return;
+    }
+    case "mix-bgm": {
+      const n = get(nodeId);
+      if (n) {
+        n.bgmPath = target.value;
+        save();
+      }
+      return;
     }
     case "edit-lora": return editLora(nodeId, Number(idx), prop, target.value);
     case "set-theme": return setTheme(target.value);

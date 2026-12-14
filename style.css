@@ -2236,6 +2236,142 @@ aside.historyView > .title {
   color: var(--mut);
   line-height: 1.5;
 }
+.voicePanel textarea {
+  height: 86px;
+}
+/* The outer panel stays open; the inner row lists scroll instead. */
+.workNode details.voicePanel,
+.workNode details.subPanel {
+  max-height: none;
+  overflow: visible;
+}
+.voicePanel .workBtns {
+  margin: 6px 0 0;
+}
+.voiceWarn {
+  color: var(--key);
+}
+.voiceErrors {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--mut);
+  font-size: 0.86em;
+  line-height: 1.5;
+  max-height: 150px;
+  overflow: auto;
+}
+.voiceRows {
+  margin-top: 8px;
+  max-height: 190px;
+  overflow: auto;
+  font-size: 0.86em;
+}
+.voiceRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 0;
+  border-top: 1px solid var(--edge);
+  color: var(--mut);
+}
+.voiceRow b {
+  color: var(--ink);
+  font-weight: 600;
+}
+.subPanel {
+  margin-top: 12px;
+  border-top: 1px solid var(--edge);
+  padding-top: 10px;
+}
+.subPanel summary {
+  color: var(--key);
+  font-size: 0.92em;
+}
+.subPanel .workBtns {
+  margin: 8px 0 0;
+}
+.subTable {
+  margin: 8px 0;
+  max-height: 230px;
+  overflow: auto;
+}
+.subRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 0;
+  border-top: 1px solid var(--edge);
+}
+.subRow b {
+  min-width: 1.6em;
+  color: var(--mut);
+  font-weight: 600;
+  font-size: 0.86em;
+}
+.subRow input {
+  width: 5.4em;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--input);
+  font-size: 0.86em;
+}
+.subRow input[type="number"],
+.mixRow input[type="number"] {
+  appearance: textfield;
+}
+.subRow input[type="number"]::-webkit-inner-spin-button,
+.subRow input[type="number"]::-webkit-outer-spin-button,
+.mixRow input[type="number"]::-webkit-inner-spin-button,
+.mixRow input[type="number"]::-webkit-outer-spin-button {
+  appearance: none;
+  margin: 0;
+}
+.subRow .subText {
+  flex: 1;
+  width: auto;
+  min-width: 6em;
+}
+.subRow button {
+  width: 1.7em;
+  height: 1.7em;
+  padding: 0;
+  overflow: hidden;
+  flex: none;
+}
+.subRow button svg {
+  width: 15px;
+  height: 15px;
+}
+.mixRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  margin: 8px 0 0;
+  font-size: 0.88em;
+}
+.mixRow label {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: 0;
+  white-space: nowrap;
+}
+.mixRow input[type="number"] {
+  width: 4.4em;
+  flex: none;
+}
+.mixRow select {
+  width: 7.2em;
+}
+.mixRow > input {
+  flex: 1;
+  min-width: 6em;
+  padding: 4px 6px;
+  border-radius: 7px;
+  background: var(--input);
+  font-size: 0.86em;
+}
 .chainMode {
   display: flex;
   align-items: center;
