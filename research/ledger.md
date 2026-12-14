@@ -1,7 +1,7 @@
-# ledger · 长篇 AI 视频方法清单（第 1–5 轮）
+# ledger · 长篇 AI 视频方法清单（第 1–6 轮）
 
-> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。第 4 轮（L37–L47）：音频/对白/口型/字幕。第 5 轮（L48–L61）：交互与可编辑性。
-> 第 5 轮行号全部按 HEAD `66eb815` 实测；链接里的 worktree 路径沿用前几轮写法（`/workspace/explore-longvideo`），实际文件与行号以本仓库 HEAD 为准。
+> 第 1 轮（L1–L11）：叙事规划。第 2 轮（L12–L26）：角色与场景一致性。第 3 轮（L27–L36）：时长扩展与分段渲染。第 4 轮（L37–L47）：音频/对白/口型/字幕。第 5 轮（L48–L61）：交互与可编辑性。第 6 轮（L62–L73）：成本与资源预算。
+> 第 5 轮行号按 HEAD `66eb815`；**第 6 轮行号按 HEAD `2391afe` 实测**（round-5 只改前端与 research，Python 行号与 `66eb815` 一致）。链接里的 worktree 路径沿用前几轮写法（`/workspace/explore-longvideo`），实际文件与行号以本仓库 HEAD 为准。
 
 评分口径：适配性 5 = 现有模块可直接承接、零外部依赖；1 = 需改模型/换引擎/推翻数据结构。
 结论四档：采纳（本轮落地）、试验（下轮做小样）、观望（条件不成熟）、放弃（与本仓库边界冲突）。
@@ -812,3 +812,159 @@
 - **落地成本**：高。
 - **风险局限**：范围膨胀、离线/在线双份真值、冲突导致的素材错位；与「Windows 本地运行」的隐私定位冲突。
 - **结论**：**放弃**（明确不做；多人需求用「工程 JSON + 版本快照 + 交接清单」替代）。
+
+---
+
+## L62 码率/bpp 预算模型：在只知道 clips 时估体积
+
+- **名称/出处/年份**：IETF 草案 [Video Codec Testing and Quality Measurement](https://datatracker.ietf.org/doc/html/draft-daede-netvc-testing-01)（Daede & Moffitt，2015，§4）；Covell 等 [Optimizing Transcoder Quality Targets Using a Neural Network with an Embedded Bitrate Model](https://www.mangolassi.org/covell/pubs/CovellALK_EI2016.pdf)（EI 2016，式 1）；FFmpeg 官方 [Encode/H.264](https://trac.ffmpeg.org/wiki/Encode/H.264)（CRF 指数律）。
+- **解决的问题**：`_ensure_disk` 用「段数 × 8 s × 1 MB/s × 2.5」猜体积（[render_planner.py L233-L244](file:///workspace/explore-longvideo/render_planner.py#L233-L244)），与实测差 8–25 倍且对高细节素材会**低估**；前端也看不到任何预估。
+- **核心思路**：`bitrate = bpp × w × h × fps`，`size = bitrate × duration`；bpp 由「CRF + preset + 内容分档」查表，`CRF +6 ≈ 体积减半`；更细可用 `log R = log K − a·c + b·log t + d·log h` 拟合。**只靠 clips 的时长/段数/分辨率能估到 2–3 倍以内，估准必须再加一个内容分档（源片 bpp 或 probe 码率）**。
+- **依赖**：无（纯算术）；若要内容分档，用已有 `probe_video` 的码率/时长（[media_cli.py L104-L134](file:///workspace/explore-longvideo/media_cli.py#L104-L134)）。
+- **对本仓库适配性**：**5**。本机实测给出可直接落表的常数：AI 风格 1080p24、x264 veryfast 的 bpp 分别约 **0.019（crf23）/ 0.042（crf18）/ 0.057（crf16 中间片）**；720p/480p 的 bpp 与 1080p 同量级（0.019/0.024），2160p 为 0.016，说明 bpp 近似与分辨率无关，公式可外推。高噪点素材 1080p crf16 实测 bpp **1.47**，这就是「必须分档」的证据。
+- **落地成本**：低（一个纯函数 `estimate_budget(clips, resolution, crf, preset, content_class)` + 一处 `/prod/render` 预检；不改契约）。
+- **风险局限**：bpp 是内容相关先验，不是引擎保证；实测只覆盖 `testsrc2` 两档内容，真实 AI 片段的 bpp 需 Windows 实机采样；CRF 指数律在 crf18 以下偏差变大（实测 2.27× 而非 2^(5/6)=1.78×）。
+- **结论**：**采纳**（先做「表 + 预检接口」，不做 VMAF/两遍分析；实现见 `proposals/成本预算与预检估算.md`）。
+
+---
+
+## L63 preset 的时间/体积曲线：veryfast 是不是对的默认
+
+- **名称/出处/年份**：FFmpeg 官方 [Encode/H.264](https://trac.ffmpeg.org/wiki/Encode/H.264)；NVIDIA Jetson 官方 [Software Encode](https://docs.nvidia.com/jetson/archives/r36.4/DeveloperGuide/SD/Multimedia/SoftwareEncodeInOrinNano.html) 的 x264 preset FPS 表；The Post Flow [Encoder Presets Explained](https://thepostflow.com/filmmaker-resources/encoder-preset-explainer/)（二手，引 FFmpeg 归一化数据）。
+- **解决的问题**：`ENCODE_ARGS` 固定 `veryfast + 4 threads`（[render_planner.py L30-L41](file:///workspace/explore-longvideo/render_planner.py#L30-L41)），但没有任何依据说明它对「10 分钟长片」是时间优先还是体积优先。
+- **核心思路**：preset 主要换时间，同 CRF 下体积差异中等：ultrafast 体积可翻 3–4 倍，medium/slow 相对 veryfast 只再省 3–8%，时间却涨 1.9–2.4×。
+- **依赖**：无。
+- **对本仓库适配性**：**5**。本机实测（1080p、10 s）：veryfast 1.96 s/1.16 MB；medium 3.70 s/1.28 MB（**更慢且更大**）；slow 4.74 s/1.23 MB；ultrafast 1.14 s/**4.57 MB**。也就是说当前 `veryfast` 在这类内容上已经接近「时间-体积」拐点，无需改默认；真正该动的是**终片档位可选**（体积优先时才上 medium/slow）。
+- **落地成本**：极低（把 preset 变成预算表的一个维度 + 参数校验，不改默认值）。
+- **风险局限**：不同 CPU/内容的最优拐点会漂；medium 在本机比 veryfast 更大是内容相关（低复杂度素材），不能当成普遍结论。
+- **结论**：**采纳**（保留 veryfast 默认；只在「预算估算」与「终片质量档」两处暴露 preset，不新增 UI 控件）。
+
+---
+
+## L64 汇编重编码是「重渲成本」的硬下限
+
+- **名称/出处/年份**：本仓库 round-3 实现（[render_planner.py L481-L513](file:///workspace/explore-longvideo/render_planner.py#L481-L513)）；FFmpeg 官方 ticket [#6076](https://trac.ffmpeg.org/ticket/6076)（`-safe 0` 与绝对路径）；AAC priming 说明（[ffmpeg-micro](https://www.ffmpeg-micro.com/blog/ffmpeg-concat-audio-gap-isn-t-your-cut-it-s-aac-priming)，引 Apple TN2258：每段约 2112 采样 ≈ 44 ms）。
+- **解决的问题**：L55 设想「改一镜只重渲一段」，但 `_assemble` 每次都对**整条时间线重编码**，所以即使段级缓存命中，一次改动仍要付整片编码时间。
+- **核心思路**：把「批编码」和「汇编」拆开计价：段级缓存只能消掉前者；要消掉后者必须改成 `-c copy` 直拼（Smart Rendering 思路），代价是接缝音频外溢与保持中间片体积。
+- **依赖**：无。
+- **对本仓库适配性**：**5**。本机实测（80 s、3 段中间片）：重编码汇编 **12.78 s**，`-c copy` **0.33 s**（38×），但 `-c copy` 成片 28.9 MB（中间片体积，是终片 10.4 MB 的 2.8×）且音频比视频长 **21 ms**；重编码成片 10.4 MB、音频长 27 ms。折算 10 分钟：汇编重编码约 **1.6 min**，`-c copy` 约 **2.5 s**。
+- **落地成本**：低（先只做「预算里显式计入汇编」；直拼作为可选档，需 `-c copy` 接缝验收）。
+- **风险局限**：`-c copy` 要求所有段参数严格一致（编码/尺寸/帧率/时基/音频布局），否则静默错位（#261）；AAC priming 会导致每接缝 20–80 ms 静音/咔哒；中间片体积约为终片 2.5–3×。
+- **结论**：**采纳**（预算必须含汇编；「直拼档」列入 `proposals/段缓存与缓存配额.md` 的试验分支，不默认开）。
+
+---
+
+## L65 复杂度自适应码率（per-title / 凸包）
+
+- **名称/出处/年份**：Netflix per-title encoding（论文侧：[Bitrate Ladder Construction using Visual Information Fidelity](https://arxiv.org/pdf/2312.07780v1)，2023；[NILO, MMSys 2026](https://dl.acm.org/doi/10.1145/3793853.3795763)）；Bitmovin 科普（二手）。
+- **解决的问题**：同一 CRF 下，不同镜头的码率能差一个数量级（本机实测 3.1 Mbps vs 72.9 Mbps），固定 bpp 会同时造成「简单镜头浪费、复杂镜头不够」。
+- **核心思路**：对每条片（或每批）做复杂度分析，选「码率-分辨率」凸包上的点；工程上等价于「按源片码率/纹理复杂度分 2–3 档，每档一个 bpp」。
+- **依赖**：完整方案要 VMAF/CRF 扫描与多次编码；轻量版只要 `probe` 源片码率。
+- **对本仓库适配性**：**3**。本仓库是**本地单机、一次性终渲**，没有 CDN 带宽收益，per-title 的收益只剩「别把简单镜头渲得过大」；而源片已经由 Studio/SeedVR2 生成，重编码自由度低（`build_render_plan` 固定 24 fps/统一画幅，[render_planner.py L149-L178](file:///workspace/explore-longvideo/render_planner.py#L149-L178)）。
+- **落地成本**：轻量版低（按 `probe` 码率分档）；完整版高（多遍编码 + VMAF，现场没有 VMAF 依赖）。
+- **风险局限**：多遍编码会让「10 分钟片 5 分钟渲完」变成 15 分钟以上；VMAF 需要额外二进制/模型；对 AI 素材的复杂度分布未采样。
+- **结论**：**试验**（只做「源片 bpp 分 3 档 → 预算表选行」，不做凸包搜索、不引 VMAF）。
+
+---
+
+## L66 成本感知缓存淘汰：GreedyDual-Size 而不是纯 LRU
+
+- **名称/出处/年份**：Cao & Irani, *Cost-Aware WWW Proxy Caching Algorithms*（USITS'97，[论文原文](https://www.usenix.org/publications/library/proceedings/usits97/full_papers/cao/cao.pdf)），GreedyDual-Size。
+- **解决的问题**：段缓存的条目「大小差很多、重算成本也差很多」（一个 5 s 1080p 段约 1.8 MB，一个 4K 超分段可能 10 MB+），纯 LRU 会为了一个小而便宜的段淘汰一个大而昂贵的段。
+- **核心思路**：每条目维护 `H(p) = L + c(p)/s(p)`（c=重算成本，s=体积），淘汰 H 最小者；对任意大小/成本序列在线 k-competitive。
+- **依赖**：无。
+- **对本仓库适配性**：**5**。`_render_batches` 已有「done + 文件存在 + probe 签名」三重命中（[render_planner.py L418-L424](file:///workspace/explore-longvideo/render_planner.py#L418-L424)），manifest 已记录每段 `duration`（L470-L476）；把 `c(p)` 取「该段渲染耗时估计（时长 × 分辨率系数）」、`s(p)` 取文件大小即可，不需要新数据结构。
+- **落地成本**：低-中（一个淘汰函数 + manifest 加 `bytes`/`last_used` 两个字段）。
+- **风险局限**：GDSF 的在线最优性是理论界，实际命中率还要看编辑局部性；本仓库编辑模式是「反复改同一镜」，局部性极强，LRU 可能已够用——需要先测命中率再决定是否换。
+- **结论**：**采纳**（淘汰策略按 GDSF 记账，但**先以 LRU 行为验证**：v1 只加 `bytes/last_used` 与字节配额，v2 再按 c/s 排序）。
+
+---
+
+## L67 缓存配额与自动清理：抄 After Effects / Premiere 的默认值
+
+- **名称/出处/年份**：Adobe After Effects 官方 [Memory and storage](https://helpx.adobe.com/at/after-effects/using/memory-storage1.html)（磁盘缓存默认 **磁盘总量 10%、上限 100 GB**，并要求至少留 10 GB）；Premiere 官方 [自动管理媒体缓存](https://helpx.adobe.com/cn/premiere/desktop/troubleshooting/media-issues/automatically-manage-your-media-cache-files.html)（按「早于 90 天」或「超过指定大小」删除**最旧**）。
+- **解决的问题**：L55 提过「缓存目录长期占盘」，round-5 待决策里给了「128 GB 的 5%？」「固定 8 GB」两个候选，但没有依据；现有代码是「成功后 `rmtree`」（[render_planner.py L215](file:///workspace/explore-longvideo/render_planner.py#L215)），等于零缓存。
+- **核心思路**：配额 = `min(磁盘总量 × 10%, 上限)`，并强制保留绝对余量（10 GB 或 10%）；超限时按最旧/最便宜淘汰，而不是等用户手动清。
+- **依赖**：无（`shutil.disk_usage` 已在 [system_probe.py L52-L53](file:///workspace/explore-longvideo/system_probe.py#L52-L53)）。
+- **对本仓库适配性**：**5**。本机实测中间片 0.356 MB/s（1080p）→ 10 分钟片约 **214 MB/会话**；128 GB 盘的 10% = 12.8 GB 可放约 **60 个会话**，比 round-5 猜的「8 GB」更合理，也不会挤爆系统盘。清理时机可复用现有 `finally`（L512-L513），只在成功时按配额裁剪而不是全删。
+- **落地成本**：低（一个 `trim_cache(max_bytes)` + 配额常量）。
+- **风险局限**：用户可能在「同一片反复调」时期望缓存不删；10% 对 64 GB 小盘只有 6.4 GB；上限与 Tela 实际盘符无关（可能装在 D 盘而系统盘是 C）。
+- **结论**：**采纳**（默认 `min(盘 × 10%, 32 GB)` + 保底 10 GB 空闲；比 AE 的 100 GB 上限更低，因为单机宿主还要留给生成素材）。
+
+---
+
+## L68 磁盘水位与预检：两级阈值
+
+- **名称/出处/年份**：Kubernetes 官方 [Node-pressure Eviction](https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/)（`nodefs.available<10%` 硬阈值、`imagefs.available<15%`）；华为云 DWS [磁盘使用率告警](https://support.huaweicloud.com/trouble-dws/dws_09_0031.html)（70% 重要 / 75% 紧急）；行业博客 75–80%/90% 二级告警。
+- **解决的问题**：现在只有渲染前一次性闸门（`MIN_FREE_BYTES = 1 GB`，[render_planner.py L18](file:///workspace/explore-longvideo/render_planner.py#L18)、L233-L244），没有「快满了」的软提醒，也没有把「预估需要」与「剩余」一起显示。
+- **核心思路**：两级水位：软阈值（剩余 < max(10 GB, 10%) 或预估不足）在 UI 提示并可继续；硬阈值（剩余 < 预估所需）拒绝并给出 GB 数；预检用 L62 的估算而不是固定 1 GB。
+- **依赖**：`probe.free_bytes` 已有（[system_probe.py L52-L53](file:///workspace/explore-longvideo/system_probe.py#L52-L53)，`RenderPlanner` 注入于 [server.py L167-L169](file:///workspace/explore-longvideo/server.py#L167-L169)）。
+- **对本仓库适配性**：**5**。前端已经显示「磁盘剩余 X GB」（[js/app.js L2706](file:///workspace/explore-longvideo/js/app.js#L2706)），但只是展示；`/metrics` 与 `/prod/capabilities` 都已有位置放预检结果（[server.py L526-L529](file:///workspace/explore-longvideo/server.py#L526-L529)）。
+- **落地成本**：低（一个预检函数 + 一个只读字段）。
+- **风险局限**：磁盘可用量在 Windows 上受回收站/杀软/索引器影响；预检与真正渲染之间可能被其它任务吃掉空间（需要渲染前再复核）。
+- **结论**：**采纳**（软阈值只提示；硬阈值才拒绝，保持现有 400 语义）。
+
+---
+
+## L69 预览代理 / 终渲回原片
+
+- **名称/出处/年份**：Blackmagic 官方 [DaVinci Resolve 17 New Features Guide](https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_17_New_Features_Guide.pdf)（Deliver 默认回原片，勾选 Use proxy media 才用代理）；Adobe 官方 [Create proxies](https://helpx.adobe.com/premiere/desktop/organize-media/ingest-proxy-workflow/create-proxies.html)。
+- **解决的问题**：10 分钟 1080p 成片在浏览器里逐段预览很重；现在只有一个「单段预览」播放器（[js/app.js L3540-L3558](file:///workspace/explore-longvideo/js/app.js#L3540-L3558)），没有「先看低清全片，再决定终渲」的路径。
+- **核心思路**：预览用低分辨率/低码率代理（480p crf28 量级），时间线/入出点/字幕全部基于代理做；终渲**强制回原片**，代理只做播放与审片。
+- **依赖**：已有 `/prod/render`（同一条 `RenderPlanner`），只需一个 `preview` 档位参数或在服务端另存代理文件。
+- **对本仓库适配性**：**5**。本机实测 480p crf28 veryfast：10 s → **0.91 s / 0.19 MB**（≈0.15 Mbps），10 分钟约 **11.5 MB / 55 s**；对比 1080p 终片 78 MB / 2 min。代理的体积只有终片的 15%，用来做「全片预览」成本极低；`clipList` 不需要改，代理只是另一个 `path`。
+- **落地成本**：低-中（服务端加 `quality: "preview"` 分支 + 前端「预览/导出」两个按钮；不改 `/prod/render` 的默认语义）。
+- **风险局限**：代理与终片可能因缩放/裁切差异导致「预览里看不到的细节」；代理文件也要占盘（10 分钟约 12 MB，可忽略）；用户可能误把代理当成交付物（需要显式标记与命名）。
+- **结论**：**采纳**（先做「预览档」参数与按钮，不做自动代理生成队列）。
+
+---
+
+## L70 硬件编码（NVENC / QSV）
+
+- **名称/出处/年份**：NVIDIA 官方 [NVENC Application Note](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/nvenc-application-note/index.html) 与 [FFmpeg with NVIDIA GPU](https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/ffmpeg-with-nvidia-gpu/)；AWS 官方博客（g4dn 性价比）；论文 [Evaluation of GPU Video Encoder for Low-Latency Real-Time 4K UHD Encoding](https://arxiv.org/pdf/2511.18688)。
+- **解决的问题**：10 分钟 1080p 在 5 vCPU 上约 4.7 分钟；若目标机有 NVENC，理论上可把编码时间压到几十秒，释放 CPU 给 AI 任务。
+- **核心思路**：`-c:v h264_nvenc`/`hevc_nvenc`（或 `h264_qsv`）替代 libx264；质量用 `-preset p4 -cq N` 之类的 QP/CQ 模式，按卡代际调。
+- **依赖**：NVIDIA/Intel 硬件与驱动；ffmpeg 需带对应编码器（本沙箱编译进了，但**无设备**）。
+- **对本仓库适配性**：**2**。本机 `h264_nvenc` 与 `h264_qsv` 都因无设备报 `Invalid argument`（实测），**收益与画质都未验证**；Windows 目标机是否有 N 卡未知；`ENCODE_ARGS` 是全局常量（[render_planner.py L30-L41](file:///workspace/explore-longvideo/render_planner.py#L30-L41)），改成按设备探测会牵动参数一致性与 manifest 签名（L331-L340、L342-L352）。
+- **落地成本**：中（设备探测 + 编码参数分支 + 签名加入 encoder 字段 + 失败回退 x264）。
+- **风险局限**：同码率画质通常弱于 x264 medium；NVENC 会话数/显存与 AI 任务争用；不同代际参数不兼容；本环境无法实测。
+- **结论**：**观望**（等 Windows 实机 `ffmpeg -encoders` + 一段真实素材对比后再决定；先只在预算里把「有硬件编码」作为可选加速项，不写死）。
+
+---
+
+## L71 SeedVR2 超分：显存与耗时的放大系数
+
+- **名称/出处/年份**：SeedVR2 论文（ICLR 2026，[arXiv:2506.05301](https://arxiv.org/pdf/2506.05301v1)）；官方仓库 [ByteDance-Seed/SeedVR](https://github.com/ByteDance-Seed/SeedVR)（H100-80G 门槛）；官方 ComfyUI 节点 [numz/ComfyUI-SeedVR2_VideoUpscaler](https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler)（≤8 GB / 12–16 GB / 24 GB+ 三档）。
+- **解决的问题**：backlog 里的「SeedVR2 超分」到底会让 10 分钟片多花多少盘、多少时间，现在完全没有模型；节点默认 `resolution 1088 / batch_size 5`（[js/board-graph.js L124-L133](file:///workspace/explore-longvideo/js/board-graph.js#L124-L133)），前端只有一条「经验估算」提示（[js/engines.js L98-L129](file:///workspace/explore-longvideo/js/engines.js#L98-L129)）。
+- **核心思路**：超分成本分三段：模型推理（显存 × 秒/帧）、编解码（4× 像素）、磁盘（4× 像素但码率非线性）。磁盘/编码段可以用实测的「同内容 2160p 重编码」近似：**体积 3.5×、时间 3.7×**；推理段只有官方 H100 门槛与社区 2–3 s/帧。
+- **依赖**：8192 上的 ComfyUI + SeedVR2 模型（仓库不含权重）；显存 ≥8 GB（GGUF 档）。
+- **对本仓库适配性**：**3**。`SeedVR2Gateway.build_graph` 已有 `resolution/max_resolution/batch_size/temporal_overlap` 参数（[engine_adapters.py L613-L629](file:///workspace/explore-longvideo/engine_adapters.py#L613-L629)），前端有 `hd` 节点与「超分」阶段（[js/director.js L1033-L1046](file:///workspace/explore-longvideo/js/director.js#L1033-L1046)）；但推理耗时/显存完全没有本机数据，且官方明说对 720p AIGC 素材会过锐。
+- **落地成本**：低（只做「预算提示」）；真要接推理队列则是中-高。
+- **风险局限**：社区 2.2–3.2 s/帧是不同显卡/分辨率下的二手数据，不能当承诺；按 2.2 s/帧 × 24 fps × 600 s 外推约 **8.8 小时/10 分钟片**，这个数字**未验证**，只能用于「让用户知道超分不是分钟级」；显存不足时 ComfyUI 会换页/回落 CPU，时间再放大数倍。
+- **结论**：**观望**（不写进默认预算；只在 UI 给「超分将显著增加时间/显存」的定性提示，等 Windows 实机一条 5 s 1080p 样本的实测）。
+
+---
+
+## L72 重试预算与断路器
+
+- **名称/出处/年份**：AWS SDK 官方 [重试行为](https://docs.amazonaws.cn/sdkref/latest/guide/feature-retry-behavior.html)（令牌桶重试配额）；Azure 官方 [暂时性故障处理](https://learn.microsoft.com/zh-cn/azure/architecture/best-practices/transient-faults)（重试次数 + 断路器）；RetryGuard 论文（[arXiv:2511.23278](https://arxiv.org/pdf/2511.23278v2)）；ACM Queue *Metrics That Matter*（过载丢弃）。
+- **解决的问题**：托管批处理里，单镜失败会让整批停下等人工（[js/director.js L1028-L1032](file:///workspace/explore-longvideo/js/director.js#L1028-L1032)），但没有「这一批最多重试几次/总共允许多少次」的预算；重试会直接放大生成时间与磁盘（每个 take 都是一份新产物）。
+- **核心思路**：把重试当**预算**而不是无限策略：全局令牌桶（成功才回血）+ 每镜上限 + 连续失败熔断；用「最多 N 次」替代「失败就再试」。
+- **依赖**：无（托管状态机已有 `job.audit`/`job.done`/`pause`）。
+- **对本仓库适配性**：**5**。`job` 已记录逐镜 audit 与阶段（[js/director.js L1022-L1032](file:///workspace/explore-longvideo/js/director.js#L1022-L1032)）；只要在 `pause` 前加计数与预算字段即可，不碰服务端。
+- **落地成本**：低（纯前端状态 + 两条提示）。
+- **风险局限**：预算太紧会让「本来再试一次就能过」的镜头被放弃；不同引擎失败率不同，默认值需要实测；与 L58「审片失败自动重跑」叠加时要共享同一预算。
+- **结论**：**采纳**（MVP：每镜 ≤2 次、整批 ≤镜头数×1.5、连续 3 次失败熔断并转人工；不自动改提示词）。
+
+---
+
+## L73 take 栈 / 逐段缓存的容量模型与配额
+
+- **名称/出处/年份**：L52（take 栈，round-5）+ L55（逐段缓存，round-5）+ 本轮实测（A–F）与 L66/L67 的配额依据。
+- **解决的问题**：round-5 只给了「4 会话/8 GB」的候选，没有「每镜 N 版、120 镜、1080p、外加超分版」到底占多少盘的算法，也没有「命中率对总耗时有多少杠杆」的量化。
+- **核心思路**：容量 = `Σ(每镜时长 × 码率 × take 数) + 超分版 × 放大系数 + 段缓存`；耗时杠杆 = 「改一镜」从「整片重渲（含汇编）」降到「一段 + 汇编」或「一段 + 直拼」，前者受 L64 的汇编下限约束。
+- **依赖**：无（全部是算术 + 已有 manifest）。
+- **对本仓库适配性**：**5**。按本机实测：1080p crf23 终片 0.13 MB/s、AI 片段约 0.4 MB/s（crf16）、2160p 为 3.5×；120 镜 × 5 s × 2 take ≈ **480 MB**，×4 take ≈ **960 MB**；若每镜再存 2160p 超分版，2 take ≈ **1.7 GB**。段缓存 10 分钟约 **214 MB/会话**。这些数字可以直接替换 round-5 的「8 GB」猜测。
+- **落地成本**：低（配额常量 + UI 显示「已用/上限」；take 清理策略在 L52 proposal 里已有字段）。
+- **风险局限**：真实 Studio 产物的码率可能远高于测试素材（高细节 1080p 可达 10–20 Mbps），预算要按「源片 probe 码率」而不是常数；`回收区`（[media_workspace.py L154](file:///workspace/explore-longvideo/media_workspace.py#L154)、L744-L773）只**移动不删除**，会额外占用配额，必须一起算。
+- **结论**：**采纳**（配额按字节 + 按源片码率估算；take 默认保留 2 版、超限只归档不静默删除；段缓存上限按 L67）。

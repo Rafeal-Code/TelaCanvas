@@ -432,3 +432,56 @@ curl -X POST http://127.0.0.1:17888/prod/render -H 'Content-Type: application/js
 - 合并：`f1ec445`（调研）与 `2f919a7`（前端）均以 `66eb815` 为父，`--no-ff` 合并为 `6a4df76`；无冲突。
 - 更新：STATE 头部/恢复/方向池/实现与验证/下轮/待决策/proposal 状态；两份音频 proposal 补前端实现记录；ARCH 第 9 节加行号漂移提示。
 - 共享盘：`repo.bundle`（`--all`）与 `research/` 回写并校验；未提交素材/密钥/大文件。
+
+## 10. 第 6 轮调研（round-6，本提交）
+
+> 本节只记录本轮调研事实；头部全局状态由协调方收口，本文不改写。
+
+### 10.1 恢复
+
+- `git clone /trae/shared/agv2_0b57eda826c08071a3366f1b0f91ed20816ecd2b/longvideo/repo.bundle /workspace/TelaCanvas`：克隆后直接位于 `explore/long-video`，HEAD `2391afe`（`[round-5] research: 收口第 5 轮状态`），`origin/main` 仍为 `276168b`。
+- 把共享盘 `research/` 覆盖进仓库后 `git status` 干净，快照与提交一致；本轮**未建 worktree**（只改 `research/`），`main` 未动、未 push。
+
+### 10.2 调研范围与检索
+
+- 方向池 #8「成本与资源预算」首次覆盖；只做调研与 proposal，**未改任何业务源码/测试/依赖**。
+- `research/search-log.md` 新增 **19 次检索（英 10 / 中 9）**、30 条来源、4 条抓取记录（3 成功 1 失败：Netflix per-title Medium 连接被关闭）、**6 组本机实测 A–F**。
+- 覆盖：FFmpeg H.264 官方 CRF/preset 文档、IETF bpp 草案、Covell 码率对数模型、per-title/NILO 论文、GreedyDual-Size 原文、AE/Premiere 缓存配额官方文档、K8s 磁盘驱逐阈值、Premiere/DaVinci 代理工作流、NVENC 官方文档与 GPU 编码论文、SeedVR2 论文 + 官方仓库 + 官方 ComfyUI 节点、AWS/Azure 重试预算与断路器、AAC priming 与 `-c copy` 接缝、火山引擎/媒体价格与本地推理门槛。
+
+### 10.3 ledger 与 ARCH
+
+- `research/ledger.md` 新增 **L62–L73 共 12 条**：采纳 9（L62 bpp 预算模型、L63 preset 曲线、L64 汇编下限、L66 GDSF、L67 缓存配额、L68 磁盘水位、L69 预览代理、L72 重试预算、L73 take/缓存容量模型）、试验 1（L65 per-title 分档）、观望 2（L70 NVENC/QSV、L71 SeedVR2 超分）；全部按 HEAD `2391afe` 引用真实文件与行号。
+- `research/ARCH.md` 新增第 10 节「成本与资源预算专章」：现有闸门盘点表（`ai_gate`/`mix_gate`/`_ensure_disk`/`_batch_size`/manifest/签名/`client_max_size`/回收区/超分经验估算/take/重试）、实测成本常数、10 分钟对照表、10 项缺口、10 项扩展点与建议契约；头部基线改为 `2391afe`。
+
+### 10.4 proposal
+
+- 新增 4 份：`proposals/成本预算与预检估算.md`（L62+L63+L64+L65）、`proposals/段缓存与缓存配额.md`（L66+L67+L73）、`proposals/预览代理与终渲档位.md`（L69+L70 试验分支）、`proposals/磁盘水位与重试预算.md`（L68+L72）。
+- 每份含 MVP 边界、文件/函数级改动点、接口/数据结构、验证方式、实现角色、风险与回退；均**不新增依赖、不改 `/prod/render` 响应**。
+
+### 10.5 关键实测（本机 5 vCPU / 9 GB / 无 GPU，ffmpeg 7.1.5）
+
+- 码率：1080p24 veryfast 的 AI 风格素材 crf16/18/23/28 = **0.057/0.042/0.019/0.010 bpp**；720p/480p 与 1080p 同量级（bpp 近似与分辨率无关）；高噪点素材 crf16 = **1.47 bpp（72.9 Mbps）**，是 AI 风格的 **23×**。
+- 耗时：1080p veryfast **0.196 s/s**（ultrafast 0.58×、medium 1.89×、slow 2.42×）；720p 0.13、480p 0.09、2160p 0.72。
+- 真实渲染：12 段 24 s → **7.17 s / 3.21 MB**；40 段 80 s（3 批 + 汇编）→ **37.49 s / 10.42 MB / 峰值 1.89 GB**；中间片 80 s = **28.5 MB**。
+- 汇编：重编码 **12.78 s**（0.16 s/s）vs `-c copy` **0.33 s**（音频 +21 ms、体积停在中片 2.8×）——**段缓存省不掉汇编，10 分钟片的下限约 1.6 min**。
+- 代理：480p crf28 = **0.91 s/0.19 MB 每 10 s**（10 分钟 ≈ 11.5 MB / 55 s）。
+- 硬件编码：`h264_nvenc`/`h264_qsv` 均因无设备报 `Invalid argument`，**收益不可测**。
+
+### 10.6 测试与隔离
+
+- `node --test tests/js/*.test.mjs`：**62/62 通过**（Node v22.23.4，本轮未改前端）。
+- `/tmp/venv-r6` 安装 requirements 后 `python -m unittest discover -s tests/py`：**67 例 / 65 通过 / 2 失败**（`test_media_workspace` 的 Windows junction 语义、`test_canvas_host` 的 mie-template 签名漂移），与基线完全一致，无新增失败。
+- 素材与脚本全部在 `/tmp/cost-r6/`（母版、40 个 2 s 片段、`expA.sh`、`expB.py`、`measure.py`），**不入库**；未新增依赖到 requirements。
+
+### 10.7 局限（本轮未验证）
+
+- Windows 实机的 NVENC/QSV 可用性与画质；目标机显卡型号未知。
+- SeedVR2 在消费级显卡上的秒/帧与显存（社区 2.2–3.2 s/帧为二手，且官方明说对 720p AIGC 素材会过锐）；按 2.2 s/帧 × 24 fps × 600 s 外推的「约 8.8 小时」**不是承诺**。
+- 真实 Studio 片段的码率分布（本机用 `testsrc2` 两档内容近似）；`BPP_TABLE` 需实机采样校准。
+- take 栈/段缓存的真实磁盘增长与命中率（本轮只按实测码率外推）。
+- AV1（SVT-AV1 2.3.0）在本沙箱初始化后退出，未取到数据。
+
+### 10.8 并行任务
+
+- 本轮另有一个「镜头版本（take）栈前端 MVP（L52）」实现任务，起点同为 `2391afe`，提交 `fc0523f`（`[round-6] 镜头版本: 节点 take 栈与剪辑台版本切换`），bundle 在共享盘 `round6-impl.bundle`。
+- 本调研任务的提交 `97a136f` **不含**该实现；两者文件无交集（本任务只改 `research/`），由协调方合并。`proposals/段缓存与缓存配额.md` 的 take 配额可直接接该实现的 `js/takes.js`。

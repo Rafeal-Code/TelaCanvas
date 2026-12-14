@@ -415,3 +415,95 @@
 - **未验证** Resolve 的 Take Selector / 时间线对比的具体菜单路径：只拿到二手教程与官方手册镜像（#188/#189/#202），未逐页核对 Blackmagic 原 PDF。
 - **未采纳**剪映草稿格式：三篇来源都指向「无官方文档、字段必填项未知」（#196–#198），与「不编造未验证契约」冲突。
 - **未做**任何真实剪辑交接实验：本轮没有生成 `.otio`/`.edl`/`.fcpxml` 样本，也没有在任何 NLE 里打开；这些列在下轮「待实机」。
+
+---
+
+# 第 6 轮：成本与资源预算
+
+> 本轮检索 **19 次（英文 10 / 中文 9）**，记录 30 条来源，另抓取 3 个一手页面（其中 1 个失败）、做 **5 组本机实测**。原则：官方规范/官方仓库/官方文档优先；社区实测只用于「量级」，与第二来源交叉后才写进 ledger，并在条目里标注「未验证」。
+> 起点 HEAD `2391afe`（round-5 收口）；本轮只改 `research/`，不改业务代码。
+
+## 搜索记录（round-6）
+
+| # | 时间 | 轮次 | 查询词 | URL | 来源类型 | 一句话摘要 | 可信度 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 223 | 05:10 | round-6 | Netflix per-title encode optimization bitrate ladder official blog | https://arxiv.org/pdf/2312.07780v1 | 论文（arXiv） | per-title 编码为每条片构造「码率-分辨率」凸包，替代固定码率阶梯；说明内容复杂度决定同码率下的画质 | 高 |
+| 224 | 05:10 | round-6 | 同上 | https://dl.acm.org/doi/10.1145/3793853.3795763 | 论文（MMSys 2026） | NILO 用嵌套迭代做多目标（QoE 与 CDN 成本）码率阶梯优化，强调大规模生产可用 | 高（仅摘要） |
+| 225 | 05:11 | round-6 | 同上（抓取） | https://netflixtechblog.com/per-title-encode-optimization-7e99442b62a2 | 官方博客 | **抓取失败**：Medium 连接被关闭（`ERR_CONNECTION_CLOSED`），未取到正文；per-title 结论改由 #223 与二手镜像支撑 | — |
+| 226 | 05:13 | round-6 | FFmpeg H.264 encoding guide CRF preset file size | https://trac.ffmpeg.org/wiki/Encode/H.264 | 官方 wiki | CRF 0–51，23 为默认，17–28 为常用；**CRF +6 ≈ 码率/体积减半，−6 ≈ 翻倍** | 高 |
+| 227 | 05:15 | round-6 | NVIDIA video encode support matrix NVENC H.264 B-frames official | https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/nvenc-application-note/index.html | 官方文档 | 列出各代 GPU 的 profile/位深/色度能力；NVENC 能力随代际变化，需按卡查询 | 高 |
+| 228 | 05:15 | round-6 | 同上 | https://docs.nvidia.com/video-technologies/video-codec-sdk/13.1/ffmpeg-with-nvidia-gpu/ | 官方文档 | FFmpeg 从 2.6 起支持 NVENC H.264、2.7 起 HEVC、2.8 起 two-pass | 高 |
+| 229 | 05:17 | round-6 | SeedVR2 one-step video restoration arXiv GitHub VRAM | https://arxiv.org/pdf/2506.05301v1 | 论文（ICLR 2026） | 单步扩散 Transformer + 对抗后训练；自适应窗口注意力，主打任意分辨率一步修复 | 高 |
+| 230 | 05:18 | round-6 | 同上（抓取官方仓库） | https://github.com/ByteDance-Seed/SeedVR | 官方仓库 | **1×H100-80G 只能处理 100×720×1280；1080p/2K 需 4×H100-80G（sp_size=4）**；官方同时提示对 720p AIGC 素材会过锐 | 高（决定「超分成本」的关键一手事实） |
+| 231 | 05:19 | round-6 | 同上（抓取官方 ComfyUI 节点） | https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler | 官方节点仓库 | 消费级分档：≤8 GB 用 GGUF Q4 + BlockSwap + VAE tiling；12–16 GB 用 FP8；24 GB+ 用 FP16；batch 公式 4n+1 | 高 |
+| 232 | 05:21 | round-6 | GreedyDual-Size cost-aware caching paper | https://www.usenix.org/publications/library/proceedings/usits97/full_papers/cao/cao.pdf | 论文原文（USITS'97） | GreedyDual-Size 用 `H(p)=L+c(p)/s(p)` 同时考虑访问局部性、对象成本与大小，对任意大小/成本在线 k-competitive | 高 |
+| 233 | 05:23 | round-6 | Adobe Premiere Pro proxy workflow official | https://helpx.adobe.com/premiere/desktop/organize-media/ingest-proxy-workflow/create-proxies.html | 官方帮助 | 代理是低分辨率副本，生成期间可继续用高分辨率项剪辑；代理作业由 Media Encoder 排队 | 高 |
+| 234 | 05:25 | round-6 | Google SRE handling overload retry budget | https://dl.acm.org/doi/fullHtml/10.1145/3305263.3309571 | 论文/期刊（ACM Queue） | 过载时「主动丢弃 + 客户端有限重试」优于全量硬扛；服务需持续测量自身容量假设 | 中高 |
+| 235 | 05:25 | round-6 | 同上 | https://learn.microsoft.com/zh-cn/azure/architecture/best-practices/transient-faults | 官方文档（中文） | 重试策略只限制次数，不能阻止持续失败；需配断路器，超阈值立即失败 | 高 |
+| 236 | 05:27 | round-6 | FFmpeg concat demuxer -safe 0 absolute path spaces | https://trac.ffmpeg.org/ticket/6076 | 官方 issue | `-safe 0` 才接受空格与绝对路径；safe 模式只允许相对路径 | 高 |
+| 237 | 05:28 | round-6 | 同上 | https://ffmpeg.org/pipermail/ffmpeg-user/2016-March/031489.html | 官方邮件列表 | 确认 `-safe` 是输入选项，需放在对应 `-i` 之前 | 中高 |
+| 238 | 05:30 | round-6 | x264 preset speed quality comparison | https://thepostflow.com/filmmaker-resources/encoder-preset-explainer/ | 教程（二手） | 引 FFmpeg 归一化 1080p 数据：veryslow≈2.8×medium、slow≈1.4×、ultrafast 省 55%，总差约 6× | 中（与 #239 交叉） |
+| 239 | 05:30 | round-6 | 同上 | https://docs.nvidia.com/jetson/archives/r36.4/DeveloperGuide/SD/Multimedia/SoftwareEncodeInOrinNano.html | 官方文档（Jetson） | x264 各 preset 实测 FPS：fast 28.4、medium 23.1、slow 15.0、veryslow 3.85（Orin Nano，非 x86） | 中高（平台不同，只看比例） |
+| 240 | 05:32 | round-6 | bits per pixel per frame bitrate estimation H.264 | https://datatracker.ietf.org/doc/html/draft-daede-netvc-testing-01 | 标准草案（IETF） | 给出 `bitrate = bpp × width × height × fps`，并分档：低 0.005–0.02、中 0.02–0.1、高 0.1–0.2 bpp | 高 |
+| 241 | 05:33 | round-6 | 同上 | https://www.mangolassi.org/covell/pubs/CovellALK_EI2016.pdf | 论文（EI 2016） | 给出码率对数线性模型 `log R = log K − a·c + b·log t + d·log h`（c=CRF/质量，t=帧率，h=分辨率） | 高（模型形式，不是本仓库参数） |
+| 242 | 05:34 | round-6 | 同上 | https://www.sri.com/wp-content/uploads/2021/12/3_07_h264_format_bitrate_quality_tradeoff_study.pdf | 研究报告 | 以 bpp 作为跨分辨率比较 H.264 码率-质量的中介量 | 中高 |
+| 243 | 05:36 | round-6 | 视频码率 分辨率 帧率 文件大小 计算公式 | https://geratools.com/video-resolution-bitrate-calculator | 在线工具（二手） | 明确 `bitrate ≈ 像素/秒 × bpp × 质量 / 编码效率`、`size = bitrate × duration` | 中（公式与 #240 一致） |
+| 244 | 05:36 | round-6 | 同上 | https://www.tup.com.cn/upload/books/yz/105116-01.pdf | 教材 PDF（清华社） | 未压缩视频数据量 = 每帧数据量 × 帧率 × 时长；每帧 = 分辨率 × 位深 / 8 | 中高（只给未压缩口径） |
+| 245 | 05:38 | round-6 | SeedVR2 显存 占用 超分 速度 实测 1080p | https://4kvideoupscaler.com/guides/seedvr2 | 社区实测（二手） | 3B FP8 约 6.1 GB 显存、2.2 s/帧；BlockSwap 降到 3.1 GB、2.4 s/帧 | 中（与 #246 交叉） |
+| 246 | 05:38 | round-6 | 同上 | https://juejin.cn/post/7551075838932828200 | 中文社区实测 | 3B fp8、5 帧、512×768→1080×1620：14.66 s，约 0.34 fps（≈2.9 s/帧） | 中（与 #245 同量级） |
+| 247 | 05:39 | round-6 | 同上 | https://www.apatero.com/ja/blog/seedvr2-upscaler-comfyui-complete-video-resolution-guide-2025 | 社区教程（二手） | 540p→1080p 2×、fp16 预计显存 9.2 GB、约 3.2 s/帧 | 低-中（估算值） |
+| 248 | 05:41 | round-6 | 达芬奇 代理模式 官方 手册 交付 | https://documents.blackmagicdesign.com/SupportNotes/DaVinci_Resolve_17_New_Features_Guide.pdf | 官方手册 PDF | Deliver 页默认**回原片**输出；勾选 Use proxy media 才用代理，用于样片/审阅 | 高 |
+| 249 | 05:41 | round-6 | 同上 | https://pixflow.net/blog/davinci-resolve-proxy-workflow/ | 教程（二手） | 代理=低分辨率、同时长、同起始时码的轻量副本（二手定义，与 #248 一致） | 中 |
+| 250 | 05:43 | round-6 | NVENC 硬件编码 画质 对比 x264 实测 | https://ffmpeg-cookbook.com/en/articles/hardware-encode-nvenc/ | 教程（二手实测） | 1080p30、p4/CQ23 编码 120 s 素材达 438 fps（CPU 解码），量级参考 | 中 |
+| 251 | 05:43 | round-6 | 同上 | https://arxiv.org/pdf/2511.18688 | 论文 | 4K 低延迟场景比较 GPU/CPU 编码器 RD 性能，NVENC 在该文设置下 RD 最优；结论依赖调参 | 中高（未逐表核对） |
+| 252 | 05:44 | round-6 | 同上 | https://aws.amazon.com/jp/blogs/compute/optimizing-video-encoding-with-ffmpeg-using-nvidia-gpu-based-amazon-ec2-instances/ | 厂商博客 | g4dn 上 x264/x265 的性价比优于 CPU 实例（73%/82%），但是云价格口径，不等于本机耗时 | 中 |
+| 253 | 05:46 | round-6 | 渲染 缓存 LRU 磁盘 配额 清理 | https://helpx.adobe.com/at/after-effects/using/memory-storage1.html | 官方文档 | After Effects 磁盘缓存默认取磁盘总量的 **10%、上限 100 GB**，并要求至少留 10 GB 余量 | 高（配额默认值的直接依据） |
+| 254 | 05:46 | round-6 | 同上 | https://helpx.adobe.com/cn/premiere/desktop/troubleshooting/media-issues/automatically-manage-your-media-cache-files.html | 官方文档（中文） | Premiere 可按「早于 90 天」或「超过指定大小」自动删除**最旧**缓存 | 高 |
+| 255 | 05:47 | round-6 | 同上 | https://kleaner.pro/en/blog/video-editor-workstation | 行业博客（二手） | 建议缓存/暂存盘保留 15–20% 空闲，跨项目清理 | 中 |
+| 256 | 05:49 | round-6 | 重试预算 retry budget 断路器 | https://docs.amazonaws.cn/sdkref/latest/guide/feature-retry-behavior.html | 官方文档（中文） | SDK 用**令牌桶**跟踪成功/失败比，故障普遍时预算耗尽即快速失败 | 高 |
+| 257 | 05:49 | round-6 | 同上 | https://arxiv.org/pdf/2511.23278v2 | 论文（RetryGuard） | 把指数退避、抖动、重试预算、漏桶并列为常见策略，主张按服务级协调状态动态开关重试 | 高 |
+| 258 | 05:50 | round-6 | 同上 | https://apifox.com/apiskills/api-retry-exponential-backoff-cn/ | 中文技术文章（二手） | 指数退避 `base×2^n` + 上限，避免无限增长 | 中 |
+| 259 | 05:52 | round-6 | 视频 分段渲染 合成 音画不同步 接缝 | https://blog.csdn.net/chaijunkun/article/details/116491526 | 中文技术博客 | 片段拼接要音画同步，前提是**每条片段的音频流时长等于视频流时长**，需先逐流 probe | 中 |
+| 260 | 05:52 | round-6 | 同上 | https://www.ffmpeg-micro.com/blog/ffmpeg-concat-audio-gap-isn-t-your-cut-it-s-aac-priming | 技术博客（引 Apple TN2258） | AAC 每段约 **2112 个 priming 采样（48 kHz 约 44 ms）**；`-c copy` 拼接会逐段保留 priming，产生接缝静音/咔哒 | 中高（解释 round-3 实测的 21–33 ms 外溢） |
+| 261 | 05:53 | round-6 | 同上 | https://dev.to/aivideogt/ffmpeg-concat-c-copy-joined-my-clips-with-no-warning-a-2-second-hole-and-a-slow-motion-second-half-28l | 技术博客（二手） | `-c copy` 只在编码/尺寸/帧率/时基/音频布局全一致时安全，否则静默出错 | 中 |
+| 262 | 05:55 | round-6 | AI 视频生成 单镜头 成本 算力 时间 | https://www.volcengine.com/docs/86081/1805689 | 官方计费文档（火山引擎） | 视频生成按秒计费，480P/720P 单价不同、按时长折算 | 中高（价格会变，只作量级） |
+| 263 | 05:55 | round-6 | 同上 | https://36kr.com/p/4103348203952009 | 中文媒体 | HappyWan 公开价 480P 0.3 元/秒、720P 0.6、1080P 1.2，45 s 片 13.5–54 元 | 中（媒体转述） |
+| 264 | 05:56 | round-6 | 同上 | https://website.ltx.io/model/model-blog/ai-video-generation-at-scale | 厂商博客 | 本地推理门槛被抬到 32 GB 显存（RTX 5090），低于门槛回落 API，成本模型完全不同 | 中 |
+| 265 | 05:58 | round-6 | 磁盘剩余空间 阈值 预警 预留 | https://kubernetes.io/docs/concepts/scheduling-eviction/node-pressure-eviction/ | 官方文档 | 硬驱逐阈值示例：`nodefs.available<10%`、`imagefs.available<15%`、inodes<5% | 高（水位阈值的直接依据） |
+| 266 | 05:58 | round-6 | 同上 | https://fivenines.io/blog/disk-space-monitoring/ | 运维博客（二手） | 行业常用 75–80% 告警、90% 升级，并同时看绝对剩余空间 | 中 |
+| 267 | 05:59 | round-6 | 同上 | https://support.huaweicloud.com/trouble-dws/dws_09_0031.html | 官方文档（华为云） | 数据盘重要告警 70%、紧急告警 75%（持续 10 分钟） | 中高（厂商默认值） |
+
+## 抓取/交叉验证记录（round-6）
+
+| 时间 | 动作 | URL | 结果 |
+| --- | --- | --- | --- |
+| 05:18 | WebFetch 官方仓库 README | https://github.com/ByteDance-Seed/SeedVR | 成功：确认研究侧推理门槛「1×H100-80G → 100×720×1280；1080p/2K 需 4×H100-80G」；并确认官方 Limitations 明确「对 720p AIGC 视频会过度生成细节、偏过锐」 |
+| 05:19 | WebFetch 官方节点 README | https://github.com/numz/ComfyUI-SeedVR2_VideoUpscaler | 成功：确认 ≤8 GB（GGUF Q4 + BlockSwap + VAE tiling）/ 12–16 GB（FP8）/ 24 GB+（FP16）三档，以及 batch 公式 4n+1、torch.compile 20–40% 加速 |
+| 05:32 | WebFetch 标准草案原文 | https://datatracker.ietf.org/doc/html/draft-daede-netvc-testing-01 | 成功：确认 bpp 三档与 `bitrate = bpp × width × height × framerate` 原文（§4） |
+| 05:11 | WebFetch 官方博客 | https://netflixtechblog.com/per-title-encode-optimization-7e99442b62a2 | **失败**：Medium 返回连接关闭；per-title 只保留 #223 论文侧证据 |
+
+## 本机实测（round-6，Linux + ffmpeg 7.1.5，非提交内容）
+
+> 目的：把「10 分钟成片的磁盘/耗时」从经验值变成可复现数字，并校准 `_ensure_disk`。素材与脚本在 `/tmp/cost-r6/`，**不入库**。
+> 测试机：5 vCPU、9 GB 内存、无 GPU（`nvidia-smi` 不存在）；素材为 `testsrc2` + 轻微模糊/噪点（模拟 AI 视频）与高噪点（模拟高细节实拍）两类；帧率 24，片段 2 s。
+
+| # | 实验 | 命令要点 | 结果 |
+| --- | --- | --- | --- |
+| A | 1080p 素材 → 分辨率/CRF/preset/编码器矩阵（各 10 s） | `-vf scale,pad,setsar=1,fps=24,format=yuv420p` + `-c:v libx264 -preset … -crf … -threads 4` | 1080p veryfast：crf18 2.12 s/2.62 MB、crf23 1.96 s/1.16 MB、crf28 1.83 s/0.61 MB；preset：ultrafast 1.14 s/4.57 MB、medium 3.70 s/1.28 MB、slow 4.74 s/1.23 MB；720p crf23 1.30 s/0.52 MB、480p crf23 0.92 s/0.29 MB；2160p crf23 7.19 s/4.04 MB；HEVC crf28 4.48 s/0.63 MB；**AV1（SVT-AV1 2.3.0）初始化后退出，未取到数据** |
+| B | 真实 `RenderPlanner.render` 端到端 | 40 个 2 s 片段（80 s），1080p，走 `_render_batches` + `_assemble` | 12 段（24 s，单批）：**7.17 s / 3.21 MB / 峰值 1.61 GB**；40 段（80 s，3 批 16/14/10 + 汇编）：**37.49 s / 10.42 MB / 峰值 1.89 GB**；成片 80.041 s（音频比视频长 41 ms） |
+| C | 中间片磁盘占用 | 直接调 `_render_batches`，不汇编 | 80 s 中间片 **28.5 MB（0.356 MB/s，bpp≈0.057）**；`batch_size=16`，3 个 `seg_*.mp4` 约 9.7–10.3 MB/个；会话成功后清空 |
+| D | 汇编方式对比（同一 3 段中间片） | `-f concat -safe 0` + `-c copy` vs 重编码 | `-c copy`：**0.33 s / 28.9 MB**，音频 80.021 s（+21 ms）；重编码：**12.78 s / 10.42 MB**，音频 80.027 s（+27 ms）——**汇编重编码是「改一镜重渲」的耗时下限** |
+| E | 代理/低码率与硬件编码 | 480p crf28 veryfast；`h264_nvenc`/`h264_qsv` | 480p crf28：**0.91 s/0.19 MB**（10 s）→ 10 分钟约 11.5 MB；`h264_nvenc` 与 `h264_qsv` 均因无设备报 `Invalid argument`，**硬件编码收益本机不可测** |
+| F | 内容复杂度上界 | 高噪点母版 1080p → crf16 veryfast | 10 s → **91.2 MB（72.95 Mbps，bpp 1.47）**，与 AI 风格素材（3.1 Mbps）相差 **23×**；说明「只靠时长+段数」不可能估准，必须带内容分档 |
+
+- 关键推导（供 ledger/ARCH 引用，均为本机实测外推，非引擎承诺）：1080p 10 分钟（600 s）按 veryfast：单批约 **2.0 min**、分批+汇编约 **4.7 min**、其中汇编 **≈1.6 min**；中间片约 **214 MB**、终片约 **78 MB**；`-c copy` 汇编可压到 **≈2.5 s** 但接缝有 +21 ms 级音频外溢且保持中间片体积。
+
+## 未找到 / 局限（round-6）
+
+- **未验证** Windows 实机的 NVENC/QSV 收益：本沙箱无 GPU/QSV 设备，两个编码器都在初始化时报 `Invalid argument`；也没有拿到 Tela 目标机器（Windows x64）的显卡型号，无法判断是否具备 NVENC。
+- **未验证** SeedVR2 在消费级显卡上的「秒/帧」一手数据：官方仓库只给 H100-80G 的门槛，社区数据（2.2–3.2 s/帧）来自二手且硬件/分辨率不同，只能当量级。
+- **未验证** SeedVR2 对 AI 生成视频的实际增益：官方 Limitations 明确提示 720p AIGC 素材会过锐，本仓库素材正是这一类。
+- **未找到** Netflix per-title 官方博客正文（Medium 连接被关闭），只用论文侧证据；也未找到「按 bpp 直接反推 x264 体积」的一手表格——#240 给的是分档与公式，#241 给的是模型形式。
+- **未取到** AV1 数据：SVT-AV1 2.3.0 在本沙箱初始化后退出；不影响 x264 结论。
+- **未实测** take 栈/逐段缓存的真实磁盘增长：本轮只能按实测码率外推（见 ledger L73），没有在 Studio 生成 120 镜 ×N 版。
+- **未实测**「预览代理→终渲」的主观收益：本机没有浏览器播放 10 分钟 1080p 时间线的场景，只有编码侧数字。
