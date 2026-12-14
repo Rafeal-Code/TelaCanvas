@@ -76,6 +76,17 @@ import {
 } from "./consistency.js";
 import { planLongVideo, SHOT_SECONDS, storyboardBriefing } from "./story-plan.js";
 import {
+  clipListWithTakes,
+  currentTakeIndex,
+  pushTake,
+  resolveTake,
+  setTakeVerdict,
+  takeCount,
+  takeList,
+  takeRefOf,
+  takeVerdict,
+} from "./takes.js";
+import {
   applyVoiceDurations,
   cuesFromTimeline,
   parseVoiceLines,
@@ -1099,6 +1110,19 @@ function prepWorkspaceHtml(n, b, area) {
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
 }
 
+function takeMarkHtml(cut, srcId) {
+  const src = get(srcId);
+  const takes = takeList(src);
+  if (!takes.length) return "";
+  const idx = resolveTake(src, takeRefOf(cut, srcId))?.index ?? -1;
+  const verdict = idx >= 0 ? takeVerdict(src, idx) : "";
+  const pick =
+    takes.length > 1
+      ? `<select class="takePick" title="镜头版本" data-change="take-ref" data-node="${cut.id}" data-ref="${srcId}">${takes.map((t, j) => `<option value="${j}" ${j === idx ? "selected" : ""}>take ${j + 1}/${takes.length}</option>`).join("")}</select>`
+      : `<small class="takeMark">take 1/1</small>`;
+  return `${pick}${verdict ? `<small class="takeVerdict" title="${esc(verdict)}">${esc(verdict)}</small>` : ""}`;
+}
+
 function workCardHtml(n) {
   const id = n.id;
   const b = (fn, t, i = "chevron-right", arg) =>
@@ -1139,7 +1163,7 @@ function workCardHtml(n) {
               (k) =>
                 `<input type="number" min="0" step=".1" placeholder="片尾" title="${k === "start" ? "入点" : "出点"}（秒）" value="${c[k] ?? ""}" data-change="trim-clip" data-node="${id}" data-idx="${i}" data-prop="${k}">`,
             )
-            .join("")}${actionBtn("move-clip", "", "arrow-up", { node: id, idx: i })}${actionBtn("remove-clip", "", "x", { node: id, idx: i })}</div>`,
+            .join("")}${takeMarkHtml(n, c.id)}${actionBtn("move-clip", "", "arrow-up", { node: id, idx: i })}${actionBtn("remove-clip", "", "x", { node: id, idx: i })}</div>`,
       )
       .join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
@@ -1948,8 +1972,18 @@ async function pollNode(n, board) {
     return;
   }
   if (res.status === "done") {
-    n.url = res.url;
-    n.path = res.path;
+    if (res.path || res.url) {
+      pushTake(n, {
+        path: res.path,
+        url: res.url,
+        at: Date.now(),
+        time: new Date().toISOString(),
+        seed: Number.isFinite(n.p?.seed) && n.p.seed >= 0 ? n.p.seed : undefined,
+      });
+    } else {
+      n.url = res.url;
+      n.path = res.path;
+    }
     if (res.result) n.result = res.result;
     store.undoStack.clear();
     delete n.job;
@@ -3596,7 +3630,12 @@ async function askDirector(instruction, text, path, story, split = false, signal
 }
 
 async function renderCut(n, check) {
-  const clips = clipList(n).map((c) => ({ ...c, path: get(c.id)?.path }));
+  const clips = clipListWithTakes(n, get).map((c) => ({
+    id: c.id,
+    start: c.start,
+    end: c.end,
+    path: c.path,
+  }));
   if (!clips.length || clips.some((c) => !c.path)) throw Error("请连接已完成的视频");
   setNodeNote(n, "正在合成…");
   const result = await prod("render", { clips });
@@ -3784,6 +3823,7 @@ async function reviewOne(id) {
     );
     if (get(id) !== n || path !== n.path) return;
     n.audit = report;
+    setTakeVerdict(n, currentTakeIndex(n), report);
     n.msg = report;
     save();
   } catch (e) {
@@ -3797,8 +3837,8 @@ async function reviewOne(id) {
 
 function previewClip(id, i) {
   const n = get(id);
-  const c = clipList(n)[i];
-  const u = get(c.id)?.url;
+  const c = clipListWithTakes(n, get)[i];
+  const u = c?.url;
   if (!u) return toast("上游还没有视频");
   let v = el(n).querySelector("video");
   if (!v) {
@@ -4141,6 +4181,16 @@ document.addEventListener("change", async (e) => {
       n.trims[a] ??= {};
       n.trims[a][prop] = target.value === "" ? null : Number(target.value);
       store.notify("trim-clip");
+      return draw();
+    }
+    case "take-ref": {
+      const n = get(nodeId);
+      const src = get(ref);
+      if (!n || !takeCount(src)) return;
+      snapshot();
+      n.takeRefs ??= {};
+      n.takeRefs[ref] = Number(target.value);
+      store.notify("take-ref");
       return draw();
     }
     case "sub-cue": {

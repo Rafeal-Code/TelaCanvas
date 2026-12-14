@@ -1738,6 +1738,29 @@ aside.matrix {
   max-height: 230px;
   overflow: auto;
 }
+.takePick {
+  width: auto;
+  flex: 0 0 auto;
+  padding: 6px 8px;
+  font-size: 0.82em;
+}
+.takeMark,
+.takeVerdict {
+  align-self: center;
+  color: var(--mut);
+  font-size: 0.78em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.takeVerdict {
+  color: var(--key);
+  flex: 1 0 100%;
+  max-width: 100%;
+}
+.clipList .shotRow {
+  flex-wrap: wrap;
+}
 .scene canvas {
   background: var(--edge);
   border-radius: 10px;

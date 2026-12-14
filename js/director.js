@@ -2,6 +2,7 @@
 // Unifies story-skill rules, output contracts, shot parsing, prep validation & batch orchestration.
 
 import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
+import { setTakeVerdict } from "./takes.js";
 import {
   auditLine,
   auditShots,
@@ -1020,6 +1021,7 @@ export class DirectorEngine {
                 verdict = { status: "待审", reason: e.message };
               }
               target.audit = `${verdict.status} · ${verdict.reason}`;
+              setTakeVerdict(target, target.take, verdict.status);
               job.audit.push(`${label} ${target.audit}`);
               target.msg = target.audit;
               p.updateNodeStatus(target);
