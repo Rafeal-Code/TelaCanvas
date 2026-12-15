@@ -167,6 +167,41 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(await cast.inputValue(), draft.slice(0, 29) + "主角" + draft.slice(31), "角色卡原位替换选中内容");
     eq(errors, [], "角色卡编辑无异常");
     pass("角色卡标题变化后继续输入");
+
+    // The far card is culled by Chrome during a pan. Its placeholder must
+    // reserve the content height only; padding and borders are still added.
+    await page.evaluate(() => {
+      const app = window.telaCanvas;
+      const remote = app.createNode("text", 10000, 0);
+      remote.id = "remote";
+      app.getBoard().nodes.push(remote);
+      app.draw();
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const height = () => page.locator("#remote").evaluate(card => card.offsetHeight);
+    const initialHeight = await height();
+    eq(initialHeight > 0, true, "屏外卡片具有实际高度");
+    await cast.evaluate((input) => {
+      input.focus();
+      input.setSelectionRange(32, 37, "backward");
+      input.scrollTop = 120;
+    });
+    await page.mouse.move(1150, 560);
+    await page.mouse.wheel(0, -120);
+    await page.waitForFunction(() => window.telaCanvas.getBoard().z > 1);
+    eq(await cast.evaluate((input) => [
+      document.activeElement === input, input.selectionStart, input.selectionEnd, input.selectionDirection, input.scrollTop,
+    ]), [true, 32, 37, "backward", 120], "滚轮缩放保留角色卡编辑状态");
+    const startX = await page.evaluate(() => window.telaCanvas.getBoard().x);
+    await page.mouse.down();
+    await page.mouse.move(1250, 600, { steps: 5 });
+    await page.waitForFunction(x => window.telaCanvas.getBoard().x > x + 90, startX);
+    eq(await height(), initialHeight, "平移时屏外卡片不应重复计入内边距与边框");
+    await page.mouse.up();
+    await page.waitForFunction(() => !document.querySelector("#view").classList.contains("navigating"));
+    eq(await height(), initialHeight, "平移后卡片高度不变");
+    eq(errors, [], "平移和缩放无异常");
+    pass("滚轮缩放保留编辑状态，平移时屏外节点尺寸稳定");
     return counts;
   } finally {
     await browser.close();
