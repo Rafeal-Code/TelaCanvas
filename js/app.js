@@ -1542,17 +1542,26 @@ function prepWorkspaceHtml(n, b, area) {
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
 }
 
-function takeMarkHtml(cut, srcId) {
-  const src = get(srcId);
+function clipRowHtml(cut, clip, i) {
+  const src = get(clip.id);
   const takes = takeList(src);
-  if (!takes.length) return "";
-  const idx = resolveTake(src, takeRefOf(cut, srcId))?.index ?? -1;
+  const idx = resolveTake(src, takeRefOf(cut, clip.id))?.index ?? -1;
   const verdict = idx >= 0 ? takeVerdict(src, idx) : "";
-  const pick =
-    takes.length > 1
-      ? `<select class="takePick" title="镜头版本" data-change="take-ref" data-node="${cut.id}" data-ref="${srcId}">${takes.map((t, j) => `<option value="${j}" ${j === idx ? "selected" : ""}>take ${j + 1}/${takes.length}</option>`).join("")}</select>`
-      : `<small class="takeMark">take 1/1</small>`;
-  return `${pick}${verdict ? `<small class="takeVerdict" title="${esc(verdict)}">${esc(verdict)}</small>` : ""}`;
+  const label = `片段 ${i + 1}`;
+  const attrs = `data-node="${cut.id}" data-idx="${i}"`;
+  const pick = takes.length > 1
+    ? `<select class="takePick" title="镜头版本" aria-label="${label}版本" data-change="take-ref" data-node="${cut.id}" data-ref="${clip.id}">${takes.map((_, j) => `<option value="${j}" ${j === idx ? "selected" : ""}>${j + 1} / ${takes.length}</option>`).join("")}</select>`
+    : `<small class="takeMark">${takes.length ? "1 / 1" : "待生成"}</small>`;
+  return `<div class="shotRow">
+    <button title="预览${label}" aria-label="预览${label}" data-action="preview-clip" ${attrs}>${icon("play")}${i + 1}</button>
+    ${["start", "end"].map(k => {
+      const field = k === "start" ? "入点" : "出点";
+      return `<input type="number" min="0" step=".1" placeholder="片尾" title="${field}（秒）" aria-label="${label}${field}（秒）" value="${clip[k] ?? ""}" data-change="trim-clip" ${attrs} data-prop="${k}">`;
+    }).join("")}
+    <div class="clipVersion">${pick}${verdict ? `<small class="takeVerdict" title="${esc(verdict)}">${esc(verdict)}</small>` : ""}</div>
+    <button title="上移${label}" aria-label="上移${label}" data-action="move-clip" ${attrs} ${i ? "" : "disabled"}>${icon("arrow-up")}</button>
+    <button title="移除${label}" aria-label="移除${label}" data-action="remove-clip" ${attrs}>${icon("x")}</button>
+  </div>`;
 }
 
 function workCardHtml(n, band, grip) {
@@ -1587,17 +1596,7 @@ function workCardHtml(n, band, grip) {
       `<canvas width="400" height="232"></canvas><input aria-label="旋转视角" type="range" min="0" max="360" value="${n.angle ?? 35}" data-input="scene-angle" data-node="${id}"><div class="workBtns">${b("layout", "AI 布景", "box")}${b("blend", "保存 .blend", "download")}</div>`;
   } else {
     const clips = clipList(n);
-    body = `<div class="port in"></div>${mediaHtml(n.url) || "<small>将已生成的视频连入左侧端口</small>"}<div class="timeline">${clips.map((c, i) => `<button style="flex:${Math.max(0.5, (c.end || 5) - c.start)}" data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips
-      .map(
-        (c, i) =>
-          `<div class="shotRow"><button title="预览" data-action="preview-clip" data-node="${id}" data-idx="${i}">▶ ${i + 1}</button>${["start", "end"]
-            .map(
-              (k) =>
-                `<input type="number" min="0" step=".1" placeholder="片尾" title="${k === "start" ? "入点" : "出点"}（秒）" value="${c[k] ?? ""}" data-change="trim-clip" data-node="${id}" data-idx="${i}" data-prop="${k}">`,
-            )
-            .join("")}${takeMarkHtml(n, c.id)}${actionBtn("move-clip", "", "arrow-up", { node: id, idx: i })}${actionBtn("remove-clip", "", "x", { node: id, idx: i })}</div>`,
-      )
-      .join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
+    body = `<div class="port in"></div>${mediaHtml(n.url) || "<small>将已生成的视频连入左侧端口</small>"}<div class="timeline">${clips.map((c, i) => `<button style="flex:${Math.max(0.5, (c.end || 5) - c.start)}" data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
   return `<article id="${id}" class="workNode ${n.k}">${band}<div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }

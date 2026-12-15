@@ -1746,13 +1746,18 @@ aside.matrix {
   text-overflow: ellipsis;
   padding: 10px 0 4px;
 }
-.takeTools button,
-.workBtns button,
-.shotRow button,
-.loadMD {
+.takeTools button {
   font-size: 0.85em !important;
   padding: 8px !important;
   gap: 5px;
+  width: auto;
+}
+.workBtns button,
+.shotRow button,
+.loadMD {
+  font-size: var(--text-xs);
+  padding: var(--space-2);
+  gap: var(--space-1);
   width: auto;
 }
 .takeTools button:last-child {
@@ -1829,53 +1834,98 @@ aside.matrix {
 .shotRow {
   margin: 7px 0;
 }
-.shotRow input[type="number"] {
-  width: 24%;
-  padding: 8px;
-}
-.shotRow button:first-of-type {
-  flex: 1;
-}
 .timeline {
-  margin: 12px 0;
-  gap: 3px;
-  overflow: auto;
+  margin-block: var(--space-3);
+  gap: var(--space-1);
 }
 .timeline button {
-  background: var(--edge);
-  border-radius: 5px;
-  min-width: 38px;
-}
-.timeline button:hover {
-  outline: 1px solid currentColor;
-  outline-offset: -2px;
+  background: var(--selected);
+  border-radius: var(--radius-sm);
+  min-width: var(--space-8);
+  min-height: var(--space-8);
 }
 .clipList {
-  max-height: 230px;
-  overflow: auto;
+  container: clips / inline-size;
+  --clip-version-width: calc(var(--space-14) * 2);
 }
-.takePick {
-  width: auto;
-  flex: 0 0 auto;
-  padding: 6px 8px;
-  font-size: 0.82em;
+.clipList .shotRow {
+  display: grid;
+  grid-template-columns: var(--space-12) repeat(2, minmax(0, 1fr)) var(--clip-version-width) repeat(2, var(--space-8));
+  margin: 0;
+  padding-block: var(--space-2);
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+  border-top: thin solid transparent;
 }
-.takeMark,
-.takeVerdict {
-  align-self: center;
-  color: var(--mut);
-  font-size: 0.78em;
+.clipList .shotRow + .shotRow {
+  border-top-color: var(--line);
+}
+.clipList .shotRow > * {
+  min-width: 0;
+}
+.clipList .shotRow :is(input,button,select) {
+  min-height: var(--space-8);
+  padding: var(--space-1);
+  font-size: var(--text-xs);
+  border-radius: var(--radius-sm);
+}
+.clipList .shotRow input {
+  width: 100%;
+  padding-inline: var(--space-2);
+}
+.clipList .clipVersion {
+  display: flex;
+  align-items: center;
+  padding-inline-start: var(--space-1);
+  gap: var(--space-1);
+  color: var(--muted);
+}
+.clipList .takePick {
+  flex: none;
+  width: calc(var(--space-8) * 2);
+}
+.clipList button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.clipList .takeVerdict {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--key-text);
 }
-.takeVerdict {
-  color: var(--key);
-  flex: 1 0 100%;
-  max-width: 100%;
+#cards .clipList button[data-action="remove-clip"]:is(:hover,:focus-visible) {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
-.clipList .shotRow {
-  flex-wrap: wrap;
+@container clips (width < 29em) {
+  .clipList .shotRow {
+    grid-template-columns: var(--space-12) repeat(2, minmax(0, 1fr)) repeat(2, var(--space-8));
+    gap: var(--space-1);
+  }
+  .clipList .clipVersion {
+    grid-area: 2 / 2 / 3 / -1;
+    padding: 0;
+    min-height: var(--space-8);
+  }
+  .clipList .clipVersion::before {
+    content: "版本";
+    font-size: var(--text-xs);
+  }
+}
+@container clips (width < 19em) {
+  .clipList .shotRow {
+    grid-template-columns: minmax(0, 1fr) repeat(2, var(--space-8));
+  }
+  .clipList .shotRow input[data-prop="start"] {
+    grid-area: 2 / 1;
+  }
+  .clipList .shotRow input[data-prop="end"] {
+    grid-area: 2 / 2 / 3 / -1;
+  }
+  .clipList .clipVersion {
+    grid-area: 3 / 1 / 4 / -1;
+  }
 }
 .scene canvas {
   background: var(--edge);
