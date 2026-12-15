@@ -70,12 +70,17 @@ test("all generation adapters register only irreversible requests, never preflig
                             ["hd", "/m/api/sessions/s/refine"], ["seedvr", "/seed/run"]]) {
     const calls = [];
     const job = { id: "job" };
-    const result = await getAdapter(k).submit({ k, links: ["source"] }, {}, {
+    const node = { k, links: ["source"], p: {} };
+    const getNode = () => ({ result: { attempt_id: "a", session_id: "s" } });
+    const adapter = getAdapter(k);
+    const payload = adapter.buildInput(node, getNode);
+    const result = await adapter.submit(node, payload, {
       prepareMedia: async () => {},
       ensureSessionWrite: () => assert.equal(k, "mie"),
-      getNode: () => ({ result: { attempt_id: "a", session_id: "s" } }),
+      getNode,
       api: async () => ({ ok: true, id: "s", vram_plan: {} }),
-      submitJob: async (url) => {
+      submitJob: async (url, data) => {
+        if (k === "hd") assert.equal(data.attempt_id, "a");
         calls.push(url);
         return { ...job, tasks: [job], jobs: [job], job };
       },
