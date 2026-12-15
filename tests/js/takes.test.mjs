@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { clipList } from "../../js/board-graph.js";
 import {
   clipListWithTakes,
+  completedTake,
+  switchTakeStack,
+  takeSettings,
   currentTakeIndex,
   pushTake,
   resolveTake,
@@ -227,4 +230,45 @@ test("只有预览或只有文件的新版本，不会将旧素材交给下游�
   setTake(n, 1);
   assert.equal(n.path, "");
   assert.equal(n.url, "/new.mp4");
+});
+
+test("versions record submitted controls, prefer resolved seeds and omit secrets and inputs", () => {
+  for (const k of ["mie", "hd", "video", "seedvr"]) {
+    const params = { seed: 123, steps: 6, prompt: "private", key: "secret", refs: ["src"],
+      input_path: "/file", checkpoint: "C:/private", extra_loras: [{ file: "a", strength: 1, key: "secret" }] };
+    const n = { k, p: { seed: 999 }, last: k === "mie" ? { params } : params };
+    const take = pushTake(n, completedTake(n, { path: "test" }));
+    assert.deepEqual(take.params, { seed: 123, steps: 6, extra_loras: [{ file: "a", strength: 1, mode: "auto" }] });
+    assert.equal(completedTake(n, { path: "test", seed: "0" }).seed, 0);
+    assert.equal(completedTake({ k, p: n.p }, { path: "test" }).seed, undefined);
+    assert.deepEqual(takeSettings({ params: { token: "invalid", ref_items: ["x"], seed: "wrong" } }), {});
+  }
+});
+
+test("switching Mie takes restores the exact session or leaves an old unknown version unbound", () => {
+  const n = { k: "mie", path: "first", result: { session_id: "s1", attempt_id: "a1", prompt: "private" } };
+  pushTake(n, completedTake(n, { path: "second", result: { session_id: "s2", attempt_id: "a2" } }));
+  assert.deepEqual(n.result, { session_id: "s2", attempt_id: "a2" });
+  setTake(n, 0);
+  assert.deepEqual(n.result, { session_id: "s1", attempt_id: "a1" });
+  pushTake(n, { path: "unknown" });
+  assert.equal(n.result, null);
+  setTake(n, 1);
+  assert.deepEqual(n.result, { session_id: "s2", attempt_id: "a2" });
+});
+
+test("workflow switches isolate outputs and cut overrides, preserving old results on return", () => {
+  const n = video("v", "first");
+  pushTake(n, { path: "second" });
+  const cut = { k: "cut", id: "c", links: ["v"], takeRefs: { v: 0 } };
+  switchTakeStack(n, "image", [cut]);
+  n.k = "image";
+  assert.equal(clipListWithTakes(cut, () => n)[0].path, null);
+  assert.equal(takeRefOf(cut, "v"), null);
+  pushTake(n, { path: "third" });
+  switchTakeStack(n, "video", [cut]);
+  assert.equal(takeRefOf(cut, "v"), 0);
+  assert.equal(clipListWithTakes(cut, () => n)[0].path, "first");
+  assert.equal(n.path, "second");
+  assert.equal(takeCount(n), 2);
 });

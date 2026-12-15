@@ -80,10 +80,12 @@ import { describeBudget, exportClips } from "./export-check.js";
 import { planLongVideo, SHOT_SECONDS, storyboardBriefing } from "./story-plan.js";
 import {
   clipListWithTakes,
+  completedTake,
   currentTakeIndex,
   pushTake,
   resolveTake,
   setTakeVerdict,
+  switchTakeStack,
   takeCount,
   takeList,
   takeRefOf,
@@ -1079,13 +1081,11 @@ function switchKind(id, k) {
   const updating =
     !panel.hidden && panel.classList.contains("editor") && panel.dataset.node === id;
   const n = get(id);
-  if (n && !n.job && !n.submissionId && !n.busy) {
+  if (n && n.k !== k && !n.job && !n.submissionId && !n.busy && !director.isBusy) {
     snapshot();
+    switchTakeStack(n, k, store.current.nodes);
     Object.assign(n, createNode(k, n.x, n.y, n.links, uid), {
       id,
-      url: null,
-      path: null,
-      result: null,
       msg: null,
       last: null,
       auto: false,
@@ -2547,7 +2547,7 @@ async function runNode(id, owner = store.current, chainKey = "", checkBatch) {
   }
 
   const adapter = getAdapter(n.k);
-  const payload = adapter.buildInput(n, findNode);
+  const payload = structuredClone(adapter.buildInput(n, findNode));
   const upstreamErr = validateUpstreamReady(n, findNode);
   if (upstreamErr) return toast(upstreamErr);
   const validationErr = adapter.validate(n, payload, findNode);
@@ -2744,13 +2744,7 @@ async function pollNode(n, board) {
     const jobId = n.job;
     markSyncOk(n);
     if (res.path || res.url) {
-      pushTake(n, {
-        path: res.path,
-        url: res.url,
-        at: Date.now(),
-        time: new Date().toISOString(),
-        seed: Number.isFinite(n.p?.seed) && n.p.seed >= 0 ? n.p.seed : undefined,
-      });
+      pushTake(n, completedTake(n, res));
     } else {
       n.url = res.url;
       n.path = res.path;

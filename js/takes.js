@@ -4,6 +4,99 @@
 
 const text = (v) => typeof v === "string" && v !== "";
 
+// Version metadata is visible in exported boards. Keep only reusable model
+// controls, never prompts, source media, session payloads, paths or credentials.
+const controls = new Set((
+  "aspect mp megapixels size width height seconds frames steps sampler cfg shift seed denoise " +
+  "checkpoint text_encoder image_vae controlnet dwd_adapter video_submode audio_mode " +
+  "lora lora_strength lora2 lora2_strength extra_lora extra_lora_strength " +
+  "latent_upscaler latent_upscaler_mode latent_upscaler_scale latent_upscaler_size " +
+  "latent_upscaler_s1 latent_upscaler_s2 latent_upscaler_denoise latent_upscaler_split_sigma " +
+  "upscaler upscaler_scale upscaler_quant upscaler_tile target_mp first_frame_mode no_upscale " +
+  "attention_mode vram_budget gpu_limit resolution max_resolution batch_size temporal_overlap " +
+  "color_correction input_noise_scale latent_noise_scale"
+).split(" "));
+
+function validSeed(value) {
+  if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
+  return Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+function safeControl(value) {
+  return typeof value === "boolean" || Number.isFinite(value) ||
+    (typeof value === "string" && value.length <= 256 && !/[\\/\r\n]/.test(value));
+}
+
+// Sanitize a second time on read because a backup can contain arbitrary keys.
+export function takeSettings(entry) {
+  const params = {};
+  for (const [key, value] of Object.entries(entry?.params || {})) {
+    if (controls.has(key) && safeControl(value)) params[key] = value;
+    if (key === "extra_loras" && Array.isArray(value)) {
+      params.extra_loras = value.filter(item => text(item?.file) && safeControl(item.file) &&
+        Number.isFinite(item.strength)).map(item => ({
+          file: item.file, strength: item.strength,
+          mode: ["auto", "branch", "fold", "ref"].includes(item.mode) ? item.mode : "auto",
+        }));
+    }
+  }
+  const seed = validSeed(entry?.seed) ?? validSeed(params.seed);
+  if (seed !== undefined) params.seed = seed;
+  else if (params.seed !== -1) delete params.seed;
+  return params;
+}
+
+function mieSource(kind, job) {
+  if (kind !== "mie" && kind !== "hd") return;
+  const key = kind === "mie" ? "attempt_id" : "refine_id";
+  const id = value => text(value) && /^[\w-]{1,256}$/.test(value);
+  if (!id(job?.session_id) || !id(job[key])) return;
+  return { session_id: job.session_id, [key]: job[key] };
+}
+
+export function completedTake(node, result) {
+  const submitted = node.k === "mie" ? node.last?.params : node.last;
+  const params = takeSettings({ params: submitted || result.params, seed: validSeed(result.seed) ?? validSeed(result.params?.seed) });
+  return {
+    path: result.path, url: result.url, at: Date.now(), time: new Date().toISOString(),
+    params, seed: validSeed(params.seed), source: mieSource(node.k, result.result),
+  };
+}
+
+// A workflow change must never feed the preceding workflow's result into a cut.
+// Keep each stack and its explicit cut choices together, including old single takes.
+export function switchTakeStack(node, kind, nodes) {
+  if (kind === node.k) return;
+  const keys = ["takes", "take", "path", "url", "result", "audit"];
+  const stacks = { ...node.workflowTakes };
+  const cuts = nodes.filter(n => n.k === "cut" && n.links?.includes(node.id));
+  if (takeCount(node)) {
+    const saved = Object.fromEntries(keys.map(k => [k, node[k]]));
+    saved.pins = Object.fromEntries(cuts.filter(c => takeRefOf(c, node.id) !== null)
+      .map(c => [c.id, takeRefOf(c, node.id)]));
+    stacks[node.k] = saved;
+  }
+  const restored = stacks[kind];
+  for (const key of keys) {
+    delete node[key];
+    if (restored && Object.hasOwn(restored, key)) node[key] = restored[key];
+  }
+  for (const cut of cuts) {
+    if (cut.takeRefs) delete cut.takeRefs[node.id];
+    const pin = restored?.pins?.[cut.id];
+    if (Number.isInteger(pin) && pin >= 0 && pin < takeCount(node)) {
+      cut.takeRefs ??= {};
+      cut.takeRefs[node.id] = pin;
+    }
+  }
+  delete stacks[kind];
+  if (Object.keys(stacks).length) node.workflowTakes = stacks;
+  else delete node.workflowTakes;
+  for (const key of ["current", "completed", "failed", "cancelled", "jobLost", "started", "finishedAt", "pct"]) {
+    delete node[key];
+  }
+}
+
 function isTake(v) {
   return Boolean(v) && typeof v === "object" && (text(v.path) || text(v.url));
 }
@@ -64,6 +157,9 @@ export function pushTake(node, entry) {
   if (!path && !url) return null;
   const take = { path, url, at: Number.isFinite(entry.at) ? entry.at : Date.now() };
   if (text(entry.time)) take.time = entry.time;
+  if (entry.params && Object.keys(entry.params).length) take.params = takeSettings(entry);
+  const source = mieSource(node.k, entry.source);
+  if (source) take.source = source;
   if (entry.seed !== undefined && entry.seed !== null && entry.seed !== "") take.seed = entry.seed;
   if (text(entry.verdict)) take.verdict = entry.verdict;
   list.push(take);
@@ -75,6 +171,15 @@ export function pushTake(node, entry) {
 export function setTake(node, index) {
   const list = ensureTakes(node);
   if (!list || !Number.isInteger(index) || index < 0 || index >= list.length) return false;
+  if (node.k === "mie" || node.k === "hd") {
+    // Old boards kept the link to the current session only on the node.
+    const old = list[currentTakeIndex(node)];
+    const previous = mieSource(node.k, node.result);
+    if (previous && !old.source && (old.url && old.url === node.url || old.path && old.path === node.path)) {
+      old.source = previous;
+    }
+    node.result = mieSource(node.k, list[index].source) || null;
+  }
   node.take = index;
   // Never combine a new preview URL with a previous render's local file.
   node.path = text(list[index].path) ? list[index].path : "";

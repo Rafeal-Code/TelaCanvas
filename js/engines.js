@@ -208,7 +208,7 @@ export const seedvrAdapter = {
       if (!hasOutput(j.path) && !hasOutput(j.url)) {
         return { status: "unknown", reason: "SeedVR2 暂未返回输出视频" };
       }
-      return { status: "done", url: j.url, path: j.path, elapsedSec, jobId: node.job };
+      return { status: "done", url: j.url, path: j.path, seed: j.seed, elapsedSec, jobId: node.job };
     }
     const { stepText } = parseProgressText(j.progress_text || "SeedVR2 超分中", node.last, false);
     return { status: "running", queued: j.status === "queued" || j.progress_text === "排队中", pct: percent(j.pct), text: stepText, elapsedSec };
@@ -342,6 +342,8 @@ export const mieAdapter = {
         url: MIE_ORIGIN + record.video_url,
         path: mieProjects ? mieProjects.replace(/\/?$/, "/") + record.video_url.slice(7) : "",
         result: live || { ...j, status: "done" },
+        seed: record.seed,
+        params: record.params,
         elapsedSec: record.elapsed_sec || j.elapsed_sec || 0,
         jobId: j.id,
       };
@@ -526,6 +528,8 @@ export const studioAdapter = {
         status: "done",
         url: hasOutput(j.result_url) ? STUDIO_ORIGIN + j.result_url : "",
         path: j.result?.path,
+        seed: j.seed ?? j.result?.seed,
+        params: j.params,
         elapsedSec,
         jobId: j.id,
       };

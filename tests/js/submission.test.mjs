@@ -84,3 +84,11 @@ test("all generation adapters register only irreversible requests, never preflig
     assert.equal(result.job.id, "job");
   }
 });
+
+test("later edits cannot change nested submitted parameters", () => {
+  const node = {};
+  const payload = { params: { extra_loras: [{ strength: 2 }] } };
+  startSubmission(node, payload, () => true, () => {}, token);
+  payload.params.extra_loras[0].strength = 9;
+  assert.equal(node.last.params.extra_loras[0].strength, 2);
+});

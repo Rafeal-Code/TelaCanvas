@@ -6,7 +6,7 @@ export function startSubmission(node, payload, persist, send, token = crypto.ran
   if (node.job || node.submissionId) throw Error("请先核对上次任务");
   const previous = { ...node };
   Object.assign(node, {
-    submissionId: token, last: payload, started: Date.now(),
+    submissionId: token, last: structuredClone(payload), started: Date.now(),
     completed: false, msg: pendingMessage,
   });
   delete node.cancelled;
