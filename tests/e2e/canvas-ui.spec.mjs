@@ -198,6 +198,10 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await check("v1", true, 3);
     await check("imageDone", true, 2);
     await check("blank", false, 2);
+    const seconds = await page.locator("#v1 .quickSummary").last().boundingBox();
+    await page.mouse.click(seconds.x + seconds.width / 2, seconds.y + seconds.height / 2);
+    eq(await page.evaluate(() => document.activeElement.dataset.fieldKey), "seconds", "点击时长摘要中心直接编辑");
+    await check("v1", false, 3);
     await title("v1");
     await check("v1", false, 3);
     await title("imageDone");

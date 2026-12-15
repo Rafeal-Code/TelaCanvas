@@ -1323,13 +1323,14 @@ const IMAGE_RESOLUTIONS = ["4mp", "8mp", "16mp"];
 
 function fieldHtml(n, k, label, values) {
   const v = n.p[k] ?? statusStore.schema[n.k]?.[k]?.default ?? "";
-  const attrs = `aria-label="${esc(label)}" data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
+  const fieldId = esc(`quick-${k}-${n.id}`);
+  const attrs = `id="${fieldId}" data-change="set-val" data-node="${esc(n.id)}" data-field-key="${esc(k)}"`;
   const preview = n.url && (n.k === "image" || n.k === "video");
   const summary = preview
     ? `<span aria-hidden="true" class="quickSummary">${esc(quickValue(k, pixelsText(n, k, v)))}</span>`
     : "";
   const options = values && v !== "" && !values.some(x => String(x) === String(v)) ? [v, ...values] : values;
-  return `<div><label>${esc(label)}</label>${
+  return `<div><label for="${fieldId}">${esc(label)}</label>${
     values
       ? `<select ${attrs}>${["mp", "megapixels"].includes(k) ? "<button><selectedcontent></selectedcontent></button>" : ""}${v === "" ? '<option disabled selected value="">默认</option>' : ""}${options
           .map((x) => `<option value="${esc(x)}" ${x == v ? "selected" : ""}>${pixelOption(n, k, x)}</option>`)

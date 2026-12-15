@@ -722,8 +722,8 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
     align-items: stretch;
     padding: 0;
     gap: var(--space-2);
-    background: transparent;
   }
+  :root:not([data-custom-input]) #cards article.gen > .row { background: transparent; }
   #cards article.gen > .row > div {
     position: relative;
     background: var(--control-fill);
@@ -747,6 +747,13 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   #cards article.gen > .row selectedcontent { white-space: nowrap; }
   #cards article.gen > .row > div:has([data-field-key="mp"]) { padding-inline: var(--space-1); }
   #cards article.gen > .row input[data-field-key="seconds"] { flex-basis: 3em; }
+  #cards article.gen > .row label[for]::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+  }
+  #cards article.gen > .row :is(input, select) { position: relative; }
   #cards article.gen > .row > div:focus-within {
     background: var(--selected);
   }
