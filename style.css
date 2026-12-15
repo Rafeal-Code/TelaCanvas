@@ -3882,3 +3882,131 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   overflow-wrap: anywhere;
   color: var(--muted);
 }
+
+/* Local media library */
+:root body #vault:not([hidden]) {
+  border-radius: var(--radius-panel);
+  background: var(--surface-glass);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--surface-edge);
+  box-shadow: var(--surface-shadow), var(--surface-inset);
+  padding: var(--space-4);
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+  overflow-y: auto;
+}
+#vault > .title {
+  margin: 0;
+  padding-bottom: var(--space-2);
+  border-bottom: thin solid var(--surface-edge);
+  font-size: var(--text-title);
+  gap: var(--space-1);
+}
+#vault :is(button, select, input, .asset a) {
+  min-height: var(--space-8);
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-ctrl);
+  font-size: var(--text-sm);
+}
+#vault :is(input, select) {
+  min-height: var(--control-height);
+  border: thin solid var(--surface-edge);
+  box-shadow: var(--control-shadow);
+}
+#vault #kind { flex: 0 0 var(--space-24); }
+#vault input::placeholder, #vault #branches summary:before { color: var(--muted); }
+#vault .libraryEmpty {
+  flex: 1;
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  text-align: center;
+  font-size: var(--text-title);
+}
+#vault .libraryEmpty > svg {
+  color: var(--key-text);
+  padding: var(--space-3);
+  background: var(--selected);
+  width: var(--space-12);
+  height: var(--space-12);
+  border-radius: var(--radius-xl);
+}
+#vault .libraryEmpty p {
+  color: var(--muted);
+  line-height: 1.75;
+  font-size: var(--text-sm);
+  margin: 0 0 var(--space-1);
+}
+#vault .libraryEmpty button {
+  min-height: var(--control-height);
+  padding-inline: var(--space-4);
+  background: var(--action);
+  color: var(--actionText);
+  box-shadow: var(--control-shadow), var(--surface-inset);
+}
+#vault .libraryEmpty button:hover { background: var(--action-hover); }
+#vault #tree {
+  height: auto;
+  min-height: var(--space-10);
+  max-height: 24%;
+  padding-bottom: var(--space-1);
+  scrollbar-width: thin;
+}
+#vault #tree .root button:first-child {
+  justify-content: start;
+  font-size: var(--text-sm);
+}
+#vault :is(.root.active, #branches .current, #flat[aria-pressed="true"], .title [data-action="lib-pick"]) {
+  color: var(--key-text);
+  background: var(--selected);
+}
+#vault #branches summary { font-size: var(--text-sm); }
+#vault :is(.folderTile, #branches summary) span {
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+#vault :is(.folderTile, #branches) svg { color: var(--key-text); }
+#vault #vaultTools small { font-size: var(--text-xs); }
+#vault :is(.row, #assets) { gap: var(--space-2); }
+#vault #results { min-height: calc(var(--space-24) + var(--space-6)); scrollbar-width: thin; }
+#vault #results[inert] { opacity: .55; }
+#vault #assets > :is(p, button:not(.folderTile)) {
+  grid-column: 1 / -1;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  text-align: center;
+}
+#vault #assets .folderTile { min-height: var(--control-height); }
+#vault .asset {
+  border: thin solid var(--surface-edge);
+  background: var(--sheet);
+  border-radius: var(--radius-lg);
+}
+#vault .asset:is(:hover, :focus-within) {
+  outline: none;
+  border-color: var(--key-text);
+}
+#vault .asset > :is(img, video, svg.lucide) {
+  aspect-ratio: 16 / 9;
+  height: auto;
+  background: var(--input);
+}
+#vault .asset > svg.lucide { padding: var(--space-6); color: var(--key-text); }
+#vault .asset a {
+  top: var(--space-1);
+  right: var(--space-1);
+  background: var(--surface-glass);
+  color: var(--ink);
+}
+#vault .asset :is(a, button):focus-visible { outline-offset: -2px; }
+#vault .asset :is(a, button):hover { color: var(--key-text); background: var(--selected); }
+#vault #pages:empty { display: none; }
+@media (max-width: 600px), (max-height: 650px) {
+  :root body #vault:not([hidden]) { padding: var(--space-3); gap: var(--space-1); }
+  #vault #tree { max-height: var(--space-16); }
+  #vault #tree:has(#branches:empty) ~ #breadcrumb:not(:has([data-action="browse-up"])) { display: none; }
+  #vault #kind { flex-basis: calc(var(--space-16) + var(--space-4)); }
+}

@@ -185,6 +185,43 @@ export async function runImportRetrySuite({ base, chromePath }) {
     eq(refinements, [["/m/api/sessions/s1/refine", "a1"]], "撤销后可重建原预览");
     eq(errors, [], "历史素材重试无脚本异常");
     pass("Mie 旧预览更换文件后不再误提交旧会话，撤销后恢复");
+    await page.locator("#toast").waitFor({ state: "hidden" });
+    await page.setViewportSize({ width: 360, height: 640 });
+    let connected = false;
+    let available = false;
+    await page.route(base + "/lib/roots", route => route.fulfill({ json: connected ? ["D:/mock"] : [] }));
+    await page.route(base + "/vault/tree?*", route => route.fulfill(available
+      ? { json: [] } : { status: 503, json: { detail: "mock offline" } }));
+    await page.route(base + "/lib/search?*", route => route.fulfill({ json: { items: [], total: 0 } }));
+    await page.locator('header [data-action="open-lib"]').click();
+    const library = page.locator("#vault");
+    const connect = library.getByRole("button", { name: "接入文件夹" });
+    await connect.waitFor();
+    eq(await library.locator('[data-action="lib-refresh"]').count(), 0, "空库不显示无效刷新入口");
+    await shot("empty-library");
+    connected = true;
+    await connect.press("Enter");
+    await library.getByText("读取失败", { exact: true }).waitFor();
+    available = true;
+    await library.getByRole("button", { name: "重新读取" }).click();
+    const add = library.locator('[data-action="put-asset"]');
+    await add.waitFor();
+    const query = library.getByRole("searchbox");
+    await query.fill("not-found");
+    await library.getByText(/没有匹配的素材/).waitFor();
+    await query.fill("");
+    await add.waitFor();
+    await page.waitForFunction(() => document.querySelector("#assets img")?.naturalWidth > 0);
+    await shot("library-narrow");
+    eq(await library.evaluate(v => v.scrollWidth <= v.clientWidth && v.querySelector("#results").clientHeight >= 120),
+      true, "窄屏素材库不横向溢出并留出预览空间");
+    const count = await page.locator("#cards .fileNode").count();
+    await add.click();
+    eq(await library.isVisible(), false, "窄屏添加素材后可看到画布");
+    eq(await page.locator("#cards .fileNode").count(), count + 1, "只添加一次");
+    eq(await page.locator("#toast").textContent(), "已添加到画布 · recovered.png", "添加成功反馈素材名称");
+    eq(errors, [], "素材库交互无脚本错误");
+    pass("空库接入、读取失败重试、窄屏搜索与添加");
     return counts;
   } finally {
     await browser.close();

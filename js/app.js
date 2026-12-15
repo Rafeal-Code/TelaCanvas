@@ -3853,17 +3853,27 @@ async function openLib(action) {
     localStorage.activeRoot = items.at(-1) || "";
   }
   vault.hidden = false;
+  const tools = items.length
+    ? '<button title="接入文件夹" data-action="lib-pick">' + icon("folder-plus") + '接入</button><button title="刷新" data-action="lib-refresh">' + icon("refresh-cw") + "</button>"
+    : "";
   vault.innerHTML =
-    `<div class="title">${icon("folders")}素材库<div class="sp"></div><button title="接入文件夹" data-action="lib-pick">${icon("folder-plus")}接入</button><button title="刷新" data-action="lib-refresh">${icon("refresh-cw")}</button><button title="关闭素材库" data-action="close-vault">${icon("x")}</button></div>` +
+    `<div class="title">${icon("folders")}素材库<div class="sp"></div>${tools}<button title="关闭素材库" data-action="close-vault">${icon("x")}</button></div>` +
     (items.length
-      ? `<div class="row"><input id="query" placeholder="搜索当前库的文件或路径" data-input="lib-query"><select id="kind" data-change="lib-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></div><div id="tree"></div><div class="row" id="breadcrumb"></div><div class="row" id="vaultTools"><small id="count">正在读取…</small><button title="在当前目录新建文件夹" data-action="new-folder">${icon("folder-plus")}</button><button id="flat" data-action="toggle-flat">含子目录</button></div><div id="results"><div id="assets"></div><div class="row" id="pages"></div></div>`
-      : "<p>点击「接入」选择本地目录，可同时接入多个盘。</p>");
+      ? `<div class="row"><input id="query" type="search" aria-label="搜索当前素材库" placeholder="搜索文件名或路径" data-input="lib-query"><select id="kind" aria-label="素材类型" data-change="lib-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></div><div id="tree"></div><div class="row" id="breadcrumb"></div><div class="row" id="vaultTools"><small id="count" role="status">正在读取…</small><button title="在当前目录新建文件夹" data-action="new-folder">${icon("folder-plus")}</button><button id="flat" data-action="toggle-flat">含子目录</button></div><div id="results"><div id="assets"></div><div class="row" id="pages"></div></div>`
+      : `<div class="libraryEmpty">${icon("folder-open")}<b>还没有接入文件夹</b><p>从本机浏览图片、视频和音频，<br>拖到画布即可使用。</p>${actionBtn("lib-pick", "接入文件夹", "folder-plus")}</div>`);
   icons();
   if (items.length) await loadTree(true);
 }
 
 async function loadTree(refresh = false) {
+  if (!$("#tree")) return;
   const seq = ++treeRun;
+  assetRev++;
+  assets = [];
+  $("#results").inert = false;
+  $("#assets").replaceChildren();
+  $("#pages").replaceChildren();
+  $("#count").textContent = "正在读取…";
   const root = localStorage.activeRoot;
   const tree = $("#tree");
   tree.innerHTML = "";
@@ -3874,6 +3884,7 @@ async function loadTree(refresh = false) {
       actionBtn("activate-root", r, r === root ? "folder-open" : "folder", { idx: i }) +
       actionBtn("detach-root", "", "unlink", { idx: i });
     line.lastElementChild.title = "断开目录，不删除文件";
+    line.firstElementChild.setAttribute("title", r);
     tree.append(line);
     if (r === root) {
       line.classList.add("active");
@@ -3882,10 +3893,20 @@ async function loadTree(refresh = false) {
     }
   }
   icons();
-  const [paths] = await Promise.all([
-    vaultApi("tree?" + new URLSearchParams({ root })),
-    refresh ? libApi("search?" + new URLSearchParams({ root, refresh: "1" })) : null,
-  ]);
+  let paths;
+  try {
+    [paths] = await Promise.all([
+      vaultApi("tree?" + new URLSearchParams({ root })),
+      refresh ? libApi("search?" + new URLSearchParams({ root, refresh: "1" })) : null,
+    ]);
+  } catch {
+    if (seq !== treeRun || !$("#branches")) return;
+    $("#branches").textContent = "无法读取目录，请检查文件夹是否可用。";
+    $("#count").textContent = "读取失败";
+    $("#assets").innerHTML = actionBtn("lib-refresh", "重新读取", "refresh-cw");
+    icons();
+    return;
+  }
   if (seq !== treeRun || !$("#branches")) return;
   folder = localStorage["folder:" + root] || "";
   if (!paths.includes(folder)) folder = "";
@@ -4001,13 +4022,29 @@ async function listAssets(skip = 0) {
   const kind = $("#kind").value;
   const deep = allFiles || !!q;
   $("#flat").textContent = allFiles ? "按目录" : "全库平铺";
+  $("#flat").setAttribute("aria-pressed", String(allFiles));
   $("#breadcrumb").innerHTML =
-    actionBtn("browse-root", "", "home") +
+    `<button data-action="browse-root" title="返回根目录">${icon("home")}</button>` +
     `<span title="${esc(folder)}">${esc(q ? "全库搜索" : allFiles ? "全部素材" : folder || "根目录")}</span>` +
-    (folder ? actionBtn("browse-up", "", "arrow-up") : "");
+    (folder ? `<button data-action="browse-up" title="上一级">${icon("arrow-up")}</button>` : "");
   icons();
   const params = new URLSearchParams({ root, folder, q, kind, skip: String(skip) });
-  const r = await (deep ? libApi("search?" + params) : vaultApi("browse?" + params));
+  $("#count").textContent = "正在读取…";
+  $("#results").inert = true;
+  let r;
+  try {
+    r = await (deep ? libApi("search?" + params) : vaultApi("browse?" + params));
+  } catch {
+    if (seq !== assetRev || !$("#assets")) return;
+    assets = [];
+    $("#count").textContent = "素材读取失败";
+    $("#pages").replaceChildren();
+    $("#assets").innerHTML = actionBtn("list-assets", "重新读取", "refresh-cw", { skip });
+    icons();
+    return;
+  } finally {
+    if (seq === assetRev && $("#results")) $("#results").inert = false;
+  }
   if (seq !== assetRev || !$("#assets")) return;
   assets = r.items;
   const children = deep
@@ -4020,10 +4057,10 @@ async function listAssets(skip = 0) {
       .map(
         (a, i) => `<div class="asset" draggable="true" title="${esc(a.rel)}" data-drag-asset="${i}">
           ${a.kind === "image" ? `<img loading="lazy" draggable="false" src="${esc(a.url)}?thumb=1">` : a.kind === "video" ? `<video muted preload="metadata" data-hover-play="1" src="${esc(a.url)}"></video>` : icon("music")}
-          <button data-action="put-asset" data-idx="${i}"><span>${esc(a.name)}</span>${icon("plus")}</button>
-          <a target="_blank" href="${esc(a.url)}" title="预览">${icon("expand")}</a></div>`,
+          <button data-action="put-asset" data-idx="${i}" title="添加到画布 · ${esc(a.name)}"><span>${esc(a.name)}</span>${icon("plus")}</button>
+          <a target="_blank" href="${esc(a.url)}" title="预览" aria-label="预览 ${esc(a.name)}">${icon("expand")}</a></div>`,
       )
-      .join("") || "<p>没有匹配的素材</p>";
+      .join("") || `<p role="status">${q || kind ? "没有匹配的素材，试试其他关键词或类型。" : "这里还没有图片、视频或音频。"}</p>`;
 
   if (children.length && !skip) {
     if (!assets.length) $("#assets").innerHTML = "";
@@ -4071,7 +4108,11 @@ function putAsset(i, e) {
   selected = n.id;
   store.notify("put-asset");
   draw();
-  if (!e) fit();
+  if (!e) {
+    if (innerWidth <= 760) vault.hidden = true;
+    fit();
+  }
+  toast((n === dest ? "已重新关联 · " : "已添加到画布 · ") + a.name);
 }
 
 // ---------- Node Details & Parameter Editor ----------
