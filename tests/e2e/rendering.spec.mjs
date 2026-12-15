@@ -110,6 +110,15 @@ export async function runRenderingSuite({ base, chromePath }) {
       return [Number(seconds), aspect, window.originalPrompt.deref() === document.querySelector("#script textarea")];
     }), [8, "9:16", true], "时长和画幅写回，无关文本框不重建");
     eq((await pixels.textContent()) !== initial, true, "画幅改变后刷新像素说明");
+    const mp = page.locator('#movie select[data-field-key="mp"]');
+    const aspect = page.locator('#movie select[data-field-key="aspect"]');
+    await mp.selectOption("custom");
+    await aspect.selectOption("4:3");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("movie").p.size), "832x640", "自定义尺寸跟随画幅");
+    eq(await mp.locator("selectedcontent").textContent(), await pixels.textContent(),
+      "选中的像素值与当前画幅同步，不能保留旧尺寸");
+    await mp.selectOption("0.5");
+    await aspect.selectOption("9:16");
     pass("修改视频参数只更新相关区域");
 
     // Count actual Chrome listeners on shared event targets, not addEventListener calls.

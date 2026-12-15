@@ -700,11 +700,93 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   padding: var(--space-1) var(--space-2);
   gap: var(--space-1);
 }
-#cards article.gen > button[data-action="branch-seedvr"] {
-  margin: var(--space-3) 0 0;
-  padding: var(--space-2);
-  font-size: var(--text-xs);
-  color: var(--key-text);
+/* The value and its editor share geometry. Keep input focus and media playback
+   intact while the user switches between connected cards. */
+#cards .quickSummary { display: none; }
+@media (min-width: 761px) {
+  #cards article:is(.fileNode, .gen):has(> :is(img, video).media:not([hidden])) {
+    --card-padding: var(--space-3);
+  }
+  #cards article:is(.fileNode, .gen) > :is(img, video).media {
+    width: calc(100% + 2 * var(--card-padding));
+    max-width: none;
+    margin-inline: calc(-1 * var(--card-padding));
+    border: 0;
+    border-radius: 0;
+    object-fit: contain;
+  }
+  #cards article:is(.fileNode, .gen) > .title { gap: var(--space-2); }
+  #cards article.promptNode .writeButtons svg { color: var(--ntype); }
+  #cards article.fileNode .fileFoot { margin-top: var(--space-2); }
+  #cards article.gen > .row {
+    align-items: stretch;
+    padding: 0;
+    gap: var(--space-2);
+    background: transparent;
+  }
+  #cards article.gen > .row > div {
+    position: relative;
+    background: var(--control-fill);
+    border-radius: var(--radius-ctrl);
+    padding: var(--space-1) var(--space-2);
+    gap: var(--space-1);
+    border: none;
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+  #cards article.gen > .row > div + div { border: 0; }
+  #cards article.gen > .row :is(select, input) {
+    flex-basis: 5em;
+    gap: var(--space-1);
+    padding-inline: var(--space-1);
+  }
+  #cards article.gen > .row select > button {
+    white-space: nowrap;
+    min-width: 0;
+    overflow: hidden;
+  }
+  #cards article.gen > .row selectedcontent { white-space: nowrap; }
+  #cards article.gen > .row > div:has([data-field-key="mp"]) { padding-inline: var(--space-1); }
+  #cards article.gen > .row input[data-field-key="seconds"] { flex-basis: 3em; }
+  #cards article.gen > .row > div:focus-within {
+    background: var(--selected);
+  }
+  #cards article.gen:has(> .media) .nodeActions .run {
+    flex: 0 0 auto;
+    margin-inline-start: auto;
+    padding-inline: var(--space-4);
+    height: var(--space-10);
+    min-width: calc(var(--space-28) + var(--space-4));
+  }
+  #cards article.gen:has(> .media) .nodeActions {
+    gap: var(--space-1);
+    margin-top: var(--space-3);
+  }
+  #cards article.gen:has(> .media) .nodeActions .resultActions button {
+    width: var(--space-9);
+  }
+  #cards article.gen > .row:has(.quickSummary) { margin-top: var(--space-2); }
+  #cards article.gen:not(.current, :focus-within) > .row:not(:hover) > div:has(.quickSummary) {
+    background: transparent;
+    & > :is(label, select, input) { opacity: 0; }
+    & .quickSummary {
+      display: flex;
+      position: absolute;
+      inset: 0;
+      justify-content: center;
+      align-items: center;
+      color: var(--muted);
+      font-weight: 500;
+      font-size: var(--text-sm);
+      pointer-events: none;
+    }
+    & + div::before {
+      content: "";
+      position: absolute;
+      left: calc(-1 * var(--space-1));
+      height: var(--space-4);
+      border-left: thin solid var(--line);
+    }
+  }
 }
 #cards article .nodeActions {
   display: flex;
@@ -718,6 +800,7 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   flex: none;
   display: flex;
 }
+#cards article .nodeActions .branch,
 #cards article .nodeActions [data-action="compare-takes"],
 #cards article .nodeActions .resultActions button {
   min-height: var(--space-10);
@@ -728,6 +811,7 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   color: var(--muted);
   gap: var(--space-1);
 }
+#cards article .nodeActions .branch:hover,
 #cards article .nodeActions [data-action="compare-takes"]:hover,
 #cards article .nodeActions .resultActions button:hover {
   color: var(--ink);
@@ -747,6 +831,8 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   font-weight: 600;
   gap: var(--space-2);
 }
+#cards article .nodeActions .branch { background: transparent; }
+#cards article .nodeActions .run { min-width: calc(var(--space-28) + var(--space-1)); }
 #cards article .run.tracking svg { display: none; }
 #cards article .run:hover { background: var(--accent-soft); border-color: var(--key); }
 #cards.solo article.gen .run,

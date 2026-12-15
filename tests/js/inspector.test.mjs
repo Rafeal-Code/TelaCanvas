@@ -1,6 +1,15 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { insertionPoint, inspectorPan, overviewScale, takeTray, takeWindow } from "../../js/inspector.js";
+import { quickValue, insertionPoint, inspectorPan, overviewScale, takeTray, takeWindow } from "../../js/inspector.js";
+
+test("卡片摘要保留画幅、秒数和自定义像素，空值不伪造时长", () => {
+  assert.equal(quickValue("mp", "1.25 MP（自定 · 约 1.5K）"), "1.25 MP");
+  assert.equal(quickValue("megapixels", "4 MP（约 2.7K）"), "4 MP");
+  assert.equal(quickValue("aspect", "9:16"), "9:16");
+  assert.equal(quickValue("seconds", 2.5), "2.5 秒");
+  assert.equal(quickValue("seconds", ""), "默认");
+  assert.equal(quickValue("seconds", 0), "0 秒");
+});
 
 test("就近添加避开卡片，连接时保持下游方向，超高节点优先露出标题", () => {
   const area = { left: 100, right: 1200, top: 80, bottom: 680 };

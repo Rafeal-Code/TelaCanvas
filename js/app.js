@@ -94,7 +94,7 @@ import {
   takeVerdict,
 } from "./takes.js";
 import { compareTakes } from "./take-compare.js";
-import { insertionPoint, inspectorPan, overviewScale, takeTray } from "./inspector.js";
+import { quickValue, insertionPoint, inspectorPan, overviewScale, takeTray } from "./inspector.js";
 import {
   applyVoiceDurations,
   cuesFromTimeline,
@@ -780,6 +780,13 @@ function syncPixels(n) {
     if (out.textContent !== text) out.textContent = text;
   }
   if (!isGen(n)) return;
+  for (const summary of card?.querySelectorAll(".quickSummary") || []) {
+    const control = summary.previousElementSibling;
+    if (!(control instanceof HTMLSelectElement || control instanceof HTMLInputElement)) continue;
+    const key = control.dataset.fieldKey;
+    const text = quickValue(key, pixelsText(n, key, control.value));
+    if (summary.textContent !== text) summary.textContent = text;
+  }
   const roots = panel.dataset.node === n.id ? [card, panel] : [card];
   for (const root of roots) {
     if (!root) continue;
@@ -796,6 +803,11 @@ function syncPixels(n) {
       for (const option of s.options) {
         if (option.textContent !== String(pixelsText(n, k, option.value))) {
           option.innerHTML = pixelOption(n, k, option.value);
+          // Chrome clones the selected option when selection changes, not when its label changes.
+          const display = option.selected && s.querySelector("selectedcontent");
+          if (display && display.textContent !== option.textContent) {
+            display.replaceChildren(...Array.from(option.childNodes, child => child.cloneNode(true)));
+          }
         }
       }
     }
@@ -1311,14 +1323,19 @@ const IMAGE_RESOLUTIONS = ["4mp", "8mp", "16mp"];
 
 function fieldHtml(n, k, label, values) {
   const v = n.p[k] ?? statusStore.schema[n.k]?.[k]?.default ?? "";
-  const attrs = `data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
+  const attrs = `aria-label="${esc(label)}" data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
+  const preview = n.url && (n.k === "image" || n.k === "video");
+  const summary = preview
+    ? `<span aria-hidden="true" class="quickSummary">${esc(quickValue(k, pixelsText(n, k, v)))}</span>`
+    : "";
+  const options = values && v !== "" && !values.some(x => String(x) === String(v)) ? [v, ...values] : values;
   return `<div><label>${esc(label)}</label>${
     values
-      ? `<select ${attrs}>${["mp", "megapixels"].includes(k) ? "<button><selectedcontent></selectedcontent></button>" : ""}${values
+      ? `<select ${attrs}>${["mp", "megapixels"].includes(k) ? "<button><selectedcontent></selectedcontent></button>" : ""}${v === "" ? '<option disabled selected value="">默认</option>' : ""}${options
           .map((x) => `<option value="${esc(x)}" ${x == v ? "selected" : ""}>${pixelOption(n, k, x)}</option>`)
           .join("")}</select>`
       : `<input type="number" step="any" value="${esc(v)}" ${attrs}>`
-  }</div>`;
+  }${summary}</div>`;
 }
 
 function fileNumberHtml(n, index) {
@@ -1354,11 +1371,8 @@ function chainHtml(n) {
   if (["seedvr", "hd", "upscale"].includes(n.k)) {
     return `<label>上游完成后</label><select data-change="node-auto" data-node="${n.id}">${optionsHtml({ review: "等待审核 · 手动启动", auto: "自动启动此节点" }, n.auto ? "auto" : "review")}</select>`;
   }
-  return ["video", "mie", "swap"].includes(n.k)
-    ? (n.k === "video"
-        ? `<small class="nativeSize">${esc(computeNativeSize(n, statusStore.studio))}</small>`
-        : "") +
-        actionBtn("branch-seedvr", "接 SeedVR2 超分", "git-branch", { node: n.id })
+  return n.k === "video"
+    ? `<small class="nativeSize">${esc(computeNativeSize(n, statusStore.studio))}</small>`
     : "";
 }
 
@@ -1821,8 +1835,8 @@ function kindLabel(n) {
   return String(n.k || "").toUpperCase();
 }
 
-function nodeTitle(text, type, id, menu) {
-  return `<div class="title">${icon(glyph[menu] || "box")}<div class="titles" title="${esc(text)} · ${esc(type)}"><b>${esc(text)}</b><span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${
+function nodeTitle(text, type, id, menu, kind = menu) {
+  return `<div class="title">${icon(glyph[kind] || "box")}<div class="titles" title="${esc(text)} · ${esc(type)}"><b>${esc(text)}</b><span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${
     menu === "gen"
       ? actionBtn("details", "细节", "sliders-horizontal", { node: id })
       : `<button title="节点操作" data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button>`
@@ -1853,9 +1867,11 @@ function cardHtml(n, band, pictures) {
   const foot = g
     ? `<div class="status"></div><div class="nodeActions">${
         n.url
-          ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>`
+          ? `<div class="resultActions"><button data-action="open-result" data-node="${esc(id)}" aria-label="查看结果" title="查看结果">${icon("external-link")}</button></div>`
           : ""
-      }${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"><span></span></button></div>`
+      }${["video", "mie", "swap"].includes(k)
+        ? `<button class="branch" data-action="branch-seedvr" data-node="${esc(id)}" title="接 SeedVR2 超分" aria-label="接 SeedVR2 超分">${icon("git-branch")}超分</button>`
+        : ""}${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"><span></span></button></div>`
     : "";
   const body =
     k === "text"
@@ -1867,8 +1883,8 @@ function cardHtml(n, band, pictures) {
               ? f("aspect", "画幅", ["16:9", "9:16", "1:1", "4:3", "3:4"]) +
                 (k === "image"
                   ? f("megapixels", "分辨率", IMAGE_RESOLUTIONS)
-                  : f("mp", "像素 MP", k === "video" ? videoMpKeys : [0.38, 0.5, 0.98, 1.5, 2]) +
-                    (k === "mie" ? f("frames", "帧数") : f("seconds", "时长 / 秒")))
+                  : f("mp", "像素", k === "video" ? videoMpKeys : [0.38, 0.5, 0.98, 1.5, 2]) +
+                    (k === "mie" ? f("frames", "帧数") : f("seconds", "时长 (秒)")))
               : k === "seedvr"
                 ? f("resolution", "输出短边（像素）") + f("batch_size", "每批帧数")
                 : k === "hd"
@@ -1882,7 +1898,7 @@ function cardHtml(n, band, pictures) {
           )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
 
   const titleText = n.shot || names[k];
-  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
+  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k)}${body}${
     k === "file" ? fileNumberHtml(n, pictures) : ""
   }${
     g

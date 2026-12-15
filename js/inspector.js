@@ -1,3 +1,11 @@
+// Use the same formatted pixel value as the editable field, without its size explanation.
+export function quickValue(key, formatted) {
+  if (formatted == null || formatted === "") return "默认";
+  if (key === "seconds") return formatted + " 秒";
+  if (key === "mp" || key === "megapixels") return String(formatted).split("（")[0];
+  return String(formatted);
+}
+
 // Prefer a visible gap near the click. A connected node stays downstream of its source.
 export function insertionPoint(area, size, pointer, occupied, gap, source) {
   const { width, height } = size;
