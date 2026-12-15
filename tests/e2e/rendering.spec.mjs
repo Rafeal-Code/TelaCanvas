@@ -202,6 +202,68 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(await height(), initialHeight, "平移后卡片高度不变");
     eq(errors, [], "平移和缩放无异常");
     pass("滚轮缩放保留编辑状态，平移时屏外节点尺寸稳定");
+
+    const history = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+    history.on("pageerror", error => errors.push(error.message));
+    await history.route(url => url.origin !== base, route => route.abort());
+    await history.addInitScript(boards => {
+      localStorage.setItem("telaBoards", JSON.stringify({ index: 0, boards }));
+    }, [
+      { ...board("同名画布", "A", 5), x: 0, y: 30, z: 0.8 },
+      { ...board("同名画布", "B", 6), x: 0, y: 90, z: 1 },
+    ]);
+    await history.goto(base);
+    await history.locator("#movie .pressure summary").waitFor();
+    const viewport = () => history.evaluate(() => {
+      const { x, y, z } = window.telaCanvas.getBoard();
+      return [x, y, z];
+    });
+    const nodeX = () => history.evaluate(() => window.telaCanvas.getNode("script").x);
+    const switchBoard = async index => {
+      await history.locator("#boards").click();
+      await history.locator('[data-action="change-board"][data-arg="' + index + '"]').click();
+    };
+    const dragScript = async dx => {
+      const band = await history.locator("#script .dragBand").boundingBox();
+      const x = band.x + band.width / 2;
+      const y = band.y + band.height / 2;
+      await history.mouse.move(x, y);
+      await history.mouse.down();
+      await history.mouse.move(x + dx, y, { steps: 4 });
+      await history.mouse.up();
+    };
+    eq(await viewport(), [0, 30, 0.8], "启动时保留横坐标为零的视口");
+    await dragScript(80);
+    eq(await nodeX(), 100, "缩放后的拖动位置");
+    await history.keyboard.press("Control+z");
+    eq(await nodeX(), 0, "撤销 A");
+    await switchBoard(1);
+    eq(await viewport(), [0, 90, 1], "切换时保留横坐标为零的视口");
+    await dragScript(60);
+    await switchBoard(0);
+    await history.keyboard.press("Control+Shift+z");
+    eq(await nodeX(), 100, "切回 A 仍能重做");
+    await switchBoard(1);
+    await history.keyboard.press("Control+z");
+    eq(await nodeX(), 0, "B 只撤销自己的拖动");
+    await history.keyboard.press("Control+y");
+    eq(await nodeX(), 60, "Ctrl+Y 重做 B");
+    const field = history.locator("#script textarea");
+    await field.focus();
+    await history.keyboard.press("Control+z");
+    eq(await nodeX(), 60, "文本输入框的撤销不作用于画布");
+    await field.blur();
+    await history.keyboard.press("Control+z");
+    await field.fill("B 的新草稿");
+    await field.blur();
+    await history.keyboard.press("Control+y");
+    eq(await field.inputValue(), "B 的新草稿", "直接输入废止旧重做分支");
+    eq(await nodeX(), 0, "保留最后一次撤销后的位置");
+    await history.locator("#boards").click();
+    await history.locator('[data-action="create-board"][data-arg="video"]').click();
+    eq((await viewport())[0] > 0, true, "新建画布仍自动适配视口");
+    eq(errors, [], "独立撤销重做无异常");
+    pass("各画布独立撤销重做，保留零坐标视口和原生文本快捷键");
     return counts;
   } finally {
     await browser.close();
