@@ -5463,6 +5463,18 @@ function previewClip(id, i) {
 // ---------- Central Delegated Event Dispatcher (Zero Inline Handlers!) ----------
 
 document.addEventListener("click", (e) => {
+  const label = e.target.closest("label[for]");
+  const labeled = label ? document.getElementById(label.htmlFor) : null;
+  if (labeled instanceof HTMLSelectElement) {
+    // A label click only focuses a select; open its picker as well so the
+    // whole field tile behaves like the select itself.
+    e.preventDefault();
+    labeled.focus({ preventScroll: true });
+    try {
+      labeled.showPicker?.();
+    } catch {}
+    return;
+  }
   const btn = e.target.closest("[data-action]");
   if (!btn) return;
   const { action, arg, node: nodeId, ref, idx, work: workAct, method, skip, recycle, prop, expand } =

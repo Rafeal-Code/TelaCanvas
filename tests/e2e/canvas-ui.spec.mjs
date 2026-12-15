@@ -229,6 +229,20 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     { id: "blank", k: "image", x: 1380, y: 82, links: [], p: { aspect: "16:9", megapixels: "4mp" } },
   ] });
 
+  await caseRun("点击参数标签可展开下拉并修改设置", async page => {
+    for (const [id, key, index, next] of [["blankV", "aspect", 0, "9:16"], ["blankI", "megapixels", 1, "8mp"]]) {
+      const field = page.locator(`#${id} > .row [data-field-key="${key}"]`);
+      await page.locator(`#${id} > .row label`).nth(index).click();
+      eq(await field.evaluate(el => el.matches(":open")), true, `${key} 标签点击展开下拉`);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      eq(await page.evaluate(([node, prop]) => window.telaCanvas.getNode(node).p[prop], [id, key]), next, `${key} 选择写回节点`);
+    }
+  }, { nodes: [
+    { id: "blankV", k: "video", x: 452, y: 82, links: [], p: { aspect: "16:9", mp: "0.5", seconds: 5 }, note: "", msg: "" },
+    { id: "blankI", k: "image", x: 918, y: 82, links: [], p: { aspect: "16:9", megapixels: "4mp" }, note: "", msg: "" },
+  ] });
+
   await caseRun("属性栏临时适配小画布，收起还原，手动变焦优先", async page => {
     const view = () => page.evaluate(() => {
       const { x, y, z } = window.telaCanvas.getBoard();
