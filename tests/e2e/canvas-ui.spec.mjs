@@ -678,6 +678,70 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => window.telaCanvas.getNode("story").note), "成片已导出 · final.mp4", "完成导出");
   }, { nodes: batchNodes() });
 
+  await caseRun("视频节点可手动抽尾帧为素材，不自动改连线", async (page) => {
+    const calls = [];
+    const framePath = "outputs/frames/frame_manual_tail.png";
+    await page.route("**/prod/frame", async (route) => {
+      calls.push(route.request().postDataJSON());
+      await route.fulfill({ json: { path: framePath, url: TINY } });
+    });
+    const button = page.locator('#cards [data-action="tail-frame"][data-node="v1"]');
+    eq(await button.count(), 1, "只有带成片的视频节点显示抽帧按钮");
+    eq(await page.locator('#cards .fileNode [data-action="tail-frame"]').count(), 0, "参考素材节点没有抽帧按钮");
+    const first = page.waitForResponse("**/prod/frame");
+    await button.click();
+    await first;
+    await page.waitForFunction(
+      (path) => window.telaCanvas.getBoard().nodes.some((n) => n.k === "file" && n.path === path),
+      framePath,
+    );
+    eq(calls.length, 1, "发出一次抽帧请求");
+    eq(calls[0].path, "out.mp4", "用来源视频的路径");
+    eq(calls[0].at, 0.98, "默认取 98% 处");
+    const after = await page.evaluate((path) => {
+      const board = window.telaCanvas.getBoard();
+      const files = board.nodes.filter((n) => n.k === "file" && n.path === path);
+      return {
+        count: files.length,
+        msg: files[0]?.msg,
+        links: [...(files[0]?.links || [])],
+        videoLinks: [...board.nodes.find((n) => n.id === "v1").links],
+      };
+    }, framePath);
+    eq(after.count, 1, "生成一个参考素材节点");
+    eq(after.msg, "尾帧素材 · 98%", "节点保留来源说明");
+    eq(after.links.length, 0, "不自动连线");
+    eq(JSON.stringify(after.videoLinks), JSON.stringify(["p1", "f1"]), "不改来源视频连线");
+    const second = page.waitForResponse("**/prod/frame");
+    await page.evaluate(() => document.querySelector('#cards [data-action="tail-frame"][data-node="v1"]').click());
+    await second;
+    await page.waitForTimeout(100);
+    const count = await page.evaluate(
+      (path) => window.telaCanvas.getBoard().nodes.filter((n) => n.k === "file" && n.path === path).length,
+      framePath,
+    );
+    eq(count, 1, "同一帧再次点击复用素材");
+    eq(calls.length, 2, "再次抽帧仍请求同一帧");
+  });
+
+  await caseRun("抽尾帧失败时保留原画布并提示", async (page) => {
+    await page.route("**/prod/frame", (route) => route.fulfill({
+      status: 400,
+      json: { detail: "抽帧失败，未生成图片" },
+    }));
+    const before = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    const response = page.waitForResponse("**/prod/frame");
+    await page.locator('#cards [data-action="tail-frame"][data-node="v1"]').click();
+    await response;
+    await page.waitForFunction(() => document.querySelector("#toast")?.textContent.includes("抽帧失败"));
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), before, "失败不新增节点");
+    eq(
+      await page.evaluate(() => JSON.stringify(window.telaCanvas.getNode("v1").links)),
+      JSON.stringify(["p1", "f1"]),
+      "失败不改原视频连线",
+    );
+  });
+
   await browser.close();
   return counts;
 }

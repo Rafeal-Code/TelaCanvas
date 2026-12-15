@@ -129,6 +129,7 @@ import {
   markSyncOk,
   markSyncUnknown,
 } from "./job-tracker.js";
+import { TAIL_FRAME_AT, addTailFrameAsset, findTailFrameAsset } from "./frame-assets.js";
 
 const $ = (s) => document.querySelector(s);
 const panel = $("aside");
@@ -1870,7 +1871,9 @@ function cardHtml(n, band, pictures) {
         n.url
           ? `<div class="resultActions"><button data-action="open-result" data-node="${esc(id)}" aria-label="查看结果" title="查看结果">${icon("external-link")}</button></div>`
           : ""
-      }${["video", "mie", "swap"].includes(k)
+      }${k === "video" && n.path
+        ? `<button class="branch" data-action="tail-frame" data-node="${esc(id)}" title="抽取该视频 98% 处的画面并新建参考素材节点" aria-label="抽尾帧为素材">${icon("image-plus")}抽尾帧为素材</button>`
+        : ""}${["video", "mie", "swap"].includes(k)
         ? `<button class="branch" data-action="branch-seedvr" data-node="${esc(id)}" title="接 SeedVR2 超分" aria-label="接 SeedVR2 超分">${icon("git-branch")}超分</button>`
         : ""}${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"><span></span></button></div>`
     : "";
@@ -5430,6 +5433,46 @@ async function reviewOne(id) {
   }
 }
 
+const tailFramePending = new Set();
+
+async function takeTailFrame(id) {
+  const board = store.current;
+  const source = get(id);
+  if (!source || source.k !== "video") return toast("只能从视频节点抽取尾帧");
+  if (!source.path) return toast("该节点还没有可抽帧的视频");
+  if (!isBoardWriter()) return toast("本页无法保存，请在原标签页操作");
+  if (tailFramePending.has(id)) return toast("正在抽取尾帧，请稍候");
+  const sourcePath = source.path;
+  tailFramePending.add(id);
+  toast("正在抽取尾帧（98%）…");
+  let frame;
+  try {
+    frame = await prod("frame", { path: sourcePath, at: TAIL_FRAME_AT });
+  } catch (error) {
+    toast("抽帧失败：" + error.message);
+    return;
+  } finally {
+    tailFramePending.delete(id);
+  }
+  if (!frame?.path) return toast("抽帧失败（无输出）");
+  if (store.current !== board || !board.nodes.includes(source) || source.path !== sourcePath) {
+    return toast("视频节点已变化，尾帧未加入画布");
+  }
+  if (!isBoardWriter()) return toast("本页无法保存，尾帧未加入画布");
+  const reused = Boolean(findTailFrameAsset(board, frame.path));
+  if (!reused) snapshot();
+  const result = addTailFrameAsset(board, source, frame, uid);
+  if (result.reused) {
+    jump(result.node);
+    return toast("画布中已有这条尾帧素材，已定位");
+  }
+  selected = result.node.id;
+  save();
+  draw();
+  jump(result.node);
+  toast("已抽尾帧为参考素材，可手动连线");
+}
+
 function focusClip(cut, index, selector) {
   const root = el(cut);
   const rows = root.querySelectorAll(".clipList .shotRow");
@@ -5595,6 +5638,7 @@ document.addEventListener("click", (e) => {
     case "review-one": return reviewOne(nodeId);
     case "write-prompt": return writePrompt(nodeId, method);
     case "writer-model-settings": btn.closest("dialog")?.close(); preferences(); prefTab(1); return;
+    case "tail-frame": return takeTailFrame(nodeId);
     case "branch-seedvr": selected = nodeId; return addNode("seedvr");
     case "inspect": return inspectNode(nodeId);
     case "unlink": {
