@@ -95,8 +95,9 @@ class MediaWorkspaceTests(unittest.TestCase):
         self.assertEqual(resolve_tela_dir(self.root), self.tela.resolve())
 
     def test_path_containment_blocks_traversal_unc_ads_and_junctions(self) -> None:
-        with self.assertRaises(PathSecurityError):
-            self.ws.assert_inside_root(self.lib_root, "..\\secret.png")
+        for rel in ("..\\secret.png", "../secret.png", "child\\..\\secret.png"):
+            with self.subTest(rel=rel), self.assertRaises(PathSecurityError):
+                self.ws.assert_inside_root(self.lib_root, rel)
         with self.assertRaises(PathSecurityError):
             self.ws.assert_inside_root(self.lib_root, "\\\\server\\share\\a.png")
         with self.assertRaises(PathSecurityError):

@@ -631,7 +631,7 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         mod.PROJECTS = self.root / "MieProjects"
         mod.PROJECTS.mkdir(parents=True, exist_ok=True)
         try:
-            wb = mod.Workbench()
+            wb = mod.Workbench(mod.DEFAULT_CONFIG.copy())
             # Invalid session IDs rejected
             with self.assertRaises(web.HTTPBadRequest):
                 wb.session_dir("../escape")

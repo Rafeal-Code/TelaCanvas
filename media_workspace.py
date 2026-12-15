@@ -16,7 +16,7 @@ import tempfile
 import threading
 import uuid
 from datetime import datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Callable, Iterable
 from urllib.parse import quote
 
@@ -218,7 +218,8 @@ class MediaWorkspace:
         else:
             target = candidate
 
-        if ".." in target.parts:
+        # A Windows project can be opened on a host where "\" is a literal.
+        if ".." in target.parts or ".." in PureWindowsPath(raw_str).parts:
             raise PathSecurityError("路径包含上级跳转")
 
         matched_base: Path | None = None
