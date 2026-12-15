@@ -765,6 +765,58 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => window.telaCanvas.getNode("story").note), "成片已导出 · final.mp4", "完成导出");
   }, { nodes: batchNodes() });
 
+  await caseRun("空态卡内补提示词，校验缺口能定位到字段与端口", async (page) => {
+    await page.locator('nav [data-action="menu"]').click();
+    await page.locator('#nodePicker [data-arg="video"]').click();
+    await page.locator('#nodePicker [data-workflow="video/standard"]').click();
+    await page.waitForTimeout(200);
+    const made = await page.evaluate(() => {
+      const node = window.telaCanvas.getBoard().nodes.at(-1);
+      const card = document.getElementById(node.id);
+      return {
+        id: node.id,
+        submode: node.p.video_submode,
+        type: card.querySelector(".nodeType")?.textContent || "",
+        prompt: Boolean(card.querySelector(".inlinePrompt")),
+        pick: Boolean(card.querySelector('.emptyRow [data-action="pick"]')),
+      };
+    });
+    eq(made.submode, "standard", "新卡显式写入默认工作流");
+    ok(made.type.includes("standard"), "类型行与提交值一致");
+    ok(made.prompt && made.pick, "空态卡内可补提示词与参考");
+
+    await page.locator(`[id="${made.id}"] [data-action="run"]`).click();
+    await page.waitForTimeout(300);
+    const promptIssue = await page.evaluate((id) => {
+      const card = document.getElementById(id);
+      return {
+        invalid: card.classList.contains("invalid"),
+        hint: card.querySelector(".validationHint")?.textContent || "",
+        input: Boolean(card.querySelector(".inlinePrompt.invalid")),
+        port: Boolean(card.querySelector(".port.in.missing")),
+      };
+    }, made.id);
+    ok(promptIssue.invalid && promptIssue.hint.includes("提示词"), "提示词缺口写在卡片内");
+    ok(promptIssue.input && promptIssue.port, "提示词输入框与输入端口同时高亮");
+
+    await page.locator(`[id="${made.id}"] .inlinePrompt`).fill("雨夜霓虹，镜头缓慢推进");
+    await page.locator(`[id="${made.id}"] [data-action="details"]`).click();
+    await page.locator("aside.editor .workflow select").selectOption("video/fl2va");
+    await page.waitForTimeout(200);
+    await page.locator(`[id="${made.id}"] [data-action="run"]`).click();
+    await page.waitForTimeout(300);
+    const refIssue = await page.evaluate((id) => {
+      const card = document.getElementById(id);
+      return {
+        invalid: card.classList.contains("invalid"),
+        hint: card.querySelector(".validationHint")?.textContent || "",
+        port: Boolean(card.querySelector(".port.in.missing")),
+      };
+    }, made.id);
+    ok(refIssue.invalid && refIssue.hint.includes("首帧"), "参考缺口写在卡片内");
+    ok(refIssue.port, "参考缺口高亮输入端口");
+  });
+
   await browser.close();
   return counts;
 }

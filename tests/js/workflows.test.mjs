@@ -16,6 +16,7 @@ import {
   workflowForPayload,
   workflowForRestore,
   workflowMediaFields,
+  workflowMissingField,
   workflowPayloadFields,
   workflowRestoreStripFields,
   workflowValues,
@@ -63,8 +64,13 @@ test("Studio payload maps linked media to each video workflow", () => {
   assert.equal(payload.ref_image, "E:/out/frame.png");
   assert.equal(payload.video_submode, "standard");
   assert.equal(payload.ref_items, undefined);
-  const multi = videoNode({ prompt: "多参" }, ["pic"]);
+  const multi = videoNode({ video_submode: "multiref", prompt: "多参" }, ["pic"]);
   assert.equal(studioAdapter.buildInput(multi, get).video_submode, "multiref");
+  // 没有写入工作流字段的旧卡：显示什么就提交什么
+  const legacy = videoNode({ prompt: "旧卡" }, ["pic"]);
+  const legacyPayload = studioAdapter.buildInput(legacy, get);
+  assert.equal(legacyPayload.video_submode, "standard");
+  assert.equal(legacyPayload.ref_image, "E:/out/frame.png");
 });
 
 test("dub/extend and image inpaint validate their required inputs", () => {
@@ -189,12 +195,13 @@ test("媒体字段白名单与历史复原范围从工作流定义派生", () =>
   assert.equal(workflowForRestore("fl2va").restoreGuard.when, "last_frame");
 });
 
-test("payload 回退到多参合拍，展示仍回退到默认工作流", () => {
-  assert.equal(payloadWorkflowForNode({ k: "video", p: {} }).value, "multiref");
-  assert.equal(payloadWorkflowForNode({ k: "video", p: { video_submode: "ref2va" } }).value, "multiref");
+test("未知或缺失的工作流值回退到展示的默认值", () => {
+  assert.equal(payloadWorkflowForNode({ k: "video", p: {} }).value, "standard");
+  assert.equal(payloadWorkflowForNode({ k: "video", p: { video_submode: "ref2va" } }).value, "standard");
   assert.equal(payloadWorkflowForNode({ k: "video", p: { video_submode: "extend" } }).value, "extend");
   assert.equal(payloadWorkflowForNode({ k: "image", p: {} }).value, "standard");
   assert.equal(workflowForNode({ k: "video", p: {} }).value, "standard");
+  assert.equal(workflowForNode({ k: "video", p: {} }).value, payloadWorkflowForNode({ k: "video", p: {} }).value);
   assert.equal(workflowForPayload("video", { video_submode: "dub" }).value, "dub");
   assert.equal(workflowForPayload("video", {}), null);
   assert.equal(workflowForPayload("image", { image_submode: "inpaint" }).value, "inpaint");
@@ -204,6 +211,17 @@ test("payload 回退到多参合拍，展示仍回退到默认工作流", () => 
   assert.equal(workflowForPayload("hd", {}).kind, "hd");
   assert.equal(workflowForPayload("seedvr", {}), null);
   assert.equal(payloadWorkflowForNode({ k: "seedvr", p: {} }), null);
+});
+
+test("新建生成节点写入默认工作流，缺字段可以定位", () => {
+  assert.equal(createNode("video", 0, 0).p.video_submode, "standard");
+  assert.equal(createNode("image", 0, 0).p.image_submode, "standard");
+  const fl2va = workflowForKind("video").workflows.find((item) => item.value === "fl2va");
+  assert.equal(workflowMissingField(fl2va, {}), "first_frame");
+  assert.equal(workflowMissingField(fl2va, { first_frame: "a.png" }), null);
+  const inpaint = workflowForKind("image").workflows.find((item) => item.value === "inpaint");
+  assert.equal(workflowMissingField(inpaint, {}), "canvas_path");
+  assert.equal(workflowMissingField(workflowForKind("video").workflows[0], {}), null);
 });
 
 test("画布、引擎、存档与属性栏都从单一来源读取工作流", () => {

@@ -142,8 +142,8 @@ export function createNode(k, x, y, links = [], idGen = defaultUid) {
       input_noise_scale: 0,
       latent_noise_scale: 0,
     },
-    video: { aspect: "16:9", mp: "0.5", seconds: 5 },
-    image: { aspect: "16:9", megapixels: "4mp" },
+    video: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" },
+    image: { aspect: "16:9", megapixels: "4mp", image_submode: "standard" },
     mie: {
       aspect: "16:9",
       frames: 107,

@@ -14,7 +14,7 @@ const host = process.env.TELA_PREVIEW_HOST || "0.0.0.0";
 
 const DEMO_NODES = [
   { id: "demo-text", k: "text", x: 20, y: 40, links: [], p: {}, text: "霓虹雨夜，镜头缓慢推进，湿润路面反射招牌。" },
-  { id: "demo-ref", k: "file", x: 20, y: 300, links: [], p: {} },
+  { id: "demo-ref", k: "file", x: 20, y: 300, path: "E:/preview/ref.png", url: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='152' height='96'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2367e8f9'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='152' height='96' fill='url(%23g)'/%3E%3Ccircle cx='112' cy='30' r='14' fill='%23fff' opacity='.55'/%3E%3C/svg%3E", links: [], p: {} },
   { id: "demo-video", k: "video", x: 430, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" } },
   { id: "demo-extend", k: "video", x: 430, y: 380, links: ["demo-text"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "extend" } },
   { id: "demo-image", k: "image", x: 430, y: 720, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", megapixels: "4mp", image_submode: "inpaint" } },

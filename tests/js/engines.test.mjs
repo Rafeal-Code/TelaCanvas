@@ -165,7 +165,8 @@ test("buildInput safely handles multi-arg BoardStore.getNode getter passed to ma
   const twoArgGet = (id, board = store.current) => store.getNode(id, board);
   const input = studioAdapter.buildInput(b.nodes[2], twoArgGet);
   assert.equal(input.prompt, "A neon street");
-  assert.deepEqual(input.ref_items, ["S:/media/ref.png"]);
+  assert.equal(input.video_submode, "standard");
+  assert.deepEqual(input.ref_image, "S:/media/ref.png");
 });
 
 test("api() omits Content-Type on GET, sets JSON Content-Type on POST, and forwards AbortSignal", async () => {

@@ -181,7 +181,7 @@ test("createShotNodes picks per shot, stores s.refs and reports truncation", () 
   const [s, v] = pairs[0];
   assert.deepEqual(s.refs, ["r1", "r2", "r3"]);
   assert.deepEqual(v.links, [s.id, "r1", "r2", "r3"]);
-  assert.equal(v.p.video_submode, undefined);
+  assert.equal(v.p.video_submode, "standard");
   assert.deepEqual(summary.roles, { 角色: 2, 场景: 1, 道具: 0, 通用: 0 });
   assert.equal(summary.truncated, 1);
   assert.equal(summary.refs, 3);

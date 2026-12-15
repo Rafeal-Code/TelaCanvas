@@ -14,8 +14,8 @@ export const WORKFLOW_GROUPS = [
     label: "Tela 视频",
     param: "video_submode",
     defaultValue: "standard",
-    // Unknown or missing submodes used to be sent as 多参合拍; keep that wire behavior.
-    payloadDefault: "multiref",
+    // Missing or unknown submodes resolve to the same default the card shows.
+    payloadDefault: "standard",
     workflows: [
       {
         id: "standard",
@@ -344,6 +344,14 @@ export function validateWorkflowRefs(workflow, payload, counts = {}) {
   }
   for (const rule of workflow?.limits || []) {
     if ((counts[rule.source] || 0) > rule.max) return rule.message;
+  }
+  return null;
+}
+
+// Payload field behind a failed requirement, so the canvas can point at it.
+export function workflowMissingField(workflow, payload = {}) {
+  for (const rule of workflow?.requires || []) {
+    if (!rule.fields.some((field) => payload[field])) return rule.fields[0];
   }
   return null;
 }

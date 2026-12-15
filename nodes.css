@@ -574,6 +574,35 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   width: 15px;
   height: 15px;
 }
+#cards article.gen > .drop.composer {
+  display: grid;
+  gap: 4px;
+  padding: 4px;
+  align-content: center;
+}
+#cards article.gen > .drop.composer .inlinePrompt {
+  width: 100%;
+  height: 42px;
+  min-height: 42px;
+  padding: 4px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: var(--control-fill);
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-xs);
+  line-height: 1.4;
+  resize: vertical;
+}
+#cards article.gen > .drop.composer .emptyRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+#cards article.gen > .drop.composer .emptyRow small {
+  margin-left: auto;
+  color: var(--faint);
+}
 #cards article.gen > .row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(5.25em, 1fr));
@@ -638,8 +667,8 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   border-radius: var(--radius-md);
 }
 #cards .nodeMeta .oneRef img {
-  height: var(--space-6);
-  width: var(--space-10);
+  height: 48px;
+  width: 76px;
   object-fit: cover;
   border-radius: var(--radius-xs);
 }
@@ -657,6 +686,24 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
 #cards .oneRef button:hover { color: var(--key-text); }
 #cards .oneRef .missingThumb + button { display: none; }
 #cards .oneRef .missingThumb { width: var(--space-24); flex: none; }
+:root body #view #cards article.gen.invalid {
+  outline: 2px solid var(--danger);
+  outline-offset: 2px;
+}
+:root body #view #cards article.gen .port.in.missing {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 28%, transparent);
+}
+#cards .validationHint {
+  margin: 0 0 var(--space-2);
+  color: var(--danger);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+#cards .inlinePrompt.invalid {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 22%, transparent);
+}
 #cards article .status {
   --job-accent: var(--ink);
   margin-top: var(--space-3);

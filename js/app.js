@@ -60,7 +60,9 @@ import {
   workflowForRestore,
   workflowGroup,
   workflowHint,
+  workflowMissingField,
   workflowPayloadFields,
+  workflowForPayload,
   workflowRestoreStripFields,
   workflowTitle,
   workflowValues,
@@ -1223,6 +1225,7 @@ function addNode(k, pointer, workflow = "") {
 function removeNodes(ids) {
   const targets = [...new Set(ids)].map(get).filter(Boolean);
   if (!targets.length) return;
+  targets.forEach((n) => clearValidation(n.id));
   if (targets.some((n) => n.batch)) return toast("请先结束托管");
   if (targets.some((n) => n.submissionId)) return toast("请先核对任务提交结果");
   if (targets.some((n) => n.job || n.busy)) return toast("请先取消任务");
@@ -1276,6 +1279,7 @@ function switchKind(id, k) {
   const n = get(id);
   if (n && n.k !== k && !n.job && !n.submissionId && !n.busy && !director.isBusy) {
     snapshot();
+    clearValidation(id);
     switchTakeStack(n, k, store.current.nodes);
     Object.assign(n, createNode(k, n.x, n.y, n.links, uid), {
       id,
@@ -1464,6 +1468,32 @@ function chainHtml(n) {
   return n.k === "video"
     ? `<small class="nativeSize">${esc(computeNativeSize(n, statusStore.studio))}</small>`
     : "";
+}
+
+// Inline prompt state lives on the linked text node when there is one,
+// otherwise on the generation node's own prompt parameter.
+function inlinePromptSource(n) {
+  const linked = (n.links || []).map(get).find((a) => a?.k === "text");
+  return linked ? { node: linked, value: linked.text || "" } : { node: null, value: n.p.prompt || "" };
+}
+
+// Validation feedback stays on the card until the node's inputs change.
+const validationIssues = new Map();
+
+function clearValidation(id) {
+  if (!validationIssues.delete(id)) return;
+  const card = document.getElementById(id);
+  if (!card) return;
+  card.classList.remove("invalid");
+  card.querySelector(".port.in")?.classList.remove("missing");
+  card.querySelector(".validationHint")?.remove();
+  card.querySelector(".inlinePrompt")?.classList.remove("invalid");
+}
+
+function markValidation(n, message, field = "") {
+  validationIssues.set(n.id, { message, field });
+  draw();
+  toast(message);
 }
 
 function writerButtonsHtml(n) {
@@ -1936,7 +1966,7 @@ function kindLabel(n) {
     if (/\.(mp3|wav|flac|ogg|m4a)$/i.test(n.path)) return "REFERENCE · AUDIO";
     return "REFERENCE · IMAGE";
   }
-  if (n.k === "video") return `GENERATE · ${p.video_submode || "ref2va"}`;
+  if (n.k === "video") return `GENERATE · ${workflowForNode(n)?.value || ""}`;
   if (n.k === "image") return "GENERATE · image";
   if (n.k === "mie") return "GENERATE · preview";
   if (n.k === "hd") return `UPSCALE · ${p.target_mp || 2}MP`;
@@ -1971,12 +2001,17 @@ function cardHtml(n, band, pictures) {
       : DEFAULT_VIDEO_SIZE_KEYS),
     "custom",
   ];
-  const emptyMedia = `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
-    k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
-  }</div>`;
+  const issue = validationIssues.get(id);
+  const promptInvalid = issue?.field === "prompt" ? " invalid" : "";
+  const inlineKinds = ["video", "image", "mie", "swap"];
+  const emptyMedia = inlineKinds.includes(k)
+    ? `<div class="drop empty composer"><textarea class="inlinePrompt${promptInvalid}" rows="2" placeholder="写一句提示词…" aria-label="提示词" data-input="inline-prompt" data-node="${esc(id)}">${esc(inlinePromptSource(n).value)}</textarea><div class="emptyRow"><button data-action="pick" data-node="${esc(id)}">${icon("image-plus")}导入参考</button><small>生成结果将在这里显示</small></div></div>`
+    : `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
+        k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
+      }</div>`;
   const versions = g ? takeCount(n) : 0;
   const foot = g
-    ? `<div class="status"></div><div class="nodeActions">${
+    ? `<div class="status">${issue ? `<div class="validationHint" role="alert">${esc(issue.message)}</div>` : ""}</div><div class="nodeActions">${
         n.url
           ? `<div class="resultActions"><button data-action="open-result" data-node="${esc(id)}" aria-label="查看结果" title="查看结果">${icon("external-link")}</button></div>`
           : ""
@@ -2009,11 +2044,11 @@ function cardHtml(n, band, pictures) {
           )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
 
   const titleText = n.shot || workflowTitle(n) || names[k];
-  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k, workflowHint(n))}${body}${
+  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}${issue ? " invalid" : ""}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k, workflowHint(n))}${body}${
     k === "file" ? fileNumberHtml(n, pictures) : ""
   }${
     g
-      ? '<div class="port in"></div>'
+      ? `<div class="port in${issue ? " missing" : ""}"></div>`
       : n.shot && n.links.includes(n.owner)
         ? '<div class="port in" style="pointer-events:none"></div>'
         : ""
@@ -2695,6 +2730,7 @@ window.addEventListener("pointerup", (e) => {
       const [a, b] = temp.reverse ? [target, temp.n] : [temp.n, target];
       snapshot();
       if (toggleConnection(store.current, a.id, b.id)) {
+        clearValidation(b.id);
         if (!panel.hidden && panel.classList.contains("editor") && panel.dataset.node === b.id) {
           details(b.id);
         }
@@ -2793,6 +2829,7 @@ function renderImportIssues() {
 
 function importFiles(anchor, files, e) {
   if (!files.length) return;
+  clearValidation(anchor?.id);
   const { x: left, y: top, z } = store.current;
   const previous = get(selected);
   return mediaImports.start(anchor, files, {
@@ -2896,10 +2933,16 @@ async function runNode(id, owner = store.current, chainKey = "", checkBatch) {
 
   const adapter = getAdapter(n.k);
   const payload = structuredClone(adapter.buildInput(n, findNode));
+  clearValidation(id);
   const upstreamErr = validateUpstreamReady(n, findNode);
-  if (upstreamErr) return toast(upstreamErr);
+  if (upstreamErr) return markValidation(n, upstreamErr);
   const validationErr = adapter.validate(n, payload, findNode);
-  if (validationErr) return toast(validationErr);
+  if (validationErr) {
+    const field = /提示词/.test(validationErr)
+      ? "prompt"
+      : workflowMissingField(workflowForPayload(n.k, payload), payload) || "";
+    return markValidation(n, validationErr, field);
+  }
 
   if (adapter.id !== "studio" && !allowPressure(n, estimateLocalPressure(n))) return;
 
@@ -4808,6 +4851,7 @@ function switchWorkflow(id, token) {
   const kind = workflow.kind || group.kind;
   const current = get(id);
   if (!current) return;
+  clearValidation(id);
   if (current.k !== kind) {
     switchKind(id, kind);
     const next = get(id);
@@ -6320,6 +6364,16 @@ document.addEventListener("input", (e) => {
   const { input: kind, node: nodeId, prop, ref, unit } = target.dataset;
 
   switch (kind) {
+    case "inline-prompt": {
+      const n = get(nodeId);
+      if (!n) return;
+      const source = inlinePromptSource(n);
+      if (source.node) source.node.text = target.value;
+      else n.p.prompt = target.value;
+      clearValidation(n.id);
+      save();
+      return;
+    }
     case "node-prop": {
       const n = get(nodeId);
       if (n) {
