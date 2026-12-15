@@ -574,7 +574,7 @@ class CanvasHost:
                         self._session(request), payload, book_text
                     )
                 elif sub == "/render":
-                    result = await asyncio.to_thread(self.planner.render, payload["clips"])
+                    result = await asyncio.to_thread(self.planner.render, payload.get("clips"))
                 elif sub == "/scene":
                     result = await asyncio.to_thread(
                         self.planner.export_scene, payload["boxes"]
