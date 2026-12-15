@@ -3856,6 +3856,9 @@ let branch = [];
 let folder = "";
 let allFiles = false;
 let treeRun = 0;
+let rootsRun = 0;
+let treeReady = false;
+let activeRoot = "";
 
 const joinWinPath = (a, b) => (a ? `${a}\\${b}` : b);
 
@@ -3879,36 +3882,92 @@ async function repairPaths() {
   }
 }
 
-async function openLib(action) {
-  if (!action && !vault.hidden) return;
-  const items = await libApi("roots", action);
+function closeLib() {
+  rootsRun++;
+  treeRun++;
+  assetRev++;
+  treeReady = false;
+  vault.hidden = true;
+  $('header [data-action="open-lib"]').focus({ preventScroll: true });
+}
+
+vault.addEventListener("keydown", e => {
+  // A focused asset action must not forward Delete / Undo to the selected canvas node.
+  e.stopPropagation();
+  if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
+  e.preventDefault();
+  const query = $("#query");
+  if (query?.value) {
+    query.value = "";
+    query.focus();
+    listAssets();
+  } else closeLib();
+});
+
+function focusLibrary() {
+  vault.querySelector("#query, .libraryEmpty button")?.focus();
+}
+
+function setTreeReady(ready) {
+  treeReady = ready;
+  for (const control of vault.querySelectorAll('#kind, #flat, [data-action="new-folder"]')) {
+    control.disabled = !ready;
+  }
+}
+
+async function openLib(action, retry = false) {
+  if (!action && !vault.hidden && !retry) return focusLibrary();
+  const seq = ++rootsRun;
+  const title = tools => `<div class="title">${icon("folders")}素材库<div class="sp"></div>${tools}<button title="关闭素材库" data-action="close-vault">${icon("x")}</button></div>`;
+  let items;
+  try {
+    items = await libApi("roots", action);
+  } catch {
+    if (seq !== rootsRun) return;
+    treeRun++;
+    assetRev++;
+    treeReady = false;
+    vault.hidden = false;
+    vault.innerHTML = title("") +
+      `<div class="libraryEmpty">${icon("folder-open")}<b role="alert">无法读取素材库</b><p>请检查画布服务，重新读取已接入的目录。</p>${actionBtn("lib-read", "重新读取", "refresh-cw")}</div>`;
+    icons();
+    focusLibrary();
+    return;
+  }
+  if (seq !== rootsRun) return;
   roots = items;
   if (action?.pick || !items.includes(localStorage.activeRoot)) {
     localStorage.activeRoot = items.at(-1) || "";
   }
+  activeRoot = localStorage.activeRoot;
   vault.hidden = false;
   const tools = items.length
     ? '<button title="接入文件夹" data-action="lib-pick">' + icon("folder-plus") + '接入</button><button title="刷新" data-action="lib-refresh">' + icon("refresh-cw") + "</button>"
     : "";
-  vault.innerHTML =
-    `<div class="title">${icon("folders")}素材库<div class="sp"></div>${tools}<button title="关闭素材库" data-action="close-vault">${icon("x")}</button></div>` +
+  vault.innerHTML = title(tools) +
     (items.length
       ? `<div class="row"><input id="query" type="search" aria-label="搜索当前素材库" placeholder="搜索文件名或路径" data-input="lib-query"><select id="kind" aria-label="素材类型" data-change="lib-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></div><div id="tree"></div><div class="row" id="breadcrumb"></div><div class="row" id="vaultTools"><small id="count" role="status">正在读取…</small><button title="在当前目录新建文件夹" data-action="new-folder">${icon("folder-plus")}</button><button id="flat" data-action="toggle-flat">含子目录</button></div><div id="results"><div id="assets"></div><div class="row" id="pages"></div></div>`
       : `<div class="libraryEmpty">${icon("folder-open")}<b>还没有接入文件夹</b><p>从本机浏览图片、视频和音频，<br>拖到画布即可使用。</p>${actionBtn("lib-pick", "接入文件夹", "folder-plus")}</div>`);
   icons();
+  focusLibrary();
   if (items.length) await loadTree(true);
 }
 
 async function loadTree(refresh = false) {
-  if (!$("#tree")) return;
+  if (vault.hidden || !$("#tree")) return;
   const seq = ++treeRun;
   assetRev++;
   assets = [];
+  setTreeReady(false);
+  folder = "";
+  branch = [];
+  if (vault.contains(document.activeElement)) $("#query").focus();
+  $("#breadcrumb").replaceChildren();
   $("#results").inert = false;
   $("#assets").replaceChildren();
   $("#pages").replaceChildren();
   $("#count").textContent = "正在读取…";
-  const root = localStorage.activeRoot;
+  const root = activeRoot;
   const tree = $("#tree");
   tree.innerHTML = "";
   for (const [i, r] of roots.entries()) {
@@ -3935,9 +3994,9 @@ async function loadTree(refresh = false) {
     ]);
   } catch {
     if (seq !== treeRun || !$("#branches")) return;
-    $("#branches").textContent = "无法读取目录，请检查文件夹是否可用。";
+    $("#branches").replaceChildren();
     $("#count").textContent = "读取失败";
-    $("#assets").innerHTML = actionBtn("lib-refresh", "重新读取", "refresh-cw");
+    $("#assets").innerHTML = `<p class="libraryEmpty">请检查文件夹是否可用。${actionBtn("lib-refresh", "重新读取", "refresh-cw")}</p>`;
     icons();
     return;
   }
@@ -3945,13 +4004,14 @@ async function loadTree(refresh = false) {
   folder = localStorage["folder:" + root] || "";
   if (!paths.includes(folder)) folder = "";
   branch = paths.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
+  setTreeReady(true);
   paintTree();
   await listAssets();
 }
 
 function activateRoot(i) {
-  if (roots[i] === localStorage.activeRoot) return browse("");
-  localStorage.activeRoot = roots[i];
+  if (roots[i] === activeRoot && treeReady) return browse("");
+  activeRoot = localStorage.activeRoot = roots[i];
   allFiles = false;
   $("#query").value = "";
   loadTree(true);
@@ -3996,8 +4056,9 @@ function paintTree() {
 }
 
 function browse(path) {
+  if (!treeReady) return;
   folder = path;
-  localStorage["folder:" + localStorage.activeRoot] = path;
+  localStorage["folder:" + activeRoot] = path;
   allFiles = false;
   if ($("#query")) $("#query").value = "";
   for (const s of document.querySelectorAll("#branches summary")) {
@@ -4022,7 +4083,7 @@ function wireFolder(row, path) {
     const key = e.dataTransfer.getData("application/x-tela");
     if (!key) return;
     const a = assets[+key];
-    const root = localStorage.activeRoot;
+    const root = activeRoot;
     if (!a || a.rel === joinWinPath(path, a.name)) return;
     if (
       !confirm(
@@ -4032,31 +4093,36 @@ function wireFolder(row, path) {
       return;
     }
     await vaultApi("move", { root, folder: path, file: a.rel });
-    await loadTree(true);
+    if (root === activeRoot) await loadTree(true);
     await repairPaths();
     toast("已移动 " + a.name);
   });
 }
 
 async function newFolder() {
-  const name = prompt(`在 ${folder || localStorage.activeRoot} 下新建文件夹`)?.trim();
+  if (!treeReady) return;
+  const root = activeRoot;
+  const current = folder;
+  const name = prompt(`在 ${current || root} 下新建文件夹`)?.trim();
   if (!name) return;
-  await vaultApi("mkdir", { root: localStorage.activeRoot, folder, name });
-  localStorage["folder:" + localStorage.activeRoot] = joinWinPath(folder, name);
+  await vaultApi("mkdir", { root, folder: current, name });
+  if (!treeReady || root !== activeRoot || current !== folder) return;
+  localStorage["folder:" + root] = joinWinPath(current, name);
   $("#query").value = "";
   allFiles = false;
   await loadTree();
 }
 
 async function listAssets(skip = 0) {
-  if (!$("#tree")) return;
+  if (!treeReady || !$("#tree")) return;
   const seq = ++assetRev;
-  const root = localStorage.activeRoot;
+  const root = activeRoot;
   const q = $("#query").value.trim();
   const kind = $("#kind").value;
   const deep = allFiles || !!q;
   $("#flat").textContent = allFiles ? "按目录" : "全库平铺";
   $("#flat").setAttribute("aria-pressed", String(allFiles));
+  if ($("#results").contains(document.activeElement) || $("#breadcrumb").contains(document.activeElement)) $("#query").focus();
   $("#breadcrumb").innerHTML =
     `<button data-action="browse-root" title="返回根目录">${icon("home")}</button>` +
     `<span title="${esc(folder)}">${esc(q ? "全库搜索" : allFiles ? "全部素材" : folder || "根目录")}</span>` +
@@ -4143,7 +4209,7 @@ function putAsset(i, e) {
   store.notify("put-asset");
   draw();
   if (!e) {
-    if (innerWidth <= 760) vault.hidden = true;
+    if (innerWidth <= 760) closeLib();
     fit();
   }
   toast((n === dest ? "已重新关联 · " : "已添加到画布 · ") + a.name);
@@ -5368,7 +5434,7 @@ document.addEventListener("click", (e) => {
     case "fit": return fit();
     case "close-panel": return closePanel();
     case "close-dialog": btn.closest("dialog")?.close(); return;
-    case "close-vault": vault.hidden = true; return;
+    case "close-vault": return closeLib();
     case "change-board": return Number(arg) === store.db.index ? closePanel() : changeBoard(Number(arg));
     case "rename-board": return renameBoard();
     case "duplicate-board": return duplicateCurrentBoard();
@@ -5500,6 +5566,7 @@ document.addEventListener("click", (e) => {
     case "float-stats-on": return floatStats(true);
     case "float-stats-off": return floatStats(false);
     case "lib-pick": return openLib({ pick: true });
+    case "lib-read": return openLib(undefined, true);
     case "lib-refresh": return loadTree(true);
     case "activate-root": return activateRoot(Number(idx));
     case "detach-root": return detachRoot(Number(idx));

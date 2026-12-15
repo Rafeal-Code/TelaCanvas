@@ -197,6 +197,7 @@ export async function runImportRetrySuite({ base, chromePath }) {
     const library = page.locator("#vault");
     const connect = library.getByRole("button", { name: "接入文件夹" });
     await connect.waitFor();
+    eq(await connect.evaluate(button => document.activeElement === button), true, "空库焦点落在接入入口");
     eq(await library.locator('[data-action="lib-refresh"]').count(), 0, "空库不显示无效刷新入口");
     await shot("empty-library");
     connected = true;
@@ -222,8 +223,139 @@ export async function runImportRetrySuite({ base, chromePath }) {
     eq(await page.locator("#toast").textContent(), "已添加到画布 · recovered.png", "添加成功反馈素材名称");
     eq(errors, [], "素材库交互无脚本错误");
     pass("空库接入、读取失败重试、窄屏搜索与添加");
+    await page.close();
+    await librarySafety(browser, base, eq, pass);
     return counts;
   } finally {
     await browser.close();
   }
+}
+
+async function librarySafety(browser, base, eq, pass) {
+  const page = await browser.newPage({ colorScheme: "dark", viewport: { width: 1280, height: 800 } });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route(url => url.origin !== base, route => route.abort());
+  await page.addInitScript(() => {
+    localStorage.activeRoot = "A";
+    localStorage["folder:A"] = "subA";
+  });
+  const methods = [];
+  const old = Promise.withResolvers();
+  const pendingB = Promise.withResolvers();
+  const loads = [];
+  let failB = true;
+  await page.route(base + "/lib/roots", async route => {
+    methods.push(route.request().method());
+    if (methods.length === 1) {
+      await old.promise;
+      return route.fulfill({ json: ["stale"] });
+    }
+    if (methods.length === 3 || route.request().method() === "POST") {
+      return route.fulfill({ status: 503, json: { detail: "mock internal" } });
+    }
+    return route.fulfill({ json: ["A", "B"] });
+  });
+  await page.route(base + "/vault/tree?*", async route => {
+    if (new URL(route.request().url()).searchParams.get("root") === "A") return route.fulfill({ json: ["subA"] });
+    if (failB) {
+      await pendingB.promise;
+      return route.fulfill({ status: 503, json: { detail: "offline" } });
+    }
+    return route.fulfill({ json: [] });
+  });
+  await page.route(base + "/lib/search?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    if (!params.has("refresh")) loads.push([params.get("root"), params.get("folder")]);
+    return route.fulfill({ json: { items: [], total: 0 } });
+  });
+  await page.route(base + "/image.png*", route => route.fulfill(asset));
+  await page.route(base + "/vault/browse?*", route => {
+    const params = new URL(route.request().url()).searchParams;
+    loads.push([params.get("root"), params.get("folder")]);
+    return route.fulfill({ json: {
+      total: 1, items: [{ rel: "image.png", name: "image.png", path: "mock/image.png", kind: "image", url: "/image.png" }],
+    } });
+  });
+  await page.goto(base);
+  const open = page.locator('header [data-action="open-lib"]');
+  const vault = page.locator("#vault");
+  const query = vault.getByRole("searchbox");
+  const add = vault.locator('[data-action="put-asset"]');
+  const focused = control => control.evaluate(el => el === document.activeElement);
+  const shot = name => page.screenshot({ animations: "disabled", path: artifactPath("screenshots/library-" + name + ".png") });
+  const first = page.waitForRequest(base + "/lib/roots");
+  await open.click();
+  const request = await first;
+  await open.click();
+  await add.waitFor();
+  eq(await focused(query), true, "接入后默认聚焦搜索");
+  await page.keyboard.press("Escape");
+  eq(await focused(open), true, "关闭后归焦顶栏");
+  old.resolve();
+  await (await request.response()).finished();
+  await page.evaluate(() => new Promise(requestAnimationFrame));
+  eq(await vault.isVisible(), false, "旧目录响应不能重新打开素材库");
+  eq(await page.evaluate(() => localStorage.activeRoot), "A", "旧目录响应不能覆盖当前目录");
+  pass("两次读取目录，关闭后忽略迟到响应");
+
+  await open.click();
+  const retry = vault.getByRole("button", { name: "重新读取" });
+  await retry.waitFor();
+  eq(await focused(retry), true, "首次读取失败后可以直接回车重试");
+  await shot("roots-error");
+  await retry.press("Enter");
+  await add.waitFor();
+  eq(methods.slice(-2), ["GET", "GET"], "获取目录失败后只重试读取");
+  await add.click();
+  const ids = () => page.evaluate(() => window.telaCanvas.getBoard().nodes.map(n => n.id));
+  const saved = await ids();
+  eq(await focused(add), true, "添加后焦点仍在素材操作按钮");
+  await page.keyboard.press("Delete");
+  eq(await ids(), saved, "素材库内 Delete 不删除画布节点");
+  await page.keyboard.press("Control+z");
+  eq(await ids(), saved, "素材库内撤销不作用于画布");
+  await query.fill("needle");
+  await vault.getByText(/没有匹配的素材/).waitFor();
+  await page.keyboard.press("Escape");
+  await add.waitFor();
+  eq(await query.inputValue(), "", "第一次 Esc 清空搜索");
+  await add.press("Escape");
+  eq(await vault.isVisible(), false, "第二次 Esc 收起素材库");
+  eq(await focused(open), true, "素材操作按钮退出后归焦顶栏");
+  pass("素材库快捷键不影响背后的画布");
+
+  await open.click();
+  await add.waitFor();
+  await vault.locator('[data-action="lib-pick"]').click();
+  await retry.waitFor();
+  eq(await focused(retry), true, "接入失败后可以直接回车读取目录");
+  await retry.press("Enter");
+  await add.waitFor();
+  eq(methods.slice(-2), ["POST", "GET"], "重试只读目录，绝不重放接入操作");
+  eq(await vault.locator("#breadcrumb span").textContent(), "subA", "恢复 A 的上次目录");
+  const start = loads.length;
+  await vault.locator('[data-action="activate-root"][data-idx="1"]').click();
+  const mkdir = vault.locator('[data-action="new-folder"]');
+  eq(await mkdir.isDisabled(), true, "新目录就绪前禁止创建文件夹");
+  eq(await vault.locator("#kind").isDisabled(), true, "新目录就绪前禁止切换类型");
+  eq(await vault.locator("#breadcrumb").textContent(), "", "不再显示旧目录");
+  await vault.locator("#kind").dispatchEvent("change");
+  await query.fill("pending");
+  pendingB.resolve();
+  await retry.waitFor();
+  await query.fill("later");
+  await query.press("Escape");
+  await shot("tree-error");
+  eq(await retry.isVisible(), true, "搜索和清空都不覆盖目录重试入口");
+  eq(await mkdir.isDisabled(), true, "树失败禁止在旧路径新建目录");
+  failB = false;
+  await retry.click();
+  await add.waitFor();
+  eq(loads.slice(start), [["B", ""]], "新根目录只读 B 根，不请求 B/subA");
+  eq(await mkdir.isEnabled(), true, "树恢复后可操作");
+  eq(errors, [], "素材库读取恢复无脚本异常");
+  pass("目录读取失败只读重试，切根不串路径");
+  await page.close();
 }
