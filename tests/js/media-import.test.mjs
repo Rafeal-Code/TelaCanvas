@@ -1,6 +1,19 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createMediaImports, importProblem, linkImportedFile } from "../../js/media-import.js";
+import { createMediaImports, importProblem, linkImportedFile, replaceFileMedia } from "../../js/media-import.js";
+
+test("replacing Mie history media detaches the old attempt, refreshing its URL preserves it", () => {
+  const result = { session_id: "session", attempt_id: "a" };
+  const target = { id: "ref", k: "file", note: "keep", result, path: "D:\\Mie\\clip.mp4", url: "/old" };
+  replaceFileMedia(target, { path: "d:/mie/clip.mp4", url: "/library" });
+  assert.equal(target.result, result);
+  assert.equal(target.url, "/library");
+  replaceFileMedia(target, { path: "E:/other/clip.mp4", url: "/other" });
+  assert.deepEqual(target, { id: "ref", k: "file", note: "keep", path: "E:/other/clip.mp4", url: "/other" });
+  const missingPath = { result, url: "/original" };
+  replaceFileMedia(missingPath, { path: "D:/Mie/new.mp4", url: "/new" });
+  assert.equal(missingPath.result, undefined);
+});
 
 function setup(upload) {
   const target = { k: "file", id: "r", path: "old", url: "/old" };

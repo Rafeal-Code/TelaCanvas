@@ -8,6 +8,18 @@ export function importProblem(error) {
   return "没有收到可用的素材，请重试或重新选择。";
 }
 
+// Mie history binds a file node to one specific preview. A new file cannot
+// inherit that attempt, but a refreshed library URL for the same file can.
+export function replaceFileMedia(node, { path, url }) {
+  const identity = value => {
+    if (typeof value !== "string") return "";
+    const normalized = value.replaceAll("\\", "/");
+    return /^(?:[a-z]:\/|\/\/)/i.test(normalized) ? normalized.toLowerCase() : normalized;
+  };
+  if (!path || identity(path) !== identity(node.path)) delete node.result;
+  Object.assign(node, { path, url });
+}
+
 export function linkImportedFile(target, siblings, position, id) {
   const next = siblings.slice(position + 1).find(other => target.links.includes(other));
   if (next) target.links.splice(target.links.indexOf(next), 0, id);

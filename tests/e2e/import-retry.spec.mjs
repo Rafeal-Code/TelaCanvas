@@ -37,6 +37,7 @@ export async function runImportRetrySuite({ base, chromePath }) {
       const second = structuredClone(board);
       second.title = "第二张";
       second.nodes[0].url = "/deleted.png";
+      second.nodes[0].result = { session_id: "old", attempt_id: "a1" };
       localStorage.telaBoards = JSON.stringify({ index: 0, boards: [board, second] });
     });
     const posts = [];
@@ -136,11 +137,53 @@ export async function runImportRetrySuite({ base, chromePath }) {
     eq(await state(), ["mock/recovered.png", "清晨", ["mock/recovered.png"]], "拖入素材库文件重连当前节点");
     eq(await page.locator("#cards .fileNode").count(), 1, "关联不创建额外节点");
     eq(posts.length, 4, "本地素材库重新关联不要求 Studio");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("ref1").result), undefined, "素材库替换后不沿用旧来源");
     await shot("library");
     await page.keyboard.press("Control+z");
     eq(await state(), original, "撤销恢复旧引用");
     eq(errors, [], "页面无异常");
     pass("从素材库拖入离线文件原位恢复");
+    await page.locator('[data-action="close-vault"]').click();
+    await page.route(base + "/m/api/sessions", r => r.fulfill({ json: [{ id: "s1", title: "旧预览" }] }));
+    await page.route(base + "/m/api/sessions/s1", r => r.fulfill({ json: {
+      id: "s1", attempts: [{ id: "a1", video_url: "/media/s1/old.mp4", status: "done" }],
+    } }));
+    await page.route(base + "/prod/catalog", r => r.fulfill({ json: { items: [], trash: [] } }));
+    await page.route(base + "/m/api/health", r => r.fulfill({ json: { ok: true } }));
+    const refinements = [];
+    await page.route(base + "/m/api/sessions/*/refine", r => {
+      refinements.push([new URL(r.request().url()).pathname, r.request().postDataJSON().attempt_id]);
+      return r.fulfill({ json: { job: { id: "mock-hd", session_id: "s1", refine_id: "r1" } } });
+    });
+    await page.locator('header [data-action="history-panel"]').click();
+    await page.getByRole("button", { name: "接重建" }).click();
+    await page.keyboard.press("Escape");
+    const reference = () => page.evaluate(() => {
+      const canvas = window.telaCanvas;
+      const hd = canvas.getBoard().nodes.find(n => n.k === "hd");
+      return canvas.getNode(hd.links[0]);
+    });
+    const before = await reference();
+    eq(before.result, { session_id: "s1", attempt_id: "a1" }, "历史预览带有重建会话");
+    await choose(page.locator('article[id="' + before.id + '"] .fileFoot button'), ["replacement.png"]);
+    await retry.waitFor();
+    eq((await reference()).result, before.result, "失败时保持会话");
+    online = true;
+    await retry.click();
+    await retry.waitFor({ state: "hidden" });
+    const after = await reference();
+    eq([after.id, after.path, after.result], [before.id, "replacement.png", undefined], "替换成功时清除失效的会话");
+    await page.locator(".hd .run").click();
+    await page.getByText("需要先生成或从历史导入 Mie 预览").waitFor();
+    eq(refinements, [], "替换后不会重建旧预览");
+    await page.keyboard.press("Control+z");
+    eq((await reference()).result, before.result, "撤销重新关联恢复原会话");
+    const submit = page.waitForResponse("**/m/api/sessions/*/refine");
+    await page.locator(".hd .run").click();
+    await submit;
+    eq(refinements, [["/m/api/sessions/s1/refine", "a1"]], "撤销后可重建原预览");
+    eq(errors, [], "历史素材重试无脚本异常");
+    pass("Mie 旧预览更换文件后不再误提交旧会话，撤销后恢复");
     return counts;
   } finally {
     await browser.close();

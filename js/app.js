@@ -111,7 +111,7 @@ import { createSetupView } from "./setup-view.js";
 import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
 import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, mediaPaths, parseBackup, saveLabel } from "./persistence.js";
 import { createWireRenderer } from "./wires.js";
-import { createMediaImports, linkImportedFile } from "./media-import.js";
+import { createMediaImports, linkImportedFile, replaceFileMedia } from "./media-import.js";
 import { activeHistoryJobs, historyDate as dateOf, loadHistory } from "./history.js";
 import { jobFeedback } from "./job-feedback.js";
 import { visiblePoll } from "./visible-poll.js";
@@ -2550,7 +2550,7 @@ function commitFiles(batch, { board: owner, target }, results) {
   store.snapshot(owner);
   for (const { i, path, url } of results) {
     if (replace && i === 0) {
-      Object.assign(target, { path, url });
+      replaceFileMedia(target, { path, url });
       batch.siblings[i] = target.id;
       continue;
     }
@@ -3987,7 +3987,7 @@ function putAsset(i, e) {
     B.nodes.push(n);
   }
   if (n === dest) mediaImports.supersede(dest);
-  Object.assign(n, { url: a.url, path: a.path });
+  replaceFileMedia(n, a);
   selected = n.id;
   store.notify("put-asset");
   draw();
