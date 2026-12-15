@@ -58,6 +58,10 @@ export async function runPreferencesSuite({ base, chromePath }) {
         return [x, y, width, height];
       }));
       const initial = await frame();
+      const capture = name => page.screenshot({
+        animations: "disabled",
+        path: artifactPath("screenshots/preferences-" + name + "-" + colorScheme + ".png"),
+      });
       const checkPanel = async (i) => {
         eq(await frame(), initial, "切页和滚动时弹窗、导航及关闭按钮位置不变");
         eq(await dialog.getByRole("tabpanel").evaluate(panel => {
@@ -67,6 +71,23 @@ export async function runPreferencesSuite({ base, chromePath }) {
         }), [String(i), "true", true, true, true], "页签与可见内容对应，无横向溢出");
       };
       await checkPanel(0);
+      eq(await tabs.evaluateAll(items => new Set(items.map(el => el.offsetTop)).size), 1,
+        "360px 及桌面默认字号时四个页签同一行");
+      if (width >= 1366) {
+        eq(await dialog.locator("#appearance").evaluate(el => el.scrollHeight <= el.clientHeight), true,
+          "桌面默认字号无需滚动即可使用外观快捷操作");
+      }
+      await capture("appearance");
+      const size = dialog.locator("#prefSize");
+      const initialSize = await size.inputValue();
+      await size.press("End");
+      eq(await size.inputValue(), "22", "可用键盘调到最大字号");
+      await checkPanel(0);
+      eq(await dialog.locator("#appearance > button").evaluateAll(items => {
+        const [library, board] = items.map(el => el.getBoundingClientRect());
+        return library.right < board.left || library.bottom < board.top;
+      }), true, "大字号下素材库与新建工作流入口不重叠");
+      await size.fill(initialSize);
       const classic = dialog.locator(".swatches:not(.skins) i");
       eq(await classic.evaluateAll(items => new Set(items.map(el => getComputedStyle(el).backgroundImage)).size),
         4, "经典配色预览必须可区分");
@@ -84,9 +105,11 @@ export async function runPreferencesSuite({ base, chromePath }) {
       await dialog.getByRole("button", { name: "重试" }).press("Enter");
       await dialog.locator("#sourceType").waitFor();
       await checkPanel(1);
+      await capture("provider");
       await page.keyboard.press("ArrowRight");
       await dialog.locator("#modelSource").waitFor();
       await checkPanel(2);
+      await capture("studio");
       offline = true;
       await page.keyboard.press("End");
       await alert.waitFor();
@@ -94,8 +117,15 @@ export async function runPreferencesSuite({ base, chromePath }) {
       offline = false;
       await dialog.getByRole("button", { name: "重新检测" }).press("Enter");
       const install = dialog.locator('[data-install-kind="mie"]');
+      await install.waitFor();
+      await capture("checks");
       await install.scrollIntoViewIfNeeded();
       await checkPanel(3);
+      await capture("install");
+      if (width >= 1366) {
+        eq(await dialog.locator(".pkg strong").evaluateAll(items => new Set(items.map(el => el.offsetTop)).size),
+          1, "并排显示的安装卡片状态对齐");
+      }
       eq(await tabs.last().evaluate(tab => !!tab.matches(":focus-visible")), true, "重新检测后仍显示键盘焦点");
       const recheck = dialog.locator('[data-setup-act="recheck"]');
       await page.mouse.move(1, 1);
@@ -103,7 +133,8 @@ export async function runPreferencesSuite({ base, chromePath }) {
         const ratio = await control.evaluate(contrast);
         eq(ratio >= 4.5, true, label + " 对比度 " + ratio.toFixed(2));
       };
-      for (const name of ["graphite", "signal", "cobalt", "clay", "frontier", "press", "studio"]) {
+      const palettes = ["graphite", "signal", "cobalt", "clay", "frontier", "press", "studio"];
+      for (const name of palettes) {
         await page.evaluate(name => window.telaCanvas.applyPalette(name), name);
         await readable(recheck, name + " 重新检测");
         await readable(install, name + " 下载并安装");
@@ -115,6 +146,13 @@ export async function runPreferencesSuite({ base, chromePath }) {
       await readable(recheck, "重新检测悬停");
       await tabs.last().press("Home");
       await checkPanel(0);
+      const selected = dialog.locator('.swatches [aria-pressed="true"]');
+      for (const name of palettes) {
+        await page.evaluate(name => window.telaCanvas.applyPalette(name), name);
+        eq(await selected.getAttribute("data-swatch"), name, "显示当前配色 " + name);
+        await readable(selected, name + " 选中配色");
+        await readable(tabs.first(), name + " 选中页签");
+      }
       await dialog.locator('[data-swatch="signal"]').click();
       eq(await color.inputValue(), "#39525D", "切换主题和页签不丢失自定义配色");
       await page.keyboard.press("Escape");

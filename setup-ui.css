@@ -1,3 +1,144 @@
+/* Fixed chrome, with only the active settings panel scrolling. */
+:root body #preferences {
+  --pref-text: max(var(--text-sm), calc(var(--size, var(--text-lg)) - 3px));
+  --pref-label: max(var(--text-md), var(--pref-text));
+  /* The UA's em-based dialog limit otherwise changes the frame with the font slider. */
+  max-width: none;
+  background: color-mix(in srgb, var(--surface-glass) 30%, var(--sheet));
+  border-color: var(--surface-edge);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--surface-shadow), var(--surface-inset);
+  backdrop-filter: var(--glass-blur);
+  font-size: var(--pref-text);
+}
+#preferences::backdrop {
+  background: color-mix(in srgb, light-dark(var(--ink), var(--canvas)) 26%, transparent);
+  backdrop-filter: blur(var(--space-1));
+}
+#preferences > .title { font-size: max(var(--text-lg), var(--pref-label)); }
+#preferences :is(button, select, a) {
+  gap: var(--space-2);
+  border-radius: var(--radius-ctrl);
+}
+#preferences .prefTabs {
+  border-radius: var(--radius-lg);
+  background: var(--control-fill);
+}
+#preferences .prefTabs button {
+  color: var(--muted);
+  font-size: var(--pref-text);
+}
+:root #preferences .prefTabs .active {
+  background: var(--sheet);
+  box-shadow: var(--control-shadow);
+}
+#preferences .prefTabs button:not(.active):hover { color: var(--ink); }
+#preferences :is(#provider input, input[type="search"], select):not(:where(#paintContent *)) {
+  min-height: var(--control-height);
+  padding: var(--space-2) var(--space-3);
+  background: var(--input);
+  border: 1px solid var(--surface-edge);
+  border-radius: var(--radius-ctrl);
+  box-shadow: var(--control-shadow);
+  line-height: 1.35;
+}
+#preferences input::placeholder { color: var(--muted); }
+#preferences :is(#provider input, input[type="search"], select):hover {
+  border-color: var(--line-strong);
+}
+#preferences :is(#provider input, input[type="search"], select):focus-visible {
+  border-color: var(--key-text);
+}
+#preferences :is(#provider, #appearance) label:not(:where(#paintContent label)) {
+  font-size: var(--pref-text);
+  font-weight: 600;
+  margin-block: var(--space-4) var(--space-2);
+}
+#preferences :is(#provider, #appearance) > label:first-child,
+#preferences #appearance .prefOptions label { margin-top: 0; }
+#preferences :is(#provider, #modelCheck, #setupPanel) small {
+  font-size: max(var(--text-xs), calc(var(--pref-text) - 1px));
+}
+
+/* Appearance */
+#preferences .swatches button {
+  position: relative;
+  justify-content: flex-start;
+  text-wrap: balance;
+  font-size: var(--pref-text);
+  padding: var(--space-2);
+  background: var(--sheet);
+  border-color: var(--surface-edge);
+  box-shadow: var(--control-shadow);
+}
+#preferences .swatches button:hover { border-color: var(--key-text); }
+#preferences .swatches i {
+  width: 100%;
+  border-radius: var(--radius-sm);
+}
+#preferences .swatches.skins i { height: var(--space-10); }
+#preferences .swatches button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--key) 8%, var(--sheet));
+}
+#preferences .swatches button[aria-pressed="true"]::after {
+  content: "✓" / "";
+  position: absolute;
+  inset: var(--space-1) var(--space-1) auto auto;
+  width: var(--space-5);
+  line-height: var(--space-5);
+  font-size: var(--text-md);
+  border-radius: var(--radius-full);
+  box-shadow: 0 0 0 2px var(--sheet);
+  background: var(--action);
+  color: var(--actionText);
+}
+#preferences #paintEditor {
+  padding: var(--space-2) var(--space-3);
+  border-color: var(--surface-edge);
+  box-shadow: var(--control-shadow);
+  background: var(--sheet);
+}
+#preferences #paintEditor summary { font-size: var(--pref-text); }
+#preferences #paintEditor summary:hover { color: var(--key-text); }
+#preferences #paintContent :is(label, .paintBar button, .previewCard) {
+  font-size: max(var(--text-xs), calc(var(--pref-text) - 1px));
+}
+#preferences #paintContent .paintBar button { min-height: var(--space-8); }
+#preferences #prefSize { height: var(--control-height); }
+#preferences #fontNum { color: var(--key-text); }
+#preferences #appearance > hr {
+  margin: var(--space-4) 0 var(--space-3);
+  border-color: var(--surface-edge);
+}
+#preferences #appearance > button {
+  display: inline-flex;
+  margin: 0 var(--space-2) var(--space-2) 0;
+}
+
+/* Model connection */
+#preferences #provider { padding-inline: max(var(--space-1), (100% - 38rem) / 2); }
+#preferences #provider small {
+  display: block;
+  margin-top: var(--space-2);
+}
+#preferences #dsArea a {
+  display: inline-flex;
+  padding: var(--space-1);
+  color: var(--key-text);
+}
+#preferences #provider .modelActions {
+  padding-top: var(--space-4);
+  border-top: 1px solid var(--surface-edge);
+  margin: var(--space-5) 0 var(--space-2);
+  gap: var(--space-2);
+}
+#providerMsg:not(:empty) {
+  padding: var(--space-2) var(--space-3);
+  background: var(--input);
+  border-radius: var(--radius-ctrl);
+}
+
+/* Studio and local setup */
 #modelCheck .row {
   flex-wrap: wrap;
 }
@@ -6,14 +147,41 @@
 }
 #setupPanel {
   line-height: 1.6;
-  font-size: var(--text-md);
+  font-size: var(--pref-text);
   overflow-wrap: anywhere;
 }
 .checkLine {
   display: grid;
-  grid-template-columns: 5em 1.4em 1fr;
+  grid-template-columns: 4.5em var(--space-5) minmax(0, 1fr);
+  gap: var(--space-2);
   padding: var(--space-2) 0;
-  border-bottom: 1px solid var(--edge);
+  border-bottom: 1px solid var(--surface-edge);
+}
+.checkLine :is(.pass, .attention) {
+  background: color-mix(in srgb, currentColor 10%, var(--sheet));
+  border-radius: var(--radius-full);
+  line-height: var(--space-5);
+  text-align: center;
+  align-self: start;
+  font-weight: 600;
+}
+#setupPanel > small {
+  display: block;
+  margin-block: var(--space-2) var(--space-4);
+}
+#preferences #modelCheck { font-size: var(--pref-text); }
+#preferences :is(.setupTop > b, .pkg > b, #modelCheck strong) {
+  font-size: var(--pref-label);
+}
+#preferences .readiness span {
+  padding: var(--space-1) var(--space-2);
+  border-color: transparent;
+  background: var(--input);
+  border-radius: var(--radius-md);
+}
+#preferences .readiness .available {
+  background: color-mix(in srgb, var(--success) 10%, var(--sheet));
+  color: var(--success);
 }
 .pass {
   color: var(--success);
@@ -40,12 +208,17 @@
   width: auto;
   max-width: 100%;
 }
-#preferences :is(.setupTop, .bundles, .studioActions, .prefError, #modelCheck) button:not(.dark) {
-  color: var(--key-text);
-  background: color-mix(in srgb, var(--key) 10%, var(--sheet));
+#preferences section button:not(:where(#paintEditor button, .swatches button)) {
+  min-height: var(--control-height);
   padding: var(--space-2) var(--space-3);
 }
-#preferences :is(.setupTop, .bundles, .studioActions, .prefError, #modelCheck) button:not(.dark):enabled:hover {
+#preferences #appearance > button,
+#preferences :is(.setupTop, .studioActions, .prefError, #modelCheck, #provider) button:not(.dark) {
+  color: var(--key-text);
+  background: color-mix(in srgb, var(--key) 10%, var(--sheet));
+}
+#preferences #appearance > button:hover,
+#preferences :is(.setupTop, .studioActions, .prefError, #modelCheck, #provider) button:not(.dark):enabled:hover {
   background: color-mix(in srgb, var(--key) 16%, var(--sheet));
 }
 #preferences :is(.setupTop, .pkg, #provider) .dark,
@@ -53,6 +226,8 @@
   background: var(--action);
   color: var(--actionText);
   border-color: transparent;
+  box-shadow: var(--control-shadow), var(--surface-inset);
+  font-weight: 600;
 }
 #preferences :is(.setupTop, .pkg, #provider) .dark:enabled:hover,
 #preferences #modelCheck .bundles button[aria-pressed="true"]:hover {
@@ -70,10 +245,12 @@
 .pkg,
 #downloadHub {
   padding: var(--space-4);
-  border: 1px solid var(--edge);
+  border: 1px solid var(--surface-edge);
   border-radius: var(--radius-lg);
-  margin: var(--space-2) 0;
+  box-shadow: var(--control-shadow);
+  background: var(--sheet);
 }
+#downloadHub { margin: var(--space-3) 0; }
 .pkg {
   display: flex;
   flex-direction: column;
@@ -83,6 +260,11 @@
   margin: 0;
   flex: 1;
 }
+.pkg strong {
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--surface-edge);
+}
+#downloadHub .setupTop:has(+ #downloadProgress:empty) { margin-bottom: 0; }
 #downloadHub .setupTop:first-child {
   margin-top: 0;
 }
@@ -108,7 +290,7 @@
 }
 .pendingModels label:not([hidden]) {
   display: grid;
-  grid-template-columns: 22px 1fr auto;
+  grid-template-columns: var(--space-5) minmax(0, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
   border-top: 1px solid var(--edge);
@@ -117,19 +299,60 @@
   cursor: pointer;
   color: var(--ink);
 }
-.pendingModels label:has(:checked) {
-  background: var(--selected);
+#preferences .pendingModels label:has(:checked) {
+  background: color-mix(in srgb, var(--key) 8%, var(--sheet));
+  color: var(--ink);
+  border-radius: var(--radius-md);
 }
 .pendingModels small {
   display: block;
 }
 .pendingModels input[type="checkbox"] {
-  width: 16px !important;
-  height: 16px;
+  width: var(--space-4);
+  height: var(--space-4);
   accent-color: var(--key);
 }
 #modelCheck .modelList {
   max-height: 24vh;
+}
+@media (min-width: 680px) {
+  #preferences #appearance:not([hidden]) {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--space-4) var(--space-3);
+    align-content: start;
+    align-items: center;
+  }
+  #preferences #appearance > label:not(.artSetting) { margin: 0; }
+  #preferences #appearance > .artSetting {
+    grid-column: 2;
+    margin: 0;
+  }
+  #preferences #appearance > :is(#paintEditor, .prefOptions, hr) {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  #preferences #appearance > button {
+    margin: 0;
+    justify-self: start;
+    white-space: nowrap;
+  }
+  .pkg {
+    display: grid;
+    grid-row: span 5;
+    grid-template-rows: subgrid;
+    align-items: start;
+  }
+}
+@media (min-width: 360px) and (max-width: 480px) {
+  #preferences .prefTabs { grid-template-columns: 0.7fr 1.15fr 1.15fr 1fr; }
+  #preferences .prefTabs button { font-size: var(--text-sm); }
+}
+@media (max-width: 480px) {
+  #preferences .swatches.skins button {
+    padding-inline: var(--space-1);
+    font-size: min(var(--pref-text), var(--text-lg));
+  }
 }
 #cards article .pixelNote[data-mp="resolution"] {
   font-size: 0.88em;
