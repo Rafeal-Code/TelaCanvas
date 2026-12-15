@@ -184,8 +184,8 @@ test("mieAdapter.poll handles missing record, studioAdapter.cancel guards missin
     },
     statusStore: { mieProjects: "" },
   });
-  assert.equal(pollRes.status, "error");
-  assert.match(pollRes.error, /未在 Mie 会话/);
+  assert.equal(pollRes.status, "unknown");
+  assert.match(pollRes.reason, /未找到产出记录/);
 
   // studioAdapter.cancel must not throw when queue or queue.pending is absent
   const vidNode = createNode("video", 0, 0);

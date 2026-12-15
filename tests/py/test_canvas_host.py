@@ -1,6 +1,7 @@
 import asyncio
 import json
 import os
+import socket
 import sys
 import tempfile
 import unittest
@@ -479,6 +480,44 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r_trav.status, 400, bad_url)
         r_missing = await self.main_client.get("/prod/frame/frame_000000000000.png")
         self.assertEqual(r_missing.status, 404)
+
+    async def test_setup_models_reports_offline_studio_with_actionable_503(self) -> None:
+        # Reserve a port, then close it so nothing listens on it (Studio offline).
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            dead_port = sock.getsockname()[1]
+        gateway = StudioGateway(
+            self.canvas_host.workspace,
+            self.canvas_host.probe,
+            self.canvas_host.supervisor,
+            self.canvas_host.cli,
+            studio_url=f"http://127.0.0.1:{dead_port}",
+        )
+        host = CanvasHost(
+            self.here,
+            self.root,
+            probe=self.canvas_host.probe,
+            studio_gateway=gateway,
+            expected_host=None,
+            native_host=None,
+        )
+        client = TestClient(TestServer(host.create_main_app()))
+        await client.start_server()
+        try:
+            r = await client.post(
+                "/setup/models",
+                json={"ids": ["m1"], "source": "auto"},
+                headers={
+                    "Origin": f"http://127.0.0.1:{client.port}",
+                    "Content-Type": "application/json",
+                },
+            )
+            self.assertEqual(r.status, 503)
+            detail = (await r.json())["detail"]
+            self.assertIn("Tela Studio", detail)
+            self.assertIn("环境安装", detail)
+        finally:
+            await client.close()
 
     async def test_native_iframe_proxy_injects_theme_modal_and_csp(self) -> None:
         r = await self.native_client.get("/native?mode=models&theme=dark")

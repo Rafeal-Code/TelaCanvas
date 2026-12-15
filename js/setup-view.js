@@ -33,6 +33,18 @@ const MODEL_CATEGORIES = {
   dwd_adapters: "DWD",
 };
 
+// Turn browser-level network failures and raw upstream errors into actionable guidance.
+function describeEngineError(error) {
+  const raw = String(error?.message || error || "未知错误");
+  if (/Failed to fetch|NetworkError|Load failed/i.test(raw)) {
+    return "无法连接本机画布服务。请确认画布进程仍在运行，刷新页面后重试。";
+  }
+  if (/未连接|暂未连接|连接 Studio 超时|Cannot connect|Connect call failed/i.test(raw)) {
+    return "未连接 Tela Studio（17860）。若尚未安装，请先到「环境安装」下载并安装 Studio；已安装请启动后重试。";
+  }
+  return raw;
+}
+
 export function createSetupView({
   api,
   statusStore,
@@ -328,7 +340,7 @@ export function createSetupView({
         localStorage.telaPendingModels = JSON.stringify(ids);
         await pollModels();
       } catch (e) {
-        hub.querySelector("#downloadProgress").textContent = e.message;
+        hub.querySelector("#downloadProgress").textContent = describeEngineError(e);
         update();
       }
     });
@@ -385,7 +397,9 @@ export function createSetupView({
       mountDownloads(box, data);
       onModelsUpdated();
     } catch (e) {
-      box.innerHTML = `<p>无法检测 · ${esc(e.message)}</p><button data-model-act="setupTab">检查环境与安装</button><button data-model-act="recheck">重试</button>`;
+      box.innerHTML = `<p>无法检测 · ${esc(describeEngineError(e))}</p>
+        <p>本画布自带安装入口：在「环境安装」页签点击 01 Tela Studio 的「下载并安装」即可（内置 Studio 0.4.15 与 Tela 0.5.20），无需另找安装包。</p>
+        <button data-model-act="setupTab">去「环境安装」安装 Studio</button><button data-model-act="recheck">重试</button>`;
       box.querySelector('[data-model-act="setupTab"]')?.addEventListener("click", () => onSwitchPrefTab(3));
       box.querySelector('[data-model-act="recheck"]')?.addEventListener("click", detectModels);
     }
@@ -444,7 +458,7 @@ export function createSetupView({
         onModelsUpdated(msg);
       }
     } catch (e) {
-      if (line) line.textContent = "暂时无法读取进度 · " + e.message;
+      if (line) line.textContent = "暂时无法读取进度 · " + describeEngineError(e);
       if (pending.length) modelPoll = setTimeout(pollModels, 6000);
     }
   }

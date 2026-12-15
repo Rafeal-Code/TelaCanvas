@@ -1,0 +1,407 @@
+// Canvas UI regression for the Apple Blue pass: tokens, node structure, accent
+// discipline, dock sides, zoom/port alignment and button-vs-drag behaviour.
+// Run: CHROME_PATH=/path/to/chrome node tests/e2e/run.mjs
+
+const TINY =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='9'%3E%3Crect width='16' height='9' fill='%23555'/%3E%3C/svg%3E";
+
+const PROMPT =
+  "雨夜的深夜咖啡馆，窗外霓虹被雨水拉成长条。她坐在靠窗的位置，手指沿着杯口缓慢划过，抬头看向门口。手持镜头，浅景深，暖色钨丝灯与少量薄荷绿霓虹并存。镜头缓慢推近，停在眼睛的反射上。";
+
+const baseNodes = () => [
+  { id: "p1", k: "text", x: 40, y: 96, links: [], p: {}, note: "", text: PROMPT, width: 342 },
+  { id: "f1", k: "file", x: 40, y: 402, links: [], p: {}, note: "", url: TINY, path: "cafe-night.png", width: 300 },
+  {
+    id: "v1", k: "video", x: 452, y: 82, links: ["p1", "f1"], p: { aspect: "16:9", mp: "0.5", seconds: 5 },
+    note: "", url: TINY, path: "out.mp4", msg: "已完成 · 12 秒", completed: true,
+  },
+  { id: "s1", k: "seedvr", x: 902, y: 118, links: ["v1"], p: { resolution: 1088, batch_size: 5 }, note: "", msg: "" },
+  { id: "m1", k: "mie", x: 1338, y: 96, links: ["v1"], p: { aspect: "16:9", mp: 0.5, frames: 107 }, note: "", msg: "" },
+  { id: "h1", k: "hd", x: 1768, y: 96, links: ["m1"], p: { target_mp: 2, denoise: 0.3 }, note: "", msg: "" },
+];
+
+export async function runCanvasUiSuite({ base, chromePath }) {
+  const { chromium } = await import("playwright-core");
+  const assert = (await import("node:assert/strict")).default;
+  const browser = await chromium.launch(
+    chromePath
+      ? { executablePath: chromePath, headless: true, args: ["--no-sandbox"] }
+      : { channel: "chrome", headless: true },
+  );
+  const counts = { cases: 0, assertions: 0 };
+  const eq = (actual, expected, message) => {
+    counts.assertions += 1;
+    assert.equal(actual, expected, message);
+  };
+  const ok = (value, message) => {
+    counts.assertions += 1;
+    assert.ok(value, message);
+  };
+  const close = (a, b, tol, message) => ok(Math.abs(a - b) <= tol, `${message} (${a} vs ${b})`);
+
+  async function open({ theme = "dark", width = 1920, height = 1080, nodes = baseNodes(), zoom = 0.86 } = {}) {
+    const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "zh-CN" });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    await page.addInitScript(
+      ({ nodes, theme }) => {
+        localStorage.setItem(
+          "telaBoards",
+          JSON.stringify({ index: 0, boards: [{ title: "咖啡馆 · 镜头 01", x: 30, y: 40, z: 0.86, nodes }] }),
+        );
+        localStorage.setItem("themeChoice", theme);
+        localStorage.setItem("canvasPalette", "graphite");
+        localStorage.setItem("telaDock", "bottom");
+      },
+      { nodes, theme },
+    );
+    await page.goto(base + "/", { waitUntil: "networkidle" });
+    await page.waitForTimeout(600);
+    if (zoom !== 0.86) {
+      await page.evaluate((z) => {
+        const b = window.telaCanvas.getBoard();
+        b.z = z;
+        window.telaCanvas.draw();
+      }, zoom);
+      await page.waitForTimeout(200);
+    }
+    return { context, page, errors };
+  }
+
+  async function caseRun(name, fn, opts = {}) {
+    counts.cases += 1;
+    const { context, page, errors } = await open(opts);
+    try {
+      await fn(page);
+      eq(errors.length, 0, `${name} · 无未捕获错误 ${errors.join(" | ")}`);
+      console.log(`PASS ${name} · ${counts.assertions} assertions`);
+    } catch (error) {
+      console.log(`FAIL ${name} · ${error.message}`);
+      throw error;
+    } finally {
+      await context.close();
+    }
+  }
+
+  await caseRun("苹果蔚蓝深色 token 与节点底色", async (page) => {
+    const v = await page.evaluate(() => {
+      const resolve = (token) => {
+        const probe = document.createElement("i");
+        probe.style.color = `var(${token})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      };
+      const card = getComputedStyle(document.querySelector("#cards article.video"));
+      return {
+        canvas: resolve("--canvas"),
+        sheet: resolve("--sheet"),
+        wire: resolve("--wire"),
+        card: card.backgroundColor,
+      };
+    });
+    eq(v.canvas, "rgb(11, 12, 15)", "canvas token");
+    eq(v.sheet, "rgb(22, 24, 29)", "sheet token");
+    eq(v.wire, "rgb(90, 200, 250)", "dark wire token");
+    eq(v.card, "rgb(22, 24, 29)", "node card uses sheet");
+  });
+
+  await caseRun("浅色连线与端口加深", async (page) => {
+    const v = await page.evaluate(() => {
+      const resolve = (token) => {
+        const probe = document.createElement("i");
+        probe.style.color = `var(${token})`;
+        document.body.append(probe);
+        const value = getComputedStyle(probe).color;
+        probe.remove();
+        return value;
+      };
+      return { canvas: resolve("--canvas"), wire: resolve("--wire"), port: resolve("--port") };
+    });
+    eq(v.canvas, "rgb(243, 244, 246)", "light canvas token");
+    eq(v.wire, "rgb(124, 138, 156)", "light wire deepened");
+    eq(v.port, "rgb(111, 125, 144)", "light port deepened");
+  }, { theme: "light" });
+
+  await caseRun("节点按用途命名并带类型行", async (page) => {
+    const titles = await page.$$eval("#cards article .titles", (list) =>
+      list.map((x) => [x.querySelector("b").textContent.trim(), x.querySelector(".nodeType").textContent.trim()]),
+    );
+    const byName = Object.fromEntries(titles);
+    ok(byName["提示词"]?.includes("PROMPT"), "提示词类型行");
+    ok(byName["参考素材"]?.includes("REFERENCE"), "参考素材类型行");
+    ok(byName["Tela 视频"]?.includes("GENERATE"), "Tela 视频类型行");
+    ok(byName["SeedVR2 · 视频超分"]?.includes("UPSCALE"), "SeedVR2 类型行");
+    ok(byName["Mie · 预览抽卡"]?.includes("GENERATE"), "Mie 预览类型行");
+    ok(byName["Mie · 高清重建"]?.includes("UPSCALE"), "Mie 高清类型行");
+  });
+
+  await caseRun("选中节点只有一个亮蓝主操作", async (page) => {
+    await page.locator("#v1 .title").click({ position: { x: 55, y: 10 } });
+    const v = await page.evaluate(() => {
+      const runs = [...document.querySelectorAll("#cards article .run")];
+      return {
+        current: document.querySelectorAll("#cards article.current").length,
+        filled: runs.filter((b) => getComputedStyle(b).backgroundColor === "rgb(10, 132, 255)").length,
+        others: runs.filter((b) => b.closest("article.current") === null).map((b) => getComputedStyle(b).backgroundColor),
+      };
+    });
+    eq(v.current, 1, "单个当前节点");
+    eq(v.filled, 1, "只有一个填充蓝色主按钮");
+    ok(v.others.every((c) => c === "rgba(0, 0, 0, 0)"), "其余主按钮为描边");
+  });
+
+  await caseRun("无产物时不留大块空白", async (page) => {
+    const h = await page.evaluate(() => {
+      const n = window.telaCanvas.getNode("v1");
+      delete n.url;
+      delete n.path;
+      window.telaCanvas.draw();
+      return document.querySelector("#v1 .drop.empty")?.getBoundingClientRect().height || 0;
+    });
+    ok(h > 0, "显示空状态占位");
+    ok(h < 90, `空状态高度受控 (${h})`);
+  });
+
+  await caseRun("禁用按钮显示原因", async (page) => {
+    const v = await page.evaluate(() => {
+      const n = window.telaCanvas.getNode("v1");
+      n.busy = true;
+      window.telaCanvas.draw();
+      const b = document.querySelector("#v1 .run");
+      return { disabled: b.disabled, text: b.textContent.trim(), title: b.title };
+    });
+    eq(v.disabled, true, "忙碌时禁用");
+    ok(v.text.includes("正在检查"), "禁用文案说明状态");
+    ok(v.title.includes("不能重复提交"), "禁用原因在 title");
+  });
+
+  await caseRun("长中文提示词与窄节点不撑破画布", async (page) => {
+    await page.evaluate(() => {
+      const n = window.telaCanvas.getNode("v1");
+      n.width = 268;
+      window.telaCanvas.draw();
+    });
+    const v = await page.evaluate(() => {
+      const card = document.querySelector("#cards article.video").getBoundingClientRect();
+      const area = document.querySelector("#p1 textarea");
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        card: card.width,
+        textOverflow: area.scrollWidth - area.clientWidth,
+        promptHeight: area.scrollHeight,
+      };
+    });
+    eq(v.overflow, 0, "画布无横向滚动");
+    ok(v.card <= 372, `窄节点宽度保持 (${v.card})`);
+    ok(v.textOverflow <= 1, "提示词不横向溢出");
+    ok(v.promptHeight > 80, "长提示词换行显示");
+  });
+
+  await caseRun("85% 缩放端口与连线端点对齐", async (page) => {
+    await page.evaluate(() => {
+      const b = window.telaCanvas.getBoard();
+      b.z = 0.85;
+      window.telaCanvas.draw();
+    });
+    await page.waitForTimeout(250);
+    const v = await page.evaluate(() => {
+      const line = document.querySelector("#lines .wireBase");
+      const d = line.getAttribute("d");
+      const m = d.match(/^M([-\d.]+) ([-\d.]+)/);
+      const src = document.querySelector("#p1").getBoundingClientRect();
+      const b = window.telaCanvas.getBoard();
+      const port = document.querySelector("#p1 .port.out").getBoundingClientRect();
+      const view = document.querySelector("#view").getBoundingClientRect();
+      return {
+        startX: Number(m[1]) * b.z + b.x + view.left,
+        startY: Number(m[2]) * b.z + b.y + view.top,
+        portX: port.left + port.width / 2,
+        portY: port.top + port.height / 2,
+        portW: port.width,
+        srcRight: src.right,
+      };
+    });
+    close(v.startX, v.portX, 2.5, "连线起点 x 对齐端口");
+    close(v.startY, v.portY, 2.5, "连线起点 y 对齐端口");
+    ok(v.portW >= 8.5, `85% 下端口仍可辨认 (${v.portW})`);
+    close(v.portX, v.srcRight, 1.5, "端口贴在卡片右缘");
+  });
+
+  await caseRun("点击按钮不会带动节点", async (page) => {
+    const before = await page.evaluate(() => {
+      const n = window.telaCanvas.getNode("v1");
+      return [n.x, n.y];
+    });
+    await page.locator("#v1 .title button").click();
+    await page.waitForTimeout(250);
+    const after = await page.evaluate(() => {
+      const n = window.telaCanvas.getNode("v1");
+      return { xy: [n.x, n.y], panel: !document.querySelector("aside").hidden };
+    });
+    eq(after.xy[0], before[0], "x 不变");
+    eq(after.xy[1], before[1], "y 不变");
+    eq(after.panel, true, "细节面板打开");
+  });
+
+  await caseRun("拖动节点后撤销回原位", async (page) => {
+    const band = await page.locator("#v1 .dragBand").boundingBox();
+    const before = await page.evaluate(() => window.telaCanvas.getNode("v1").x);
+    await page.mouse.move(band.x + band.width / 2, band.y + band.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(band.x + band.width / 2 + 90, band.y + band.height / 2, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const moved = await page.evaluate(() => window.telaCanvas.getNode("v1").x);
+    ok(moved > before + 40, `拖动改变位置 (${before} → ${moved})`);
+    await page.locator('nav [data-action="undo"]').click();
+    await page.waitForTimeout(250);
+    const restored = await page.evaluate(() => window.telaCanvas.getNode("v1").x);
+    close(restored, before, 0.6, "撤销回到原位");
+  });
+
+  await caseRun("端口拖线建立连接", async (page) => {
+    const id = await page.evaluate(() => {
+      const n = window.telaCanvas.createNode("text", 120, 690, []);
+      window.telaCanvas.getBoard().nodes.push(n);
+      window.telaCanvas.draw();
+      return n.id;
+    });
+    await page.waitForTimeout(250);
+    const port = await page.locator(`[id="${id}"] .port.out`).boundingBox();
+    const target = await page.locator("#v1").boundingBox();
+    await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const linked = await page.evaluate((id) => window.telaCanvas.getNode("v1").links.includes(id), id);
+    eq(linked, true, "新节点连到视频节点");
+  });
+
+  await caseRun("切换与新建画布", async (page) => {
+    await page.locator("#boards").click();
+    await page.locator('[data-action="create-board"][data-arg="video"]').click();
+    await page.waitForTimeout(250);
+    const created = await page.locator("#boards").textContent();
+    ok(created.includes("Tela 视频"), `新画布标题 (${created.trim()})`);
+    await page.locator("#boards").click();
+    await page.locator('[data-action="change-board"][data-arg="0"]').click();
+    await page.waitForTimeout(250);
+    const back = await page.locator("#boards").textContent();
+    ok(back.includes("咖啡馆"), "切回原画布");
+  });
+
+  await caseRun("参数编辑写回节点", async (page) => {
+    const input = page.locator('#v1 input[data-field-key="seconds"]');
+    await input.fill("8");
+    await input.blur();
+    await page.waitForTimeout(250);
+    const seconds = await page.evaluate(() => window.telaCanvas.getNode("v1").p.seconds);
+    eq(Number(seconds), 8, "时长写回");
+  });
+
+  await caseRun("键盘焦点可见", async (page) => {
+    await page.keyboard.press("Tab");
+    const v = await page.evaluate(() => {
+      const el = document.activeElement;
+      const cs = getComputedStyle(el);
+      return { tag: el.tagName, outline: cs.outlineStyle, width: cs.outlineWidth };
+    });
+    ok(v.outline === "solid", `焦点描边可见 (${v.tag} ${v.outline})`);
+    ok(parseFloat(v.width) >= 1.5, "描边宽度足够");
+  });
+
+  await caseRun("旧皮肤与明暗切换保持可用", async (page) => {
+    const v = await page.evaluate(async () => {
+      window.telaCanvas.applyPalette("press");
+      window.telaCanvas.setTheme("light");
+      await new Promise((r) => setTimeout(r, 120));
+      const card = getComputedStyle(document.querySelector("#cards article.video"));
+      const run = document.querySelector("#v1 .run");
+      window.telaCanvas.setTheme("dark");
+      return {
+        palette: document.documentElement.dataset.palette,
+        theme: document.documentElement.dataset.theme,
+        card: card.backgroundColor,
+        runText: run.textContent.trim(),
+        stored: localStorage.canvasPalette,
+      };
+    });
+    eq(v.palette, "press", "皮肤切换生效");
+    eq(v.theme, "dark", "明暗切换生效");
+    eq(v.stored, "press", "皮肤写入本地设置");
+    ok(v.card !== "rgba(0, 0, 0, 0)", "卡片仍有底色");
+    ok(v.runText.length > 0, "主按钮仍有文案");
+  });
+
+  await caseRun("工具栏换边后按钮仍在视口内", async (page) => {
+    await page.locator("#dock").click();
+    await page.locator('#positions [data-side="right"]').click();
+    await page.waitForTimeout(250);
+    const v = await page.evaluate(() => {
+      const nav = document.querySelector("nav");
+      const box = nav.getBoundingClientRect();
+      const labels = [...nav.querySelectorAll(":scope > button")].map((b) => b.getBoundingClientRect().width);
+      return {
+        side: nav.dataset.side,
+        right: box.right,
+        top: box.top,
+        bottom: box.bottom,
+        minW: Math.min(...labels),
+        count: nav.querySelectorAll(":scope > button").length,
+      };
+    });
+    eq(v.side, "right", "切到右侧");
+    ok(v.right <= 1920, "工具栏不出视口");
+    ok(v.top >= 0 && v.bottom <= 1080, "工具栏纵向在视口内");
+    ok(v.minW >= 20, "每个按钮仍可点击");
+    ok(v.count >= 7, `添加/导入/撤销/生成结果都在 (${v.count})`);
+  });
+
+  await caseRun("1366×768 下工具栏与缩放条不出界", async (page) => {
+    const v = await page.evaluate(() => {
+      const nav = document.querySelector("nav").getBoundingClientRect();
+      const foot = document.querySelector("footer").getBoundingClientRect();
+      return {
+        overflow: document.documentElement.scrollWidth - innerWidth,
+        nav: [nav.left, nav.right, nav.top, nav.bottom],
+        foot: [foot.left, foot.right, foot.top, foot.bottom],
+      };
+    });
+    eq(v.overflow, 0, "无横向滚动");
+    ok(v.nav[0] >= 0 && v.nav[1] <= 1366 && v.nav[3] <= 768, "工具栏在视口内");
+    ok(v.foot[0] >= 0 && v.foot[1] <= 1366 && v.foot[3] <= 768, "缩放条在视口内");
+  }, { width: 1366, height: 768 });
+
+  await caseRun("框选多节点时不再有填充蓝主按钮", async (page) => {
+    await page.keyboard.down("Control");
+    await page.mouse.move(10, 90);
+    await page.mouse.down();
+    await page.mouse.move(420, 420, { steps: 8 });
+    await page.mouse.move(1010, 660, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(300);
+    const v = await page.evaluate(() => {
+      const filled = [...document.querySelectorAll("#cards .run")].filter(
+        (b) => getComputedStyle(b).backgroundColor === "rgb(10, 132, 255)",
+      ).length;
+      return {
+        focus: document.querySelectorAll("#cards article.focus").length,
+        current: document.querySelectorAll("#cards article.current").length,
+        filled,
+        selectedText: document.querySelector("#selectionInfo").textContent,
+      };
+    });
+    ok(v.focus >= 2, `框选到多个节点 (${v.focus})`);
+    eq(v.current, 0, "多选时没有单一当前节点");
+    eq(v.filled, 0, "多选时没有填充蓝主按钮");
+    ok(v.selectedText.includes("已选"), "多选提示可见");
+  });
+
+  await browser.close();
+  return counts;
+}

@@ -136,6 +136,7 @@ function linkedNodes(node, getNode) {
 
 export const seedvrAdapter = {
   id: "seedvr",
+  history: false,
   matches: (kind) => kind === "seedvr",
 
   buildInput(node, getNode) {
@@ -163,8 +164,17 @@ export const seedvrAdapter = {
   },
 
   async poll(node, ctx) {
-    const j = await ctx.api("/seed/" + node.job);
-    if (!j) return { status: "missing" };
+    let j;
+    try {
+      j = await ctx.api("/seed/" + node.job);
+    } catch (error) {
+      // A 404 here means the seed route/proxy is unavailable, not that the render is gone.
+      if (error?.status === 404) {
+        return { status: "unknown", reason: "SeedVR2 路由不可用，任务可能仍在运行" };
+      }
+      throw error;
+    }
+    if (!j) return { status: "unknown", reason: "SeedVR2 未返回任务状态" };
     const elapsedSec = node.started ? (Date.now() - node.started) / 1000 : 0;
     if (j.status === "done") {
       return { status: "done", url: j.url, path: j.path, elapsedSec, jobId: node.job };
@@ -186,6 +196,7 @@ export const seedvrAdapter = {
 
 export const mieAdapter = {
   id: "mie",
+  history: true,
   matches: (kind) => kind === "mie" || kind === "hd",
 
   buildInput(node, getNode) {
@@ -244,18 +255,37 @@ export const mieAdapter = {
   },
 
   async poll(node, ctx) {
-    const jobs = await ctx.api("/m/api/jobs");
+    let jobs;
+    try {
+      jobs = await ctx.api("/m/api/jobs");
+    } catch (error) {
+      if (error?.status === 404) {
+        return { status: "unknown", reason: "Mie 任务列表不可用，可能仍在运行" };
+      }
+      throw error;
+    }
     const j = jobs.find((x) => x.id === node.job);
-    if (!j) return { status: "missing" };
+    if (!j) {
+      return {
+        status: "unknown",
+        reason: "Mie 任务列表未包含此任务，可能已被清理或服务重启",
+      };
+    }
     if (j.status === "done") {
-      const session = await ctx.api("/m/api/sessions/" + j.session_id);
+      let session = null;
+      try {
+        session = await ctx.api("/m/api/sessions/" + j.session_id);
+      } catch {}
       const isHd = node.k === "hd";
       const list = (isHd ? session?.refines : session?.attempts) || [];
       const record = list.find(
         (i) => i.id === (isHd ? j.refine_id : j.attempt_id),
       );
       if (!record?.video_url) {
-        return { status: "error", error: "未在 Mie 会话中找到产出视频记录" };
+        return {
+          status: "unknown",
+          reason: "任务已完成，但 Mie 会话中暂未找到产出记录",
+        };
       }
       const mieProjects = ctx.statusStore?.mieProjects || "";
       return {
@@ -297,6 +327,7 @@ export const mieAdapter = {
 
 export const studioAdapter = {
   id: "studio",
+  history: true,
   matches: (kind) => !seedvrAdapter.matches(kind) && !mieAdapter.matches(kind),
 
   buildInput(node, getNode) {
@@ -405,16 +436,29 @@ export const studioAdapter = {
   },
 
   async poll(node, ctx) {
-    const j = (await ctx.api("/t/api/history/" + node.job)).task;
-    if (!j) return { status: "missing" };
+    let j;
+    try {
+      j = (await ctx.api("/t/api/history/" + node.job)).task;
+    } catch (error) {
+      if (error?.status === 404) {
+        // JSON 404 comes from Studio itself; a plain 404 means the proxy route is missing.
+        return error.json
+          ? { status: "missing", confirmed: true }
+          : { status: "unknown", reason: "Studio 历史路由不可用，无法确认任务" };
+      }
+      throw error;
+    }
+    if (!j) return { status: "missing", confirmed: true };
     let text = j.phase || j.progress_text || "排队中";
     let elapsedSec = j.elapsed_sec || 0;
     if (j.status === "running") {
-      const active = await ctx.api("/t/api/task");
-      if (active.queue?.active?.id === j.id) {
-        text = active.progress_text || "正在启动";
-        elapsedSec = active.elapsed_sec || elapsedSec;
-      }
+      try {
+        const active = await ctx.api("/t/api/task");
+        if (active.queue?.active?.id === j.id) {
+          text = active.progress_text || "正在启动";
+          elapsedSec = active.elapsed_sec || elapsedSec;
+        }
+      } catch {}
     }
     if (j.status === "done") {
       return {

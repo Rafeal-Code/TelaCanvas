@@ -69,9 +69,9 @@ svg.lucide {
 header {
   position: relative;
   z-index: 4;
-  height: 64px;
+  height: 56px;
   border-bottom: 1px solid var(--edge);
-  padding: 0 24px;
+  padding: 0 16px;
   background: white;
 }
 .logo {
@@ -113,11 +113,11 @@ footer,
 }
 main {
   position: absolute;
-  inset: 64px 0 0;
+  inset: 56px 0 0;
   overflow: hidden;
   background:
-    radial-gradient(#dadada 0.85px, transparent 1px) 0 0/22px 22px,
-    #f6f6f6;
+    radial-gradient(var(--dot) 0.9px, transparent 1px) 0 0/24px 24px,
+    var(--canvas);
   cursor: grab;
   touch-action: none;
 }
@@ -248,6 +248,116 @@ footer button {
   transform: translateX(-50%);
   pointer-events: none;
   white-space: nowrap;
+}
+.saveState {
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--mut);
+  padding: 5px 8px;
+}
+.saveState[data-state="failed"] {
+  color: light-dark(#9a3412, #ffb59e);
+  background: color-mix(in srgb, #d9534f 12%, transparent);
+}
+#emptyGuide {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  z-index: 3;
+  padding: 24px;
+}
+#emptyGuide[hidden] {
+  display: none;
+}
+#emptyGuide .guideCard {
+  width: min(430px, 100%);
+  padding: 26px 28px;
+  border: 1px solid var(--edge);
+  border-radius: 18px;
+  box-shadow: 0 10px 30px #1e1e1e10;
+  pointer-events: auto;
+  cursor: default;
+}
+#emptyGuide .guideCard > b {
+  font-size: 1.05em;
+}
+#emptyGuide .guideCard p {
+  margin: 8px 0 18px;
+  line-height: 1.7;
+  color: var(--mut);
+  font-size: 0.92em;
+}
+#emptyGuide .guideBtns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+#emptyGuide .guideBtns button {
+  border: 1px solid var(--edge);
+  padding: 9px 13px;
+  font-size: 0.9em;
+}
+#emptyGuide .guideBtns .dark {
+  border-color: transparent;
+}
+#emptyGuide #guideBackend {
+  display: block;
+  margin-top: 14px;
+}
+#backendHint {
+  position: absolute;
+  top: 72px;
+  right: 14px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 14px;
+  border: 1px solid var(--edge);
+  border-radius: 999px;
+  box-shadow: 0 6px 18px #1e1e1e12;
+  font-size: 12px;
+  max-width: calc(100vw - 24px);
+}
+#backendHint[hidden] {
+  display: none;
+}
+#backendHint button {
+  padding: 6px 10px;
+  font-size: 12px;
+}
+#backendHint .closeHint {
+  padding: 5px;
+}
+.resultActions {
+  display: flex;
+  margin-top: 10px;
+}
+.resultActions button {
+  flex: 1;
+  padding: 8px 10px;
+  border: 1px solid var(--edge);
+  font-size: 0.88em;
+  color: var(--accent);
+}
+.resultActions button:hover {
+  background: var(--hover);
+}
+.syncActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.syncActions button {
+  border: 1px solid var(--edge);
+  padding: 6px 9px;
+  font-size: 0.82em;
+}
+.syncActions button:hover {
+  background: var(--hover);
 }
 article {
   width: 324px;
@@ -455,7 +565,7 @@ summary {
   text-align: center;
 }
 @media (max-width: 990px) {
-  #saved,
+  #saved[data-state="saved"],
   #hint,
   .extra,
   .sep {
@@ -700,7 +810,7 @@ aside.library {
   outline: 1px solid #8e8e8e;
 }
 @media (max-width: 1330px) {
-  #saved,
+  #saved[data-state="saved"],
   .extra {
     display: none;
   }
@@ -727,6 +837,13 @@ aside.library {
   }
   nav[data-side="top"] {
     top: 108px;
+  }
+  #backendHint {
+    top: 166px;
+    left: 10px;
+    right: 10px;
+    justify-content: center;
+    flex-wrap: wrap;
   }
 }
 @media (max-width: 600px) {
@@ -1836,22 +1953,30 @@ body:has(#batchStatus) #hint {
 /* Shared canvas surfaces, accent and contrast pairs */
 :root {
   color-scheme: light;
-  --sheet: light-dark(#fff, #202020);
+  --sheet: light-dark(#ffffff, #16181d);
   --surface: var(--sheet);
-  --canvas: light-dark(#f6f6f6, #131313);
-  --input: light-dark(#f4f4f4, #2b2b2b);
-  --ink: light-dark(#181818, #ececec);
-  --action: light-dark(#191919, #090909);
-  --actionText: white;
-  --key: light-dark(#202020, #e7e7e7);
-  --wire: light-dark(#959595, #9a9a9a);
+  --canvas: light-dark(#f3f4f6, #0b0c0f);
+  --input: light-dark(#f5f6f8, #1c1f25);
+  --ink: light-dark(#1d1d1f, #f5f5f7);
+  --action: light-dark(#0071e3, #0a84ff);
+  --action-hover: light-dark(#0062c4, #2e9bff);
+  --actionText: #ffffff;
+  --key: light-dark(#0071e3, #0a84ff);
+  --wire: light-dark(#7c8a9c, #5ac8fa);
+  --line: color-mix(in srgb, var(--ink) 12%, var(--sheet));
+  --line-strong: color-mix(in srgb, var(--ink) 20%, var(--sheet));
+  --media: color-mix(in srgb, var(--ink) 3%, var(--canvas));
+  --accent-soft: color-mix(in srgb, var(--key) 12%, transparent);
+  --dot: color-mix(in srgb, var(--ink) 9%, transparent);
+  --shadow: 0 18px 40px -32px rgba(16, 24, 40, 0.3), 0 1px 2px rgba(16, 24, 40, 0.05);
   --border: color-mix(in srgb, var(--ink) 15%, var(--sheet));
   --hover: color-mix(in srgb, var(--ink) 8%, var(--sheet));
   --selected: color-mix(in srgb, var(--key) 14%, var(--sheet));
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --sheet: #202020;
+  --sheet: #16181d;
+  --shadow: 0 20px 50px -34px rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
 :root[data-palette="signal"] {
   --sheet: light-dark(#fffef9, #202124);
@@ -1916,6 +2041,8 @@ body:has(#batchStatus) #hint {
     .histBar,
     #hint,
     #batchStatus,
+    #backendHint,
+    #emptyGuide .guideCard,
     .prefTabs .active
   ) {
   background-color: var(--sheet);
@@ -1983,9 +2110,9 @@ body:has(#batchStatus) #hint {
     .prepManuscript .workBtns button:nth-child(2),
     .prepFlow button:first-child
   ) {
-  background: var(--action);
-  color: var(--actionText);
-  border: 1px solid color-mix(in srgb, var(--ink) 14%, var(--action));
+  background: var(--ink);
+  color: var(--canvas);
+  border: 1px solid var(--ink);
 }
 :root
   body
@@ -1994,7 +2121,8 @@ body:has(#batchStatus) #hint {
     .prepManuscript .workBtns button:nth-child(2),
     .prepFlow button:first-child
   ):hover {
-  background: color-mix(in srgb, var(--actionText) 12%, var(--action));
+  background: color-mix(in srgb, var(--canvas) 12%, var(--ink));
+  color: var(--canvas);
 }
 :root body article.focus {
   outline-color: var(--key);
@@ -2463,10 +2591,11 @@ aside.historyView > .title {
   --node: var(--sheet);
   --nodeHead: var(--ink);
   --toolbar: var(--sheet);
-  --muted: color-mix(in srgb, var(--ink) 68%, var(--sheet));
+  --muted: light-dark(#5a5a5f, #a1a1a6);
+  --faint: light-dark(#6e6e73, #8e8e93);
   --focus: var(--key);
-  --port: var(--wire);
-  --dots: color-mix(in srgb, var(--ink) 15%, var(--canvas));
+  --port: light-dark(#6f7d90, #7c8493);
+  --dots: var(--dot);
   --pulse: var(--key);
   --fill: var(--key);
   --track: var(--border);
@@ -2510,8 +2639,8 @@ aside.historyView > .title {
     .prepManuscript .workBtns button:nth-child(2),
     .prepFlow button:first-child
   ):hover {
-  background: color-mix(in srgb, var(--actionText) 14%, var(--action));
-  color: var(--actionText);
+  background: color-mix(in srgb, var(--canvas) 14%, var(--ink));
+  color: var(--canvas);
 }
 :root body :is(.asset, .trace, .prepRef):hover {
   border-color: var(--border);
@@ -2901,4 +3030,256 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 }
 #view .story textarea {
   cursor: text;
+}
+
+/* ---------- Apple Blue canvas chrome ----------
+   Dark is the primary treatment; light keeps the same hierarchy with darker
+   wires and ports so 85% zoom still reads. Tokens live in the shared blocks above. */
+:root body {
+  font-family:
+    "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui,
+    sans-serif;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+:root body header {
+  gap: 2px;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--line);
+}
+:root body header button {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 6px;
+  font-size: 12px;
+  gap: 6px;
+  color: var(--muted);
+}
+:root body header button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+:root body header .logo {
+  font: 600 19px/1 "Noto Serif CJK SC", Georgia, serif;
+  letter-spacing: -0.01em;
+  gap: 9px;
+  padding-right: 4px;
+}
+:root body header .logo svg {
+  width: 24px;
+  height: 24px;
+}
+:root body header .logo rect {
+  fill: var(--action);
+}
+:root body header .sep {
+  height: 18px;
+  border-color: var(--line);
+  margin: 0 6px;
+}
+:root body #boards {
+  font-weight: 500;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+:root body #boards svg {
+  width: 13px;
+  height: 13px;
+  color: var(--faint);
+}
+:root body #saved {
+  font-size: 11px;
+  color: var(--faint);
+  padding: 5px 8px;
+  gap: 5px;
+}
+:root body #saved::before {
+  content: "✓";
+  color: var(--action);
+  font-size: 11px;
+}
+:root body #saved[data-state="failed"] {
+  color: light-dark(#b3261e, #ffb4a8);
+  background: color-mix(in srgb, #d9534f 10%, transparent);
+}
+:root body #saved[data-state="failed"]::before {
+  content: "!";
+  color: inherit;
+}
+:root body #stats {
+  gap: 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+:root body #stats b {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--ink);
+}
+:root body #stats .extra {
+  display: none;
+}
+:root body #health .dot {
+  width: 6px;
+  height: 6px;
+  background: var(--faint);
+}
+:root body #health .dot.ok {
+  background: var(--action);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+:root body header #stats:hover {
+  background: var(--hover);
+}
+:root body nav {
+  gap: 2px;
+  height: 48px;
+  padding: 5px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sheet);
+  box-shadow: var(--shadow);
+}
+:root body nav > button {
+  height: 38px;
+  padding: 0 9px;
+  border-radius: 7px;
+  font-size: 11.5px;
+  color: var(--muted);
+  gap: 6px;
+  white-space: nowrap;
+}
+:root body nav > button:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+:root body nav > button > svg.lucide {
+  width: 15px;
+  height: 15px;
+}
+:root body nav > button.dark {
+  background: var(--ink);
+  color: var(--canvas);
+  padding: 0 12px;
+  font-weight: 500;
+}
+:root body nav > button.dark:hover {
+  background: var(--ink);
+  color: var(--canvas);
+  opacity: 0.88;
+}
+:root body nav hr {
+  width: 1px;
+  height: 22px;
+  margin: 0 3px;
+  border: 0;
+  background: var(--line);
+}
+:root body nav[data-side="bottom"] {
+  bottom: 16px;
+  left: 22px;
+  transform: none;
+}
+:root body nav[data-side="top"] {
+  top: 70px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+:root body nav[data-side="bottom"] ~ #hint {
+  display: block;
+}
+:root body nav:is([data-side="left"], [data-side="right"]) {
+  height: auto;
+}
+:root body nav:is([data-side="left"], [data-side="right"]) .dockLabel {
+  display: none;
+}
+:root body nav:is([data-side="left"], [data-side="right"]) hr {
+  width: 24px;
+  height: 1px;
+  margin: 4px;
+}
+:root body footer {
+  left: auto;
+  right: 22px;
+  bottom: 16px;
+  height: 40px;
+  padding: 4px;
+  gap: 1px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--sheet);
+  box-shadow: var(--shadow);
+}
+:root body footer button {
+  font-size: 15px;
+  height: 30px;
+  min-width: 30px;
+  padding: 0 6px;
+  border-radius: 6px;
+  color: var(--muted);
+}
+:root body footer #scale {
+  min-width: 42px;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+:root body #hint {
+  bottom: 26px;
+  font-size: 11px;
+  color: var(--faint);
+}
+@media (max-width: 1440px) {
+  :root body nav .dockLabel {
+    display: none;
+  }
+  :root body nav > button.dark {
+    padding: 0 9px;
+  }
+}
+@media (max-width: 1180px) {
+  :root body nav[data-side="bottom"] ~ #hint,
+  :root body nav[data-side="top"] ~ #hint {
+    display: none;
+  }
+}
+:root body #backendHint {
+  top: 64px;
+  right: 16px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+  font-size: 11.5px;
+}
+:root body #emptyGuide .guideCard {
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: var(--shadow);
+}
+:root body :is(aside, dialog, #positions, #choices, #toast, #selectionInfo) {
+  border-color: var(--line);
+  box-shadow: var(--shadow);
+}
+:root body #stats .chev {
+  font-style: normal;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--faint);
+}
+:root body :is(button, a, select, input, textarea, summary, [tabindex]):focus-visible {
+  outline: 2px solid var(--key);
+  outline-offset: 2px;
+}
+:root body nav > button:focus-visible,
+:root body header button:focus-visible {
+  outline-offset: 1px;
+}
+.swatches i {
+  background: linear-gradient(
+    110deg,
+    #0b0c0f 42%,
+    #0a84ff 42% 67%,
+    #f5f5f7 67%
+  );
 }
