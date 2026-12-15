@@ -1904,6 +1904,7 @@ function fitNodes(nodes) {
 
 let zoomTimer = null;
 window.addEventListener("pagehide", () => {
+  jobLoop.stop();
   if (zoomTimer) save();
   paused = "stale";
   writer.release?.();

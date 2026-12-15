@@ -73,19 +73,38 @@ export function claimNotice(seen, jobId) {
 export function createJobLoop({
   getBoards,
   poll,
-  persist = () => {},
+  persist = () => true,
   onNode = () => {},
   schedule = (fn, ms) => setTimeout(fn, ms),
+  cancel = (handle) => clearTimeout(handle),
   interval = 1100,
 }) {
   let started = false;
   let stopped = false;
   let running = false;
+  let scheduled;
+  let dirty = false;
+  let retry = false;
   const nextLookup = new WeakMap();
+
+  // BoardArchive serializes every board. Batch progress updates, but persist
+  // task identity changes before the next request can block or the page closes.
+  function flush() {
+    if (!dirty) return;
+    dirty = false;
+    try {
+      retry = persist() === false;
+    } catch {
+      retry = true;
+    }
+  }
 
   async function tick() {
     if (running || stopped) return;
     running = true;
+    // Retry on the next tick even when the final task has disappeared.
+    dirty = retry;
+    scheduled = undefined;
     try {
       for (const board of getBoards()) {
         for (const node of board.nodes) {
@@ -95,22 +114,27 @@ export function createJobLoop({
             if (last?.id === node.submissionId && last.time > Date.now()) continue;
             nextLookup.set(node, { id: node.submissionId, time: Date.now() + 10000 });
           }
+          const { job, submissionId, msg, pct, syncUnknown, syncFail } = node;
           try {
             await poll(node, board);
           } catch (error) {
-            markSyncError(node, error);
+            if (job === node.job && submissionId === node.submissionId) markSyncError(node, error);
           }
+          if (stopped) return;
+          const transition = node.job !== job || node.submissionId !== submissionId;
+          if (!transition && node.msg === msg && node.pct === pct &&
+              node.syncUnknown === syncUnknown && node.syncFail === syncFail) continue;
+          dirty = true;
           try {
             onNode(board, node);
           } catch {}
-          try {
-            persist();
-          } catch {}
+          if (transition) flush();
         }
       }
     } finally {
+      if (!stopped) flush();
       running = false;
-      if (!stopped) schedule(tick, interval);
+      if (!stopped) scheduled = schedule(tick, interval);
     }
   }
 
@@ -122,7 +146,12 @@ export function createJobLoop({
       tick();
     },
     stop() {
+      if (stopped) return;
       stopped = true;
+      if (scheduled !== undefined) cancel(scheduled);
+      scheduled = undefined;
+      dirty ||= retry;
+      flush();
     },
   };
 }

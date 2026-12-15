@@ -180,3 +180,110 @@ test("claimNotice lets a given job id notify once per session", () => {
   assert.equal(claimNotice(seen, "job-1"), false);
   assert.equal(claimNotice(seen, "job-2"), true);
 });
+
+test("batch progress across boards, skip unchanged writes, persist terminal state before further polling", async () => {
+  const boards = [boardWithJob("a"), boardWithJob("b")];
+  const saves = [];
+  const updates = [];
+  let cycle = 0;
+  const loop = createJobLoop({
+    getBoards: () => boards,
+    poll: async (node) => {
+      node.pct = 22;
+      if (cycle === 2) {
+        if (node.job === "a") {
+          delete node.job;
+          node.failed = "超时";
+        } else {
+          updates.push(saves.length);
+        }
+      }
+    },
+    persist: () => saves.push(structuredClone(boards)),
+    schedule() {},
+  });
+  await loop.tick();
+  assert.equal(saves.length, 1);
+  assert.deepEqual(saves[0].map((b) => b.nodes[0].pct), [22, 22]);
+  cycle++;
+  await loop.tick();
+  assert.equal(saves.length, 1);
+  cycle++;
+  await loop.tick();
+  assert.deepEqual(updates, [2]);
+  assert.equal(saves.length, 2);
+  assert.equal(saves[1][0].nodes[0].failed, "超时");
+});
+
+test("failed terminal save is retried without a live job, then stops writing", async () => {
+  const board = boardWithJob();
+  let attempts = 0;
+  let queries = 0;
+  const loop = createJobLoop({
+    getBoards: () => [board],
+    poll: async (node) => {
+      queries++;
+      delete node.job;
+      node.completed = true;
+    },
+    persist: () => ++attempts > 1,
+    schedule() {},
+  });
+  await loop.tick();
+  assert.equal(attempts, 1);
+  await loop.tick();
+  await loop.tick();
+  assert.equal(attempts, 2);
+  assert.equal(queries, 1);
+  assert.equal(board.nodes[0].completed, true);
+});
+
+test("recovered job ID is durable before later requests and stop releases the timer", async () => {
+  const boards = [boardWithJob(), boardWithJob("other")];
+  const node = boards[0].nodes[0];
+  delete node.job;
+  node.submissionId = "token";
+  let saved;
+  let observed;
+  let scheduled = 0;
+  const canceled = [];
+  const loop = createJobLoop({
+    getBoards: () => boards,
+    poll: async (n) => {
+      if (n.submissionId) {
+        delete n.submissionId;
+        n.job = "restored";
+      } else observed = saved;
+    },
+    persist: () => { saved = node.job; },
+    schedule: () => ++scheduled,
+    cancel: (id) => canceled.push(id),
+  });
+  await loop.tick();
+  assert.equal(observed, "restored");
+  loop.stop();
+  loop.stop();
+  await loop.tick();
+  assert.equal(scheduled, 1);
+  assert.deepEqual(canceled, [1]);
+});
+
+test("stop flushes earlier progress and ignores late responses without scheduling new polls", async () => {
+  const boards = [boardWithJob("a"), boardWithJob("b"), boardWithJob("c")];
+  const calls = [];
+  let writes = 0;
+  const loop = createJobLoop({
+    getBoards: () => boards,
+    poll: async (node) => {
+      calls.push(node.job);
+      if (node.job === "b") loop.stop();
+      node.pct = 17;
+    },
+    persist: () => { writes++; },
+    onNode: (_, node) => calls.push("status:" + node.job),
+    schedule: () => calls.push("scheduled"),
+  });
+  await loop.tick();
+  assert.deepEqual(calls, ["a", "status:a", "b"]);
+  assert.equal(writes, 1);
+});
