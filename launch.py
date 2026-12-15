@@ -26,14 +26,17 @@ def main(argv: list[str] | None = None) -> None:
             raise SystemExit(1) from error
         print(f"TelaCanvas {APP_VERSION} · {running['build'][:12]} · 17888 / 17891 已就绪")
         return
+    if args and args != ["--backend"] and not (
+        len(args) == 2 and args[0] == "--backend" and args[1] in ("studio", "mie", "all")
+    ):
+        print("用法：launch.py [--version | --check | --backend [studio|mie|all]]", file=sys.stderr)
+        raise SystemExit(2)
     os.chdir(HERE)
     os.environ.update(PYTHONUTF8="1", TELA_NO_BROWSER="1")
 
     supervisor = ProcessSupervisor(HERE)
-    backend_only = "--backend" in args
-    target = args[-1] if backend_only else "all"
-    if backend_only:
-        supervisor.boot_backend(target)
+    if args:
+        supervisor.boot_backend(args[1] if len(args) == 2 else "all")
         return
 
     try:
@@ -44,7 +47,7 @@ def main(argv: list[str] | None = None) -> None:
     except (OSError, RuntimeError) as error:
         print(f"{error} 请检查 17888.log 以及 17888 / 17891 端口占用。", file=sys.stderr)
         raise SystemExit(1) from error
-    supervisor.boot_backend(target)
+    supervisor.boot_backend("all")
     url = "http://127.0.0.1:17888"
     if not webbrowser.open(url):
         print(f"画布已启动，请在浏览器中打开 {url}")

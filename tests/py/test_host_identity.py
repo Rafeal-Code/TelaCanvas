@@ -97,6 +97,18 @@ class LaunchTests(unittest.TestCase):
             browser.assert_not_called()
             supervisor.boot_backend.assert_not_called()
 
+    def test_mistyped_diagnostic_never_starts_services(self):
+        with patch.object(launch, "ProcessSupervisor") as create, redirect_stderr(io.StringIO()):
+            for args in (["--chek"], ["--check", "--backend"], ["--backend", "unknown"]):
+                with self.assertRaises(SystemExit) as raised:
+                    launch.main(args)
+                self.assertEqual(raised.exception.code, 2)
+            create.assert_not_called()
+            for args, target in ((["--backend"], "all"), (["--backend", "mie"], "mie")):
+                launch.main(args)
+                create.return_value.boot_backend.assert_called_with(target)
+            create.return_value.boot_canvas_host.assert_not_called()
+
     def test_check_only_and_healthy_reuse(self):
         supervisor = Mock()
         supervisor.boot_canvas_host.return_value = False
