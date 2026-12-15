@@ -2994,6 +2994,9 @@ function renderPaint() {
   const p = currentPaint();
   const conf = { ...PAINT_DEFAULTS, ...p };
   rootUI.toggleAttribute("data-custom-canvas", Boolean(p.canvas));
+  rootUI.toggleAttribute("data-custom-input", Boolean(p.input));
+  rootUI.toggleAttribute("data-custom-toolbar", Boolean(p.toolbar));
+  rootUI.toggleAttribute("data-custom-sheet", Boolean(p.sheet));
   for (const k of PAINT_KEYS) {
     if (p[k]) rootUI.style.setProperty("--" + k, p[k]);
     else rootUI.style.removeProperty("--" + k);

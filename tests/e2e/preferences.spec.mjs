@@ -94,6 +94,19 @@ export async function runPreferencesSuite({ base, chromePath }) {
       await dialog.locator('[data-swatch="signal"]').click();
       await dialog.locator("#paintEditor summary").click();
       const color = dialog.locator("#hex-node");
+      const dark = colorScheme === "dark";
+      await dialog.locator("#hex-toolbar").fill(dark ? "#212B36" : "#E6D6B8");
+      await dialog.locator("#hex-toolbar").press("Tab");
+      await dialog.locator("#hex-sheet").fill(dark ? "#FFF6E7" : "#212B36");
+      await dialog.locator("#hex-sheet").press("Tab");
+      eq((await dialog.locator("#paintWarning").textContent()).includes("面板"), true, "文字和面板过于接近时提示用户");
+      await dialog.locator("#hex-sheet").fill(dark ? "#18212C" : "#FFF6E7");
+      await dialog.locator("#hex-sheet").press("Tab");
+      eq((await dialog.locator("#paintWarning").textContent()).includes("面板"), false, "修正后移除面板提示");
+      await dialog.locator("#hex-canvas").fill(dark ? "#111821" : "#F9F1DC");
+      await dialog.locator("#hex-canvas").press("Tab");
+      await dialog.locator("#hex-input").fill(dark ? "#2A394B" : "#FFE4C7");
+      await dialog.locator("#hex-input").press("Tab");
       await color.fill("#39525D");
       await color.press("Tab");
       await checkPanel(0);
@@ -158,6 +171,22 @@ export async function runPreferencesSuite({ base, chromePath }) {
       await page.keyboard.press("Escape");
       await dialog.waitFor({ state: "hidden" });
       eq(await open.evaluate(el => document.activeElement === el), true, "退出弹窗后焦点返回设置入口");
+      await page.reload();
+      await page.locator("#cards .gen [data-action=details]").click();
+      eq(await page.locator("aside.editor").evaluate(el => getComputedStyle(el).backgroundColor),
+        dark ? "rgb(24, 33, 44)" : "rgb(255, 246, 231)", "参数面板与工具栏可以独立调色");
+      eq(await page.locator("header").evaluate(el => getComputedStyle(el).backgroundColor),
+        dark ? "rgb(33, 43, 54)" : "rgb(230, 214, 184)", "工具栏保留自定义颜色");
+      eq(await page.locator("#view").evaluate(el => getComputedStyle(el).backgroundColor),
+        dark ? "rgb(17, 24, 33)" : "rgb(249, 241, 220)", "自定义画布颜色不叠加默认渐变");
+      const fill = dark ? "rgb(42, 57, 75)" : "rgb(255, 228, 199)";
+      for (const selector of [".gen > .row", "#paramSearch", "aside.editor .workflow select"]) {
+        eq(await page.locator(selector).first().evaluate(el => getComputedStyle(el).backgroundColor),
+          fill, selector + " 重载后显示自定义输入框底色");
+      }
+      await page.evaluate(() => window.telaCanvas.applyPalette("graphite"));
+      eq(await page.locator("#paramSearch").evaluate((el, expected) => getComputedStyle(el).backgroundColor !== expected, fill),
+        true, "切换主题时清除自定义输入框颜色");
       eq(errors, [], "设置操作没有未捕获异常");
       await page.close();
       counts.cases++;

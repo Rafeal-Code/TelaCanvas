@@ -23,6 +23,14 @@
     backdrop-filter: var(--glass-blur);
     box-shadow: var(--surface-shadow), var(--surface-inset);
   }
+  &:has(> #view.navigating) > header {
+    backdrop-filter: none;
+    background-color: var(--toolbar);
+  }
+  & #view.navigating ~ aside.editor {
+    backdrop-filter: none;
+    background-color: var(--sheet);
+  }
   & > header {
     position: fixed;
     inset: var(--space-4) var(--shell-gap) auto;

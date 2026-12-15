@@ -1431,20 +1431,14 @@ dialog small {
 }
 [data-theme="dark"]
   :is(
-    header,
     article,
-    footer,
-    nav,
-    aside,
     aside .title,
     dialog,
     #monitor,
     #choices,
-    #positions,
     .expanded #fields section,
     .pathway button,
     .prefTabs .active,
-    #stats,
     article textarea
   ) {
   background-color: var(--surface);
@@ -2236,7 +2230,7 @@ body:has(> #batchStatus) #hint {
   --warning: light-dark(#824800, #ffc574);
   --danger: light-dark(#a11d30, #ff93a1);
   --key-text: color-mix(in srgb, var(--key) 76%, var(--ink));
-  --glass: color-mix(in srgb, var(--toolbar) 93%, transparent);
+  --panel-glass: color-mix(in srgb, var(--sheet) 93%, transparent);
   --glass-blur: blur(12px);
   --control-height: var(--space-9);
   --z-toolbar: 2;
@@ -2325,17 +2319,11 @@ body:has(> #batchStatus) #hint {
 :root
   body
   :is(
-    header,
-    nav,
-    footer,
-    aside,
     aside .title,
     article,
     dialog,
     #monitor,
     #choices,
-    #positions,
-    #stats,
     .expanded #fields section,
     .pathway button,
     .histBar,
@@ -3014,10 +3002,16 @@ aside.historyView > .title {
 :root body #view {
   background-image: radial-gradient(var(--dots) 0.85px, transparent 1px);
 }
-:root[data-theme][data-palette]
-  body
-  :is(header, nav, footer, #stats, #positions) {
-  background-color: var(--toolbar);
+:root body :is(header, nav, footer, aside, #positions, #stats) {
+  color: var(--ink);
+  border-color: var(--edge);
+}
+:root body aside { background-color: var(--sheet); }
+:root[data-custom-input] { --control-fill: var(--input); }
+:root[data-custom-toolbar] { --surface-glass: var(--toolbar); }
+:root[data-custom-sheet] { --panel-glass: var(--sheet); }
+@media (prefers-reduced-transparency: reduce), (forced-colors: active) {
+  :root { --surface-glass: var(--toolbar); --panel-glass: var(--sheet); --glass-blur: none; }
 }
 :root body #view #cards article {
   background: var(--node);
@@ -3583,7 +3577,7 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
 :root[data-theme][data-palette] body .canvasTools :is(nav, footer) {
   padding: var(--space-1);
   gap: var(--space-1);
-  background-color: var(--glass);
+  background-color: var(--surface-glass);
   backdrop-filter: var(--glass-blur);
   box-shadow: var(--shadow);
   border: 1px solid var(--line);
@@ -3747,7 +3741,8 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   border-radius: 12px;
   box-shadow: var(--shadow);
 }
-:root body :is(aside, dialog, #positions, #choices, #toast, #selectionInfo) {
+:root body aside,
+:root body :is(dialog, #choices, #toast, #selectionInfo) {
   border-color: var(--line);
   box-shadow: var(--shadow);
 }

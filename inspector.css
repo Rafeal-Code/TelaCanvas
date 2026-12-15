@@ -10,7 +10,7 @@ body {
   max-height: none;
   padding: var(--editor-pad);
   gap: var(--space-3);
-  background: var(--surface-glass);
+  background: var(--panel-glass);
   backdrop-filter: var(--glass-blur);
   border-color: var(--surface-edge);
   border-radius: var(--radius-panel);
