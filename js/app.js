@@ -3104,6 +3104,14 @@ const DEEPSEEK_MODELS = {
 };
 let configNow = {};
 let foundLocal = [];
+let savingProvider = false;
+
+function setProviderSaving(saving) {
+  savingProvider = saving;
+  for (const button of document.querySelectorAll("#provider .modelActions button")) {
+    if (button instanceof HTMLButtonElement) button.disabled = saving;
+  }
+}
 
 function providerType(cfg) {
   if (isLocalUrl(cfg.base)) return "local";
@@ -3135,9 +3143,10 @@ async function loadProvider() {
     <div id="customArea"><label for="modelURL">接口地址</label><input id="modelURL" autocomplete="off">
     <label for="modelName">模型名称</label><input id="modelName"></div>
     <div id="cloudArea"><label for="secret">API Key</label><input id="secret" type="password" autocomplete="new-password"><small>密钥由 Tela Studio 保存。更换接口会清除旧密钥，发送内容前会单独确认。</small></div>
-    <div class="row modelActions"><button class="dark" data-action="save-provider">保存配置</button><button data-action="save-provider-test">保存并测试</button></div><small id="providerMsg"></small>`;
+    <div class="row modelActions"><button class="dark" data-action="save-provider">保存配置</button><button data-action="save-provider-test">保存并测试</button></div><small id="providerMsg" role="status"></small>`;
   $("#sourceType").value = providerType(configNow);
   sourceChanged();
+  setProviderSaving(savingProvider);
   icons();
 }
 
@@ -3178,13 +3187,18 @@ async function scanLocal() {
 }
 
 async function saveProvider(test = false) {
-  const ds = $("#sourceType").value === "deepseek";
-  const base = ds ? DEEPSEEK_BASE : $("#modelURL").value.trim();
-  const local = $("#sourceType").value === "local";
+  if (savingProvider) return;
+  const source = $("#sourceType");
+  const ds = source.value === "deepseek";
+  const url = $("#modelURL");
+  const model = ds ? $("#dsModel") : $("#modelName");
+  const secret = $("#secret");
+  const base = ds ? DEEPSEEK_BASE : url.value.trim();
+  const local = source.value === "local";
   const msg = $("#providerMsg");
   if (
     ds &&
-    !$("#secret").value.trim() &&
+    !secret.value.trim() &&
     !(configNow.hasKey && configNow.base?.replace(/\/+$/, "") === DEEPSEEK_BASE)
   ) {
     msg.textContent = "请填写 DeepSeek API Key";
@@ -3194,24 +3208,44 @@ async function saveProvider(test = false) {
     msg.textContent = "接口地址与本地或云端选择不匹配";
     return;
   }
+  const selection = source.value;
+  const submittedModel = model.value;
+  let editedKey = false;
+  const onKeyInput = () => { editedKey = true; };
+  secret.addEventListener("input", onKeyInput);
+  const report = text => {
+    const changed = editedKey || source.value !== selection || model.value !== submittedModel ||
+      (!ds && url.value.trim() !== base);
+    msg.textContent = changed ? text + " · 后续修改尚未保存" : text;
+  };
+  setProviderSaving(true);
   msg.textContent = "保存中…";
   try {
-    configNow = await callTool("save", {
+    const saved = await callTool("save", {
       base,
-      model: ds ? $("#dsModel").value : $("#modelName").value,
-      key: $("#secret").value.trim(),
+      model: submittedModel,
+      key: secret.value.trim(),
       clear: local,
     });
-    $("#secret").value = "";
-    $("#secret").placeholder = configNow.hasKey ? "已保存，留空保留" : "输入 API Key";
-    msg.textContent = "已保存到 Tela Studio";
+    // The dialog may have reopened with an entirely different draft.
+    if (secret.isConnected) {
+      configNow = saved;
+      if (!editedKey) secret.value = "";
+      if (source.value === selection && (ds || url.value.trim() === base)) {
+        secret.placeholder = saved.hasKey ? "已保存，留空保留" : "输入 API Key";
+      }
+    }
+    report("已保存到 Tela Studio");
     if (test) {
-      msg.textContent = "正在测试，首次启动可能需要一分钟…";
-      await callTool("test", { ...configNow, consent: true });
-      msg.textContent = "已保存，连接成功";
+      report("正在测试，首次启动可能需要一分钟…");
+      await callTool("test", { ...saved, consent: true });
+      report("已保存，连接成功");
     }
   } catch (e) {
-    msg.textContent = e.message;
+    report(e.message);
+  } finally {
+    secret.removeEventListener("input", onKeyInput);
+    setProviderSaving(false);
   }
 }
 

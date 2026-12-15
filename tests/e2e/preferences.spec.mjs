@@ -124,6 +124,78 @@ export async function runPreferencesSuite({ base, chromePath }) {
       counts.cases++;
       console.log("PASS 设置布局、配色、键盘及离线重试 " + width + "px " + colorScheme);
     }
+    const page = await browser.newPage();
+    const errors = [];
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route(url => url.origin !== base, route => route.abort());
+    const mock = { base: "https://mock.invalid/v1", model: "mock", hasKey: true };
+    await page.route(base + "/tools/config", route => route.fulfill({ json: mock }));
+    let pending;
+    let calls = 0;
+    let tested = 0;
+    let fail = false;
+    await page.route(base + "/tools/test", route => {
+      tested++;
+      return route.fulfill({ json: { ok: true } });
+    });
+    await page.route(base + "/tools/save", async route => {
+      calls++;
+      const { model } = route.request().postDataJSON();
+      await pending.promise;
+      if (fail) return route.fulfill({ status: 503, json: { detail: "服务暂不可用" } });
+      await route.fulfill({ json: { ...mock, model } });
+    });
+    await page.goto(base);
+    const openForm = async () => {
+      await page.locator('[data-action="preferences"]').click();
+      await page.locator("#settingsTab1").click();
+      await page.locator("#secret").waitFor();
+    };
+    const save = page.locator('[data-action="save-provider"]');
+    const secret = page.locator("#secret");
+    const begin = async () => {
+      pending = Promise.withResolvers();
+      const request = page.waitForRequest(base + "/tools/save");
+      await save.click();
+      await request;
+    };
+    await openForm();
+    await page.locator("#modelName").fill("first");
+    await begin();
+    await page.locator("#preferences [data-action=close-dialog]").click();
+    await openForm();
+    await secret.fill("mock-draft");
+    eq(await save.isDisabled(), true, "重开面板期间不能并发写入配置");
+    pending.resolve();
+    await page.waitForFunction(() => !document.querySelector('[data-action="save-provider"]').disabled);
+    eq(await secret.inputValue(), "mock-draft", "旧保存响应不清空新面板的输入");
+    await page.locator("#sourceType").selectOption("local");
+    await page.locator("#sourceType").selectOption("cloud");
+    eq(await page.locator("#modelName").inputValue(), mock.model, "旧响应不覆盖新面板读取的配置");
+    await begin();
+    await secret.fill("mock-next");
+    await page.locator('[data-action="save-provider-test"]').evaluate(button => button.click());
+    pending.resolve();
+    await page.waitForFunction(() => !document.querySelector('[data-action="save-provider"]').disabled);
+    eq(await secret.inputValue(), "mock-next", "保存期间同面板的新输入不会丢失");
+    eq((await page.locator("#providerMsg").textContent()).includes("未保存"), true, "提示后续编辑仍未保存");
+    eq(calls, 2, "保存和保存并测试共享进行中的请求");
+    eq(tested, 0, "重入时不意外发出连接测试");
+    fail = true;
+    await begin();
+    pending.resolve();
+    await page.waitForFunction(() => !document.querySelector('[data-action="save-provider"]').disabled);
+    eq(await secret.inputValue(), "mock-next", "写入失败后用户仍可重试");
+    eq(await page.locator("#providerMsg").textContent(), "服务暂不可用", "保存失败展示错误");
+    fail = false;
+    await begin();
+    pending.resolve();
+    await page.waitForFunction(() => !document.querySelector('[data-action="save-provider"]').disabled);
+    eq(await secret.inputValue(), "", "正常保存后清除已提交的输入");
+    eq(errors, [], "延迟响应不引发页面错误");
+    await page.close();
+    counts.cases++;
+    console.log("PASS 模型设置保存中继续编辑与重开弹窗");
     return counts;
   } finally {
     await browser.close();
