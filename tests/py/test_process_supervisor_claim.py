@@ -8,6 +8,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from threading import Event
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import psutil
 
@@ -85,6 +86,41 @@ class StartClaimTests(unittest.TestCase):
         marker.write_bytes(b"15 15.0")
         self.assertFalse(supervisor(self.root, self.fail).start(17888, ["duplicate"], self.root))
         self.assertEqual(marker.read_bytes(), b"15 15.0")
+
+    def test_denied_after_popen_still_records_the_child_until_pid_reuse(self):
+        calls = []
+
+        def popen(cmd, **_):
+            calls.append(cmd)
+            return SimpleNamespace(pid=15 if len(calls) == 1 else 101)
+
+        with patch("process_supervisor.time.time", return_value=100.0):
+            self.assertTrue(supervisor(self.root, popen).boot_canvas_host())
+        self.assertFalse(supervisor(self.root, popen).boot_canvas_host())
+        # A later launcher may be able to inspect this process again.
+        child = SimpleNamespace(create_time=lambda: 99.0, is_running=lambda: True)
+        other = ProcessSupervisor(
+            self.root, probe=SimpleNamespace(port_open=lambda _: False), popen_fn=popen,
+            process_lookup_fn=lambda pid: child if pid == 15 else fake_process(pid),
+        )
+        self.assertFalse(other.boot_canvas_host())
+        self.assertEqual(len(calls), 1)
+        child.create_time = lambda: 101.0
+        self.assertTrue(other.boot_canvas_host())
+        self.assertEqual(len(calls), 2)
+        self.assertEqual((self.root / "17888.starting").read_bytes(), b"101 101.0")
+
+    def test_wait_stops_on_child_exit_but_not_when_another_launcher_is_starting(self):
+        child = SimpleNamespace(pid=101, poll=Mock(return_value=1))
+        owner = supervisor(self.root, lambda *a, **kw: child)
+        self.assertTrue(owner.boot_canvas_host())
+        with patch("process_supervisor.time.sleep") as sleep:
+            self.assertFalse(owner.wait_for_port(17888, attempts=5))
+            sleep.assert_not_called()
+            other = supervisor(self.root, self.fail)
+            other.probe.port_open = Mock(side_effect=[False, True])
+            self.assertTrue(other.wait_for_port(17888, attempts=5))
+            sleep.assert_called_once()
 
     def test_stale_marker_or_failed_start_does_not_block_retry(self):
         marker = self.root / "17888.starting"

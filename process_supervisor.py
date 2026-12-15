@@ -88,7 +88,13 @@ class ProcessSupervisor:
         try:
             pid_s, stamp_s = marker.read().split()
             child = self._process_lookup(int(pid_s))
-            same_pid = abs(child.create_time() - float(stamp_s)) < 0.01
+            created = child.create_time()
+            if stamp_s.startswith(b"<="):
+                # When the exact creation time was inaccessible, only a newer
+                # process can prove the recorded PID has since been reused.
+                same_pid = created <= float(stamp_s[2:]) + 0.01
+            else:
+                same_pid = abs(created - float(stamp_s)) < 0.01
             if not same_pid or not child.is_running():
                 return False
             status = getattr(child, "status", None)
@@ -133,6 +139,10 @@ class ProcessSupervisor:
             self._processes[port] = child
             try:
                 stamp = self._process_lookup(child.pid).create_time()
+            except psutil.AccessDenied:
+                # Popen succeeded. Record an upper bound while still holding the
+                # launch lock, so another launcher will not duplicate the child.
+                stamp = f"<={time.time()}"
             except psutil.NoSuchProcess:
                 # Already exited. There is no live child for a later launcher to adopt.
                 return True
@@ -278,6 +288,9 @@ class ProcessSupervisor:
         for _ in range(attempts):
             if self.probe.port_open(port):
                 return True
+            poll = getattr(self._processes.get(port), "poll", None)
+            if callable(poll) and poll() is not None:
+                return False
             time.sleep(interval)
         return False
 
