@@ -21,3 +21,4 @@ studio_config.json
 场景/
 .packages/
 .job-receipts.sqlite3*
+.canvas-backups/

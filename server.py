@@ -24,6 +24,7 @@ from engine_adapters import (
     StudioGateway,
     has_unsafe_path_tokens,
 )
+from canvas_backups import CanvasBackups
 from job_receipts import JobReceipts
 from media_cli import CHECK_NAMES, MediaCLI
 from media_workspace import (
@@ -1118,6 +1119,10 @@ class CanvasHost:
         app.on_startup.append(on_startup)
         app.on_cleanup.append(on_cleanup)
 
+        backups = CanvasBackups(self.here / ".canvas-backups")
+        app.router.add_get("/backups", backups.handle)
+        app.router.add_post("/backups", backups.handle)
+        app.router.add_get("/backups/{name}", backups.handle)
         app.router.add_get("/ports", self.handle_ports)
         app.router.add_get("/metrics", self.handle_metrics)
         app.router.add_get("/paths", self.handle_paths)
