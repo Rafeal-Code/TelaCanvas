@@ -1156,7 +1156,6 @@ body:has(aside:not([hidden])) #hint {
   }
 }
 .writeButtons,
-.prefTabs,
 .pictures,
 .trace > div {
   display: flex;
@@ -1203,26 +1202,96 @@ article textarea {
   justify-content: flex-start;
 }
 #preferences {
-  width: min(495px, 94vw);
+  --pref-inset: var(--space-6);
+  --pref-size: 800px;
+  width: min(var(--pref-size), 100vw - var(--space-8));
+  height: min(var(--pref-size), 100dvh - var(--space-12));
+  max-height: none;
+  padding: var(--space-4) var(--pref-inset) var(--pref-inset);
+  border-radius: var(--radius-xl);
+  overflow: hidden;
+}
+#preferences[open] {
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+}
+#preferences > .title {
+  font-size: var(--text-lg);
+  margin: 0 0 var(--space-3);
+}
+#preferences > .title button {
+  width: var(--control-height);
+  height: var(--control-height);
+}
+#preferences > section {
+  margin-top: var(--space-2);
+  padding: var(--space-2) var(--space-1) var(--space-1);
+  margin-inline: calc(-1 * var(--space-1));
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: var(--space-2);
+  scrollbar-width: thin;
+  overflow-wrap: anywhere;
+}
+#preferences .swatches.skins {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+#preferences > section > label:first-child,
+#preferences .prefOptions label {
+  margin-top: 0;
 }
 .prefTabs {
-  margin-bottom: 16px;
-  padding: 4px;
-  background: #f5f5f5;
-  border-radius: 12px;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: var(--space-1);
+  padding: var(--space-1);
+  border-radius: var(--radius-lg);
 }
-.prefTabs button {
-  flex: 1;
-  font-size: 0.9em;
-  padding: 8px 3px;
+#preferences .prefTabs button {
+  font-size: var(--text-sm);
+  min-height: var(--control-height);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
 }
-.prefTabs .active {
-  background: white;
-  box-shadow: 0 1px 4px #0001;
+:root #preferences .prefTabs .active {
+  color: var(--key-text);
+  font-weight: 600;
+  box-shadow: 0 1px var(--space-1) var(--line);
 }
-#provider button,
+#preferences :focus-visible {
+  outline: 2px solid var(--key-text);
+  outline-offset: 2px;
+}
+.prefOptions {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr));
+  gap: var(--space-4);
+}
+#prefSize {
+  height: var(--space-10);
+  padding-inline: 0;
+  margin: 0;
+}
+#provider #localArea button,
 #preferences section > button {
   justify-content: flex-start;
+}
+#preferences .prefError {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  text-align: center;
+  min-height: 75%;
+  gap: var(--space-3);
+}
+.prefError b {
+  color: var(--warning);
+  font-size: var(--text-lg);
+}
+.prefError p {
+  max-width: 45ch;
+  margin: 0 0 var(--space-2);
 }
 #localArea {
   margin-top: 8px;
@@ -1421,9 +1490,20 @@ dialog small {
 [data-theme="dark"] .writeButtons button {
   color: var(--accent);
 }
-@media (max-width: 620px) {
-  .prefTabs button {
-    font-size: 13px;
+@media (max-width: 600px), (max-height: 520px) {
+  #preferences {
+    --pref-inset: var(--space-4);
+    height: calc(100dvh - var(--space-8));
+    padding-top: var(--space-2);
+  }
+  #preferences > .title {
+    margin-bottom: var(--space-2);
+  }
+}
+@media (max-width: 440px) {
+  .prefTabs,
+  #preferences .swatches:not(.skins) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 [data-theme="dark"] .dark {
@@ -2119,10 +2199,7 @@ body:has(#batchStatus) #hint {
   color-scheme: light;
   --sheet: light-dark(#ffffff, #16181d);
   --surface: var(--sheet);
-  --canvas: light-dark(#f3f4f6, #0b0c0f);
   --input: light-dark(#f5f6f8, #1c1f25);
-  --ink: light-dark(#1d1d1f, #f5f5f7);
-  --action: light-dark(#0071e3, #0a84ff);
   --action-hover: color-mix(in srgb, var(--action) 90%, light-dark(black, white));
   --actionText: light-dark(#ffffff, #101923);
   --key: light-dark(#0071e3, #0a84ff);
@@ -2142,7 +2219,15 @@ body:has(#batchStatus) #hint {
   --sheet: #16181d;
   --shadow: 0 20px 50px -34px rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.3);
 }
-:root[data-palette="signal"] {
+/* Share the actual palette colors with their previews, independent of the active skin. */
+:root,
+[data-swatch="graphite"] i {
+  --canvas: light-dark(#f3f4f6, #0b0c0f);
+  --ink: light-dark(#1d1d1f, #f5f5f7);
+  --action: light-dark(#0071e3, #0a84ff);
+}
+:root[data-palette="signal"],
+[data-swatch="signal"] i {
   --sheet: light-dark(#fffef9, #202124);
   --canvas: light-dark(#f2f1eb, #141518);
   --input: light-dark(#f3f2ec, #2d2f33);
@@ -2152,7 +2237,8 @@ body:has(#batchStatus) #hint {
   --key: light-dark(#886000, #ffda44);
   --wire: light-dark(#aa8a36, #bfa85d);
 }
-:root[data-palette="cobalt"] {
+:root[data-palette="cobalt"],
+[data-swatch="cobalt"] i {
   --sheet: light-dark(#fcfdff, #1d2431);
   --canvas: light-dark(#edf1f8, #10151e);
   --input: light-dark(#eef2fa, #283345);
@@ -2162,7 +2248,8 @@ body:has(#batchStatus) #hint {
   --key: light-dark(#2c53ba, #abc7ff);
   --wire: light-dark(#849ccf, #839ccf);
 }
-:root[data-palette="clay"] {
+:root[data-palette="clay"],
+[data-swatch="clay"] i {
   --sheet: light-dark(#fffaf6, #2a2221);
   --canvas: light-dark(#f5ece5, #191515);
   --input: light-dark(#f5ede7, #382e2b);
@@ -2344,54 +2431,29 @@ aside.historyView > .title {
 .swatches {
   display: grid;
   grid-template-columns: repeat(4, 1fr);
-  gap: 8px;
+  gap: var(--space-2);
 }
 .swatches button {
   flex-direction: column;
-  gap: 7px;
-  font-size: 0.88em;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
   border: 1px solid var(--edge);
-  padding: 8px 4px;
+  border-radius: var(--radius-md);
+  padding: var(--space-2) var(--space-1);
 }
-.swatches button[aria-pressed="true"] {
-  border-color: var(--key);
-  box-shadow: 0 0 0 1px var(--key);
-  color: var(--key);
+#preferences .swatches button[aria-pressed="true"] {
+  border-color: var(--key-text);
+  box-shadow: inset 0 0 0 1px var(--key-text);
+  color: var(--key-text);
+  font-weight: 600;
 }
 .swatches i {
-  width: 86%;
-  height: 20px;
-  border-radius: 4px;
-  background: linear-gradient(
-    110deg,
-    #272727 42%,
-    #939393 42% 67%,
-    #e7e7e7 67%
-  );
+  width: 92%;
+  height: var(--space-6);
+  border-radius: var(--radius-xs);
 }
-[data-swatch="signal"] i {
-  background: linear-gradient(
-    110deg,
-    #28292c 42%,
-    #edece4 42% 67%,
-    #ffda44 67%
-  );
-}
-[data-swatch="cobalt"] i {
-  background: linear-gradient(
-    110deg,
-    #1c263b 42%,
-    #6289df 42% 67%,
-    #ccdeff 67%
-  );
-}
-[data-swatch="clay"] i {
-  background: linear-gradient(
-    110deg,
-    #402824 42%,
-    #c4724e 42% 67%,
-    #f1d6bf 67%
-  );
+.swatches:not(.skins) i {
+  background: linear-gradient(110deg, var(--ink) 42%, var(--action) 42% 67%, var(--canvas) 67%);
 }
 .workNode.story {
   --node-default-width: max(880px, 49em);
@@ -2861,14 +2923,15 @@ aside.historyView > .title {
   color: var(--muted);
 }
 #paintEditor {
-  margin: 14px 0;
+  margin: var(--space-4) 0;
   border: 1px solid var(--edge);
-  border-radius: 12px;
-  padding: 12px;
-  scroll-margin-top: 8px;
+  border-radius: var(--radius-lg);
+  padding: var(--space-3);
 }
 #paintEditor summary {
-  font-size: 0.91em;
+  font-size: var(--text-sm);
+  margin: 0;
+  padding-block: var(--space-1);
   cursor: pointer;
   font-weight: 600;
 }
@@ -2876,10 +2939,6 @@ aside.historyView > .title {
   float: right;
   font-weight: 400;
   font-size: 0.83em;
-}
-#preferences:has(#paintEditor[open]) {
-  width: min(610px, 95vw);
-  max-height: 91vh;
 }
 #paintContent h4 {
   margin: 16px 0 7px;
@@ -2907,17 +2966,18 @@ aside.historyView > .title {
 }
 .paintBar {
   border-bottom: 1px solid var(--edge);
-  margin: 5px 0 12px;
-  padding-bottom: 8px;
+  flex-wrap: wrap;
+  margin: var(--space-1) 0 var(--space-3);
+  padding-bottom: var(--space-2);
 }
 #paintContent .paintBar button {
   font-size: 0.8em;
   padding: 6px 8px;
 }
 #paintContent .paintBar button:first-child {
-  background: #eee;
-  color: #171717;
-  outline: 1px solid #aaa;
+  background: var(--input);
+  color: var(--ink);
+  border: 1px solid var(--edge);
 }
 .paintPairs,
 .paintMotion {
@@ -2976,15 +3036,15 @@ aside.historyView > .title {
   color: var(--mut);
 }
 .previewStage {
-  margin: 12px 0 4px;
-  border-radius: 10px;
-  padding: 15px 8%;
+  margin: var(--space-3) 0 var(--space-1);
+  border-radius: var(--radius-md);
+  padding: var(--space-4) 8%;
   background:
     radial-gradient(var(--dots) 0.9px, transparent 1px) 0 0/16px 16px,
     var(--canvas);
   gap: 0;
   position: sticky;
-  top: -20px;
+  top: 0;
   z-index: 4;
 }
 .previewCard {
@@ -3139,6 +3199,9 @@ aside.historyView > .title {
   }
 }
 @media (max-width: 565px) {
+  .previewStage {
+    padding: var(--space-2);
+  }
   .paintPairs {
     grid-template-columns: 1fr;
   }
@@ -3148,7 +3211,7 @@ aside.historyView > .title {
   #paintLabel {
     float: none;
     display: block;
-    margin-top: 4px;
+    margin-top: var(--space-1);
   }
 }
 
@@ -3182,18 +3245,15 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--focus) 12%, transparent);
 }
 
-#preferences:has(#paintEditor[open]) > .title {
-  position: sticky;
-  top: -22px;
-  background: var(--sheet);
-  padding-block: 12px;
-  z-index: 8;
+@media (max-height: 520px) {
+  #paintEditor .previewStage {
+    position: static;
+  }
 }
-#preferences:has(#paintEditor[open]) .previewStage {
-  top: 35px;
-}
-#paintEditor {
-  scroll-margin-top: 55px;
+@media (min-height: 521px) {
+  #paintContent :is(button, input, select) {
+    scroll-margin-top: calc(2 * var(--space-14));
+  }
 }
 :root body #view #cards article .prepHeading input[type="checkbox"] {
   width: 16px;
@@ -3530,14 +3590,6 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 :root body nav > button:focus-visible,
 :root body header button:focus-visible {
   outline-offset: 1px;
-}
-.swatches i {
-  background: linear-gradient(
-    110deg,
-    #0b0c0f 42%,
-    #0a84ff 42% 67%,
-    #f5f5f7 67%
-  );
 }
 
 /* Local archive and tab coordination */

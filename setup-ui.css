@@ -1,38 +1,37 @@
-#preferences.showStudio {
-  width: min(810px, 96vw);
-  max-height: 94vh;
-}
-#preferences .prefTabs {
+#modelCheck .row {
   flex-wrap: wrap;
 }
-#preferences .prefTabs button {
-  white-space: nowrap;
+#modelCheck .row > * {
+  max-width: 100%;
 }
 #setupPanel {
   line-height: 1.6;
-  font-size: 0.9em;
+  font-size: var(--text-md);
   overflow-wrap: anywhere;
 }
 .checkLine {
   display: grid;
   grid-template-columns: 5em 1.4em 1fr;
-  padding: 7px 0;
+  padding: var(--space-2) 0;
   border-bottom: 1px solid var(--edge);
 }
 .pass {
-  color: light-dark(#09725c, #63e3bc);
+  color: var(--success);
 }
 .attention {
-  color: light-dark(#985006, #ffd486);
+  color: var(--warning);
 }
 .setupTop,
 .bundles {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: var(--space-2);
   flex-wrap: wrap;
-  margin: 12px 0;
+  margin: var(--space-3) 0;
+}
+#setupPanel > .setupTop:first-child {
+  margin-top: 0;
 }
 .bundles {
   justify-content: start;
@@ -41,15 +40,23 @@
   width: auto;
   max-width: 100%;
 }
-#preferences :is(.setupTop, .bundles) button:not(.dark) {
-  color: var(--key);
-  background: var(--selected);
-  padding: 7px 10px;
+#preferences :is(.setupTop, .bundles, .studioActions, .prefError, #modelCheck) button:not(.dark) {
+  color: var(--key-text);
+  background: color-mix(in srgb, var(--key) 10%, var(--sheet));
+  padding: var(--space-2) var(--space-3);
 }
-#preferences :is(.setupTop, .pkg) .dark,
-#preferences .bundles button[aria-pressed="true"] {
+#preferences :is(.setupTop, .bundles, .studioActions, .prefError, #modelCheck) button:not(.dark):enabled:hover {
+  background: color-mix(in srgb, var(--key) 16%, var(--sheet));
+}
+#preferences :is(.setupTop, .pkg, #provider) .dark,
+#preferences #modelCheck .bundles button[aria-pressed="true"] {
   background: var(--action);
   color: var(--actionText);
+  border-color: transparent;
+}
+#preferences :is(.setupTop, .pkg, #provider) .dark:enabled:hover,
+#preferences #modelCheck .bundles button[aria-pressed="true"]:hover {
+  background: var(--action-hover);
 }
 #preferences button:disabled {
   opacity: 0.5;
@@ -58,19 +65,19 @@
 .pkgGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 12px;
+  gap: var(--space-3);
 }
 .pkg,
 #downloadHub {
-  padding: 14px;
+  padding: var(--space-4);
   border: 1px solid var(--edge);
-  border-radius: 10px;
-  margin: 8px 0;
+  border-radius: var(--radius-lg);
+  margin: var(--space-2) 0;
 }
 .pkg {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-2);
 }
 .pkg p {
   margin: 0;
@@ -85,13 +92,13 @@
 #downloadHub progress {
   display: block;
   width: 100%;
-  margin: 8px 0;
+  margin: var(--space-2) 0;
 }
 #downloadProgress,
 #installProgress {
   overflow-wrap: anywhere;
   line-height: 1.6;
-  color: var(--key);
+  color: var(--key-text);
   max-height: 150px;
   overflow: auto;
 }
@@ -103,10 +110,10 @@
   display: grid;
   grid-template-columns: 22px 1fr auto;
   align-items: center;
-  gap: 8px;
+  gap: var(--space-2);
   border-top: 1px solid var(--edge);
   margin: 0;
-  padding: 8px;
+  padding: var(--space-2);
   cursor: pointer;
   color: var(--ink);
 }

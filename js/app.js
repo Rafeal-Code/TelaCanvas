@@ -3006,8 +3006,10 @@ function preferences() {
   const preferencesDialog = modalStart(
     "preferences",
     "全局设置",
-    `<div class="prefTabs"><button data-action="pref-tab" data-arg="0">外观</button><button data-action="pref-tab" data-arg="1">提示词模型</button><button data-action="pref-tab" data-arg="2">Tela Studio</button><button data-action="pref-tab" data-arg="3">环境安装</button></div>
-    <section><label>明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select>
+    `<div class="prefTabs" role="tablist" aria-label="设置分类">${["外观", "提示词模型", "Tela Studio", "环境安装"]
+      .map((label, i) => `<button role="tab" id="settingsTab${i}" data-action="pref-tab" data-arg="${i}">${label}</button>`)
+      .join("")}</div>
+    <section id="appearance"><label for="scheme">明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select>
     <label>主题皮肤</label><div class="swatches skins">${Object.entries(PALETTES)
       .slice(4)
       .map(
@@ -3024,14 +3026,38 @@ function preferences() {
       )
       .join("")}</div>
     <details id="paintEditor"><summary>自定义配色与动效 <small id="paintLabel"></small></summary><div id="paintContent"></div></details>
-    <label>界面字号　<b id="fontNum">${readPref("telaSize", 16)} px</b></label><input type="range" min="14" max="22" value="${readPref("telaSize", 16)}" data-input="font-size">
-    <label>工具栏位置</label><select data-change="dock-side">${optionsHtml({ top: "上方", bottom: "下方", left: "左侧", right: "右侧" }, toolbar.dataset.side)}</select>
-    <label>拖动节点</label><select data-change="grab-mode">${optionsHtml({ band: "顶部专用拖动条", title: "整个标题栏（原方式）" }, readPref("grabMode", "band"))}</select>
-    <label>画布背景</label><select data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, readPref("background") || "dots")}</select>
+    <div class="prefOptions">
+    <div><label for="prefSize">界面字号　<b id="fontNum">${readPref("telaSize", 16)} px</b></label><input id="prefSize" type="range" min="14" max="22" value="${readPref("telaSize", 16)}" data-input="font-size"></div>
+    <div><label for="prefDock">工具栏位置</label><select id="prefDock" data-change="dock-side">${optionsHtml({ top: "上方", bottom: "下方", left: "左侧", right: "右侧" }, toolbar.dataset.side)}</select></div>
+    <div><label for="prefGrab">拖动节点</label><select id="prefGrab" data-change="grab-mode">${optionsHtml({ band: "顶部专用拖动条", title: "整个标题栏（原方式）" }, readPref("grabMode", "band"))}</select></div>
+    <div><label for="prefBackground">画布背景</label><select id="prefBackground" data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, readPref("background") || "dots")}</select></div>
+    </div>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
     <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.4.15。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
   );
+  preferencesDialog.setAttribute("aria-label", "全局设置");
+  const tabs = preferencesDialog.querySelectorAll('[role="tab"]');
+  preferencesDialog.querySelectorAll(":scope > section").forEach((panel, i) => {
+    panel.id ||= `settingsPanel${i}`;
+    panel.setAttribute("role", "tabpanel");
+    panel.setAttribute("aria-labelledby", tabs[i].id);
+    tabs[i].setAttribute("aria-controls", panel.id);
+  });
+  $(".prefTabs").addEventListener("keydown", (e) => {
+    if (e.altKey || e.ctrlKey || e.metaKey || e.isComposing) return;
+    const i = Number(e.target.dataset.arg);
+    const next = {
+      ArrowLeft: (i + tabs.length - 1) % tabs.length,
+      ArrowRight: (i + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[e.key];
+    if (next == null) return;
+    e.preventDefault();
+    tabs[next].focus();
+    if (next !== i) prefTab(next);
+  });
   $("#paintEditor")?.addEventListener("toggle", (e) => {
     if (e.target.open) {
       paintPanel();
@@ -3054,16 +3080,21 @@ function closePrefs() {
 }
 
 function prefTab(i) {
-  document.querySelectorAll("#preferences section").forEach((s, j) => {
+  const fromPanel = document.activeElement.closest("#preferences > section");
+  document.querySelectorAll("#preferences > section").forEach((s, j) => {
     s.hidden = j !== i;
+    if (j === i) s.scrollTop = 0;
   });
   document.querySelectorAll(".prefTabs button").forEach((s, j) => {
+    if (!(s instanceof HTMLButtonElement)) return;
     s.classList.toggle("active", i === j);
+    s.setAttribute("aria-selected", String(i === j));
+    s.tabIndex = i === j ? 0 : -1;
+    if (i === j && fromPanel) s.focus();
   });
   if (i === 1 && !$("#provider").innerHTML) loadProvider();
   if (i === 2) setupView.detectModels();
   if (i === 3) setupView.inspectSystem();
-  $("#preferences").classList.toggle("showStudio", i >= 2);
 }
 
 const DEEPSEEK_BASE = "https://api.deepseek.com";
@@ -3087,14 +3118,23 @@ function providerType(cfg) {
 
 async function loadProvider() {
   const box = $("#provider");
+  if (box.contains(document.activeElement)) $("#settingsTab1").focus();
   box.textContent = "读取中…";
-  configNow = await callTool("config");
-  box.innerHTML = `<label>剧本、分镜与提示词服务</label><select id="sourceType" data-change="source-changed"><option value="local">本地模型</option><option value="deepseek">DeepSeek 官方</option><option value="cloud">云端 · OpenAI 兼容接口</option></select>
+  try {
+    const config = await callTool("config");
+    if (!box.isConnected) return;
+    configNow = config;
+  } catch (error) {
+    box.innerHTML = `<div class="prefError"><b>无法读取模型设置</b><p role="alert">${esc(error.message)}</p><button>重试</button></div>`;
+    box.querySelector("button").addEventListener("click", loadProvider);
+    return;
+  }
+  box.innerHTML = `<label for="sourceType">剧本、分镜与提示词服务</label><select id="sourceType" data-change="source-changed"><option value="local">本地模型</option><option value="deepseek">DeepSeek 官方</option><option value="cloud">云端 · OpenAI 兼容接口</option></select>
     <div id="localArea">${actionBtn("scan-local", "自动查找本地模型", "search")}<div id="modelResults"></div></div>
-    <div id="dsArea"><label>选择模型</label><select id="dsModel">${optionsHtml(DEEPSEEK_MODELS, "deepseek-flash")}</select><small>使用 DeepSeek 官方接口，按用量计费。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">获取 API Key ↗</a></small></div>
-    <div id="customArea"><label>接口地址</label><input id="modelURL" autocomplete="off">
-    <label>模型名称</label><input id="modelName"></div>
-    <div id="cloudArea"><label>API Key</label><input id="secret" type="password" autocomplete="new-password"><small>密钥由 Tela Studio 保存。更换接口会清除旧密钥，发送内容前会单独确认。</small></div>
+    <div id="dsArea"><label for="dsModel">选择模型</label><select id="dsModel">${optionsHtml(DEEPSEEK_MODELS, "deepseek-flash")}</select><small>使用 DeepSeek 官方接口，按用量计费。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">获取 API Key ↗</a></small></div>
+    <div id="customArea"><label for="modelURL">接口地址</label><input id="modelURL" autocomplete="off">
+    <label for="modelName">模型名称</label><input id="modelName"></div>
+    <div id="cloudArea"><label for="secret">API Key</label><input id="secret" type="password" autocomplete="new-password"><small>密钥由 Tela Studio 保存。更换接口会清除旧密钥，发送内容前会单独确认。</small></div>
     <div class="row modelActions"><button class="dark" data-action="save-provider">保存配置</button><button data-action="save-provider-test">保存并测试</button></div><small id="providerMsg"></small>`;
   $("#sourceType").value = providerType(configNow);
   sourceChanged();

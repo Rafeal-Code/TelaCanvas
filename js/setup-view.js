@@ -61,7 +61,8 @@ export function createSetupView({
   async function inspectSystem() {
     const panel = document.querySelector("#setupPanel");
     if (!panel) return;
-    panel.innerHTML = "<p>正在检查本机环境与服务…</p>";
+    if (panel.contains(document.activeElement)) document.getElementById(panel.getAttribute("aria-labelledby"))?.focus();
+    panel.innerHTML = '<p role="status">正在检查本机环境与服务…</p>';
     try {
       const d = await api("/setup/check");
       const [s, m, c] = await Promise.all([
@@ -157,7 +158,7 @@ export function createSetupView({
       });
       pollInstall(d.install || {});
     } catch (e) {
-      panel.innerHTML = `<p>${esc(e.message)}</p><button data-setup-act="recheck">重新检测</button>`;
+      panel.innerHTML = `<div class="prefError"><b>未能检测本机环境</b><p role="alert">${esc(e.message)}</p><button data-setup-act="recheck">重新检测</button></div>`;
       panel.querySelector('[data-setup-act="recheck"]')?.addEventListener("click", inspectSystem);
     }
   }

@@ -96,10 +96,6 @@
 #cards article .resizeHandle svg {
   pointer-events: none;
 }
-#preferences.showStudio {
-  width: min(760px, 96vw);
-  max-height: 92vh;
-}
 #modelCheck {
   font-size: 0.9em;
   overflow-wrap: anywhere;
