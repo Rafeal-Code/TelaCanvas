@@ -2855,7 +2855,7 @@ window.addEventListener("keydown", (e) => {
   if (e.isComposing || e.defaultPrevented) return;
   if (e.target instanceof Element && e.target.closest("textarea,input,select,[contenteditable]")) return;
   if (e.key === "Delete" && e.target instanceof Element && e.target.closest("nav,header,footer,#choices")) return;
-  if (panel.contains(e.target) && (!editorOpen() || e.key === "Delete")) return;
+  if (!panel.hidden && panel.contains(e.target) && (!editorOpen() || e.key === "Delete")) return;
   if (e.key === "Delete" && marked.size > 1) {
     return toast("已选多项，按 Esc 退出多选后可单独删除");
   }
