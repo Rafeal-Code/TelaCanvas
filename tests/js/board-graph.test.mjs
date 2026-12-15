@@ -225,6 +225,32 @@ test("undo and redo belong only to their own board, even for identical node IDs"
   assert.equal(store.undo(), false, "a reloaded archive cannot borrow the replaced archive's history");
 });
 
+test("inactive imports branch only the destination board's history", () => {
+  const store = new BoardStore();
+  const owner = store.current;
+  store.selectBoard(1);
+  store.snapshot();
+  store.current.title = "other";
+  store.undo();
+  store.snapshot(owner);
+  owner.nodes[1].path = "imported.png";
+  assert.equal(store.redo(), true);
+  assert.equal(store.current.title, "other");
+  store.selectBoard(0);
+  assert.equal(store.undo(), true);
+  assert.equal(store.current.nodes[1].path, undefined);
+  assert.equal(store.redo(), true);
+  assert.equal(store.current.nodes[1].path, "imported.png");
+  const restored = store.current;
+  store.selectBoard(1);
+  restored.nodes[2].job = "running";
+  store.snapshot(restored);
+  delete restored.nodes[2].job;
+  assert.equal(store.undo(), true);
+  store.selectBoard(0);
+  assert.equal(store.undo(), false);
+});
+
 test("snapshot and direct edits both invalidate redo, including a new parameter value", () => {
   const store = new BoardStore();
   store.snapshot();

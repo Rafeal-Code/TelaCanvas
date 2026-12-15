@@ -370,6 +370,93 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq((await viewport())[0] > 0, true, "新建画布仍自动适配视口");
     eq(errors, [], "独立撤销重做无异常");
     pass("各画布独立撤销重做，保留零坐标视口和原生文本快捷键");
+
+    await switchBoard(0);
+    const queue = [];
+    await history.route("**/t/api/upload", async route => {
+      const upload = queue.shift();
+      upload.started.resolve();
+      await upload.release.promise;
+      await route.fulfill(upload.response);
+    });
+    const addFile = '[data-action="add"][data-arg="file"]';
+    const replace = '#cards .fileFoot [data-action="pick"]';
+    const choose = async (selector, ...names) => {
+      const uploads = names.map(name => ({
+        started: Promise.withResolvers(), release: Promise.withResolvers(),
+        response: name === "fail.png"
+          ? { status: 400, json: { detail: "上传失败" } }
+          : { json: { path: name, url: "/media/" + name } },
+      }));
+      queue.push(...uploads);
+      const chooser = history.waitForEvent("filechooser");
+      await history.locator(selector).first().click();
+      // Await this exact change handler even for rejected or obsolete replies.
+      await history.evaluate(name => {
+        const picker = document.querySelector("#picker");
+        const change = picker.onchange;
+        picker.onchange = event => { window[name] = change(event); };
+      }, names[0]);
+      await (await chooser).setFiles(names.map(name => ({ name, mimeType: "image/png", buffer: Buffer.from("mock") })));
+      await uploads[0].started.promise;
+      return async () => {
+        for (const upload of uploads) upload.release.resolve();
+        await history.evaluate(name => window[name], names[0]);
+      };
+    };
+    const paths = (index = 0) => history.evaluate(i =>
+      JSON.parse(localStorage.telaBoards).boards[i].nodes.filter(n => n.k === "file").map(n => n.path), index);
+    const addText = () => history.locator('[data-action="add"][data-arg="text"]:visible').first().click();
+    const texts = () => history.locator("#cards article.text").count();
+    const undo = () => history.keyboard.press("Control+z");
+    const redo = () => history.keyboard.press("Control+y");
+    const finish = await choose(addFile, "asset.png");
+    await addText();
+    eq(await paths(), [], "上传中新增提示词也不保存素材占位");
+    await finish();
+    eq(await paths(), ["asset.png"], "上传结束后才绑定路径");
+    await undo();
+    eq([await paths(), await texts()], [[], 2], "整次导入可撤销，不影响之前已完成的提示词编辑");
+    await redo();
+    eq([await paths(), await texts()], [["asset.png"], 2], "重做恢复完整素材");
+    pass("上传期间编辑只记录完成的素材，撤销重做不产生空节点");
+
+    await addText();
+    const finishReplace = await choose(replace, "new.png");
+    await undo();
+    eq([await paths(), await texts()], [["asset.png"], 2], "上传中可先撤销提示词");
+    await switchBoard(1);
+    await finishReplace();
+    eq(await paths(1), [], "不写入当前同名画布");
+    eq(await paths(), ["new.png"], "原画布经过撤销仍接收上传结果");
+    await switchBoard(0);
+    await undo();
+    eq(await paths(), ["asset.png"], "只撤销后台完成的替换");
+    await redo();
+    eq(await paths(), ["new.png"], "恢复后台上传");
+    pass("上传中先撤销再切板，原画布仍可独立撤销替换");
+
+    const earlier = await choose(replace, "early.png");
+    const later = await choose(replace, "late.png");
+    await later();
+    await earlier();
+    eq(await paths(), ["late.png"], "迟到的旧上传不覆盖新选择");
+    await (await choose(addFile, "fail.png"))();
+    eq(await paths(), ["late.png"], "失败不保存空节点");
+    await (await choose(replace, "fail.png", "extra.png"))();
+    eq(await paths(), ["late.png", "extra.png"], "首项失败不覆盖原素材，后续项仍导入");
+    await undo();
+    eq(await paths(), ["late.png"], "一次导入只占用一次撤销");
+    await undo();
+    eq(await paths(), ["new.png"], "失败与过期请求不污染历史");
+    const detached = await choose(replace, "detached.png");
+    await undo();
+    await detached();
+    eq(await paths(), ["asset.png"], "上传期间撤销上一次替换，旧回复不会覆盖恢复的路径");
+    await redo();
+    eq(await paths(), ["new.png"], "放弃过期替换不影响重做");
+    eq(errors, [], "导入无未捕获异常");
+    pass("并发替换、部分失败和重试不会损坏已有素材");
     return counts;
   } finally {
     await browser.close();

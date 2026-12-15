@@ -984,6 +984,7 @@ function openRefBoard() {
 }
 
 function addNode(k) {
+  if (k === "file") return pick();
   const B = store.current;
   snapshot();
   const a = get(selected);
@@ -1002,7 +1003,6 @@ function addNode(k) {
   store.notify("add");
   draw();
   fit();
-  if (k === "file") pick(n.id);
 }
 
 function removeNode(id) {
@@ -2329,44 +2329,86 @@ function pick(id) {
   picker.click();
 }
 
+// A late reply must not replace a newer selection for the same file node.
+const replacements = new Map();
+
 async function importFiles(anchor, files, e) {
   if (!files.length) return;
-  const B = store.current;
-  const owner = B;
-  const first = anchor?.k === "file" ? anchor : null;
-  const targets = first
-    ? B.nodes.filter((o) => o.links.includes(first.id))
-    : anchor && (isGen(anchor) || anchor.k === "story")
-      ? [anchor]
-      : [];
-  const x = first?.x ?? (targets.length ? anchor.x - 400 : (e.clientX - B.x) / B.z);
-  let y = first?.y ?? (targets.length ? anchor.y : (e.clientY - 64 - B.y) / B.z);
-  snapshot();
-  for (const [i, file] of files.entries()) {
-    if (owner !== store.current) break;
-    let n = i === 0 && first ? first : null;
-    if (!n) {
-      while (B.nodes.some((a) => Math.abs(a.x - x) < 330 && Math.abs(a.y - y) < 255)) y += 275;
-      n = createNode("file", x, y, [], uid);
-      B.nodes.push(n);
-      for (const t of targets) t.links.push(n.id);
-    }
-    await uploadFile(n, file);
-  }
-  if (owner === store.current && files.length > 1) fit();
-}
-
-async function uploadFile(n, file) {
-  if (!file) return;
-  const form = new FormData();
-  form.append("file", file);
+  const db = store.db;
+  const index = db.index;
+  const { x: left, y: top, z } = store.current;
+  const previous = get(selected);
+  const toolbar = !anchor && !e;
+  let x = e ? (e.clientX - left) / z : previous ? previous.x + 470 : 100 - left / z;
+  let y = e ? (e.clientY - 64 - top) / z : previous?.y ?? 115 - top / z;
+  const replace = anchor?.k === "file";
+  const original = anchor?.path;
+  const key = replace && index + ":" + anchor.id;
+  const results = [];
+  if (key) replacements.set(key, results);
+  const failed = [];
   toast("正在导入…");
-  const r = await api("/t/api/upload", form);
-  n.path = r.path;
-  n.url = STUDIO_ORIGIN + r.url;
-  persistAndCheck();
-  draw();
-  toast("已导入 " + file.name);
+  for (const [i, file] of files.entries()) {
+    const form = new FormData();
+    form.append("file", file);
+    try {
+      const { path, url } = await api("/t/api/upload", form);
+      if (typeof path !== "string" || !path.trim() || typeof url !== "string" || !url.trim()) {
+        throw Error("未收到素材路径");
+      }
+      results.push({ i, path, url: STUDIO_ORIGIN + url });
+    } catch (error) {
+      failed.push(file.name + " · " + error.message);
+    }
+    if (key && replacements.get(key) !== results) return;
+    if (store.db !== db) break;
+  }
+  if (key) replacements.delete(key);
+  if (!results.length) return toast("导入失败 · " + failed[0]);
+
+  // Undo replaces the board object in its slot. Resolve the current revision
+  // only after upload and commit the successful files as one reversible edit.
+  const owner = db.boards[index];
+  const target = anchor && owner?.nodes.find(n => n.id === anchor.id);
+  if (store.db !== db || !owner || (anchor && target?.k !== anchor.k) || (replace && target.path !== original)) {
+    return toast("导入位置已更改，未添加素材，请重新选择");
+  }
+  const targets = replace
+    ? owner.nodes.filter(o => o.links.includes(target.id))
+    : target && (isGen(target) || target.k === "story") ? [target] : [];
+  if (replace || targets.length) {
+    x = replace ? target.x : target.x - 400;
+    y = target.y;
+  }
+  const active = owner === store.current;
+  const focus = active && (toolbar || results.length > 1);
+  const occupied = owner.nodes.filter(a => a.x < x + 336).sort((a, b) => a.y - b.y);
+  store.snapshot(owner);
+  for (const { i, path, url } of results) {
+    if (replace && i === 0) {
+      Object.assign(target, { path, url });
+      continue;
+    }
+    // A tall story card can occupy several ordinary rows. Never measure the
+    // visible board's same-ID cards for an upload completing in the background.
+    for (const a of occupied) {
+      if (a.y >= y + 288) break;
+      const card = active ? el(a) : null;
+      if (a.x + (card?.offsetWidth || a.width || 320) + 16 <= x) continue;
+      y = Math.max(y, a.y + (card?.offsetHeight || a.height || 272) + 16);
+    }
+    const n = { ...createNode("file", x, y, [], uid), path, url };
+    owner.nodes.push(n);
+    y += 288;
+    for (const t of targets) t.links.push(n.id);
+    if (toolbar && active && i === results[0].i && get(selected) === previous) selected = n.id;
+  }
+  if (active) draw();
+  if (focus) fit();
+  else persistAndCheck();
+  toast(failed.length
+    ? `已导入 ${results.length} 项，${failed.length} 项失败 · ${failed[0]}`
+    : "已导入 " + (files.length === 1 ? files[0].name : files.length + " 项素材"));
 }
 
 view.addEventListener("dragover", (e) => e.preventDefault());
@@ -4584,11 +4626,7 @@ document.addEventListener("click", (e) => {
       window.open(resultNode.url, "_blank", "noopener");
       return;
     }
-    case "guide-file": {
-      addNode("file");
-      if (selected) pick(selected);
-      return;
-    }
+    case "guide-file": return pick();
     case "guide-setup": return openSetup();
     case "retry-backend": return retryBackend();
     case "dismiss-backend": backendHintDismissed = true; return renderCanvasHints();

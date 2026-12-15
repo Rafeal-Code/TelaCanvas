@@ -705,16 +705,15 @@ export class BoardStore {
     this._history.delete(board);
   }
 
-  canRecord() {
-    if (!this.current.nodes.some(n => n.job || n.busy || n.submissionId || n.batch)) return true;
+  canRecord(board = this.current) {
+    if (!board.nodes.some(n => n.job || n.busy || n.submissionId || n.batch)) return true;
     // Never capture a live task ID that could reappear after it finishes.
-    this.clearHistory();
+    this.clearHistory(board);
     return false;
   }
 
-  snapshot() {
-    if (!this.canRecord()) return;
-    const board = this.current;
+  snapshot(board = this.current) {
+    if (!this.canRecord(board)) return;
     let history = this._history.get(board);
     if (!history) {
       history = { undo: new UndoStack(), redo: new UndoStack() };
