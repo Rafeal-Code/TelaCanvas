@@ -237,6 +237,16 @@ class DiskGateTests(unittest.TestCase):
                 self.ws, CountingCLI(), free_bytes_fn=lambda _: 512 * 1024**2
             ).render(clips)
 
+    def test_final_clip_missing_stops_before_first_batch(self) -> None:
+        src = self._sparse("a.mp4", 1_000_000)
+        cli = CountingCLI()
+        planner = RenderPlanner(self.ws, cli, free_bytes_fn=lambda _: 8 * GIB)
+        clips = [{"path": str(src)} for _ in range(40)]
+        clips[-1]["path"] = str(self.vids / "missing.mp4")
+        with self.assertRaisesRegex(ValueError, "第 40 段.*文件不存在"):
+            planner.render(clips)
+        self.assertFalse(cli.calls)
+
     def test_gate_reuses_probe_cache_during_render(self) -> None:
         src = self._sparse("a.mp4", 1_000_000)
         clips = [{"path": str(src), "start": 0, "end": 2} for _ in range(6)]
@@ -312,6 +322,10 @@ class BudgetRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["intermediate_bytes"], 0)
         self.assertGreater(body["seconds"], 0)
         self.assertEqual(body["disk_free_bytes"], 40 * GIB)
+        self.assertEqual(body["required_bytes"], GIB_BYTES)
+        self.assertEqual(body["unreadable_clips"], [])
+        self.assertEqual(len(self.cli.probes), 1)
+        self.assertEqual(self.cli.calls, [])
         self.assertIn(body["content_class"], ("simple", "ai", "complex"))
         # clips 里的源片实测数据（1 MB / 5 s / 1080p）被用上
         self.assertAlmostEqual(body["content_bpp"], 0.03215, places=4)
@@ -359,6 +373,7 @@ class BudgetRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(resp.status, 200)
         body = await resp.json()
         self.assertTrue(body["degraded"])
+        self.assertEqual(body["unreadable_clips"], [1])
         self.assertEqual(body["clips"], 1)
         self.assertEqual(body["content_bpp"], None)
         self.assertGreater(body["final_bytes"], 0)

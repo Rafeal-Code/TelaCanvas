@@ -205,7 +205,10 @@ def _clip_span(clip: dict, index: int) -> float:
         raise ValueError(f"{label}入出点无效")
     if source is not None and end > source + 0.04:
         raise ValueError(f"{label}入出点超出片长")
-    return snap_duration(end - start)
+    duration = snap_duration(end - start)
+    if source is not None and start + duration > source + 0.04:
+        raise ValueError(f"{label}入出点太短或超出片长")
+    return duration
 
 
 def measure_content_bpp(clips: Sequence[dict]) -> float | None:
@@ -486,11 +489,11 @@ class RenderPlanner:
         raw_crf = payload.get("crf")
         crf = _budget_crf(23 if raw_crf is None else raw_crf)
         size = payload.get("size")
-        measured, degraded = self._measure_clips(clips, self.cli.probe_video)
+        measured, degraded = self._measure_clips(clips, self._probe_cache())
         if size is None:
             first = measured[0] if measured else {}
             if first.get("width") and first.get("height"):
-                size = (int(first["width"]), int(first["height"]))
+                size = (int(first["width"]) // 2 * 2, int(first["height"]) // 2 * 2)
             else:
                 size = DEFAULT_TARGET_SIZE
                 degraded = True
@@ -505,6 +508,8 @@ class RenderPlanner:
             disk_free = int(self._get_free_bytes(self.workspace.exports_dir))
         except (OSError, ValueError):
             disk_free = None
+        budget["unreadable_clips"] = [i for i, c in enumerate(measured, 1) if "bytes" not in c]
+        budget["required_bytes"] = max(MIN_FREE_BYTES, self._space_for_budget(budget))
         budget["disk_free_bytes"] = disk_free
         budget["degraded"] = degraded
         return budget
@@ -513,6 +518,8 @@ class RenderPlanner:
         self,
         clips: Sequence[dict[str, object]],
         probe: Callable[[Path], VideoInfo],
+        *,
+        strict: bool = False,
     ) -> tuple[list[dict[str, object]], bool]:
         """一次 probe + stat 拿到时长/字节/画幅；失败时保留 trim 并标记降级。"""
         measured: list[dict[str, object]] = []
@@ -535,7 +542,10 @@ class RenderPlanner:
                         "bytes": float(src.stat().st_size),
                     }
                 )
-            except (OSError, ValueError):
+            except (OSError, ValueError) as error:
+                if strict:
+                    reason = str(error) if isinstance(error, ValueError) else "无法读取文件"
+                    raise ValueError(f"第 {len(measured) + 1} 段 · {reason}") from error
                 degraded = True
             measured.append(item)
         return measured, degraded
@@ -569,7 +579,7 @@ class RenderPlanner:
         probe: Callable[[Path], VideoInfo] | None = None,
     ) -> int:
         """源片实测字节 + 中间片 + 终片 + 余量；比「段数 × 8 s × 1 MB/s」贴近实测。"""
-        measured, _ = self._measure_clips(clips, probe or self.cli.probe_video)
+        measured, _ = self._measure_clips(clips, probe or self.cli.probe_video, strict=True)
         first = measured[0] if measured else {}
         if first.get("width") and first.get("height"):
             size = (int(first["width"]) // 2 * 2, int(first["height"]) // 2 * 2)
@@ -580,6 +590,10 @@ class RenderPlanner:
             size=size,
             batched=len(clips) > MAX_SEGMENTS_PER_PASS,
         )
+        return self._space_for_budget(budget)
+
+    @staticmethod
+    def _space_for_budget(budget: dict) -> int:
         total = int(budget["source_bytes"]) + int(budget["final_bytes"]) + int(
             budget["intermediate_bytes"]
         )

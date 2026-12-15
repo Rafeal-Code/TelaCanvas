@@ -44,6 +44,14 @@ async def run():
                 assert response.status == 200, (method, body)
                 return body
 
+            clips = [{"path": str(video), "start": s, "end": s + 0.5} for s in (0, 1)]
+            budget = await post("budget", {"clips": clips})
+            assert not budget["unreadable_clips"] and budget["duration"] == 1, budget
+            assert budget["required_bytes"] > 0
+            movie = await post("render", {"clips": clips})
+            count = await post("check", {"path": movie["path"], "checks": ["frames"]})
+            assert count["frames"] == 24, count
+            print("PASS export", budget["duration"], "second estimated,", count["frames"], "frames")
             line = await post("tts", {"lines": [{"path": str(voice)}]})
             subs = await post("subtitle", {"cues": [{"start": 0, "end": 1, "text": "演示字幕"}]})
             frame = await post("frame", {"path": str(video), "at": 0.5})
