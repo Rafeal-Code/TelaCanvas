@@ -6,7 +6,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const defaultRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -18,7 +18,8 @@ const MIME = {
   ".png": "image/png",
 };
 
-export function createMockHost() {
+export function createMockHost({ root: rootOption = "" } = {}) {
+  const root = rootOption ? path.resolve(rootOption) : defaultRoot;
   const state = {
     polls: 0,
     generateCalls: 0,
