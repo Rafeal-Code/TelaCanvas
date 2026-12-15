@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import {
   WORKFLOW_GROUPS,
   createNode,
@@ -7,7 +8,22 @@ import {
   workflowHint,
   workflowTitle,
 } from "../../js/board-graph.js";
+import {
+  applyWorkflowRefs,
+  payloadWorkflowForNode,
+  validateWorkflowRefs,
+  workflowForNode,
+  workflowForPayload,
+  workflowForRestore,
+  workflowMediaFields,
+  workflowPayloadFields,
+  workflowRestoreStripFields,
+  workflowValues,
+} from "../../js/workflows.js";
 import { studioAdapter } from "../../js/engines.js";
+import { MEDIA_FIELDS } from "../../js/persistence.js";
+
+const sourceOf = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 
 const NO_LINKS = () => "n";
 
@@ -70,3 +86,137 @@ test("dub/extend and image inpaint validate their required inputs", () => {
     /只接受 1 张/,
   );
 });
+
+test("标题、容量文案与参数枚举都来自同一张工作流表", () => {
+  const seen = new Set();
+  for (const group of WORKFLOW_GROUPS) {
+    for (const workflow of group.workflows) {
+      const key = `${group.id}/${workflow.id}`;
+      assert.equal(seen.has(key), false, `重复工作流 ${key}`);
+      seen.add(key);
+      assert.ok(workflow.label && workflow.title && workflow.accepts, key);
+      const node = { k: workflow.kind, p: { [String(group.param)]: workflow.value } };
+      assert.equal(workflowTitle(node), workflow.title, key);
+      assert.equal(workflowHint(node), workflow.accepts, key);
+      if (group.param) assert.ok(workflowValues(group.param).includes(workflow.value), key);
+    }
+    if (group.param) {
+      assert.deepEqual(
+        workflowValues(group.param),
+        group.workflows.map((workflow) => workflow.value),
+        group.id,
+      );
+    }
+  }
+  assert.deepEqual(workflowValues("video_submode"), [
+    "standard",
+    "multiref",
+    "fl2va",
+    "inpaint",
+    "shots",
+    "extend",
+    "dub",
+  ]);
+  assert.deepEqual(workflowValues("image_submode"), ["standard", "inpaint"]);
+  assert.deepEqual(workflowValues("missing_param"), []);
+});
+
+test("payload 映射、参考校验与复原字段都由工作流定义驱动", () => {
+  const custom = {
+    id: "custom",
+    kind: "video",
+    value: "custom",
+    label: "自定义",
+    title: "Tela 视频（自定义）",
+    accepts: "可接 3 图",
+    refs: { source: "images", fields: [["main_image", 0]], rest: { field: "extra_images", from: 1 } },
+    requires: [{ fields: ["main_image"], message: "需要主图" }],
+    limits: [{ source: "images", max: 3, message: "最多 3 张" }],
+    restore: true,
+    restoreGuard: null,
+  };
+  const refs = { all: ["a.png", "b.png", "clip.mp4"], images: ["a.png", "b.png"], videos: ["clip.mp4"] };
+  const payload = applyWorkflowRefs({}, custom, refs);
+  assert.deepEqual(payload, { main_image: "a.png", extra_images: ["b.png"] });
+  assert.deepEqual(workflowPayloadFields(custom), ["main_image", "extra_images"]);
+  assert.equal(validateWorkflowRefs(custom, {}, { all: 0, images: 0 }), "需要主图");
+  assert.equal(validateWorkflowRefs(custom, payload, { all: 4, images: 4 }), "最多 3 张");
+  assert.equal(validateWorkflowRefs(custom, payload, { all: 3, images: 2 }), null);
+
+  const inpaint = workflowForKind("image").workflows.find((item) => item.value === "inpaint");
+  assert.deepEqual(
+    applyWorkflowRefs({}, inpaint, {
+      all: ["o.png", "m.png", "x.png"],
+      images: ["o.png", "m.png", "x.png"],
+      videos: [],
+    }),
+    { canvas_path: "o.png", mask_path: "m.png", ref_images: ["x.png"] },
+  );
+  assert.equal(validateWorkflowRefs(inpaint, {}, {}), "局部重绘需要先接入待修改的原图");
+});
+
+test("媒体字段白名单与历史复原范围从工作流定义派生", () => {
+  assert.deepEqual(workflowMediaFields(), [
+    "ref_image",
+    "ref_items",
+    "first_frame",
+    "last_frame",
+    "canvas_path",
+    "mask_path",
+    "extend_clip",
+    "dub_video",
+    "ref_images",
+  ]);
+  for (const field of workflowMediaFields()) assert.ok(MEDIA_FIELDS.includes(field), field);
+  assert.equal(MEDIA_FIELDS.length, 16);
+  assert.equal(new Set(MEDIA_FIELDS).size, 16);
+
+  assert.equal(workflowForRestore("").value, "standard");
+  assert.equal(workflowForRestore("dub").value, "dub");
+  assert.equal(workflowForRestore("inpaint"), null);
+  assert.equal(workflowForRestore("shots"), null);
+  assert.equal(workflowForRestore("ref2va"), null);
+  assert.deepEqual(workflowPayloadFields(workflowForRestore("fl2va")), ["first_frame", "last_frame"]);
+  assert.deepEqual(workflowPayloadFields(workflowForRestore("multiref")), ["ref_items"]);
+  assert.deepEqual(workflowRestoreStripFields(), [
+    "ref_image",
+    "ref_items",
+    "first_frame",
+    "last_frame",
+    "extend_clip",
+    "dub_video",
+  ]);
+  assert.equal(workflowForRestore("fl2va").restoreGuard.when, "last_frame");
+});
+
+test("payload 回退到多参合拍，展示仍回退到默认工作流", () => {
+  assert.equal(payloadWorkflowForNode({ k: "video", p: {} }).value, "multiref");
+  assert.equal(payloadWorkflowForNode({ k: "video", p: { video_submode: "ref2va" } }).value, "multiref");
+  assert.equal(payloadWorkflowForNode({ k: "video", p: { video_submode: "extend" } }).value, "extend");
+  assert.equal(payloadWorkflowForNode({ k: "image", p: {} }).value, "standard");
+  assert.equal(workflowForNode({ k: "video", p: {} }).value, "standard");
+  assert.equal(workflowForPayload("video", { video_submode: "dub" }).value, "dub");
+  assert.equal(workflowForPayload("video", {}), null);
+  assert.equal(workflowForPayload("image", { image_submode: "inpaint" }).value, "inpaint");
+  assert.equal(payloadWorkflowForNode({ k: "mie", p: {} }).kind, "mie");
+  assert.equal(payloadWorkflowForNode({ k: "hd", p: {} }).kind, "hd");
+  assert.equal(workflowForPayload("mie", {}).kind, "mie");
+  assert.equal(workflowForPayload("hd", {}).kind, "hd");
+  assert.equal(workflowForPayload("seedvr", {}), null);
+  assert.equal(payloadWorkflowForNode({ k: "seedvr", p: {} }), null);
+});
+
+test("画布、引擎、存档与属性栏都从单一来源读取工作流", () => {
+  for (const file of ["js/board-graph.js", "js/engines.js", "js/app.js", "js/persistence.js"]) {
+    assert.match(sourceOf(file), /from "\.\/workflows\.js"/, file);
+  }
+  const app = sourceOf("js/app.js");
+  assert.match(app, /workflowValues\("video_submode"\)/);
+  assert.match(app, /workflowValues\("image_submode"\)/);
+  assert.match(app, /workflowForRestore/);
+  const engines = sourceOf("js/engines.js");
+  assert.match(engines, /applyWorkflowRefs/);
+  assert.match(engines, /validateWorkflowRefs/);
+  assert.match(sourceOf("js/persistence.js"), /workflowMediaFields/);
+});
+

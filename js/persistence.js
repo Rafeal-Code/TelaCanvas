@@ -4,6 +4,8 @@
 // 存档安全层：加载结果分级（EMPTY / VALID / INVALID_JSON / INVALID_STRUCTURE / READ_FAILED），
 // 损坏时进入粘性写入保护，所有写入入口都不再触碰原始键，原始字符串可逐字节导出。
 
+import { workflowMediaFields } from "./workflows.js";
+
 export const STORAGE_KEY = "telaBoards";
 export const RECOVERY_KEY = "telaBoards.recovery";
 export const BACKUP_KIND = "tela-canvas-backup";
@@ -42,25 +44,22 @@ export function saveLabel(savedAt = 0) {
   return `已保存 ${hh}:${mm}`;
 }
 
+// Media fields owned by official workflows come from js/workflows.js; the rest
+// belong to non-workflow nodes (swap/upscale/audio/cut) and stay listed here.
+const BASE_MEDIA_FIELDS = [
+  "audio_file",
+  "control_media",
+  "guide_video",
+  "role_image",
+  "extra_ref_images",
+  "input_path",
+  "ref_mask",
+];
+
 // Include nested takes, audio and cut references without embedding media.
 export const MEDIA_FIELDS = Object.freeze([
-    "ref_items",
-    "ref_images",
-    "ref_image",
-    "first_frame",
-    "last_frame",
-    "audio_file",
-    "control_media",
-    "guide_video",
-    "role_image",
-    "extra_ref_images",
-    "canvas_path",
-    "mask_path",
-    "input_path",
-    "ref_mask",
-    "dub_video",
-    "extend_clip",
-  ]);
+  ...new Set([...workflowMediaFields(), ...BASE_MEDIA_FIELDS]),
+]);
 
 export function mediaPaths(boards) {
   const paths = new Set();

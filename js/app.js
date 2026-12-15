@@ -22,7 +22,6 @@ import {
   MOTION_OPTIONS,
   NODE_GLYPHS,
   NODE_NAMES,
-  WORKFLOW_GROUPS,
   PAINT_DEFAULTS,
   PAINT_GROUPS,
   PAINT_KEYS,
@@ -53,12 +52,19 @@ import {
   repairLegacyBoard,
   toggleConnection,
   validateClipEdits,
+} from "./board-graph.js";
+import {
+  WORKFLOW_GROUPS,
   workflowForKind,
   workflowForNode,
+  workflowForRestore,
   workflowGroup,
   workflowHint,
+  workflowPayloadFields,
+  workflowRestoreStripFields,
   workflowTitle,
-} from "./board-graph.js";
+  workflowValues,
+} from "./workflows.js";
 import {
   DirectorEngine,
   PREP_TABS,
@@ -4511,8 +4517,8 @@ function controlHtml(n, k, d) {
               "custom",
             ]
           : null,
-      video_submode: ["standard", "multiref", "fl2va", "inpaint", "shots", "extend", "dub"],
-      image_submode: ["standard", "inpaint"],
+      video_submode: workflowValues("video_submode"),
+      image_submode: workflowValues("image_submode"),
       audio_mode: ["generate", "forced", "custom_file", "none"],
       first_frame_mode: ["none", "ref", "first"],
       aspect: ["16:9", "9:16", "1:1", "4:3", "3:4"],
@@ -5107,31 +5113,23 @@ async function restoreTakeBoard(i) {
       (p.prompt != null && typeof p.prompt !== "string")) {
     return toast("任务参数不完整，未创建画布");
   }
-  const submode = p.video_submode || "standard";
-  if (!["fl2va", "multiref", "standard", "dub", "extend"].includes(submode)) {
+  const workflow = workflowForRestore(p.video_submode || "");
+  if (!workflow) {
     return toast("这类任务请在原版 Studio 中复用");
   }
   const b = createBoard("video", uid, names);
   const [txt, file, v] = b.nodes;
   txt.text = p.prompt || r.text || "";
-  const refs = (
-    submode === "fl2va"
-      ? [p.first_frame, p.last_frame]
-      : submode === "dub"
-        ? [p.dub_video]
-        : submode === "extend"
-          ? [p.extend_clip]
-          : submode === "standard"
-            ? [p.ref_image]
-            : p.ref_items || []
-  ).filter(Boolean);
+  const refFields = workflowPayloadFields(workflow);
+  const refs = refFields.flatMap((k) => [p[k]].flat()).filter(Boolean);
   if (refs.some((x) => typeof x !== "string" || !x.replaceAll("\\", "/").includes("/outputs/"))) {
     return toast("包含外部参考，请在原版 Studio 中复用");
   }
-  if (submode === "fl2va" && p.last_frame && !p.first_frame) {
-    return toast("仅尾帧任务请在 Studio 中复用");
+  const guard = workflow.restoreGuard;
+  if (guard && p[guard.when] && !p[guard.requires]) {
+    return toast(guard.message);
   }
-  for (const k of ["first_frame", "last_frame", "ref_items", "ref_image", "dub_video", "extend_clip", "prompt", "out_name", "batch_count"]) {
+  for (const k of [...workflowRestoreStripFields(), "prompt", "out_name", "batch_count"]) {
     delete p[k];
   }
   v.p = p;
