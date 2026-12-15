@@ -1,3 +1,4 @@
+import os
 import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,6 +18,7 @@ class PreflightTests(TestCase):
         lock = "test==1 \\\n    --hash=sha256:" + "a" * 64
         with patch.object(preflight.metadata, "distribution") as distribution:
             dist = distribution.return_value
+            dist.requires = []
             dist.version = "2"
             with self.assertRaisesRegex(ValueError, "实际 2"):
                 preflight.inventory(lock)
@@ -27,6 +29,25 @@ class PreflightTests(TestCase):
             dist.files = [Path("LICENSE")]
             dist.locate_file.return_value = Path(__file__)
             self.assertEqual(preflight.inventory(lock)[0]["package"], "test")
+
+            with self.assertRaisesRegex(ValueError, "缺少依赖 aiohttp"):
+                preflight.inventory(lock, "aiohttp>=3.11")
+            with self.assertRaisesRegex(ValueError, "重复"):
+                preflight.inventory(lock + "\n" + lock.replace("test", "TEST"))
+            dist.requires = ["sub_dep>=2"]
+            with self.assertRaisesRegex(ValueError, "缺少依赖 sub-dep"):
+                preflight.inventory(lock)
+
+    def test_reject_identical_runtime_despite_different_git_revision(self):
+        with patch.object(preflight.portable, "sources", return_value={"app": b"old"}):
+            with self.assertRaisesRegex(ValueError, "运行文件"):
+                preflight.compare_versions("previous", {"app": b"old"})
+            preflight.compare_versions("previous", {"app": b"new"})
+
+    def test_optimized_environment_cannot_disable_assertions(self):
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, PYTHONOPTIMIZE="1"):
+            with self.assertRaises(RuntimeError):
+                preflight.check([sys.executable, "-c", "assert 23 == 24; print('PASS')"], Path(tmp) / "test.log")
 
     def test_no_silent_pass_and_no_overwrite(self):
         with TemporaryDirectory() as tmp:

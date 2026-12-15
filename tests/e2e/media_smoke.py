@@ -100,4 +100,6 @@ async def run():
 
 
 if __name__ == "__main__":
+    if not __debug__:
+        sys.exit("媒体检查需要启用断言，请去掉 -O 和 PYTHONOPTIMIZE。")
     asyncio.run(run())

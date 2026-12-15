@@ -23,8 +23,17 @@ def clean_revision():
     return portable.git("rev-parse", "HEAD").decode().strip()
 
 
-def inventory(lock):
+def package_name(spec):
+    match = re.match(r"[A-Za-z0-9][A-Za-z0-9_.-]*", spec.strip())
+    if not match:
+        raise ValueError("请核对依赖名称 " + spec)
+    return re.sub(r"[-_.]+", "-", match[0]).lower()
+
+
+def inventory(lock, requirements=""):
     rows = []
+    seen = set()
+    required = {package_name(s) for s in requirements.splitlines() if s.strip() and not s.lstrip().startswith("#")}
     for block in lock.replace("\\\n", " ").splitlines():
         line = block.strip()
         if not line or line.startswith("#"):
@@ -32,7 +41,12 @@ def inventory(lock):
         if not re.fullmatch(r"[\w.-]+==[\w.+-]+(?:\s+--hash=sha256:[0-9a-f]{64})+", line):
             raise ValueError("请用 uv 重新生成包含 SHA-256 的 Windows 依赖清单")
         name, version = line.split()[0].split("==")
+        key = package_name(name)
+        if key in seen:
+            raise ValueError(f"重复的锁定依赖 {name}")
+        seen.add(key)
         dist = metadata.distribution(name)
+        required.update(package_name(s) for s in dist.requires or () if ";" not in s)
         if dist.version != version:
             raise ValueError(f"{name} 应为 {version}，实际 {dist.version}，请使用匹配的环境")
         texts = {}
@@ -47,14 +61,22 @@ def inventory(lock):
                          license=dist.metadata.get("License-Expression") or dist.metadata.get("License")))
     if not rows:
         raise ValueError("依赖清单为空")
+    missing = required - seen
+    if missing:
+        raise ValueError("锁文件缺少依赖 " + ", ".join(sorted(missing)))
     return rows
+
+
+def compare_versions(previous, files):
+    if portable.sources(previous) == files:
+        raise ValueError("回滚需要运行文件确实发生变化的旧版本")
 
 
 def check(command, log):
     print("运行", *command, flush=True)
     with log.open("xb") as stream:
         result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                                env={**os.environ, "PYTHONUTF8": "1", "TELA_PYTHON": sys.executable})
+                                env={**os.environ, "PYTHONUTF8": "1", "PYTHONOPTIMIZE": "0", "TELA_PYTHON": sys.executable})
     if result.returncode or not log.read_bytes().strip():
         raise RuntimeError(f"检查失败或没有输出，退出码 {result.returncode}。请查看 {log}")
     print("通过", log, flush=True)
@@ -67,11 +89,9 @@ def main():
     commit = clean_revision()
     previous = portable.git("rev-parse", "--verify", "--end-of-options", args.previous + "^{commit}").decode().strip()
     portable.git("merge-base", "--is-ancestor", previous, commit)
-    if previous == commit:
-        raise ValueError("回滚测试需要不同的旧提交")
-    portable.sources(previous)
     files = portable.sources(commit)
-    deps = inventory(files["requirements-win.lock"].decode())
+    compare_versions(previous, files)
+    deps = inventory(files["requirements-win.lock"].decode(), files["requirements.txt"].decode())
     folder = ROOT / "output/playwright" / datetime.now().strftime("preflight-%Y%m%d-%H%M%S-%f")
     folder.mkdir(parents=True)
     print("本机证据", folder, flush=True)
