@@ -488,16 +488,65 @@
   gap: 8px;
 }
 #cards article .status {
-  margin-top: 8px;
-  font-size: 11px;
+  --job-accent: var(--ink);
+  margin-top: var(--space-3);
+  color: var(--ink);
+  font-size: var(--text-xs);
   line-height: 1.5;
-  color: var(--muted);
+}
+#cards article .status:is([data-state="checking"], [data-state="submitted"], [data-state="running"]) {
+  --job-accent: var(--key-text);
+}
+#cards article .status[data-state="completed"] {
+  --job-accent: var(--success);
+}
+#cards article .status[data-state="failed"] {
+  --job-accent: var(--danger);
+}
+#cards article .status:is([data-state="lost"], [data-state="unknown"], [data-state="recovering"],
+                          [data-state="pending"], [data-state="review"]) {
+  --job-accent: var(--warning);
+}
+#cards article .jobLine {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+  font-variant-numeric: tabular-nums;
+}
+#cards article .jobLine > svg {
+  align-self: flex-start;
+  color: var(--job-accent);
+  width: var(--space-4);
+  height: var(--space-4);
+  margin-top: calc(var(--space-1) / 2);
+}
+#cards article .jobLine > :is(strong, b) {
+  color: var(--job-accent);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+#cards article .jobLine > :is(strong, b, span):empty {
+  display: none;
+}
+#cards article .jobLine span {
+  flex: 1;
+  min-width: 0;
+}
+#cards article .jobLine b {
+  margin-left: auto;
+}
+#cards article .status .syncActions {
+  gap: var(--space-2);
+  margin-top: var(--space-2);
 }
 #cards article .status .syncActions button {
   border-color: var(--line);
-  color: var(--muted);
-  font-size: 10.5px;
-  padding: 4px 7px;
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-size: var(--text-xs);
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-1);
 }
 #cards article.gen > button[data-action="branch-seedvr"] {
   margin: var(--space-3) 0 0;
@@ -590,9 +639,10 @@
   background: var(--key);
 }
 #cards article .status progress {
-  height: 5px;
-  margin: 6px 0 7px;
-  border-radius: 3px;
+  height: var(--space-1);
+  margin: var(--space-2) 0;
+  border-radius: var(--radius-full);
+  outline: none;
 }
 #cards article.gen > .pixelNote[data-mp] {
   color: var(--faint);

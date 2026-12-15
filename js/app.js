@@ -103,6 +103,7 @@ import { createSetupView } from "./setup-view.js";
 import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
 import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
 import { createWireRenderer } from "./wires.js";
+import { jobFeedback } from "./job-feedback.js";
 import { visiblePoll } from "./visible-poll.js";
 import { createCardRenderer, createIconRenderer } from "./card-renderer.js";
 import { createSnapshotPanel } from "./snapshots.js";
@@ -1037,6 +1038,7 @@ function duplicateNode(id) {
   if (n.shot) n.links = n.links.filter((x) => x !== n.owner);
   delete n.shot;
   delete n.job;
+  delete n.queued;
   delete n.submissionId;
   delete n.busy;
   delete n.managed;
@@ -1695,35 +1697,49 @@ function cardHtml(n, band) {
   }<div class="port out"></div>${grip}</article>`;
 }
 
-function status(n) {
+function status(n, deferIcons = false) {
   const cardEl = el(n);
   if (!cardEl || !isGen(n)) return;
   const runBtn = cardEl.querySelector(".run");
   if (!(runBtn instanceof HTMLButtonElement)) return;
   runBtn.disabled = !!n.busy;
   const box = cardEl.querySelector(".status");
+  if (!(box instanceof HTMLElement)) return;
+  const feedback = jobFeedback(n);
+  let line = box.querySelector(".jobLine");
+  if (feedback) {
+    if (!line || box.dataset.state !== feedback.state) {
+      box.dataset.state = feedback.state;
+      if (!line) {
+        line = document.createElement("div");
+        line.className = "jobLine";
+        box.prepend(line);
+      }
+      line.innerHTML = icon(feedback.icon) +
+        '<strong role="status">' + esc(feedback.title) + '</strong><span></span><b></b>';
+      if (!deferIcons) icons();
+    }
+    const text = line.querySelector("span");
+    if (text.textContent !== feedback.detail) text.textContent = feedback.detail;
+    const percent = line.querySelector("b");
+    const value = feedback.state === "running" && Number.isFinite(n.pct) ? Math.round(n.pct) + "%" : "";
+    if (percent.textContent !== value) percent.textContent = value;
+  } else {
+    delete box.dataset.state;
+    line?.remove();
+  }
   let meter = box.querySelector("progress");
-  if (n.job) {
+  if (feedback?.state === "running") {
     if (!meter) {
       meter = document.createElement("progress");
       meter.max = 100;
-      box.prepend(meter);
+      meter.setAttribute("aria-label", "生成进度");
+      box.append(meter);
     }
     if (n.pct == null) meter.removeAttribute("value");
     else meter.value = n.pct;
   } else {
     meter?.remove();
-  }
-  let msg = box.querySelector("span");
-  const label = (n.gate ? "⌛ 完成后人工审核 · " : "") + (n.msg || "");
-  if (label) {
-    if (!msg) {
-      msg = document.createElement("span");
-      box.append(msg);
-    }
-    msg.textContent = label;
-  } else {
-    msg?.remove();
   }
   let syncBox = box.querySelector(".syncActions");
   if ((n.job && n.syncUnknown) || (n.submissionId && !n.busy)) {
@@ -1797,7 +1813,7 @@ function draw() {
   if (selected && !marked.has(selected)) marked.clear();
   for (const key of marked) if (!get(key)) marked.delete(key);
   reflectSelection();
-  B.nodes.forEach(status);
+  for (const node of B.nodes) status(node, true);
   monitorBatch();
   for (const node of B.nodes) {
     const card = el(node);
@@ -2561,6 +2577,7 @@ function stopTracking(n) {
   store.clearHistory();
   delete n.submissionId;
   delete n.job;
+  delete n.queued;
   delete n.pct;
   delete n.syncUnknown;
   delete n.syncFail;
@@ -2597,14 +2614,14 @@ function notifyJobResult(n, ok, jobId) {
   if (!claimNotice(notifiedJobs, jobId)) return;
   const label = String(n.note || n.shot || names[n.k] || "任务").slice(0, 20);
   if (document.hidden) {
-    titleNotice = ok ? `✓ 已完成 · ${label}` : `! 失败 · ${label}`;
+    titleNotice = ok ? `✓ 已完成 · ${label}` : n.cancelled ? `已取消 · ${label}` : `! 失败 · ${label}`;
     document.title = `${titleNotice} — Tela`;
     return;
   }
   toast(
     ok
       ? `${label} 已完成 · 节点上可查看结果`
-      : `${label} 生成失败 · ${n.msg || "请查看节点状态"}`,
+      : n.cancelled ? `${label} 已取消` : `${label} 生成失败，请查看节点提示`,
   );
 }
 
@@ -2640,6 +2657,7 @@ async function pollNode(n, board) {
   }
   if (res.status === "running") {
     markSyncOk(n);
+    if (res.queued) n.queued = true;
     n.pct = res.pct;
     n.msg =
       res.text +
@@ -2651,9 +2669,17 @@ async function pollNode(n, board) {
     delete n.job;
     delete n.pct;
     markSyncOk(n);
-    n.failed = res.error || "已取消";
+    n.completed = false;
     n.finishedAt = Date.now();
-    n.msg = "失败 · " + n.failed;
+    if (res.cancelled) {
+      n.cancelled = true;
+      delete n.failed;
+      n.msg = res.error && res.error !== "已取消" ? "已取消 · " + res.error : "已取消";
+    } else {
+      delete n.cancelled;
+      n.failed = res.error || "生成失败";
+      n.msg = "失败 · " + n.failed;
+    }
     notifyJobResult(n, false, jobId);
     return;
   }
@@ -2679,6 +2705,7 @@ async function pollNode(n, board) {
     // Explicit event seam: poll() reports completion; DirectorEngine owns batch.phase!
     director.onNodeCompleted(board, n);
     n.completed = true;
+    delete n.cancelled;
     n.failed = null;
     n.finishedAt = Date.now();
     n.msg = `已完成 · ${Math.round(res.elapsedSec || 0)} 秒`;

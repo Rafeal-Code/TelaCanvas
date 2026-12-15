@@ -46,9 +46,11 @@ test("all engines require known statuses and output evidence; zero progress is v
     }
     assert.equal((await poll({ status: "done", path: {}, url: " ", result_url: [] })).status, "unknown");
     assert.deepEqual(await poll({ status: "failed" }), { status: "error", error: "生成失败" });
-    assert.deepEqual(await poll({ status: "canceled" }), { status: "error", error: "已取消" });
+    assert.deepEqual(await poll({ status: "canceled" }), { status: "error", cancelled: true, error: "已取消" });
     const active = await poll({ status: "queued", progress: 0, pct: 0, phase: "0%" });
     assert.equal(active.status, "running");
+    assert.equal(active.queued, true);
+    assert.equal((await poll({ status: "cancelled", error: "用户停止" })).cancelled, true);
     assert.equal(active.pct, 0);
     const over = await poll({ status: "queued", progress: 1.2, pct: 120, phase: "120%" });
     assert.equal(over.pct, 100);

@@ -23,6 +23,7 @@ export function classifyPollError(error) {
 }
 
 export function markSyncOk(node) {
+  delete node.queued;
   delete node.syncFail;
   delete node.syncUnknown;
   delete node.miss;
@@ -42,6 +43,7 @@ export function markSyncUnknown(node, reason) {
 export function markSyncGone(node) {
   delete node.job;
   delete node.pct;
+  delete node.queued;
   delete node.syncFail;
   delete node.syncUnknown;
   delete node.miss;
@@ -115,7 +117,7 @@ export function createJobLoop({
             if (last?.id === node.submissionId && last.time > Date.now()) continue;
             nextLookup.set(node, { id: node.submissionId, time: Date.now() + 10000 });
           }
-          const { job, submissionId, msg, pct, syncUnknown, syncFail } = node;
+          const { job, submissionId, msg, pct, queued, syncUnknown, syncFail } = node;
           try {
             await poll(node, board);
           } catch (error) {
@@ -124,7 +126,7 @@ export function createJobLoop({
           if (stopped) return;
           const transition = node.job !== job || node.submissionId !== submissionId;
           if (!transition && node.msg === msg && node.pct === pct &&
-              node.syncUnknown === syncUnknown && node.syncFail === syncFail) continue;
+              node.queued === queued && node.syncUnknown === syncUnknown && node.syncFail === syncFail) continue;
           dirty = true;
           try {
             onNode(board, node);

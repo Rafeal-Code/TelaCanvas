@@ -9,6 +9,8 @@ export function startSubmission(node, payload, persist, send, token = crypto.ran
     submissionId: token, last: payload, started: Date.now(),
     completed: false, msg: pendingMessage,
   });
+  delete node.cancelled;
+  delete node.queued;
   delete node.failed;
   delete node.jobLost;
   delete node.audit;

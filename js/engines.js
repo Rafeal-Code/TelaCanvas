@@ -149,7 +149,7 @@ function classifyJob(job, service) {
       return { status: "error", error: job.error || "生成失败" };
     case "cancelled":
     case "canceled":
-      return { status: "error", error: job.error || "已取消" };
+      return { status: "error", cancelled: true, error: job.error || "已取消" };
     default:
       return { status: "unknown", reason: job?.reason || service + " 未返回有效的任务状态" };
   }
@@ -211,7 +211,7 @@ export const seedvrAdapter = {
       return { status: "done", url: j.url, path: j.path, elapsedSec, jobId: node.job };
     }
     const { stepText } = parseProgressText(j.progress_text || "SeedVR2 超分中", node.last, false);
-    return { status: "running", pct: percent(j.pct), text: stepText, elapsedSec };
+    return { status: "running", queued: j.status === "queued" || j.progress_text === "排队中", pct: percent(j.pct), text: stepText, elapsedSec };
   },
 
   async inspect(node, payload, ctx) {
@@ -347,9 +347,10 @@ export const mieAdapter = {
       };
     }
     const pct = Number.isFinite(j.progress) ? percent(j.progress * 100) : null;
-    const { stepText } = parseProgressText(j.phase || j.progress_text || "排队中", node.last, false);
+    const { stepText } = parseProgressText(j.phase || j.progress_text || (j.status === "queued" ? "排队中" : "生成中"), node.last, false);
     return {
       status: "running",
+      queued: j.status === "queued",
       pct,
       text: (pct !== null ? `${Math.round(pct)}% · ` : "") + stepText,
       elapsedSec: j.elapsed_sec || 0,
@@ -505,7 +506,7 @@ export const studioAdapter = {
     }
     const outcome = classifyJob(j, "Studio");
     if (outcome) return outcome;
-    let text = j.phase || j.progress_text || "排队中";
+    let text = j.phase || j.progress_text || (j.status === "queued" ? "排队中" : "生成中");
     let elapsedSec = j.elapsed_sec || 0;
     if (j.status === "running") {
       try {
@@ -529,7 +530,7 @@ export const studioAdapter = {
       };
     }
     const { pct, stepText } = parseProgressText(text, node.last, true);
-    return { status: "running", pct: percent(pct), text: stepText, elapsedSec };
+    return { status: "running", queued: j.status === "queued", pct: percent(pct), text: stepText, elapsedSec };
   },
 
   async inspect(node, payload, ctx) {
