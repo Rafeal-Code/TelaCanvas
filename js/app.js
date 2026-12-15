@@ -94,7 +94,7 @@ import {
   takeVerdict,
 } from "./takes.js";
 import { compareTakes } from "./take-compare.js";
-import { inspectorPan, overviewScale, takeTray } from "./inspector.js";
+import { insertionPoint, inspectorPan, overviewScale, takeTray } from "./inspector.js";
 import {
   applyVoiceDurations,
   cuesFromTimeline,
@@ -1072,7 +1072,36 @@ function openRefBoard() {
   fit();
 }
 
-function addNode(k) {
+function placeNearControl(n, pointer, source) {
+  const board = store.current;
+  const gap = parseFloat(getComputedStyle(document.body).getPropertyValue("--space-5"));
+  const dock = toolbar.getBoundingClientRect();
+  const horizontal = dock.width > dock.height;
+  const area = {
+    ...canvasLane(),
+    top: (horizontal && dock.top < innerHeight / 2 ? dock : $("header").getBoundingClientRect()).bottom + gap,
+    bottom: (horizontal && dock.top > innerHeight / 2 ? dock.top : $("footer").getBoundingClientRect().top) - gap,
+  };
+  const card = el(n);
+  const rect = card.getBoundingClientRect();
+  const occupied = board.nodes.filter(item => item !== n).map(item => el(item).getBoundingClientRect());
+  // Keep a side dock within reach when repeatedly adding from its two-column picker.
+  if (!horizontal && pointer.docked) pointer.x = toolbar.dataset.side === "right" ? area.right : area.left;
+  const origin = source && el(source).getBoundingClientRect();
+  const point = insertionPoint(area, rect, pointer, occupied, gap,
+    origin && { top: origin.top, right: origin.right + gap * 3 });
+  n.x += (point.x - rect.left) / board.z;
+  n.y += (point.y - rect.top) / board.z;
+  card.style.left = n.x + "px";
+  card.style.top = n.y + "px";
+  board.x += point.panX;
+  board.y += point.panY;
+  transform();
+  lines();
+  persistAndCheck();
+}
+
+function addNode(k, pointer) {
   if (k === "file") return pick();
   const B = store.current;
   snapshot();
@@ -1091,7 +1120,8 @@ function addNode(k) {
   selected = n.id;
   store.notify("add");
   draw();
-  fit();
+  if (pointer && innerWidth > 760) placeNearControl(n, pointer, n.links.length ? a : null);
+  else fit();
 }
 
 function removeNode(id) {
@@ -2564,6 +2594,7 @@ window.addEventListener("keydown", (e) => {
   if (document.querySelector("dialog[open]")) return;
   if (e.isComposing || e.defaultPrevented) return;
   if (e.target instanceof Element && e.target.closest("textarea,input,select,[contenteditable]")) return;
+  if (panel.contains(e.target) && (!editorOpen() || e.key === "Delete")) return;
   if (e.key === "Delete" && marked.size > 1) {
     return toast("已选多项，按 Esc 退出多选后可单独删除");
   }
@@ -4209,8 +4240,13 @@ function putAsset(i, e) {
   store.notify("put-asset");
   draw();
   if (!e) {
-    if (innerWidth <= 760) closeLib();
-    fit();
+    if (innerWidth <= 760) {
+      closeLib();
+      fit();
+    } else {
+      const tile = vault.querySelector('[data-action="put-asset"][data-idx="' + i + '"]').getBoundingClientRect();
+      placeNearControl(n, { x: tile.right, y: tile.top }, null);
+    }
   }
   toast((n === dest ? "已重新关联 · " : "已添加到画布 · ") + a.name);
 }
@@ -4892,6 +4928,7 @@ function reuseRecord(i, asText = false) {
   else Object.assign(n, { url: r.url, path: r.path, result: r.result });
   B.nodes.push(n);
   if (!asText && n.result) B.nodes.push(createNode("hd", n.x + 445, 0, [n.id], uid));
+  if (panel.classList.contains("dockHistory")) closePanel();
   store.notify("reuse");
   draw();
   fit();
@@ -5416,16 +5453,21 @@ document.addEventListener("click", (e) => {
     case "director-home": return directorHome();
     case "history-panel":
       if (!panel.contains(btn)) {
-        if (!panel.hidden && panel.classList.contains("historyView") && historyOpener === btn) return closePanel();
         historyOpener = btn;
       }
       return historyPanel();
     case "services": return servicesPanel();
     case "insert-node":
-      nodePicker.hidePopover();
-      addButton.focus({ preventScroll: true });
-      return addNode(arg);
-    case "add": return addNode(arg);
+    case "add": {
+      const rect = btn.getBoundingClientRect();
+      if (action === "insert-node") {
+        nodePicker.hidePopover();
+        addButton.focus({ preventScroll: true });
+      }
+      if (!panel.hidden && !editorOpen()) closePanel();
+      return addNode(arg, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
+        docked: action === "insert-node" || toolbar.contains(btn) });
+    }
     case "undo": return undo();
     case "redo": return redo();
     case "actual-size": return zoomTo(1);

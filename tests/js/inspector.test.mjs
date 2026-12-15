@@ -1,6 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inspectorPan, overviewScale, takeTray, takeWindow } from "../../js/inspector.js";
+import { insertionPoint, inspectorPan, overviewScale, takeTray, takeWindow } from "../../js/inspector.js";
+
+test("就近添加避开卡片，连接时保持下游方向，超高节点优先露出标题", () => {
+  const area = { left: 100, right: 1200, top: 80, bottom: 680 };
+  const card = { width: 320, height: 240 };
+  const target = { x: 0, y: 200 };
+  const source = { left: 100, right: 980, top: 80, bottom: 320 };
+  assert.deepEqual(insertionPoint(area, card, target, [], 20), { x: 100, y: 80, panX: 0, panY: 0 });
+  assert.deepEqual(insertionPoint(area, card, target, [source], 20), { x: 100, y: 340, panX: 0, panY: 0 });
+  assert.deepEqual(insertionPoint(area, card, target, [source], 20, source),
+    { x: 1000, y: 80, panX: -120, panY: 0 });
+  assert.equal(insertionPoint(area, { ...card, height: 900 }, target, [], 20).y, 80);
+});
 
 test("参数侧栏只平移被遮住的节点，保留缩放并优先显示右侧操作", () => {
   assert.equal(inspectorPan({ width: 300, right: 750 }, 20, 900), 0);

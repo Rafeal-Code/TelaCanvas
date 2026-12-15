@@ -1,3 +1,20 @@
+// Prefer a visible gap near the click. A connected node stays downstream of its source.
+export function insertionPoint(area, size, pointer, occupied, gap, source) {
+  const { width, height } = size;
+  const clamp = (x, min, max) => Math.max(min, Math.min(x, max));
+  const visibleX = x => clamp(x, area.left, area.right - width);
+  const visibleY = y => clamp(y, area.top, area.bottom - height);
+  const x = source ? source.right + gap : visibleX(pointer.x - width / 2);
+  const y = source ? source.top : visibleY(pointer.y - height / 2);
+  const column = occupied.filter(r => x < r.right + gap && x + width + gap > r.left);
+  // The nearest free vertical position is either the target or an edge of a blocked interval.
+  const free = [y, ...column.flatMap(r => [r.top - height - gap, r.bottom + gap])]
+    .filter(t => column.every(r => t >= r.bottom + gap || t <= r.top - height - gap));
+  const score = t => Math.abs(t - y) + 2 * Math.abs(visibleY(t) - t);
+  const top = free.reduce((a, b) => score(a) <= score(b) ? a : b);
+  return { x, y: top, panX: visibleX(x) - x, panY: visibleY(top) - top };
+}
+
 // Keep the active node clear of the inspector without changing its world position or zoom.
 export function inspectorPan(rect, left, right) {
   if (right <= left) return 0;

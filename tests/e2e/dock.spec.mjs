@@ -174,6 +174,48 @@ export async function runDockSuite({ base, chromePath }) {
       counts.cases++;
       console.log("PASS 工具栏 " + side + " 与侧栏、素材库及换边菜单 · " + (counts.assertions - before) + " assertions");
     }
+    await page.setViewportSize({ width: 1536, height: 864 });
+    await page.evaluate(() => {
+      const app = window.telaCanvas;
+      app.setNodes([{ ...app.createNode("text", 5000, 0), id: "far" }]);
+      Object.assign(app.getBoard(), { x: 0, y: 0, z: 0.9 });
+      app.draw();
+    });
+    await page.locator('nav [data-action="menu"]').click();
+    await page.locator('#nodePicker [data-arg="text"]').click();
+    const added = page.locator('#cards article.text:not(#far)');
+    await added.waitFor();
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().z), 0.9, "远处有卡片也保持工作比例");
+    eq(await added.evaluate(el => {
+      const box = el.getBoundingClientRect();
+      const dock = document.querySelector("nav").getBoundingClientRect();
+      return box.right <= dock.left && dock.left - box.right <= 32 && box.top >= 72;
+    }), true, "新提示词在工具栏旁");
+    await page.locator('nav [data-action="menu"]').click();
+    await page.locator('#nodePicker [data-arg="video"]').click();
+    await page.locator("#cards article.video").waitFor();
+    eq(await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      const [a, b] = board.nodes.slice(-2);
+      const from = document.getElementById(a.id).getBoundingClientRect();
+      const to = document.getElementById(b.id).getBoundingClientRect();
+      return [b.links.includes(a.id), from.right < to.left,
+        to.right <= document.querySelector("nav").getBoundingClientRect().left, board.z];
+    }), [true, true, true, 0.9], "自动接线只平移，不重叠也不缩小整图");
+    await shot("insert-connected");
+    await page.locator('nav [data-action="history-panel"]').click();
+    const refresh = page.locator('aside.historyView [data-action="reload-history"]');
+    await refresh.focus();
+    await page.keyboard.press("Delete");
+    eq(await page.locator("#cards article.video").count(), 1, "历史按钮上的 Delete 不删除背后节点");
+    await page.keyboard.press("Control+z");
+    eq(await page.locator("#cards article.video").count(), 1, "历史操作不会删除或撤销背后的画布节点");
+    await page.keyboard.press("Escape");
+    await page.keyboard.press("Control+z");
+    eq(await page.locator("#cards article.video").count(), 0, "一次撤销只移除本次添加的节点");
+    eq(await added.count(), 1, "保留上游");
+    eq(errors, [], "添加过程无页面异常");
+    counts.cases++;
     return counts;
   } finally {
     await browser.close();
