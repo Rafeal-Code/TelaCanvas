@@ -2941,10 +2941,12 @@ aside.historyView > .title {
   background: var(--action);
 }
 :root body .historyView .takeTools {
-  gap: 2px;
+  gap: var(--space-1);
 }
 :root body .historyView .takeTools button {
-  font-size: 0.78em !important;
+  font-size: var(--text-sm) !important;
+  min-height: var(--space-8);
+  gap: var(--space-1);
   white-space: nowrap;
 }
 

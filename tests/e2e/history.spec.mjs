@@ -65,6 +65,9 @@ export async function runHistorySuite({ base, chromePath }) {
     eq(await p.locator(issue).innerText(), "Mie 有 1 个会话读取失败", "单会话错误");
     eq(await p.locator(".take small").getAttribute("title"), "雾中列车", "保留可读来源");
     eq(await p.locator(".historyUnavailable").innerText(), "无法预览，请检查素材和服务连接后刷新", "预览失败仍可读取内容");
+    eq(await p.locator(".takeTools button").evaluateAll(buttons =>
+      buttons.length > 0 && buttons.every(b => parseFloat(getComputedStyle(b).fontSize) >= 13 &&
+        b.offsetHeight >= 32 && b.scrollWidth <= b.clientWidth)), true, "历史操作可读且按钮不裁字");
     await shot(p, "partial");
     mode = "catalog";
     await p.locator(reload).click();
