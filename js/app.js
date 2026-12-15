@@ -5022,8 +5022,8 @@ const workObserver = new ResizeObserver((entries) => {
   applyMinimums(entries.map(entry => entry.target).filter(target => target.isConnected));
   for (const entry of entries) {
     const card = entry.target;
-    if (card instanceof HTMLElement && entry.borderBoxSize[0]) {
-      card.style.containIntrinsicHeight = entry.borderBoxSize[0].blockSize + "px";
+    if (card instanceof HTMLElement) {
+      card.style.containIntrinsicHeight = entry.contentRect.height + "px";
     }
   }
   if (!drag) requestAnimationFrame(lines);
