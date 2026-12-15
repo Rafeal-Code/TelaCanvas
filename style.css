@@ -3818,3 +3818,45 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 #archiveDialog [role="status"] {
   margin: 0;
 }
+
+aside:has(.serviceCheck) > .title { margin-bottom: 0; }
+.serviceCheck {
+  padding-top: var(--space-1);
+  font-size: var(--text-md);
+}
+:root body .serviceCheck small {
+  display: block;
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+:root body .serviceCheck #hostCheck.attention {
+  padding: var(--space-2) var(--space-3);
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 8%, var(--sheet));
+  border-radius: var(--radius-md);
+}
+.serviceCheck dl {
+  margin: var(--space-4) 0;
+  background: var(--hover);
+  border-radius: var(--radius-md);
+  padding: 0 var(--space-3);
+}
+.serviceCheck dl > div {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+  min-height: var(--space-10);
+}
+.serviceCheck dl > div + div { border-top: thin solid var(--line); }
+.serviceCheck dt { flex-shrink: 0; }
+:root body .serviceCheck dt a { color: var(--key-text); padding: var(--space-1) 0; }
+.serviceCheck dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}

@@ -2446,7 +2446,7 @@ window.addEventListener("pointerup", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
-    if (!panel.hidden && panel.classList.contains("boards")) return closePanel();
+    if (!panel.hidden && (panel.classList.contains("boards") || panel.querySelector(".serviceCheck"))) return closePanel();
     if (!panel.hidden && panel.classList.contains("historyView")) return closePanel();
     if (!panel.hidden && panel.classList.contains("editor") && panel.contains(e.target)) {
       if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
@@ -4225,6 +4225,7 @@ function expandParams() {
 function closePanel() {
   historyRequest?.abort();
   panel.hidden = true;
+  if (panel.querySelector(".serviceCheck")) $("#health").focus({ preventScroll: true });
   if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });
   if (panel.classList.contains("historyView")) $('header [data-action="history-panel"]').focus({ preventScroll: true });
   if (panel.classList.contains("editor")) {
@@ -4584,18 +4585,58 @@ function openSetup() {
   prefTab(3);
 }
 
+function paintServices() {
+  if (panel.hidden || !panel.querySelector(".serviceCheck")) return;
+  const { studio, health } = statusStore;
+  const describe = info => info?.ok === false ? "未连接" :
+    info?.version || (info?.ok ? "已连接" : "未连接");
+  $("#studioState").textContent = describe(studio);
+  $("#mieState").textContent = describe(health.engine);
+  $("#comfyState").textContent = describe(health.comfy);
+  const warnings = $("#serviceWarnings");
+  warnings.textContent = health.warnings?.join("\n") || "";
+  warnings.hidden = !warnings.textContent;
+}
+
+statusStore.subscribe(paintServices);
+
 function servicesPanel() {
-  prod("book")
-    .then(() => {
-      if ($("#directorState")) $("#directorState").textContent = "已连接";
-    })
-    .catch(() => {
-      if ($("#directorState")) $("#directorState").textContent = "未连接，请重新双击启动画布";
-    });
+  const service = (label, id, href) =>
+    `<div><dt><a target="_blank" rel="noopener" href="${href}">${label} ↗</a></dt><dd id="${id}"></dd></div>`;
   show(
     "本地服务",
-    `<p>Tela Studio　${esc(statusStore.studio.version || "未连接")}\n导演与剪辑　<span id="directorState">检查中</span>\nMie　${esc(statusStore.health.engine?.version || "未连接")}\nComfyUI　${esc(statusStore.health.comfy?.version || "启动中或未连接")}\n${esc(statusStore.health.warnings?.join("\n"))}</p>${actionBtn("sync-services", "同步功能与模型", "refresh-cw")}<hr><a target="_blank" href="${STUDIO_ORIGIN}">Tela Studio · 原版功能 ↗</a><a target="_blank" href="${MIE_ORIGIN}">Mie 二阶段工作台 ↗</a><a target="_blank" href="http://127.0.0.1:8191">ComfyUI 节点编辑器 ↗</a><p>更新后重新同步即可读取兼容的生成接口和字段。新类型的输入和交互可能需要适配。</p>`,
+    `<section class="serviceCheck">
+      <strong>TelaCanvas <span id="canvasVersion"></span></strong>
+      <small role="status" id="hostCheck">正在核对本机版本…</small>
+      <dl>
+        ${service("Tela Studio", "studioState", STUDIO_ORIGIN)}
+        ${service("Mie 二阶段", "mieState", MIE_ORIGIN)}
+        ${service("ComfyUI", "comfyState", "http://127.0.0.1:8191")}
+        <div><dt>导演与剪辑</dt><dd id="directorState">检查中</dd></div>
+      </dl>
+      <p id="serviceWarnings" hidden></p>
+      ${actionBtn("sync-services", "重新检查并同步模型", "refresh-cw")}
+      ${actionBtn("guide-setup", "环境安装与诊断", "settings")}
+    </section>`,
   );
+  paintServices();
+  panel.querySelector('[data-action="sync-services"]').focus({ preventScroll: true });
+  const version = $("#canvasVersion");
+  const note = $("#hostCheck");
+  const state = $("#directorState");
+  prod("book").then(() => { state.textContent = "已连接"; })
+    .catch(() => { state.textContent = "无法读取工作手册"; });
+  api("/canvas/identity?check=1").then(info => {
+    if (info.app !== "TelaCanvas" || info.role !== "canvas" || !info.version) throw Error();
+    version.textContent = info.version;
+    note.textContent = info.update === false ? "画布程序版本一致" :
+      info.update ? "本机文件已更改。请保存画布，等待任务完成后退出旧服务，再重新启动。" :
+        "无法核对本机文件，请检查目录读取权限。";
+    note.classList.toggle("attention", info.update !== false);
+  }).catch(() => {
+    note.textContent = "无法核对运行版本，请检查画布服务。";
+    note.classList.add("attention");
+  });
 }
 
 // ---------- Director Engine & Special Nodes (Story / Cut / Scene) ----------
@@ -5152,7 +5193,12 @@ document.addEventListener("click", (e) => {
     case "browse-up": return browse(folder.split("\\").slice(0, -1).join("\\"));
     case "put-asset": return putAsset(Number(idx));
     case "list-assets": return listAssets(Number(skip));
-    case "sync-services": return syncServices().then(servicesPanel);
+    case "sync-services": {
+      btn.disabled = true;
+      return syncServices().then(() => {
+        if (btn.isConnected && !panel.hidden) servicesPanel();
+      }).finally(() => { btn.disabled = false; });
+    }
     case "jump-job": return jumpToJob(Number(arg), nodeId);
     case "reload-history": return historyPanel(historyLimit);
     case "toggle-recycle": return paintHistory(24, Boolean(recycle));

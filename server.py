@@ -21,7 +21,7 @@ from engine_adapters import (
     has_unsafe_path_tokens,
 )
 from canvas_backups import CanvasBackups
-from host_identity import STATUS_PATH, running_identity
+from host_identity import STATUS_PATH, identity, running_identity
 from job_receipts import JobReceipts
 from media_cli import MediaCLI
 from media_production import MediaProduction
@@ -591,7 +591,14 @@ class CanvasHost:
 
     def _identify(self, app: web.Application, role: str) -> None:
         async def identify(request: web.Request) -> web.Response:
-            return web.json_response({**self._identity, "role": role}, headers={"Cache-Control": "no-store"})
+            data = {**self._identity, "role": role}
+            if role == "canvas" and request.query.get("check") == "1":
+                try:
+                    current = await asyncio.to_thread(identity, self.here)
+                    data["update"] = current["build"] != data["build"]
+                except OSError:
+                    data["update"] = None
+            return web.json_response(data, headers={"Cache-Control": "no-store"})
 
         app.router.add_get(STATUS_PATH, identify)
 

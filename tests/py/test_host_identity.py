@@ -58,6 +58,21 @@ class IdentityTest(unittest.IsolatedAsyncioTestCase):
                 await asyncio.to_thread(verify_host, self.here, server.port, server.port)
         self.assertEqual(hits, [STATUS_PATH])
 
+    async def test_diagnosis_compares_disk_with_loaded_files(self):
+        async with TestClient(TestServer(self.host.create_main_app())) as client:
+            async def diagnose():
+                return await (await client.get(STATUS_PATH + "?check=1")).json()
+
+            original = await diagnose()
+            self.assertIs(original["update"], False)
+            (self.here / "index.html").write_text("B", encoding="utf8")
+            changed = await diagnose()
+            self.assertIs(changed["update"], True)
+            self.assertEqual(changed["build"], original["build"])
+            with patch("server.identity", side_effect=PermissionError):
+                self.assertIsNone((await diagnose())["update"])
+                self.assertNotIn("update", await (await client.get(STATUS_PATH)).json())
+
     async def test_no_cross_site_and_no_cache(self):
         for app in (self.host.create_main_app(), self.host.create_native_app()):
             async with TestClient(TestServer(app)) as client:
