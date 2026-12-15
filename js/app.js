@@ -851,28 +851,37 @@ function toggleBoardsMenu() {
     panel.hidden = true;
     return;
   }
+  const recent = store.recentBoards();
+  const remaining = store.db.boards.map((_, i) => i).filter(i => !recent.includes(i));
+  const entry = i => actionBtn("change-board", store.db.boards[i].title || "未命名画布",
+    i === store.db.index ? "check" : "layers", { arg: i });
   show(
-    "切换画布",
-    store.db.boards
-      .map((b, i) =>
-        actionBtn("change-board", b.title, i === store.db.index ? "check" : "layers", { arg: i }),
-      )
-      .join("") +
-      "<hr>" +
+    "项目画布",
+    '<div class="projectStart">' +
+      actionBtn("create-board", "新建空白项目", "plus", { arg: "blank" }) +
+      actionBtn("create-board", "视频", "film", { arg: "video" }) +
+      actionBtn("create-board", "二阶段", "workflow", { arg: "mie" }) +
+      actionBtn("create-board", "图片", "image", { arg: "image" }) +
+      '</div><h3>当前项目</h3>' +
+      entry(store.db.index) +
+      '<div class="projectTools">' +
       actionBtn("rename-board", "重命名当前画布", "pencil") +
       actionBtn("duplicate-board", "复制当前画布", "copy") +
+      '</div>' +
+      (recent.length > 1 ? "<h3>最近打开</h3>" + recent.slice(1).map(entry).join("") : "") +
+      (remaining.length ? "<h3>其他画布</h3>" + remaining.map(entry).join("") : "") +
+      "<h3>工作流模板</h3>" +
       actionBtn("native-board", "Turbo 3+1 · 1080p 级", "zap", { arg: "turbo" }) +
       actionBtn("native-board", "Pika 4+2 · 多参考图", "images", { arg: "pika" }) +
       actionBtn("ref-board", "Ref 25 步 → SeedVR2", "workflow") +
-      actionBtn("create-board", "新建视频画布", "plus", { arg: "video" }) +
-      actionBtn("create-board", "新建二阶段画布", "plus", { arg: "mie" }) +
-      actionBtn("create-board", "新建图片画布", "plus", { arg: "image" }) +
-      "<hr>" +
+      "<h3>备份与迁移</h3>" +
       actionBtn("snapshots", "本机备份与恢复", "history") +
       actionBtn("export-backup", "导出画布 JSON（不含媒体）", "download") +
       actionBtn("import-backup", "导入画布 JSON", "upload"),
     true,
   );
+  panel.querySelector('[data-action="change-board"]').setAttribute("aria-current", "true");
+  panel.querySelector(".projectStart button").focus({ preventScroll: true });
 }
 
 function renameBoard() {
@@ -887,7 +896,11 @@ function renameBoard() {
 }
 
 function createNewBoard(k) {
-  store.db.boards.push(createBoard(k, uid, names));
+  const board = createBoard(k, uid, names);
+  const titles = new Set(store.db.boards.map(b => b.title));
+  const base = board.title;
+  for (let i = 2; titles.has(board.title); i++) board.title = base + " " + i;
+  store.db.boards.push(board);
   changeBoard(store.db.boards.length - 1);
   fit();
 }
@@ -1807,7 +1820,8 @@ function status(n, deferIcons = false) {
 function draw() {
   const B = store.current;
   $("#boards").innerHTML = "<span>" + esc(B.title) + "</span>" + icon("chevron-down");
-  $("#boards").title = B.title;
+  $("#boards").title = "项目画布 · " + B.title;
+  $("#boards").setAttribute("aria-label", "项目画布 · " + B.title);
   const band = readPref("grabMode") !== "title"
     ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
   const { changed, restoreEditor } = renderCards(B.nodes, (node) => cardHtml(node, band));
@@ -2345,6 +2359,7 @@ window.addEventListener("pointerup", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+    if (!panel.hidden && panel.classList.contains("boards")) return closePanel();
     if (!panel.hidden && panel.classList.contains("editor") && panel.contains(e.target)) {
       if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
       return closePanel();
@@ -4083,6 +4098,7 @@ function expandParams() {
 
 function closePanel() {
   panel.hidden = true;
+  if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });
   if (panel.classList.contains("editor")) {
     const node = get(panel.dataset.node);
     const opener = el(node)?.querySelector('[data-action="details"]');
@@ -4777,7 +4793,7 @@ document.addEventListener("click", (e) => {
     case "close-panel": return closePanel();
     case "close-dialog": btn.closest("dialog")?.close(); return;
     case "close-vault": vault.hidden = true; return;
-    case "change-board": return changeBoard(Number(arg));
+    case "change-board": return Number(arg) === store.db.index ? closePanel() : changeBoard(Number(arg));
     case "rename-board": return renameBoard();
     case "duplicate-board": return duplicateCurrentBoard();
     case "native-board": return openNativeBoard(arg);

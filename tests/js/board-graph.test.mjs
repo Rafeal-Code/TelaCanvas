@@ -349,3 +349,17 @@ test("computeNativeSize guards against NaN from malformed size, scale, or second
   assert.doesNotMatch(out, /NaN/);
   assert.match(out, /1920 × 1088/);
 });
+
+test("recent boards keep stable indices through repeated titles, undo and legacy archives", () => {
+  const boards = Array.from({ length: 8 }, () => createBoard("blank"));
+  const store = new BoardStore({ boards, index: 0, recent: [999, -1, 0, "1"] });
+  assert.deepEqual(store.current.nodes, []);
+  assert.deepEqual(store.recentBoards(), [0]);
+  for (const i of [1, 2, 3, 4, 5, 2]) store.selectBoard(i);
+  store.snapshot();
+  store.current.title = "edited";
+  assert.ok(store.undo());
+  assert.deepEqual(store.recentBoards(), [2, 5, 4, 3, 1]);
+  assert.equal(boards[5], store.db.boards[5]);
+  assert.equal(store.current.title, "未命名项目");
+});

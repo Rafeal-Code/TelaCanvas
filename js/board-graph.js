@@ -170,6 +170,7 @@ export function createNode(k, x, y, links = [], idGen = defaultUid) {
 }
 
 export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
+  if (k === "blank") return { title: "未命名项目", nodes: [], z: 1, x: 0, y: 0 };
   const a = createNode("text", 0, 0, [], idGen);
   const b = createNode("file", 0, 236, [], idGen);
   const c = createNode(k, 455, 0, [a.id, b.id], idGen);
@@ -749,8 +750,17 @@ export class BoardStore {
     return true;
   }
 
+  // Boards are append-only. Keep navigation separate from undoable content.
+  recentBoards() {
+    const { index, boards, recent } = this.db;
+    const order = [index, ...(Array.isArray(recent) ? recent : [])];
+    return [...new Set(order.filter(i => Number.isInteger(i) && i >= 0 && i < boards.length))].slice(0, 5);
+  }
+
   selectBoard(index) {
+    const previous = this.recentBoards();
     this.db.index = index;
+    this.db.recent = [index, ...previous.filter(i => i !== index)].slice(0, 5);
     this.notify("board-change");
   }
 

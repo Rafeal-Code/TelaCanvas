@@ -505,6 +505,41 @@ aside.boards {
   max-height: calc(100vh - 90px);
   padding: 12px;
 }
+aside.boards h3 {
+  margin: var(--space-2) 0 var(--space-1);
+  padding: var(--space-2) var(--space-3) 0;
+  border-top: thin solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.projectStart, .projectTools {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+.projectTools { grid-template-columns: auto auto; }
+:root body aside.boards :is(.projectStart, .projectTools) button {
+  padding: var(--space-1);
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  font-size: var(--text-sm);
+  border: thin solid var(--line);
+}
+:root body aside.boards .projectStart button:first-child {
+  grid-column: 1 / -1;
+  font-weight: 600;
+  color: var(--key-text);
+  background: var(--accent-soft);
+  border-color: transparent;
+}
+:root body aside.boards .projectStart button:first-child:hover {
+  border-color: var(--key-text);
+}
+:root body aside.boards button[aria-current] {
+  color: var(--key-text);
+  font-weight: 600;
+}
 aside.boards .title {
   margin: 0 0 4px;
   top: -12px;
