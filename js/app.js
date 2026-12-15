@@ -94,6 +94,7 @@ import {
   takeVerdict,
 } from "./takes.js";
 import { compareTakes } from "./take-compare.js";
+import { inspectorPan, takeTray } from "./inspector.js";
 import {
   applyVoiceDurations,
   cuesFromTimeline,
@@ -852,6 +853,7 @@ document.addEventListener("keydown", (e) => {
 
 function show(title, html, isBoards = false) {
   historyRequest?.abort();
+  delete panel.dataset.node;
   panel.classList.remove("matrix", "historyView", "library", "editor", "expanded");
   panel.classList.toggle("boards", isBoards);
   panel.hidden = false;
@@ -1118,7 +1120,11 @@ function switchKind(id, k) {
     store.notify("switch-kind");
   }
   draw();
-  if (updating) details(id);
+  if (updating) {
+    details(id);
+    const workflow = panel.querySelector(".workflow select");
+    if (workflow instanceof HTMLSelectElement) workflow.focus({ preventScroll: true });
+  }
 }
 
 function setVal(id, k, v) {
@@ -1234,6 +1240,8 @@ function reloadFile(id) {
     thumb.src = node.url;
   }
 }
+
+const IMAGE_RESOLUTIONS = ["4mp", "8mp", "16mp"];
 
 function fieldHtml(n, k, label, values) {
   const v = n.p[k] ?? statusStore.schema[n.k]?.[k]?.default ?? "";
@@ -1796,7 +1804,7 @@ function cardHtml(n, band) {
             ["image", "video", "mie"].includes(k)
               ? f("aspect", "画幅", ["16:9", "9:16", "1:1", "4:3", "3:4"]) +
                 (k === "image"
-                  ? f("megapixels", "分辨率", ["4mp", "8mp", "16mp"])
+                  ? f("megapixels", "分辨率", IMAGE_RESOLUTIONS)
                   : f("mp", "像素 MP", k === "video" ? videoMpKeys : [0.38, 0.5, 0.98, 1.5, 2]) +
                     (k === "mie" ? f("frames", "帧数") : f("seconds", "时长 / 秒")))
               : k === "seedvr"
@@ -2278,6 +2286,8 @@ function selectNodes(ids) {
   marked = new Set(ids);
   selected = marked.size === 1 ? [...marked][0] : undefined;
   reflectSelection();
+  const n = get(selected);
+  if (n && isGen(n) && editorOpen() && panel.dataset.node !== n.id) details(n.id);
 }
 
 function selectBox(e) {
@@ -2848,6 +2858,7 @@ async function pollNode(n, board) {
     markSyncOk(n);
     if (res.path || res.url) {
       pushTake(n, completedTake(n, res));
+      if (board === store.current && editorOpen(n.id)) refreshTakeTray(n);
     } else {
       n.url = res.url;
       n.path = res.path;
@@ -4134,6 +4145,7 @@ function controlHtml(n, k, d) {
     d?.enum ||
     {
       latent_upscaler_mode: ["split", "refine", "upscale_only"],
+      megapixels: n.k === "image" ? IMAGE_RESOLUTIONS : null,
       mp:
         n.k === "video"
           ? [
@@ -4184,7 +4196,7 @@ function editUIHtml(n) {
     label,
     items: data.filter(([k]) => groupOf(k) === i),
   })).filter((g) => g.items.length);
-  return `<div class="parambar"><input type="search" aria-label="查找参数" placeholder="查找参数 · 中文或英文" data-input="filter-fields"><button title="在画布展开参数组" data-action="expand-params">${icon("panels-top-left")}画布展开</button></div>
+  return `<div class="parambar"><input id="paramSearch" type="search" aria-label="查找参数" placeholder="查找参数 · 中文或英文" data-input="filter-fields"><button title="在画布展开参数组" data-action="expand-params">${icon("panels-top-left")}全部参数</button></div>
     <div class="tabs" role="group" aria-label="参数分类">${groups.map((g, i) => `<button data-action="select-group" data-idx="${i}">${g.label}</button>`).join("")}</div>
     <p id="noFields" role="status" hidden>没有匹配的参数，请换个关键词。</p>
     <div id="fields">${groups.map((g) => `<section><h3>${g.label}</h3><div class="params">${g.items.map(([k, d]) => controlHtml(n, k, d)).join("")}</div></section>`).join("")}</div>`;
@@ -4242,10 +4254,98 @@ function expandParams() {
       `<div class="pathway"><div>${blocks(n.links.map((id) => get(id)).filter(Boolean), "输入")}</div>${icon("arrow-right")}${blocks([n])}${icon("arrow-right")}<div>${blocks(store.current.nodes.filter((o) => o.links.includes(n.id)), "生成结果")}</div></div>`,
     );
   }
-  $(".parambar button").innerHTML = `${icon(on ? "panel-right" : "panels-top-left")}${on ? "收回侧栏" : "画布展开"}`;
-  selectGroup(0);
-  if (on) document.querySelectorAll("#fields section").forEach((s) => (s.hidden = false));
+  $(".parambar button").title = on ? "收回侧栏" : "在画布展开参数组";
+  $(".parambar button").innerHTML = `${icon(on ? "panel-right" : "panels-top-left")}${on ? "收回侧栏" : "全部参数"}`;
+  const query = $("#paramSearch").value;
+  if (query) filterFields(query);
+  else selectGroup(0);
+  panel.scrollTop = 0;
+  if (!on) revealNode(get(panel.dataset.node));
   icons();
+}
+
+function editorOpen(id = panel.dataset.node) {
+  return !panel.hidden && panel.classList.contains("editor") && panel.dataset.node === id;
+}
+
+function revealNode(n) {
+  const card = el(n);
+  if (!card || innerWidth <= 600) return;
+  const gap = parseFloat(getComputedStyle(panel).paddingInlineStart);
+  const tool = document.querySelector("nav");
+  const toolbar = tool?.getBoundingClientRect();
+  const vertical = toolbar && toolbar.height > toolbar.width;
+  const left = Math.max(vault.hidden ? 0 : vault.getBoundingClientRect().right,
+    vertical && tool.getAttribute("data-side") === "left" ? toolbar.right : 0) + gap;
+  const right = Math.min(panel.getBoundingClientRect().left,
+    vertical && tool.getAttribute("data-side") === "right" ? toolbar.left : innerWidth) - gap;
+  const dx = inspectorPan(card.getBoundingClientRect(), left, right);
+  if (dx) {
+    store.current.x += dx;
+    transform();
+    lines();
+  }
+}
+
+function openDetails(id, expanded = false) {
+  const n = get(id);
+  if (!n) return;
+  details(id);
+  if (isGen(n)) {
+    selectNodes([id]);
+    if (expanded) expandParams();
+    else revealNode(n);
+  }
+  const close = panel.querySelector('[data-action="close-panel"]');
+  if (close instanceof HTMLButtonElement) close.focus({ preventScroll: true });
+}
+
+function refreshTakeTray(n, first = currentTakeIndex(n) - 1) {
+  const tray = panel.querySelector(".takeTray");
+  if (!tray) return;
+  panel.querySelector(".takeFeedback").textContent = "";
+  tray.innerHTML = takeTray(n, takeList(n), currentTakeIndex(n), { esc, icon }, first);
+  icons();
+}
+
+panel.addEventListener("error", event => {
+  const media = event.target;
+  if (!(media instanceof Element) || !media.matches(".takeTray :is(img,video)")) return;
+  media.replaceWith("无法预览");
+}, true);
+
+function takeBlocked(n) {
+  return get(n.id) !== n || store.current.nodes.some(x => x.busy || x.job || x.submissionId || x.batch) || director.isBusy;
+}
+
+function applyVersion(n, index, reuse, fromPanel, first = undefined) {
+  const feedback = message => {
+    const status = fromPanel && editorOpen(n.id) && panel.querySelector(".takeFeedback");
+    if (!status) return toast(message);
+    status.textContent = message;
+    status.scrollIntoView({ block: "nearest" });
+  };
+  if (takeBlocked(n)) return feedback("任务进行中，结束后可切换版本或复用参数");
+  if (index < 0 || index >= takeCount(n) || !Number.isInteger(index)) return;
+  if (!reuse && currentTakeIndex(n) === index) return;
+  snapshot();
+  if (reuse) Object.assign(n.p, takeSettings(resolveTake(n, index)));
+  else {
+    setTake(n, index);
+    n.audit = takeVerdict(n, index);
+    if (!n.failed && !n.cancelled) n.msg = n.audit || "当前版本 · " + (index + 1);
+  }
+  store.notify(reuse ? "reuse-take" : "select-take");
+  draw();
+  if (editorOpen(n.id)) {
+    if (reuse) details(n.id);
+    else refreshTakeTray(n, first);
+  }
+  const root = fromPanel && editorOpen(n.id) ? panel : el(n);
+  const selector = first === undefined ? '[data-action="compare-takes"]' : '[data-action="select-take"][aria-pressed="true"]';
+  const opener = root?.querySelector(selector);
+  if (opener instanceof HTMLButtonElement) opener.focus({ preventScroll: !fromPanel });
+  feedback((reuse ? "已复用第 " : "已切换到第 ") + (index + 1) + " 版" + (reuse ? "参数" : "") + " · 可撤销");
 }
 
 function closePanel() {
@@ -4255,6 +4355,7 @@ function closePanel() {
   if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });
   if (panel.classList.contains("historyView")) $('header [data-action="history-panel"]').focus({ preventScroll: true });
   if (panel.classList.contains("editor")) {
+    panel.querySelector(".takeTray")?.replaceChildren();
     const node = get(panel.dataset.node);
     const opener = el(node)?.querySelector('[data-action="details"]');
     if (opener instanceof HTMLButtonElement) opener.focus({ preventScroll: true });
@@ -4262,19 +4363,21 @@ function closePanel() {
 }
 
 function details(id) {
-  panel.dataset.node = id;
   const n = get(id);
   if (!n) return;
   const k = n.k;
   show(
-    `${names[k]} · 细节`,
+    isGen(n) ? "生成属性" : `${names[k]} · 细节`,
     (isGen(n)
       ? `<label class="workflow">工作流<select data-change="switch-kind" data-node="${id}">${optionsHtml(
           Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
           k,
         )}</select></label>`
       : "") +
-      (isGen(n) ? editUIHtml(n) : "") +
+      (isGen(n) ? editUIHtml(n) +
+        '<section class="takeTray" aria-label="生成版本"></section>' +
+        '<small class="takeFeedback" role="status"></small>' +
+        '<details class="nodeTools"><summary>节点操作</summary>' : "") +
       '<div class="actions">' +
       (n.url ? `<a target="_blank" href="${esc(n.url)}">打开原文件 ↗</a>` : "") +
       (k === "file" ? actionBtn("pick", "更换素材", "upload", { node: id }) : "") +
@@ -4287,11 +4390,14 @@ function details(id) {
         : "") +
       (isGen(n) ? actionBtn("toggle-gate", "切换托管审核点", "user", { node: id }) : "") +
       actionBtn("remove", "删除节点", "trash-2", { node: id }) +
-      "</div>",
+      "</div>" + (isGen(n) ? "</details>" : ""),
   );
   if (isGen(n)) {
+    panel.dataset.node = id;
     panel.classList.add("editor");
+    panel.querySelector(".title .sp").after(panel.querySelector(".workflow"));
     selectGroup(0);
+    refreshTakeTray(n);
   }
 }
 
@@ -4300,6 +4406,7 @@ async function inspectNode(id) {
   const adapter = getAdapter(n.k);
   const payload = adapter.buildInput(n, get);
   const res = await adapter.inspect(n, payload, { api, statusStore, prepareMedia });
+  if (!editorOpen(id) || get(id) !== n) return;
   show(
     "工作流详情",
     actionBtn("details", "返回参数", "arrow-left", { node: id }) +
@@ -5093,27 +5200,31 @@ document.addEventListener("click", (e) => {
     case "reload-boards":
       if (confirm("重新载入会丢弃本页未保存的修改。已导出需要保留的内容吗？")) location.reload();
       return;
+    case "page-takes": {
+      const n = get(panel.dataset.node);
+      if (!n) return;
+      const pageButtons = '.takeTray [data-action="page-takes"]';
+      const side = Array.from(panel.querySelectorAll(pageButtons)).indexOf(btn);
+      refreshTakeTray(n, Number(idx));
+      const pages = panel.querySelectorAll(pageButtons);
+      const focus = pages[side]?.matches(":disabled") ? pages[1 - side] : pages[side];
+      if (focus instanceof HTMLButtonElement) focus.focus({ preventScroll: true });
+      return;
+    }
+    case "select-take": {
+      const n = get(panel.dataset.node);
+      const first = Number(panel.querySelector('[data-action="select-take"]')?.getAttribute("data-idx"));
+      if (n) applyVersion(n, Number(idx), false, true, first);
+      return;
+    }
     case "compare-takes": {
       const n = get(nodeId);
       if (!n) return;
+      const fromPanel = panel.contains(btn);
       return compareTakes(n, {
         mediaHtml, esc, labels: PARAM_LABELS,
-        blocked: () => get(nodeId) !== n || store.current.nodes.some(x => x.busy || x.job || x.submissionId || x.batch) || director.isBusy,
-        apply: (index, reuse) => {
-          snapshot();
-          if (reuse) Object.assign(n.p, takeSettings(resolveTake(n, index)));
-          else {
-            setTake(n, index);
-            n.audit = takeVerdict(n, index);
-            if (!n.failed && !n.cancelled) n.msg = n.audit || "当前版本 · " + (index + 1);
-          }
-          store.notify(reuse ? "reuse-take" : "select-take");
-          draw();
-          if (!panel.hidden && panel.classList.contains("editor") && panel.dataset.node === nodeId) details(nodeId);
-          const opener = el(n)?.querySelector('[data-action="compare-takes"]');
-          if (opener instanceof HTMLButtonElement) opener.focus({ preventScroll: true });
-          toast((reuse ? "已复用第 " : "已切换到第 ") + (index + 1) + " 版" + (reuse ? "参数" : "") + " · 可撤销");
-        },
+        blocked: () => takeBlocked(n),
+        apply: (index, reuse) => applyVersion(n, index, reuse, fromPanel),
       });
     }
     case "open-result": {
@@ -5136,14 +5247,9 @@ document.addEventListener("click", (e) => {
     case "recheck-job": return recheckJob(nodeId);
     case "job-history": return historyPanel();
     case "clear-job": return stopTracking(get(nodeId));
-    case "details": {
-      details(nodeId);
-      const close = panel.querySelector('[data-action="close-panel"]');
-      if (close instanceof HTMLButtonElement) close.focus({ preventScroll: true });
-      return;
-    }
-    case "details-from-menu": dismissChoices(); return details(nodeId);
-    case "details-pathway": details(nodeId); if (expand) expandParams(); return;
+    case "details": return openDetails(nodeId);
+    case "details-from-menu": dismissChoices(); return openDetails(nodeId);
+    case "details-pathway": return openDetails(nodeId, !!expand);
     case "node-actions": return nodeActions(btn, nodeId);
     case "duplicate-node": return duplicateNode(nodeId);
     case "remove": return removeNode(nodeId);

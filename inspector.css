@@ -1,0 +1,196 @@
+/* Node properties share the canvas panel. Keep zoom and the dock outside the scroll area. */
+body {
+  --editor-width: calc(var(--space-16) * 5);
+}
+
+:root body > aside.editor[data-node]:not([hidden]) {
+  --editor-pad: var(--space-5);
+  top: var(--panel-top, var(--shell-offset));
+  bottom: var(--tools-offset);
+  max-height: none;
+  padding: var(--editor-pad);
+  gap: var(--space-3);
+  background: var(--surface-glass);
+  backdrop-filter: var(--glass-blur);
+  border-color: var(--surface-edge);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--surface-shadow), var(--surface-inset);
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scroll-padding-block-start: calc(var(--space-16) + var(--editor-pad));
+  overflow: auto;
+}
+:root body > aside.editor[data-node]:not(.expanded) {
+  right: var(--space-5);
+  width: var(--editor-width);
+}
+:root body aside.editor[data-node] > .title {
+  padding: var(--editor-pad) var(--editor-pad) var(--space-3);
+  border-bottom: 1px solid var(--line);
+  gap: var(--space-2);
+  font-size: var(--text-title);
+  background: var(--sheet);
+  margin-inline: calc(-1 * var(--editor-pad));
+  margin-top: calc(-1 * var(--editor-pad));
+  position: sticky;
+  top: calc(-1 * var(--editor-pad));
+  white-space: nowrap;
+}
+aside.editor .title .workflow {
+  min-width: 0;
+  max-width: 54%;
+  gap: 0;
+  font-size: 0;
+}
+:root body aside.editor .title .workflow select {
+  padding: var(--space-1) var(--space-2);
+  border: 0;
+  box-shadow: none;
+  background-color: var(--input);
+  font-weight: 500;
+  min-height: var(--space-8);
+}
+aside.editor .title button, aside.editor .trayTitle button {
+  flex: none;
+  justify-content: center;
+  width: var(--space-8);
+  height: var(--space-8);
+  padding: var(--space-1);
+  border-radius: var(--radius-ctrl);
+}
+aside.editor :is(input, select) {
+  min-width: 0;
+  border: 1px solid var(--surface-edge);
+  border-radius: var(--radius-ctrl);
+  box-shadow: var(--control-shadow);
+  padding-block: var(--space-1);
+}
+aside.editor .parambar, aside.editor .tabs { flex: none; }
+aside.editor .parambar input { width: 0; }
+aside.editor .parambar button { gap: var(--space-1); padding-inline: var(--space-2); }
+aside.editor .tabs { gap: var(--space-1); }
+aside.editor:not(.expanded) .tabs:has(:nth-child(6)) { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); }
+aside.editor.expanded #fields {
+  grid-auto-rows: max-content;
+  gap: var(--space-4);
+  padding: var(--space-1);
+}
+aside.editor.expanded #fields section {
+  max-height: none;
+  padding: var(--space-4);
+  border-radius: var(--radius-ctrl);
+}
+aside.editor.expanded .pathway { flex: none; }
+aside.editor .tabs button { justify-content: center; padding: var(--space-1) var(--space-2); min-height: var(--space-8); }
+aside.editor .tabs .active { font-weight: 600; }
+:root body aside.editor[data-node] :is(#paramSearch + button, .tabs .active, .takeTray > button) {
+  color: color-mix(in srgb, var(--key) 56%, var(--ink));
+}
+:root body aside.editor[data-node] .parambar button:hover { background: var(--hover); }
+aside.editor:not(.expanded) #fields {
+  flex: none;
+  overflow: visible;
+}
+aside.editor:not(.expanded) #fields section { padding: var(--space-1); }
+aside.editor:not(.expanded) #fields .params {
+  grid-template-columns: minmax(0,1fr);
+  gap: var(--space-3);
+}
+aside.editor:not(.expanded) .params [data-find]:not(.wide, [hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  align-items: center;
+  gap: 0 var(--space-2);
+}
+aside.editor:not(.expanded) .params [data-find]:not(.wide) > label {
+  margin: 0;
+  line-height: 1.5;
+}
+aside.editor .params .pixelNote { grid-column: 1 / -1; text-align: end; }
+aside.editor .pixelNote:empty { display: none; }
+aside.editor .takeFeedback:empty, aside.editor.expanded .takeFeedback,
+aside.editor .takeTray:empty, aside.editor.expanded .takeTray { display: none; }
+aside.editor .takeFeedback { scroll-margin-bottom: var(--space-3); font-size: var(--text-xs); text-align: center; }
+aside.editor .takeTray {
+  display: grid;
+  gap: var(--space-2);
+  border-top: 1px solid var(--line);
+  padding-top: var(--space-3);
+  flex: none;
+}
+aside.editor .trayTitle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--mut);
+  font-size: var(--text-sm);
+}
+aside.editor .trayTitle span { margin-right: auto; font-variant-numeric: tabular-nums; }
+aside.editor .trayTitle button:disabled { opacity: .4; }
+aside.editor .trayPreviews {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-3);
+  padding: var(--space-1);
+}
+aside.editor .trayPreviews button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  aspect-ratio: 16 / 9;
+  width: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: var(--input);
+  padding: 0;
+  font-size: var(--text-xs);
+  border: 0;
+  border-radius: var(--radius-ctrl);
+}
+aside.editor .trayPreviews button[aria-pressed="true"] {
+  outline: 2px solid var(--key);
+  outline-offset: 2px;
+}
+aside.editor .trayPreviews button:focus-visible { box-shadow: 0 0 0 var(--space-1) var(--focus); }
+aside.editor .trayPreviews :is(img,video) {
+  width: 100%;
+  height: 100%;
+  position: absolute;
+  object-fit: cover;
+  pointer-events: none;
+}
+aside.editor .trayPreviews span {
+  position: absolute;
+  bottom: var(--space-1);
+  left: var(--space-1);
+  background: var(--ink);
+  color: var(--sheet);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  font-variant-numeric: tabular-nums;
+}
+:root body aside.editor .takeTray > button {
+  justify-content: center;
+  font-size: var(--text-sm);
+  min-height: var(--control-height);
+  background: var(--input);
+  border-radius: var(--radius-ctrl);
+}
+:root body aside.editor .takeTray > button:hover { background: var(--selected); }
+aside.editor .nodeTools { flex: none; border-top: 1px solid var(--line); }
+aside.editor .nodeTools > summary {
+  margin: 0;
+  padding: var(--space-3) 0 0;
+  font-size: var(--text-sm);
+  color: var(--mut);
+}
+aside.editor .nodeTools .actions { border: 0; max-height: none; }
+@media (max-height: 740px), (max-width: 768px) {
+  :root body > aside.editor[data-node]:not([hidden]) { --editor-pad: var(--space-3); gap: var(--space-2); }
+}
+@media (max-width: 600px) {
+  :root body > aside.editor[data-node] { inset-inline: var(--space-2); }
+  :root body > aside.editor[data-node]:not(.expanded) { width: auto; right: var(--space-2); }
+  aside.editor.expanded #fields { flex: none; padding: 0; }
+}
