@@ -150,7 +150,8 @@ const esc = (v) =>
     .replaceAll("'", "&#39;");
 
 const icon = (n) => `<i data-lucide="${n}"></i>`;
-const icons = createIconRenderer(window.lucide);
+const lucide = window.lucide;
+const icons = createIconRenderer(lucide);
 const uid = defaultUid;
 
 function actionBtn(action, txt, iconName = "chevron-right", attrs = {}) {
@@ -1793,7 +1794,7 @@ function cardHtml(n, band) {
         n.url
           ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>`
           : ""
-      }${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}">${icon("sparkles")}<span></span></button></div>`
+      }${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"><span></span></button></div>`
     : "";
   const body =
     k === "text"
@@ -2281,14 +2282,29 @@ countMark.id = "selectionInfo";
 countMark.hidden = true;
 document.body.append(countMark);
 
+// Only the primary action needs a glyph. Move it with the selection instead
+// of cloning another SVG for every generation node in a large project.
+const glyphHolder = document.createElement("div");
+glyphHolder.innerHTML = icon("sparkles");
+lucide?.createIcons({ root: glyphHolder });
+const runGlyph = glyphHolder.firstElementChild;
+
 function reflectSelection() {
   let generators = 0;
+  let generator;
   for (const a of document.querySelectorAll("#cards article")) {
-    if (a.classList.contains("gen")) generators++;
+    if (a.classList.contains("gen")) {
+      generators++;
+      if (!selected || a.id === selected) generator = a;
+    }
     a.classList.toggle("focus", marked.has(a.id) || a.id === selected);
     a.classList.toggle("current", a.id === selected);
   }
-  $("#cards").classList.toggle("solo", generators === 1 && !selected && !marked.size);
+  const solo = generators === 1 && !selected && !marked.size;
+  $("#cards").classList.toggle("solo", solo);
+  const primary = solo || selected ? generator?.querySelector(".run") : null;
+  if (primary && runGlyph.parentNode !== primary) primary.prepend(runGlyph);
+  else if (!primary && runGlyph.isConnected) runGlyph.remove();
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
 
@@ -2297,6 +2313,7 @@ function reflectSelection() {
   const n = get(selected);
   if (!n || !isGen(n)) {
     // Don't return focus to the previous card while the user is selecting or typing.
+    inspectorView = undefined;
     panel.hidden = true;
     panel.querySelector(".takeTray")?.replaceChildren();
     delete panel.dataset.node;
@@ -4426,6 +4443,7 @@ function closePanel() {
 function details(id) {
   const n = get(id);
   if (!n) return;
+  if (!editorOpen()) inspectorView = undefined;
   const k = n.k;
   show(
     isGen(n) ? "生成属性" : `${names[k]} · 细节`,

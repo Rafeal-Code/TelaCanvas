@@ -254,6 +254,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     });
     eq(v.current, 1, "单个当前节点");
     eq(v.filled, 1, "只有一个填充蓝色主按钮");
+    eq(await page.locator("#cards .run svg").count(), 1, "只装载当前主按钮的图标");
+    eq(await page.locator("#v1 .run svg").count(), 1, "图标跟随当前节点");
     ok(v.others.every((c) => c === "rgba(0, 0, 0, 0)"), "其余主按钮为描边");
   });
 
