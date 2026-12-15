@@ -390,6 +390,63 @@
 }
 
 /* reference card */
+#importIssues:not([hidden]) {
+  position: absolute;
+  z-index: var(--z-header);
+  top: calc(var(--space-14) + var(--space-2));
+  right: var(--space-4);
+  width: min(28em, calc(100vw - var(--space-8)));
+  max-height: 30dvh;
+  overflow: auto;
+  background: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  border: thin solid var(--line);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow);
+}
+#backendHint:not([hidden]) + #importIssues {
+  margin-top: var(--space-14);
+}
+body:has(nav[data-side="top"]) #importIssues:not([hidden]) {
+  top: calc(var(--space-14) + var(--space-12) + var(--space-6));
+}
+.importIssue {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  align-items: center;
+  color: var(--ink);
+}
+.importIssue + .importIssue {
+  border-top: thin solid var(--line);
+}
+.importIssue [role="status"] {
+  flex: 1;
+  min-width: 0;
+}
+.importIssue strong {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--warning);
+}
+.importIssue span {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+.importIssue button {
+  flex: none;
+  min-height: var(--space-8);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+}
+.importIssue [data-action="retry-import"] {
+  background: var(--selected);
+  color: var(--key-text);
+}
 #cards article.fileNode > :is(.media, .drop) {
   margin: 0;
   border: 1px solid var(--line);

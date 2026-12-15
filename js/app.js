@@ -108,6 +108,7 @@ import { createSetupView } from "./setup-view.js";
 import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
 import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
 import { createWireRenderer } from "./wires.js";
+import { createMediaImports, linkImportedFile } from "./media-import.js";
 import { jobFeedback } from "./job-feedback.js";
 import { visiblePoll } from "./visible-poll.js";
 import { createCardRenderer, createIconRenderer } from "./card-renderer.js";
@@ -501,6 +502,7 @@ function swapBoardDb(db) {
   reloading = true;
   const fresh = new BoardStore(db);
   for (const b of fresh.db.boards) repairLegacyBoard(b);
+  mediaImports.clear();
   store.db = fresh.db;
   selected = null;
   marked.clear();
@@ -989,6 +991,7 @@ function changeBoard(i) {
   marked.clear();
   selected = null;
   store.selectBoard(i);
+  renderImportIssues();
   panel.hidden = true;
   draw();
   if (needsInitialFit.delete(store.current)) fit();
@@ -2411,55 +2414,62 @@ window.addEventListener("keydown", (e) => {
 
 function pick(id) {
   const picker = $("#picker");
+  const owner = store.current;
+  const anchor = get(id);
   picker.value = "";
-  picker.onchange = (e) => importFiles(get(id), [...e.target.files]);
+  picker.onchange = () => {
+    const files = [...picker.files];
+    picker.value = "";
+    if (owner !== store.current || get(id) !== anchor) return toast("画布已更改，请重新选择素材");
+    return importFiles(anchor, files);
+  };
   picker.click();
 }
 
-// A late reply must not replace a newer selection for the same file node.
-const replacements = new Map();
-
-async function importFiles(anchor, files, e) {
-  if (!files.length) return;
-  const db = store.db;
-  const index = db.index;
-  const { x: left, y: top, z } = store.current;
-  const previous = get(selected);
-  const toolbar = !anchor && !e;
-  let x = e ? (e.clientX - left) / z : previous ? previous.x + 470 : 100 - left / z;
-  let y = e ? (e.clientY - 64 - top) / z : previous?.y ?? 115 - top / z;
-  const replace = anchor?.k === "file";
-  const original = anchor?.path;
-  const key = replace && index + ":" + anchor.id;
-  const results = [];
-  if (key) replacements.set(key, results);
-  const failed = [];
-  toast("正在导入…");
-  for (const [i, file] of files.entries()) {
+const mediaImports = createMediaImports({
+  store, commit: commitFiles, refresh: renderImportIssues, notify: toast,
+  upload: async file => {
     const form = new FormData();
     form.append("file", file);
-    try {
-      const { path, url } = await api("/t/api/upload", form);
-      if (typeof path !== "string" || !path.trim() || typeof url !== "string" || !url.trim()) {
-        throw Error("未收到素材路径");
-      }
-      results.push({ i, path, url: STUDIO_ORIGIN + url });
-    } catch (error) {
-      failed.push(file.name + " · " + error.message);
-    }
-    if (key && replacements.get(key) !== results) return;
-    if (store.db !== db) break;
-  }
-  if (key) replacements.delete(key);
-  if (!results.length) return toast("导入失败 · " + failed[0]);
+    const { path, url } = await api("/t/api/upload", form);
+    return { path, url: typeof url === "string" && url.trim() ? STUDIO_ORIGIN + url : "" };
+  },
+});
 
-  // Undo replaces the board object in its slot. Resolve the current revision
-  // only after upload and commit the successful files as one reversible edit.
-  const owner = db.boards[index];
-  const target = anchor && owner?.nodes.find(n => n.id === anchor.id);
-  if (store.db !== db || !owner || (anchor && target?.k !== anchor.k) || (replace && target.path !== original)) {
-    return toast("导入位置已更改，未添加素材，请重新选择");
-  }
+function renderImportIssues() {
+  const box = $("#importIssues");
+  const issues = mediaImports.issues();
+  box.hidden = !issues.length;
+  box.innerHTML = issues.map(batch => {
+    const count = batch.items.length;
+    const names = batch.items.map(item => item.file.name).join("、");
+    const title = count === 1 ? names : count + " 项素材";
+    return `<div class="importIssue">
+      <div role="status"><strong title="${esc(names)}">${esc(title)}${batch.busy ? " · 正在导入" : " 未导入"}</strong>
+        <span>${batch.busy ? "仅重试未导入的素材" : esc(batch.problem)}</span></div>
+      <button data-action="retry-import" data-idx="${batch.id}" ${batch.busy ? "disabled" : ""}>重试导入</button>
+      <button aria-label="放弃重试" title="放弃重试" data-action="dismiss-import" data-idx="${batch.id}" ${batch.busy ? "disabled" : ""}>${icon("x")}</button>
+    </div>`;
+  }).join("");
+  if (issues.length) icons();
+}
+
+function importFiles(anchor, files, e) {
+  if (!files.length) return;
+  const { x: left, y: top, z } = store.current;
+  const previous = get(selected);
+  return mediaImports.start(anchor, files, {
+    x: e ? (e.clientX - left) / z : previous ? previous.x + 470 : 100 - left / z,
+    y: e ? (e.clientY - 64 - top) / z : previous?.y ?? 115 - top / z,
+    toolbar: !anchor && !e,
+    previousId: previous?.id,
+  });
+}
+
+function commitFiles(batch, { board: owner, target }, results) {
+  let { x, y } = batch.placement;
+  const { toolbar, previousId } = batch.placement;
+  const replace = target?.k === "file";
   const targets = replace
     ? owner.nodes.filter(o => o.links.includes(target.id))
     : target && (isGen(target) || target.k === "story") ? [target] : [];
@@ -2474,6 +2484,7 @@ async function importFiles(anchor, files, e) {
   for (const { i, path, url } of results) {
     if (replace && i === 0) {
       Object.assign(target, { path, url });
+      batch.siblings[i] = target.id;
       continue;
     }
     // A tall story card can occupy several ordinary rows. Never measure the
@@ -2487,15 +2498,13 @@ async function importFiles(anchor, files, e) {
     const n = { ...createNode("file", x, y, [], uid), path, url };
     owner.nodes.push(n);
     y += 288;
-    for (const t of targets) t.links.push(n.id);
-    if (toolbar && active && i === results[0].i && get(selected) === previous) selected = n.id;
+    for (const t of targets) linkImportedFile(t, batch.siblings, i, n.id);
+    batch.siblings[i] = n.id;
+    if (toolbar && active && i === results[0].i && get(selected)?.id === previousId) selected = n.id;
   }
   if (active) draw();
   if (focus) fit();
   else persistAndCheck();
-  toast(failed.length
-    ? `已导入 ${results.length} 项，${failed.length} 项失败 · ${failed[0]}`
-    : "已导入 " + (files.length === 1 ? files[0].name : files.length + " 项素材"));
 }
 
 view.addEventListener("dragover", (e) => e.preventDefault());
@@ -4858,6 +4867,8 @@ document.addEventListener("click", (e) => {
       return;
     }
     case "guide-file": return pick();
+    case "retry-import": return mediaImports.retry(Number(idx));
+    case "dismiss-import": return mediaImports.dismiss(Number(idx));
     case "guide-setup": return openSetup();
     case "retry-backend": return retryBackend();
     case "dismiss-backend": backendHintDismissed = true; return renderCanvasHints();
