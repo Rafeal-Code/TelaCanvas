@@ -11,7 +11,7 @@ export function exportClips(cut, getNode) {
 }
 
 function gib(bytes) {
-  return (bytes / (1024 ** 3)).toFixed(2) + " GiB";
+  return (bytes / (1024 ** 3)).toFixed(2) + "\u00a0GiB";
 }
 
 export function describeBudget(budget) {
@@ -22,5 +22,5 @@ export function describeBudget(budget) {
   }
   const space = "需要 " + gib(needed) + (Number.isFinite(free) ? "，可用 " + gib(free) : "，可用空间未知");
   if (Number.isFinite(free) && free < needed) return "空间不足 · " + space;
-  return budget.clips + " 段 · 预计时长 " + Number(budget.duration.toFixed(2)) + " 秒 · " + space;
+  return budget.clips + " 段 · 预计时长 " + Number(budget.duration.toFixed(2)) + " 秒\n" + space;
 }

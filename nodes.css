@@ -185,6 +185,7 @@
 .exportCheck:empty { display: none; }
 .exportCheck:not(:empty) {
   display: block;
+  white-space: pre-line;
   background: var(--accent-soft);
   border-radius: var(--radius-sm);
   padding: var(--space-2);
