@@ -587,6 +587,12 @@ export function computeNativeSize(node, studio = {}) {
   return `原生 ${steps} → ${((w * h) / 1e6).toFixed(2)} MP（约 ${(Math.max(w, h) / 1000).toFixed(1)}K · ${w} × ${h}）${frames ? ` · ${frames} 帧` : ""}`;
 }
 
+/**
+ * @param {any} node
+ * @param {string} key
+ * @param {any} value
+ * @param {{ getNode?: (id?: string) => any, studio?: Record<string, any>, mediaDims?: any }} [options]
+ */
 export function formatPixels(node, key, value, { getNode = () => null, studio = {}, mediaDims = null } = {}) {
   if (node.k === "seedvr" && key === "resolution") {
     return computeSeedOutput(node, getNode(node.links?.[0]), mediaDims, studio, getNode);

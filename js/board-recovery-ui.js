@@ -306,6 +306,7 @@ let active = null;
 /**
  * Mount the recovery UI inside an app-owned container.
  * state fields and callbacks are defined by m1-001/CONTRACT.md §3.2/§3.3.
+ * @param {{ container?: HTMLElement, state?: any, callbacks?: any }} [options]
  */
 export function mountRecoveryUI({ container, state: initialState, callbacks } = {}) {
   if (!container || container.nodeType !== 1) {

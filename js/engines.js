@@ -602,6 +602,7 @@ export class EngineStatusStore {
     this._emit();
   }
 
+  /** @param {{ studio?: any, health?: any }} [statuses] */
   setStatuses({ studio, health } = {}) {
     if (studio !== undefined) this.studio = studio || {};
     if (health !== undefined) this.health = health || {};

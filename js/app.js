@@ -162,7 +162,7 @@ const esc = (v) =>
     .replaceAll("'", "&#39;");
 
 const icon = (n) => `<i data-lucide="${n}"></i>`;
-const lucide = window.lucide;
+const lucide = /** @type {any} */ (window).lucide;
 const icons = createIconRenderer(lucide);
 const uid = defaultUid;
 
@@ -264,6 +264,7 @@ const el = (n) => (n ? document.getElementById(n.id) : null);
 
 let selected = null;
 let marked = new Set();
+/** @type {any} */
 let drag = null;
 let temp = null;
 let pendingMenu = null;
@@ -704,7 +705,7 @@ function showPressure(n, report) {
         : report.local
           ? "默认档位内"
           : report.budget || "参数预检";
-  box.dataset.level = report.level;
+  if (box instanceof HTMLElement) box.dataset.level = report.level;
   box.innerHTML =
     `<details ${report.level === "ok" ? "" : "open"}><summary>${report.local ? "本地估算" : "Studio"} · ${title}</summary><div>${esc(report.summary)}</div>${report.messages.map((m) => `<p>${esc(m)}</p>`).join("")}</details>` +
     (report.fixes || [])
@@ -717,6 +718,7 @@ function showPressure(n, report) {
       ? '<button data-action="open-models-tab">查看模型检测</button>'
       : "");
   box.querySelectorAll("button[data-fix-idx]").forEach((btn) => {
+    if (!(btn instanceof HTMLElement)) return;
     const idx = Number(btn.dataset.fixIdx);
     btn.addEventListener("click", () => {
       if (n.busy || n.job || n.submissionId || director.isBusy) return toast("请等待当前任务结束");
@@ -852,7 +854,7 @@ function syncPixels(n) {
 document.addEventListener(
   "loadedmetadata",
   (event) => {
-    const cardEl = event.target.closest?.("#cards article");
+    const cardEl = event.target instanceof Element ? event.target.closest("#cards article") : null;
     if (cardEl) {
       store.current.nodes
         .filter((n) => n.k === "seedvr" && n.links.includes(cardEl.id))
@@ -887,8 +889,9 @@ positions.addEventListener("click", (event) => {
   $("#dock").focus({ preventScroll: true });
 });
 document.addEventListener("pointerdown", (e) => {
-  if (!e.target.closest("#dock, #positions")) togglePositions(false);
-  if (!e.target.closest("#choices")) dismissChoices();
+  const elTarget = e.target instanceof Element ? e.target : null;
+  if (!elTarget?.closest("#dock, #positions")) togglePositions(false);
+  if (!elTarget?.closest("#choices")) dismissChoices();
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !positions.hidden) {
@@ -1263,8 +1266,12 @@ function setVal(id, k, v) {
     n.p[k] = v;
   }
   if (!panel.hidden && $("#fields") && panel.dataset.node === id) {
-    const f = [...document.querySelectorAll("#fields [data-key]")].find((x) => x.dataset.key === k);
-    if (f) f.value = v;
+    const f = [...document.querySelectorAll("#fields [data-key]")].find(
+      (x) => x instanceof HTMLElement && x.dataset.key === k,
+    );
+    if (f instanceof HTMLInputElement || f instanceof HTMLSelectElement || f instanceof HTMLTextAreaElement) {
+      f.value = v;
+    }
   }
   for (const control of el(n)?.querySelectorAll(".row [data-field-key]") || []) {
     if (!(control instanceof HTMLSelectElement || control instanceof HTMLInputElement)) continue;
@@ -2754,7 +2761,9 @@ view.addEventListener("pointerdown", (e) => {
   }
   if (drag || temp) {
     e.preventDefault();
-    if (document.activeElement?.matches("input, textarea, select")) document.activeElement.blur();
+    if (document.activeElement instanceof HTMLElement && document.activeElement.matches("input, textarea, select")) {
+      document.activeElement.blur();
+    }
     window.getSelection()?.removeAllRanges();
     gestureId = e.pointerId;
     view.setPointerCapture(gestureId);
@@ -3343,7 +3352,7 @@ function applyPalette(k) {
   writePref("canvasPalette", k);
   rootUI.dataset.art = readPref("telaArt", "on") || "on";
   document.querySelectorAll("[data-swatch]").forEach((a) => {
-    a.setAttribute("aria-pressed", String(a.dataset.swatch === k));
+    a.setAttribute("aria-pressed", String(a instanceof HTMLElement && a.dataset.swatch === k));
   });
   renderPaint();
   if ($("#paintEditor")?.open) paintPanel();
@@ -3632,6 +3641,7 @@ function closePrefs() {
 function prefTab(i) {
   const fromPanel = document.activeElement.closest("#preferences > section");
   document.querySelectorAll("#preferences > section").forEach((s, j) => {
+    if (!(s instanceof HTMLElement)) return;
     s.hidden = j !== i;
     if (j === i) s.scrollTop = 0;
   });
@@ -4288,7 +4298,7 @@ async function loadTree(refresh = false) {
     line.innerHTML =
       actionBtn("activate-root", r, r === root ? "folder-open" : "folder", { idx: i }) +
       actionBtn("detach-root", "", "unlink", { idx: i });
-    line.lastElementChild.title = "断开目录，不删除文件";
+    if (line.lastElementChild instanceof HTMLElement) line.lastElementChild.title = "断开目录，不删除文件";
     line.firstElementChild.setAttribute("title", r);
     tree.append(line);
     if (r === root) {
@@ -4374,8 +4384,11 @@ function browse(path) {
   allFiles = false;
   if ($("#query")) $("#query").value = "";
   for (const s of document.querySelectorAll("#branches summary")) {
+    if (!(s instanceof HTMLElement)) continue;
     s.classList.toggle("current", s.title === path);
-    if (path === s.title || path.startsWith(s.title + "\\")) s.parentNode.open = true;
+    if ((path === s.title || path.startsWith(s.title + "\\")) && s.parentNode instanceof HTMLDetailsElement) {
+      s.parentNode.open = true;
+    }
   }
   listAssets();
 }
@@ -4696,8 +4709,11 @@ function selectGroup(i) {
     x.setAttribute("aria-pressed", String(i === j));
   });
   document.querySelectorAll("#fields section").forEach((x, j) => {
+    if (!(x instanceof HTMLElement)) return;
     x.hidden = !panel.classList.contains("expanded") && i !== j;
-    x.querySelectorAll("[data-find]").forEach((f) => (f.hidden = false));
+    x.querySelectorAll("[data-find]").forEach((f) => {
+      if (f instanceof HTMLElement) f.hidden = false;
+    });
   });
   if ($("#fields")) $("#fields").scrollTop = 0;
 }
@@ -4711,9 +4727,11 @@ function filterFields(v) {
   });
   document.querySelectorAll("#fields section").forEach((s) => {
     s.querySelectorAll("[data-find]").forEach((f) => {
-      f.hidden = !f.dataset.find.toLowerCase().includes(query);
+      if (f instanceof HTMLElement) {
+        f.hidden = !(f.dataset.find || "").toLowerCase().includes(query);
+      }
     });
-    s.hidden = !s.querySelector("[data-find]:not([hidden])");
+    if (s instanceof HTMLElement) s.hidden = !s.querySelector("[data-find]:not([hidden])");
   });
   $("#noFields").hidden = !!panel.querySelector("#fields section:not([hidden])");
   $("#fields").scrollTop = 0;
@@ -5398,7 +5416,7 @@ function paintScene(n) {
     .sort((x, y) => x.depth - y.depth)
     .forEach(({ p, i }) => {
       ctx.beginPath();
-      p.forEach((pt) => ctx.lineTo(...pt));
+      p.forEach((pt) => ctx.lineTo(pt[0], pt[1]));
       ctx.closePath();
       ctx.fillStyle = ["#555", "#888", "#888", "#aaa", "#aaa", "#ddd"][i];
       ctx.fill();
@@ -5707,8 +5725,8 @@ function previewClip(id, i) {
 // ---------- Central Delegated Event Dispatcher (Zero Inline Handlers!) ----------
 
 document.addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-action]");
-  if (!btn) return;
+  const btn = e.target instanceof Element ? e.target.closest("[data-action]") : null;
+  if (!(btn instanceof HTMLElement)) return;
   const { action, arg, node: nodeId, ref, idx, work: workAct, method, skip, recycle, prop, expand } =
     btn.dataset;
 
@@ -5886,10 +5904,12 @@ document.addEventListener("click", (e) => {
     case "put-asset": return putAsset(Number(idx));
     case "list-assets": return listAssets(Number(skip));
     case "sync-services": {
-      btn.disabled = true;
+      if (btn instanceof HTMLButtonElement) btn.disabled = true;
       return syncServices().then(() => {
         if (btn.isConnected && !panel.hidden) servicesPanel();
-      }).finally(() => { btn.disabled = false; });
+      }).finally(() => {
+        if (btn instanceof HTMLButtonElement) btn.disabled = false;
+      });
     }
     case "jump-job": return jumpToJob(Number(arg), nodeId);
     case "reload-history": return historyPanel(historyLimit);
@@ -5960,10 +5980,10 @@ document.addEventListener("click", (e) => {
       if (!n) return;
       n.prepTab = arg;
       el(n).querySelectorAll("[data-prep]").forEach((x) => {
-        x.hidden = x.dataset.prep !== arg;
+        if (x instanceof HTMLElement) x.hidden = x.dataset.prep !== arg;
       });
       el(n).querySelectorAll("[data-tab]").forEach((x) => {
-        x.setAttribute("aria-pressed", String(x.dataset.tab === arg));
+        if (x instanceof HTMLElement) x.setAttribute("aria-pressed", String(x.dataset.tab === arg));
       });
       save();
       lines();
@@ -6014,7 +6034,7 @@ document.addEventListener("click", (e) => {
 });
 
 document.addEventListener("dblclick", (e) => {
-  const grip = e.target.closest("[data-resize]");
+  const grip = e.target instanceof Element ? e.target.closest("[data-resize]") : null;
   if (grip) {
     e.stopPropagation();
     resetNodeSize(grip);
@@ -6022,8 +6042,17 @@ document.addEventListener("dblclick", (e) => {
 });
 
 document.addEventListener("change", async (e) => {
-  const target = e.target.closest("[data-change]");
-  if (!target) return;
+  const hit = e.target instanceof Element ? e.target.closest("[data-change]") : null;
+  if (
+    !(
+      hit instanceof HTMLInputElement ||
+      hit instanceof HTMLSelectElement ||
+      hit instanceof HTMLTextAreaElement
+    )
+  ) {
+    return;
+  }
+  const target = /** @type {HTMLInputElement} */ (hit);
   const { change, node: nodeId, fieldKey, from, prop, idx, ref, shot } = target.dataset;
 
   switch (change) {
@@ -6063,7 +6092,7 @@ document.addEventListener("change", async (e) => {
         };
         const row = target.closest(".prepRef");
         const box = row?.querySelector('input[type="checkbox"][data-change="carry-ref"]');
-        if (box) box.checked = true;
+        if (box instanceof HTMLInputElement) box.checked = true;
       } else if (target.checked) {
         n.carry[ref] = normalizeCarry(n.carry[ref]) || { role: "通用", view: "" };
       } else {
@@ -6182,8 +6211,16 @@ document.addEventListener("change", async (e) => {
 });
 
 document.addEventListener("input", (e) => {
-  const target = e.target.closest("[data-input]");
-  if (!target) return;
+  const target = e.target instanceof Element ? e.target.closest("[data-input]") : null;
+  if (
+    !(
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLSelectElement ||
+      target instanceof HTMLTextAreaElement
+    )
+  ) {
+    return;
+  }
   const { input: kind, node: nodeId, prop, ref, unit } = target.dataset;
 
   switch (kind) {
@@ -6216,7 +6253,10 @@ document.addEventListener("input", (e) => {
     case "filter-fields": return filterFields(target.value);
     case "font-size": return fontSize(target.value);
     case "paint-slider":
-      if (target.previousElementSibling) {
+      if (
+        target.previousElementSibling instanceof HTMLOutputElement ||
+        target.previousElementSibling instanceof HTMLInputElement
+      ) {
         target.previousElementSibling.value = target.value + (unit || "");
       }
       return paintOne(prop, Number(target.value));
@@ -6226,8 +6266,8 @@ document.addEventListener("input", (e) => {
 });
 
 document.addEventListener("dragstart", (e) => {
-  const assetEl = e.target.closest("[data-drag-asset]");
-  if (assetEl) {
+  const assetEl = e.target instanceof Element ? e.target.closest("[data-drag-asset]") : null;
+  if (assetEl instanceof HTMLElement) {
     e.dataTransfer.setData("application/x-tela", assetEl.dataset.dragAsset);
   }
 });
@@ -6235,7 +6275,7 @@ document.addEventListener("dragstart", (e) => {
 document.addEventListener(
   "mouseenter",
   (e) => {
-    if (e.target.matches?.("video[data-hover-play]")) {
+    if (e.target instanceof HTMLVideoElement && e.target.matches("video[data-hover-play]")) {
       e.target.play().catch(() => {});
     }
   },
@@ -6245,7 +6285,7 @@ document.addEventListener(
 document.addEventListener(
   "mouseleave",
   (e) => {
-    if (e.target.matches?.("video[data-hover-play]")) {
+    if (e.target instanceof HTMLVideoElement && e.target.matches("video[data-hover-play]")) {
       e.target.pause();
     }
   },
@@ -6279,7 +6319,7 @@ const workObserver = new ResizeObserver((entries) => {
 const renderCards = createCardRenderer($("#cards"), workObserver);
 
 // Single narrow public seam (zero global function pollution).
-window.telaCanvas = {
+/** @type {any} */ (window).telaCanvas = {
   getBoard: () => store.current,
   getNode: (id) => get(id),
   setNodes: (nodes) => {

@@ -157,10 +157,12 @@ export function createSetupView({
       panel.querySelector('[data-setup-act="recheck"]')?.addEventListener("click", inspectSystem);
       panel.querySelector('[data-setup-act="modelsTab"]')?.addEventListener("click", () => onSwitchPrefTab(2));
       panel.querySelector("#pkgSource")?.addEventListener("change", (e) => {
-        localStorage.pkgSource = e.target.value;
+        if (e.target instanceof HTMLSelectElement) localStorage.pkgSource = e.target.value;
       });
       panel.querySelectorAll("[data-install-kind]").forEach((btn) => {
-        btn.addEventListener("click", () => installBackend(btn.dataset.installKind, current));
+        if (btn instanceof HTMLElement) {
+          btn.addEventListener("click", () => installBackend(btn.dataset.installKind, current));
+        }
       });
       pollInstall(d.install || {}, current);
     } catch (e) {
@@ -197,7 +199,8 @@ export function createSetupView({
 
   async function installBackend(kind, current) {
     if (!current()) return;
-    const source = document.querySelector("#pkgSource")?.value || "mirror";
+    const pkgEl = document.querySelector("#pkgSource");
+    const source = pkgEl instanceof HTMLSelectElement ? pkgEl.value : "mirror";
     if (
       !confirm(
         "下载并安装 " +
@@ -210,14 +213,18 @@ export function createSetupView({
       return;
     }
     const buttons = document.querySelectorAll(".pkg button");
-    buttons.forEach((b) => (b.disabled = true));
+    buttons.forEach((b) => {
+      if (b instanceof HTMLButtonElement) b.disabled = true;
+    });
     try {
       pollInstall(await api("/setup/install", { kind, source }), current);
     } catch (e) {
       if (!current()) return;
       const progressEl = document.querySelector("#installProgress");
       if (progressEl) progressEl.textContent = e.message;
-      buttons.forEach((b) => (b.disabled = false));
+      buttons.forEach((b) => {
+        if (b instanceof HTMLButtonElement) b.disabled = false;
+      });
     }
   }
 
@@ -293,18 +300,23 @@ export function createSetupView({
           ? " · 剩余 " + data.modelFree + " GB"
           : " · 请先在原生设置选择模型目录") +
         (low ? " · 空间不足" : "");
-      go.disabled = !selected.size || low || data.modelFree == null || hub.dataset.busy === "1";
-      for (const c of checks) c.checked = selected.has(c.value);
+      if (go instanceof HTMLButtonElement) {
+        go.disabled = !selected.size || low || data.modelFree == null || hub.dataset.busy === "1";
+      }
+      for (const c of checks) {
+        if (c instanceof HTMLInputElement) c.checked = selected.has(c.value);
+      }
     }
 
     hub.querySelector("input[type=search]").addEventListener("input", (e) => {
-      const q = e.target.value.trim().toLowerCase();
+      const q = e.target instanceof HTMLInputElement ? e.target.value.trim().toLowerCase() : "";
       for (const c of checks) {
         c.parentElement.hidden = !c.parentElement.textContent.toLowerCase().includes(q);
       }
     });
     for (const c of checks) {
       c.addEventListener("change", () => {
+        if (!(c instanceof HTMLInputElement)) return;
         if (c.checked) selected.add(c.value);
         else selected.delete(c.value);
         update();
@@ -343,7 +355,7 @@ export function createSetupView({
       ) {
         return;
       }
-      go.disabled = true;
+      if (go instanceof HTMLButtonElement) go.disabled = true;
       try {
         const result = await api("/setup/models", { ids, source: src });
         if (result.skipped) {
@@ -394,11 +406,11 @@ export function createSetupView({
         <details ${m.incompatible_dit?.length ? "open" : ""}><summary>不兼容 · ${m.incompatible_dit?.length || 0}</summary>${rows((m.incompatible_dit || []).map((f) => ["底座", f]))}</details></div>`;
       box.querySelector('[data-model-act="recheck"]')?.addEventListener("click", detectModels);
       box.querySelector("input[type=search]")?.addEventListener("input", (e) => {
-        const query = e.target.value.trim().toLowerCase();
+        const query = e.target instanceof HTMLInputElement ? e.target.value.trim().toLowerCase() : "";
         const modelList = box.querySelector(".modelList");
         if (!modelList) return;
         for (const row of modelList.querySelectorAll(".modelRow")) {
-          row.hidden = !row.textContent.toLowerCase().includes(query);
+          if (row instanceof HTMLElement) row.hidden = !row.textContent.toLowerCase().includes(query);
         }
         const groups = modelList.querySelectorAll("details");
         for (const group of groups) {
@@ -444,7 +456,7 @@ export function createSetupView({
         if (line) {
           line.parentElement.dataset.busy = "1";
           const startBtn = document.querySelector("#startModels");
-          if (startBtn) startBtn.disabled = true;
+          if (startBtn instanceof HTMLButtonElement) startBtn.disabled = true;
           line.innerHTML = `<b>${esc(task.title)}</b><br>${esc(task.progress_text)} · ${esc(task.elapsed_text)}<progress max="${items.length || 1}" value="${items.filter((i) => i.state === "installed").length}"></progress>${items.map((i) => `${esc(i.name)} · ${esc(states[i.state] || i.state)} ${esc(i.source)}`).join("<br>")}`;
         }
         modelPoll = setTimeout(pollModels, 2500);
@@ -463,7 +475,8 @@ export function createSetupView({
         const msg = absent.length
           ? `还有 ${absent.length} 项未就绪，可切换下载源重试。${task.last_error || ""}`
           : "下载完成，模型已加入工作流选项。";
-        if (document.querySelector("#modelCheck") && document.querySelector("#preferences")?.open) {
+        const prefsDialog = document.querySelector("#preferences");
+        if (document.querySelector("#modelCheck") && prefsDialog instanceof HTMLDialogElement && prefsDialog.open) {
           await detectModels();
           const p = document.querySelector("#downloadProgress");
           if (p) p.textContent = msg;

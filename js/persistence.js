@@ -249,9 +249,10 @@ function protectionError(status, detail) {
       [LOAD_STATUS.INVALID_STRUCTURE]: "本地存档结构异常，已暂停自动保存以保护原始内容",
       [LOAD_STATUS.READ_FAILED]: "无法读取本地存档，已暂停保存",
     }[status] || "本地存档不可写";
-  const error = new Error(detail ? `${base}（${detail}）` : base);
-  error.reason = "PROTECTED";
-  error.status = status;
+  const error = Object.assign(new Error(detail ? `${base}（${detail}）` : base), {
+    reason: "PROTECTED",
+    status,
+  });
   return error;
 }
 

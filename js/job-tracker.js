@@ -113,6 +113,17 @@ export function createCancellationGuard() {
   };
 }
 
+/**
+ * @param {{
+ *   getBoards: () => any[],
+ *   poll: (node: any, board: any) => Promise<void>,
+ *   persist?: () => boolean,
+ *   onNode?: (board: any, node: any) => void,
+ *   schedule?: (fn: () => void, ms: number) => any,
+ *   cancel?: (handle: any) => void,
+ *   interval?: number,
+ * }} options
+ */
 export function createJobLoop({
   getBoards,
   poll,

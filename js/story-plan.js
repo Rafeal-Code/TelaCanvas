@@ -51,6 +51,7 @@ function ensureAtLeastOne(parts) {
 /**
  * Plan a long-form piece from a target duration.
  * Returns null for unusable input so callers can simply hide the summary.
+ * @param {{ targetSeconds?: number, shotSeconds?: number }} [options]
  */
 export function planLongVideo({ targetSeconds, shotSeconds = SHOT_SECONDS.default } = {}) {
   const total = toNumber(targetSeconds);
