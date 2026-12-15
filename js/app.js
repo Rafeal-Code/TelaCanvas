@@ -86,11 +86,14 @@ import {
 import {
   auditLine,
   auditShots,
+  detectSceneId,
   normalizeCarry,
   parseCast,
   parseScenes,
+  shotAnchorLine,
 } from "./consistency.js";
 import {
+  SHOT_ASPECTS,
   SHOT_MODE_OPTIONS,
   SHOT_REF_KINDS,
   SHOT_STATUS,
@@ -98,6 +101,20 @@ import {
   parseStoryboard,
   patchStoryboard,
 } from "./storyboard.js";
+import {
+  COLLECTION_KIND,
+  PORT_LIMIT,
+  applyShotToNode,
+  assignPort,
+  collectionPorts,
+  createCollection,
+  detachPort,
+  findCollection,
+  isCollection,
+  portTargets,
+  setPortCount,
+  syncCollection,
+} from "./collection.js";
 import { describeBudget, exportClips } from "./export-check.js";
 import { planLongVideo, SHOT_SECONDS, storyboardBriefing } from "./story-plan.js";
 import {
@@ -949,6 +966,8 @@ function pickerEntries() {
   }
   const entries = [];
   for (const kind of Object.keys(names)) {
+    // The storyboard collection is created by the split flow, not by hand.
+    if (kind === COLLECTION_KIND) continue;
     const group = anchors.get(kind);
     if (group) {
       entries.push({ group: group.id });
@@ -1242,6 +1261,8 @@ function removeNodes(ids) {
   store.current.nodes = store.current.nodes.filter((n) => !gone.has(n.id));
   store.current.nodes.forEach((n) => {
     n.links = n.links.filter((x) => !gone.has(x));
+    // A port-bound node keeps its prompt but loses the stale port reference.
+    if (n.port && !n.links.some((id) => get(id)?.k === COLLECTION_KIND)) delete n.port;
   });
   if (gone.has(panel.dataset.node) && panel.classList.contains("editor")) panel.hidden = true;
   if (selected && gone.has(selected)) selected = undefined;
@@ -1882,7 +1903,7 @@ function prepWorkspaceHtml(n, b, area) {
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
-    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${b("auto", "启动托管", "play")}${n.batch ? b("continue", "批准并继续", "check") + b("end", "结束托管", "square") : ""}${b("scene", "搭建场景", "box")}<div class="sp"></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${b("auto", "启动托管", "play")}${n.batch ? b("continue", "批准并继续", "check") + b("end", "结束托管", "square") : ""}${b("scene", "搭建场景", "box")}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
     <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
@@ -1902,10 +1923,46 @@ function patchShot(n, index, patch) {
   const result = patchStoryboard(shotSource(n) || "", Number(index), patch);
   if (!result) return null;
   n.md = result.md;
+  syncShotDownstream(n, result.shots[Number(index)], patch);
   save();
   const field = el(n)?.querySelector('textarea[data-prop="md"]');
   if (field instanceof HTMLTextAreaElement && field.value !== result.md) field.value = result.md;
   return result.shots[Number(index)];
+}
+
+// The same text createShotNodes would write, so a prompt edit keeps the
+// character/scene anchor in sync with the generated text node.
+function shotNodeText(story, shot) {
+  const cast = parseCast(story.cast);
+  const scenes = parseScenes(story.scenes);
+  const sceneId =
+    story.sceneId ||
+    detectSceneId(scenes, shot.prompt) ||
+    (scenes.length === 1 ? scenes[0].id : "");
+  const anchor =
+    shot.prompt.startsWith("【锚点】")
+      ? ""
+      : shotAnchorLine({ cast, scenes, shot: shot.prompt, sceneId: story.sceneId });
+  return anchor ? `${anchor}\n${shot.prompt}` : shot.prompt;
+}
+
+// Split nodes and port targets carry sbKey, so edited shot facts reach the
+// video nodes already wired to them without a redraw or a second form.
+function syncShotDownstream(story, shot, patch) {
+  if (!shot) return;
+  const movedPrompt = Object.hasOwn(patch, "prompt");
+  const movedMedia = ["seconds", "aspect", "resolution", "mode"].some((key) =>
+    Object.hasOwn(patch, key),
+  );
+  if (!movedPrompt && !movedMedia) return;
+  for (const node of store.current.nodes) {
+    if (node.sbKey !== shot.key) continue;
+    if (node.owner !== story.id && !node.sbSource) continue;
+    if (movedPrompt && node.k === "text" && node.createdBy === "storyboard") {
+      node.text = shotNodeText(story, shot);
+    }
+    if (movedMedia && node.k === "video") applyShotToNode(shot, node);
+  }
 }
 
 function refInputValue(kind, value) {
@@ -1932,23 +1989,25 @@ function shotRowsHtml(n) {
       return `<tr>
       <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
       <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
-      <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
+      <td><select aria-label="${label}画幅" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
+      <td><input value="${esc(shot.resolution)}" aria-label="${label}分辨率" title="像素档位，如 0.5；或 960x544" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="resolution"></td>
+      <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
       <td><textarea rows="3" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
       <td>${shotRefsCell(n, index, shot)}</td>
-      <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
+      <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
     </tr>`;
     })
     .join("");
-  return rows || `<tr><td colspan="6" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
+  return rows || `<tr><td colspan="8" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
 }
 
 function shotTableHtml(n) {
   const id = n.id;
   return `<div class="shotTableWrap"><table class="shotTable" aria-label="分镜表">
-    <thead><tr><th>镜号</th><th>时长</th><th>模式</th><th>提示词</th><th>参考</th><th>状态</th></tr></thead>
+    <thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>分辨率</th><th>模式</th><th>提示词</th><th>参考</th><th>状态</th></tr></thead>
     <tbody>${shotRowsHtml(n)}</tbody>
   </table></div>
-  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 模式 / 参考 / 状态 / 产物。拆镜与后续自动建节点都读这份结构。</small>
+  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 参考 / 状态 / 产物 / 键。画幅、分辨率与时长会直接写入下游视频节点，不用重复填。</small>
   <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>`;
 }
 
@@ -1973,6 +2032,162 @@ function materialListHtml(n) {
   return `<div class="materialBlock"><div class="prepHeading"><strong>已有素材 · ${refs.length}</strong><div class="sp"></div><label class="addText" title="接收 txt / md / json 作为已有素材">文本文件<input type="file" accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json" data-change="ref-text" data-node="${n.id}"></label>${actionBtn("pick", "画布素材", "plus", { node: n.id })}</div>
     <table class="materialTable" aria-label="已有素材"><thead><tr><th>类型</th><th>名称</th><th>用途</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="shotEmpty">还没有素材。连接画布上的图像 / 视频 / 音频 / 文本节点，或添加文本文件。</td></tr>`}</tbody></table>
     <small>这里列出连入本卡的画布节点（标类型）和文本文件，创作与分镜都会引用。</small></div>`;
+}
+
+// ---------- Storyboard collection node ----------
+// One card holds every shot and fans them out through user-sized ports. Ports
+// bind to shot keys (not row indexes) so reordering or renumbering keeps wires.
+
+const collectionPicks = new Map();
+
+function collectionPortAt(card, y) {
+  const rows = [...card.querySelectorAll("[data-port-row]")];
+  const row =
+    rows.find((item) => {
+      const box = item.getBoundingClientRect();
+      return y >= box.top && y <= box.bottom;
+    }) || rows[0];
+  return row?.dataset.portRow || "";
+}
+
+function collectionShots(set) {
+  const story = get(set.owner);
+  return story ? storyShots(story) : [];
+}
+
+// First free vertical slot in a column, so generated pairs never cover cards.
+function freeSpot(x, y, width = 380, height = 240) {
+  let top = y;
+  for (let guard = 0; guard < 80; guard++) {
+    const hit = store.current.nodes.find((node) => {
+      const w = el(node)?.offsetWidth || 320;
+      const h = el(node)?.offsetHeight || 200;
+      return node.x < x + width && node.x + w > x && node.y < top + height && node.y + h > top;
+    });
+    if (!hit) break;
+    top = hit.y + (el(hit)?.offsetHeight || 200) + 60;
+  }
+  return { x, y: top };
+}
+
+// Bind an existing node to a port: attach the shot prompt (only creating a
+// text node when the target has none) and copy duration/aspect/resolution.
+function bindPortTarget(set, port, target) {
+  const story = get(set.owner);
+  const shot = port.item;
+  if (!story || !shot || !target) return false;
+  target.links = (target.links || []).filter(
+    (id) => id === set.id || get(id)?.k !== COLLECTION_KIND,
+  );
+  if (!target.links.includes(set.id)) target.links.push(set.id);
+  target.port = port.id;
+  target.sbSource = set.id;
+  target.sbKey = shot.key;
+  const text = target.links.map(get).find((node) => node?.k === "text");
+  if (!text) {
+    const node = createNode("text", target.x - 400, target.y, [story.id], uid);
+    Object.assign(node, {
+      text: shotNodeText(story, shot),
+      shot: `镜头 ${shot.number}`,
+      owner: story.id,
+      createdBy: "storyboard",
+      sbFrom: "port",
+      sbKey: shot.key,
+      sbSource: set.id,
+      sbPort: port.id,
+    });
+    target.links = [node.id, ...target.links];
+    store.current.nodes.push(node);
+  } else if (text.createdBy === "storyboard") {
+    Object.assign(text, {
+      text: shotNodeText(story, shot),
+      shot: `镜头 ${shot.number}`,
+      owner: story.id,
+      createdBy: "storyboard",
+      sbFrom: "port",
+      sbKey: shot.key,
+      sbSource: set.id,
+      sbPort: port.id,
+    });
+  }
+  applyShotToNode(shot, target);
+  return true;
+}
+
+function makePortPair(set, port, x, y) {
+  const story = get(set.owner);
+  const shot = port.item;
+  if (!story || !shot) return null;
+  const text = createNode("text", x, y, [story.id], uid);
+  const video = createNode("video", x + 380, y, [text.id], uid);
+  for (const node of [text, video]) {
+    Object.assign(node, {
+      shot: `镜头 ${shot.number}`,
+      owner: story.id,
+      createdBy: "storyboard",
+      sbFrom: "port",
+      sbKey: shot.key,
+      sbSource: set.id,
+      sbPort: port.id,
+    });
+  }
+  text.text = shotNodeText(story, shot);
+  video.port = port.id;
+  applyShotToNode(shot, video);
+  store.current.nodes.push(text, video);
+  return [text, video];
+}
+
+function collectionCardHtml(set) {
+  const story = get(set.owner);
+  if (!story) {
+    return `<p class="workNote">来源分镜节点已删除。删除本节点，或在创作节点重新生成。</p>`;
+  }
+  const shots = storyShots(story);
+  const ports = collectionPorts(set, shots);
+  const picks = collectionPicks.get(set.id) || new Set();
+  const list = shots
+    .map((shot) => {
+      const media = /^\d+(?:\.\d+)?$/.test(shot.resolution)
+        ? `${shot.resolution} MP`
+        : shot.resolution;
+      return `<div class="setShotRow">
+      <input type="checkbox" ${picks.has(shot.key) ? "checked" : ""} aria-label="选择镜头 ${shot.number}" data-change="set-pick" data-node="${set.id}" data-key="${esc(shot.key)}">
+      <div class="setShotBody"><b>镜头 ${shot.number}</b>${shot.nodes.length ? '<span class="setBadge">已拆出</span>' : ""}<small>${shot.seconds} 秒 · ${esc(shot.aspect)} · ${esc(media)} · ${esc(SHOT_STATUS[shot.status])} · ${esc(SHOT_MODE_OPTIONS[shot.mode] || "")}</small><p>${esc(shot.prompt.slice(0, 120))}${shot.prompt.length > 120 ? "…" : ""}</p></div>
+      <button data-action="set-split" data-node="${set.id}" data-key="${esc(shot.key)}">拆出</button>
+    </div>`;
+    })
+    .join("");
+  const portRows = ports
+    .map((port, i) => {
+      const target = portTargets(store.current, set, port.id)[0];
+      const options = [
+        `<option value="">未指定镜头</option>`,
+        ...shots.map(
+          (shot) =>
+            `<option value="${esc(shot.key)}" ${shot.key === port.key ? "selected" : ""}>镜头 ${shot.number}</option>`,
+        ),
+      ].join("");
+      return `<div class="setPortRow" data-port-row="${port.id}">
+      <span class="setPortNo">${i + 1}</span>
+      <select aria-label="输出口 ${i + 1} 镜头" data-change="port-shot" data-node="${set.id}" data-port="${port.id}">${options}</select>
+      <small class="setPortState">${target ? `已连 · ${esc(names[target.k] || target.k)}` : port.item ? "未连接" : "空口"}</small>
+      ${target ? actionBtn("jump", "定位", "crosshair", { node: target.id }) + `<button data-action="port-unlink" data-node="${set.id}" data-port="${port.id}">断开</button>` : `<button data-action="port-make" data-node="${set.id}" data-port="${port.id}" ${port.item ? "" : "disabled"}>生成节点</button>`}
+      <div class="port out" data-port-id="${port.id}" title="输出口 ${i + 1} · 拖到视频节点"></div>
+    </div>`;
+    })
+    .join("");
+  return `<div class="port in" style="pointer-events:none"></div>
+    <section class="setPorts"><div class="prepHeading"><strong>输出口 · ${ports.length}</strong><div class="sp"></div>
+      <button data-action="port-count" data-node="${set.id}" data-arg="3">3</button><button data-action="port-count" data-node="${set.id}" data-arg="4">4</button><button data-action="port-count" data-node="${set.id}" data-arg="all">全部</button>
+      <label>数量<input type="number" min="${PORT_LIMIT.min}" max="${PORT_LIMIT.max}" value="${ports.length}" aria-label="输出口数量" data-change="port-count" data-node="${set.id}"></label>
+    </div>${portRows}
+    <div class="workBtns"><button data-action="ports-make" data-node="${set.id}">一键生成并接入</button><button data-action="ports-sync" data-node="${set.id}">同步已连接</button></div>
+    <small>输出口按镜头键绑定，不按顺序；改镜号或增删镜头后已连的线仍指向原镜头。手动拖端口或一键生成都会把时长、画幅、分辨率写进视频节点。</small></section>
+    <section class="setShots"><div class="prepHeading"><strong>镜头 · ${shots.length}</strong><div class="sp"></div>
+      <button data-action="set-split-picked" data-node="${set.id}">拆出选中</button><button data-action="set-split-all" data-node="${set.id}">全部拆出</button></div>
+      <div class="setShotList">${list || '<small class="shotEmpty">还没有分镜。先在上游创作节点生成分镜。</small>'}</div>
+      <small>拆出会按镜头键复用已有节点并更新提示词与媒体参数，只清理上一次由分镜创建、这次已不存在的节点。</small></section>`;
 }
 
 
@@ -2034,6 +2249,8 @@ function workCardHtml(n, band, grip) {
     body =
       prepWorkspaceHtml(n, b, area) +
       (n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : "");
+  } else if (n.k === COLLECTION_KIND) {
+    body = collectionCardHtml(n);
   } else if (n.k === "scene") {
     body =
       area("idea", "场景描述，例如一条街道两侧是高低不同的楼房", 3) +
@@ -2045,7 +2262,9 @@ function workCardHtml(n, band, grip) {
   const titleExtra = n.k === "story"
     ? actionBtn("story-skill-info", "导演技能", "book-open", { node: id }) +
       actionBtn("story-review-info", `托管审核 · ${storyShots.length}`, "list-checks", { node: id })
-    : "";
+    : n.k === COLLECTION_KIND
+      ? `<span class="nodeRefs">${collectionShots(n).length} 镜 · ${n.ports?.length || n.portCount || 0} 口</span>`
+      : "";
   return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
 
@@ -2335,6 +2554,10 @@ function draw() {
       }
     }
   }
+  // Port dots sit on their row, so each wire leaves the right output.
+  for (const node of B.nodes) {
+    if (isCollection(node)) syncPortDots(node);
+  }
   lines();
   renderCanvasHints();
   restoreEditor?.();
@@ -2374,6 +2597,19 @@ function transform() {
   view.style.backgroundPosition = `${B.x}px ${B.y}px`;
   view.style.backgroundSize = `${24 * B.z}px ${24 * B.z}px`;
   if (!drag) $("#scale").textContent = Math.round(B.z * 100) + "%";
+}
+
+// Port dots are absolutely positioned inside the card, so their top offset is
+// the only geometry the wire renderer needs beyond node.x/node.y.
+function syncPortDots(node) {
+  const card = el(node);
+  if (!card) return;
+  for (const row of card.querySelectorAll("[data-port-row]")) {
+    const dot = row.querySelector(".port.out");
+    if (row instanceof HTMLElement && dot instanceof HTMLElement) {
+      dot.style.top = `${row.offsetTop + row.offsetHeight / 2}px`;
+    }
+  }
 }
 
 const renderWires = createWireRenderer($("#lines"));
@@ -2551,13 +2787,15 @@ function dismissChoices() {
   pendingMenu = null;
 }
 
-function nodeMenu(e, source = null, reverse = false) {
+function nodeMenu(e, source = null, reverse = false, port = "") {
   const x = e.clientX;
   const y = e.clientY;
   const keys = Object.keys(names).filter(
-    (k) => !source || (reverse ? isAllowedConnection({ k }, source.k) : isAllowedConnection(source, k)),
+    (k) =>
+      k !== COLLECTION_KIND &&
+      (!source || (reverse ? isAllowedConnection({ k }, source.k) : isAllowedConnection(source, k))),
   );
-  pendingMenu = { ...boardPoint(viewPoint(e)), source, reverse };
+  pendingMenu = { ...boardPoint(viewPoint(e)), source, reverse, port };
   choices.innerHTML =
     `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>` +
     keys.map((k) => actionBtn("place-node", names[k], glyph[k] || "box", { arg: k })).join("");
@@ -2570,13 +2808,17 @@ function nodeMenu(e, source = null, reverse = false) {
 function placeNode(k) {
   if (!pendingMenu) return;
   const B = store.current;
-  const { x, y, source, reverse } = pendingMenu;
+  const { x, y, source, reverse, port } = pendingMenu;
   dismissChoices();
   if (source && get(source.id) !== source) return;
   snapshot();
   const n = createNode(k, x - (reverse ? 390 : 0), y - 40, source && !reverse ? [source.id] : [], uid);
   if (source && reverse) source.links.push(n.id);
   B.nodes.push(n);
+  if (source && port && isCollection(source)) {
+    const entry = collectionPorts(source, collectionShots(source)).find((p) => p.id === port);
+    if (entry?.item) bindPortTarget(source, entry, n);
+  }
   selected = n.id;
   draw();
   if (source) n.y = y - el(n).offsetHeight / 2;
@@ -2744,7 +2986,12 @@ view.addEventListener("pointerdown", (e) => {
   const handle = e.target.closest(readPref("grabMode") === "title" ? ".title" : ".dragBand");
   if (port) {
     selectNodes([n.id]);
-    temp = { n, reverse: !!e.target.closest(".in"), bounds: view.getBoundingClientRect() };
+    temp = {
+      n,
+      reverse: !!e.target.closest(".in"),
+      port: e.target.closest(".port.out")?.dataset.portId || "",
+      bounds: view.getBoundingClientRect(),
+    };
   } else if (ctrl && n && !handle) {
     e.preventDefault();
     const ids = new Set(marked);
@@ -2845,9 +3092,34 @@ window.addEventListener("pointerup", (e) => {
   }
   if (temp) {
     const hit = document.elementFromPoint(e.clientX, e.clientY);
-    const target = get(hit?.closest("article")?.id);
+    const hitArticle = hit?.closest("article");
+    const target = get(hitArticle?.id);
+    const [source, to] = temp.reverse ? [target, temp.n] : [temp.n, target];
+    // Reverse drags can land anywhere on the collection card; pick the row.
+    const port =
+      temp.port ||
+      (temp.reverse && source && isCollection(source)
+        ? collectionPortAt(hitArticle, e.clientY)
+        : "");
     if (!target && view.contains(hit)) {
-      nodeMenu(e, temp.n, temp.reverse);
+      nodeMenu(e, temp.n, temp.reverse, temp.port || port);
+    } else if (source && to && isCollection(source)) {
+      const entry = collectionPorts(source, collectionShots(source)).find((p) => p.id === port);
+      snapshot();
+      if (!entry?.item) {
+        store.discardSnapshot();
+        toast("请把线拖到输出口圆点上，并为该输出口选择镜头");
+      } else if (!isAllowedConnection(source, to.k)) {
+        store.discardSnapshot();
+        toast("输出口只能接到可接收提示词的生成节点");
+      } else if (bindPortTarget(source, entry, to)) {
+        syncCollection(source, collectionShots(source));
+        clearValidation(to.id);
+        store.notify("connect");
+      } else {
+        store.discardSnapshot();
+        toast("连接失败，请重试");
+      }
     } else if (target) {
       const [a, b] = temp.reverse ? [target, temp.n] : [temp.n, target];
       snapshot();
@@ -5753,44 +6025,79 @@ async function renderCut(n, check) {
   draw();
 }
 
-function splitShotsOnCanvas(n) {
-  const audit = storyAudit(n);
-  if (audit.summary.errors) {
-    const detail = audit.issues
-      .filter((i) => i.level === "error")
-      .slice(0, 4)
-      .map(auditLine)
-      .join("\n");
-    if (
-      !confirm(
-        `本稿有 ${audit.summary.errors} 处硬性问题：\n${detail}\n\n仍要拆为镜头吗？`,
-      )
-    ) {
-      openAudits.add(n.id);
-      throw Error("已取消拆分，请先修正硬性问题");
-    }
-  }
-  snapshot();
-  const { pairs, existing, summary } = createShotNodes(store.current, n, get, uid);
-  const voice = applyStoryVoice(n, pairs);
-  if (voice) summary.voice = voice;
-  draw();
-  const measure = (node) => ({
-    width: el(node)?.offsetWidth || 320,
-    height: el(node)?.offsetHeight || 200,
-  });
-  placeShotPairs(n, pairs, existing, measure);
-  for (const [s, v] of pairs) {
-    for (const m of [s, v]) {
-      const cardEl = el(m);
-      if (cardEl) {
-        cardEl.style.left = m.x + "px";
-        cardEl.style.top = m.y + "px";
+// Default split stops at one collection node. `all` / `only` perform the real
+// per-shot split from inside that card or from the supervised batch.
+function splitShotsOnCanvas(n, options = {}) {
+  const all = Boolean(options.all);
+  const only = Array.isArray(options.only) ? options.only : null;
+  const splitting = all || Boolean(only);
+  if (all) {
+    const audit = storyAudit(n);
+    if (audit.summary.errors) {
+      const detail = audit.issues
+        .filter((i) => i.level === "error")
+        .slice(0, 4)
+        .map(auditLine)
+        .join("\n");
+      if (
+        !confirm(
+          `本稿有 ${audit.summary.errors} 处硬性问题：\n${detail}\n\n仍要拆为镜头吗？`,
+        )
+      ) {
+        openAudits.add(n.id);
+        throw Error("已取消拆分，请先修正硬性问题");
       }
     }
   }
-  lines();
+  let set = findCollection(store.current, n.id);
+  if (!set) {
+    snapshot();
+    const width = el(n)?.offsetWidth || 880;
+    const spot = freeSpot(n.x + width + 120, n.y, 560, 300);
+    set = createCollection(n.id, spot.x, spot.y, uid);
+    store.current.nodes.push(set);
+  }
+  syncCollection(set, storyShots(n));
+  if (!splitting) {
+    draw();
+    save();
+    return {
+      collection: set,
+      collectionOnly: true,
+      total: parseStoryboard(shotSource(n) || "").length,
+    };
+  }
+  snapshot();
+  const { pairs, created, existing, summary } = createShotNodes(
+    store.current,
+    n,
+    get,
+    uid,
+    only ? { only } : {},
+  );
+  const voice = applyStoryVoice(n, pairs);
+  if (voice) summary.voice = voice;
+  syncCollection(set, storyShots(n));
+  draw();
+  if (created.length) {
+    const measure = (node) => ({
+      width: el(node)?.offsetWidth || 320,
+      height: el(node)?.offsetHeight || 200,
+    });
+    placeShotPairs(set, created, existing, measure);
+    for (const [s, v] of created) {
+      for (const m of [s, v]) {
+        const cardEl = el(m);
+        if (cardEl) {
+          cardEl.style.left = m.x + "px";
+          cardEl.style.top = m.y + "px";
+        }
+      }
+    }
+    lines();
+  }
   save();
+  summary.collection = set;
   return summary;
 }
 
@@ -5817,7 +6124,7 @@ const director = new DirectorEngine({
     if (checkBatch && !node?.job) throw Error(node?.msg || "任务未提交");
   },
   renderCut,
-  splitShots: splitShotsOnCanvas,
+  splitShots: (story, options) => splitShotsOnCanvas(story, options),
   focusNodes: (selectIds, fitList) => {
     selectNodes(selectIds);
     fitNodes(fitList);
@@ -6241,6 +6548,95 @@ document.addEventListener("click", (e) => {
     }
     case "story-skill-info": return storySkillInfo();
     case "story-review-info": return storyReviewInfo(nodeId);
+    case "port-count": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      const shots = collectionShots(set);
+      const count = arg === "all" ? shots.length : Number(arg);
+      snapshot();
+      const { removed } = setPortCount(set, count, shots);
+      for (const id of removed) detachPort(store.current, set, id);
+      syncCollection(set, shots);
+      store.notify("port-count");
+      return draw();
+    }
+    case "port-make": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      const shots = collectionShots(set);
+      syncCollection(set, shots);
+      const port = collectionPorts(set, shots).find((p) => p.id === btn.dataset.port);
+      if (!port?.item) return toast("请先为该输出口选择镜头");
+      snapshot();
+      const width = el(set)?.offsetWidth || 560;
+      const spot = freeSpot(set.x + width + 130, set.y, 760, 240);
+      makePortPair(set, port, spot.x, spot.y);
+      store.notify("port-make");
+      draw();
+      return save();
+    }
+    case "port-unlink": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      snapshot();
+      detachPort(store.current, set, btn.dataset.port);
+      store.notify("port-unlink");
+      return draw();
+    }
+    case "ports-make": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      const shots = collectionShots(set);
+      syncCollection(set, shots);
+      const pending = collectionPorts(set, shots).filter(
+        (port) => port.item && !portTargets(store.current, set, port.id).length,
+      );
+      if (!pending.length) return toast("所有输出口都已连接");
+      snapshot();
+      const width = el(set)?.offsetWidth || 560;
+      for (const port of pending) {
+        const spot = freeSpot(set.x + width + 130, set.y, 760, 240);
+        makePortPair(set, port, spot.x, spot.y);
+      }
+      store.notify("ports-make");
+      draw();
+      toast(`已生成 ${pending.length} 个视频节点`);
+      return save();
+    }
+    case "ports-sync": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      const shots = collectionShots(set);
+      let count = 0;
+      syncCollection(set, shots);
+      for (const port of collectionPorts(set, shots)) {
+        if (!port.item) continue;
+        for (const target of portTargets(store.current, set, port.id)) {
+          if (bindPortTarget(set, port, target)) count++;
+        }
+      }
+      store.notify("ports-sync");
+      draw();
+      toast(count ? `已同步 ${count} 个视频节点` : "没有可同步的连接");
+      return save();
+    }
+    case "set-split":
+    case "set-split-picked":
+    case "set-split-all": {
+      const set = get(nodeId);
+      const story = get(set?.owner);
+      if (!story) return toast("来源分镜节点已删除");
+      if (action === "set-split-all") {
+        splitShotsOnCanvas(story, { all: true });
+        return;
+      }
+      const picks = action === "set-split" ? [btn.dataset.key] : [...(collectionPicks.get(set.id) || [])];
+      if (!picks.length) return toast("请先勾选镜头");
+      const summary = splitShotsOnCanvas(story, { only: picks });
+      collectionPicks.delete(set.id);
+      draw();
+      return toast(`已拆出 ${summary?.shots ?? picks.length} 镜`);
+    }
     case "tab-prep": {
       const n = get(nodeId);
       if (!n) return;
@@ -6421,7 +6817,45 @@ document.addEventListener("change", async (e) => {
     case "shot-status": {
       const n = get(nodeId);
       if (!n) return;
-      patchShot(n, target.dataset.idx, { [change === "shot-mode" ? "mode" : "status"]: target.value });
+      patchShot(n, target.dataset.idx, {
+        [prop || (change === "shot-mode" ? "mode" : "status")]: target.value,
+      });
+      return;
+    }
+    case "port-count": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      const shots = collectionShots(set);
+      snapshot();
+      const { removed } = setPortCount(set, Number(target.value), shots);
+      for (const id of removed) detachPort(store.current, set, id);
+      syncCollection(set, shots);
+      store.notify("port-count");
+      return draw();
+    }
+    case "port-shot": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      const shots = collectionShots(set);
+      const portIdValue = target.dataset.port;
+      snapshot();
+      assignPort(set, portIdValue, target.value, shots);
+      const port = collectionPorts(set, shots).find((p) => p.id === portIdValue);
+      if (port?.item) {
+        for (const targetNode of portTargets(store.current, set, port.id)) {
+          bindPortTarget(set, port, targetNode);
+        }
+      }
+      store.notify("port-shot");
+      return draw();
+    }
+    case "set-pick": {
+      const set = get(nodeId);
+      if (!isCollection(set)) return;
+      const picks = collectionPicks.get(set.id) || new Set();
+      if (target.checked) picks.add(target.dataset.key);
+      else picks.delete(target.dataset.key);
+      collectionPicks.set(set.id, picks);
       return;
     }
     case "trim-clip": {

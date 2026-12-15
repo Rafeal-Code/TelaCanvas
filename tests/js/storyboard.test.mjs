@@ -32,6 +32,8 @@ const LEGACY_MD = "## 镜头 1\nRain falls on the platform.\n## 镜头 2\nA man 
 
 const CONTRACT_MD = `## 镜头 1
 - 时长：5 秒
+- 画幅：16:9
+- 分辨率：0.5
 - 模式：文生 / 单图
 - 状态：待生成
 - 参考：角色卡·林默；场景卡·S1
@@ -40,6 +42,8 @@ A soaked man steps onto the platform, neon reflections, slow push-in.
 
 ## 镜头 2
 - 时长：4 秒
+- 画幅：9:16
+- 分辨率：0.98
 - 模式：首尾帧
 - 状态：已生成
 - 参考：角色卡·林默、阿九；场景卡·S1；首帧·picture1；尾帧·picture2
@@ -56,6 +60,8 @@ test("现有分镜 Markdown 解析成单一 shots 契约并带默认值", () => 
   );
   assert.equal(shots[0].prompt, "Rain falls on the platform.");
   assert.equal(shots[0].seconds, 5);
+  assert.equal(shots[0].aspect, "16:9");
+  assert.equal(shots[0].resolution, "0.5");
   assert.equal(shots[0].mode, DEFAULT_SHOT_MODE);
   assert.equal(shots[0].status, DEFAULT_SHOT_STATUS);
   assert.equal(shots[0].output, "");
@@ -66,9 +72,11 @@ test("现有分镜 Markdown 解析成单一 shots 契约并带默认值", () => 
   assert.equal(shots[0].key, "S1");
 });
 
-test("契约字段（时长/模式/状态/参考/产物）可从 MD 元信息还原", () => {
+test("契约字段（时长/画幅/分辨率/模式/状态/参考/产物）可从 MD 元信息还原", () => {
   const [first, second] = parseStoryboard(CONTRACT_MD);
   assert.equal(first.seconds, 5);
+  assert.equal(first.aspect, "16:9");
+  assert.equal(first.resolution, "0.5");
   assert.equal(first.mode, "standard");
   assert.equal(first.status, "draft");
   assert.deepEqual(first.refs.cast, ["林默"]);
@@ -77,6 +85,8 @@ test("契约字段（时长/模式/状态/参考/产物）可从 MD 元信息还
   assert.equal(first.prompt, "A soaked man steps onto the platform, neon reflections, slow push-in.");
 
   assert.equal(second.seconds, 4);
+  assert.equal(second.aspect, "9:16");
+  assert.equal(second.resolution, "0.98");
   assert.equal(second.mode, "fl2va");
   assert.equal(second.status, "done");
   assert.deepEqual(second.refs.cast, ["林默", "阿九"]);
@@ -88,12 +98,34 @@ test("契约字段（时长/模式/状态/参考/产物）可从 MD 元信息还
 test("回写 MD 后再次解析得到同一契约", () => {
   const shots = parseStoryboard(CONTRACT_MD);
   const md = serializeStoryboard(shots);
-  assert.match(md, /^## 镜头 1\n- 时长：5 秒\n- 模式：文生 \/ 单图\n- 状态：待生成\n- 参考：/);
-  assert.match(md, /## 镜头 2\n- 时长：4 秒\n- 模式：首尾帧\n- 状态：已生成\n- 参考：/);
+  assert.match(
+    md,
+    /^## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0\.5\n- 模式：文生 \/ 单图\n- 状态：待生成\n- 参考：/,
+  );
+  assert.match(
+    md,
+    /## 镜头 2\n- 时长：4 秒\n- 画幅：9:16\n- 分辨率：0\.98\n- 模式：首尾帧\n- 状态：已生成\n- 参考：/,
+  );
   assert.match(md, /- 产物：D:\\out\\shot-2\.mp4/);
   assert.deepEqual(parseStoryboard(md), shots);
-  // 运行时字段不写进 MD。
+  // 运行时字段不写进 MD；稳定键必须写进去，否则重载后端口映射会漂移。
   assert.doesNotMatch(md, /nodes|origin|createdBy|sb:/);
+  assert.match(md, /- 键：S1/);
+});
+
+test("改镜号不改稳定 key，端口映射不随顺序漂移", () => {
+  const renumbered = patchStoryboard(CONTRACT_MD, 0, { number: "7" });
+  assert.equal(renumbered.shots[0].number, 7);
+  assert.equal(renumbered.shots[0].key, "S1");
+  const parsed = parseStoryboard(renumbered.md);
+  assert.equal(parsed[0].number, 7);
+  assert.equal(parsed[0].key, "S1");
+  // 重新排序 MD 后旧 key 仍然跟着原镜头。
+  const reordered = serializeStoryboard([parsed[1], parsed[0]]);
+  assert.deepEqual(
+    parseStoryboard(reordered).map((shot) => shot.key),
+    ["S2", "S1"],
+  );
 });
 
 test("表格就地编辑通过 patchStoryboard 同步回 MD", () => {
@@ -104,6 +136,10 @@ test("表格就地编辑通过 patchStoryboard 同步回 MD", () => {
   const timing = patchStoryboard(prompt.md, 0, { seconds: "7" });
   assert.equal(parseStoryboard(timing.md)[0].seconds, 7);
   assert.equal(parseStoryboard(timing.md)[1].seconds, 4);
+
+  const media = patchStoryboard(timing.md, 0, { aspect: "9:16", resolution: "960x544" });
+  assert.equal(parseStoryboard(media.md)[0].aspect, "9:16");
+  assert.equal(parseStoryboard(media.md)[0].resolution, "960x544");
 
   const mode = patchStoryboard(timing.md, 1, { mode: "extend", status: "rework" });
   assert.equal(parseStoryboard(mode.md)[1].mode, "extend");

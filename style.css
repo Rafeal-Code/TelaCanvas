@@ -2610,6 +2610,11 @@ aside.historyView > .title {
 .workNode.story {
   --node-default-width: max(880px, 49em);
 }
+/* The shot table carries the media contract (duration/aspect/resolution), so
+   the card grows only while the 分镜 tab is in front. */
+.workNode.story:has([data-prep="md"]:not([hidden])) {
+  --node-default-width: max(1100px, 64em);
+}
 .prepGrid {
   container: prep / inline-size;
   display: grid;
@@ -2757,7 +2762,7 @@ aside.historyView > .title {
 }
 .shotTable {
   width: 100%;
-  min-width: 37em;
+  min-width: 44em;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: var(--text-sm);
@@ -2775,11 +2780,13 @@ aside.historyView > .title {
   color: var(--muted);
   white-space: nowrap;
 }
-.shotTable thead th:nth-child(1) { width: 7%; }
-.shotTable thead th:nth-child(2) { width: 9%; }
-.shotTable thead th:nth-child(3) { width: 15%; }
-.shotTable thead th:nth-child(5) { width: 21%; }
-.shotTable thead th:nth-child(6) { width: 13%; }
+.shotTable thead th:nth-child(1) { width: 5%; }
+.shotTable thead th:nth-child(2) { width: 7%; }
+.shotTable thead th:nth-child(3) { width: 8%; }
+.shotTable thead th:nth-child(4) { width: 9%; }
+.shotTable thead th:nth-child(5) { width: 12%; }
+.shotTable thead th:nth-child(7) { width: 18%; }
+.shotTable thead th:nth-child(8) { width: 10%; }
 .shotTable tbody tr:hover { background: var(--control-fill); }
 .shotTable :is(input, select, textarea) {
   width: 100%;
@@ -2835,6 +2842,123 @@ aside.historyView > .title {
   padding-inline: var(--space-1);
 }
 .shotRefs input { font-size: var(--text-xs); }
+
+/* Storyboard collection: one card, user-sized ports, shot rows with picks. */
+.workNode.shotset {
+  --node-default-width: max(560px, 34em);
+}
+.setPorts,
+.setShots {
+  display: grid;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
+  padding-block: var(--space-2);
+  border-top: thin solid var(--line);
+}
+.setPortRow {
+  display: grid;
+  grid-template-columns: auto minmax(7em, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) calc(var(--space-2) + var(--space-1));
+  border-radius: var(--radius-xs);
+}
+.setPortRow:hover {
+  background: var(--control-fill);
+}
+.setPortRow select {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.setPortRow button {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.setPortNo {
+  display: grid;
+  place-items: center;
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: var(--radius-full);
+  background: var(--control-fill);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.setPortState {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.setShotList {
+  display: grid;
+  gap: var(--space-1);
+}
+.setShotRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+}
+.setShotRow:hover {
+  background: var(--control-fill);
+}
+.setShotRow button {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.setShotBody {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.setShotBody b {
+  font-size: var(--text-sm);
+}
+.setShotBody small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.setShotBody p {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.setBadge {
+  margin-inline-start: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--key-text);
+  font-size: var(--text-xs);
+}
+.setPorts .prepHeading,
+.setShots .prepHeading {
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.setPorts .prepHeading button,
+.setShots .prepHeading button {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.setPorts .prepHeading label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.setPorts .prepHeading input {
+  width: 3.6em;
+  padding: var(--space-1);
+  font-size: var(--text-xs);
+}
 .shotNote {
   display: block;
   margin-block: var(--space-1) var(--space-2);

@@ -25,6 +25,12 @@ export const SHOT_MODE_OPTIONS = Object.fromEntries(
 
 export const DEFAULT_SHOT_MODE = VIDEO_GROUP?.defaultValue || "standard";
 
+// Frame shape and render budget are shot-level facts: the downstream video
+// node reads them back instead of asking the user to fill the same numbers.
+export const SHOT_ASPECTS = ["16:9", "9:16", "1:1", "4:3", "3:4"];
+export const DEFAULT_SHOT_ASPECT = "16:9";
+export const DEFAULT_SHOT_RESOLUTION = "0.5";
+
 export const SHOT_STATUS = {
   draft: "待生成",
   running: "生成中",
@@ -45,8 +51,18 @@ export const SHOT_REF_KINDS = [
 const REF_BY_TOKEN = new Map(SHOT_REF_KINDS.map((kind) => [kind.token, kind]));
 const LIST_REF_KEYS = new Set(["cast", "scenes"]);
 
-const META_LINE = /^[ \t]*[-*][ \t]*(时长|模式|状态|参考|产物)[ \t]*[:：][ \t]*(.*)$/;
-const META_FIELD = { 时长: "seconds", 模式: "mode", 状态: "status", 参考: "refs", 产物: "output" };
+const META_LINE =
+  /^[ \t]*[-*][ \t]*(时长|画幅|分辨率|模式|状态|参考|产物|键)[ \t]*[:：][ \t]*(.*)$/;
+const META_FIELD = {
+  时长: "seconds",
+  画幅: "aspect",
+  分辨率: "resolution",
+  模式: "mode",
+  状态: "status",
+  参考: "refs",
+  产物: "output",
+  键: "key",
+};
 
 const SHOT_HEADING =
   /^[ \t]*(?:#{1,6}[ \t]*)?(?:[-*][ \t]+)?(?:\*\*)?[【\[]?[ \t]*(?:(?:镜头|分镜|shot)[ \t]*#?[ \t]*(\d+|[一二三四五六七八九十]{1,3})|第[ \t]*(\d+|[一二三四五六七八九十]{1,3})[ \t]*镜头?)[ \t]*[】\]]?(?:\*\*)?[ \t]*(?:[:：、.．\-—][ \t]*)?(?:\*\*)?[ \t]*/gim;
@@ -87,6 +103,23 @@ export function normalizeShotMode(value) {
 
 export function normalizeShotStatus(value) {
   return normalizeKey(value);
+}
+
+export function normalizeShotAspect(value) {
+  const raw = String(value ?? "").trim();
+  return SHOT_ASPECTS.includes(raw) ? raw : DEFAULT_SHOT_ASPECT;
+}
+
+// Resolution is either a megapixel key ("0.5") or an explicit pixel box
+// ("960x544") so a shot can carry a custom size without a second schema.
+export function normalizeShotResolution(value) {
+  const raw = String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, "");
+  if (/^\d+(?:\.\d+)?(?:mp)?$/.test(raw)) return raw.replace(/mp$/, "");
+  if (/^\d{2,5}x\d{2,5}$/.test(raw)) return raw;
+  return DEFAULT_SHOT_RESOLUTION;
 }
 
 export function shotSeconds(value) {
@@ -164,10 +197,13 @@ function splitShotMeta(text = "") {
 
 export function shotFromBlock(block = {}) {
   const number = Number(block.number) || 1;
+  const key = String(block.meta?.key || "").trim();
   return {
-    key: `S${number}`,
+    key: /^[A-Za-z0-9_-]{1,32}$/.test(key) ? key : `S${number}`,
     number,
     seconds: shotSeconds(block.meta?.seconds),
+    aspect: normalizeShotAspect(block.meta?.aspect),
+    resolution: normalizeShotResolution(block.meta?.resolution),
     mode: normalizeShotMode(block.meta?.mode),
     status: normalizeShotStatus(block.meta?.status),
     output: String(block.meta?.output || "").trim(),
@@ -204,7 +240,17 @@ export function parseShotBlocks(source = "", numbered = true) {
 }
 
 export function parseStoryboard(source = "", numbered = true) {
-  return parseShotBlocks(source, numbered).map(shotFromBlock);
+  const shots = parseShotBlocks(source, numbered).map(shotFromBlock);
+  // Ports address shots by key, so a duplicated key must not alias two shots.
+  const seen = new Set();
+  for (const shot of shots) {
+    let key = shot.key;
+    let n = 2;
+    while (seen.has(key)) key = `${shot.key}-${n++}`;
+    shot.key = key;
+    seen.add(key);
+  }
+  return shots;
 }
 
 export function serializeStoryboard(shots = []) {
@@ -212,12 +258,17 @@ export function serializeStoryboard(shots = []) {
     .map((shot) => {
       const meta = [
         `- 时长：${shot.seconds} 秒`,
+        `- 画幅：${shot.aspect}`,
+        `- 分辨率：${shot.resolution}`,
         `- 模式：${shotModeLabel(shot.mode)}`,
         `- 状态：${SHOT_STATUS[shot.status] || SHOT_STATUS.draft}`,
       ];
       const refs = formatShotRefs(shot.refs);
       if (refs) meta.push(`- 参考：${refs}`);
       if (shot.output) meta.push(`- 产物：${shot.output}`);
+      // The key is not a creative field: it keeps port wiring stable even when
+      // shot numbers are edited, so it is persisted next to the other metadata.
+      meta.push(`- 键：${shot.key || `S${shot.number}`}`);
       const prompt = String(shot.prompt || "").trim();
       return `## 镜头 ${shot.number}\n${meta.join("\n")}\n\n${prompt}`.trimEnd();
     })
@@ -234,9 +285,14 @@ export function patchStoryboard(source, index, patch = {}) {
       shot.refs = { ...shot.refs, ...value };
     } else if (key === "seconds") {
       shot.seconds = shotSeconds(value);
+    } else if (key === "aspect") {
+      shot.aspect = normalizeShotAspect(value);
+    } else if (key === "resolution") {
+      shot.resolution = normalizeShotResolution(value);
     } else if (key === "number") {
+      // Renumbering must not move the stable key: any port or generated node
+      // already bound to this shot keeps following it.
       shot.number = Math.max(1, Math.round(Number(value) || shot.number));
-      shot.key = `S${shot.number}`;
     } else if (key === "mode") {
       shot.mode = normalizeShotMode(value);
     } else if (key === "status") {
@@ -257,8 +313,10 @@ export function patchStoryboard(source, index, patch = {}) {
  */
 export function linkShotNodes(shots = [], storyNode, getNode = () => null) {
   const created = (storyNode?.shots || []).map((id) => getNode(id)).filter(Boolean);
+  const byKey = new Map(created.filter((node) => node.sbKey).map((node) => [node.sbKey, node]));
   return shots.map((shot) => {
-    const text = created.find((node) => node.shot === `镜头 ${shot.number}`);
+    // Stable key first: renumbering a shot must not detach its existing nodes.
+    const text = byKey.get(shot.key) || created.find((node) => node.shot === `镜头 ${shot.number}`);
     const video = text?.video ? getNode(text.video) : null;
     return {
       ...shot,
