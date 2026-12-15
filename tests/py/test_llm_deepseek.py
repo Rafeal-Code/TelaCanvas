@@ -12,7 +12,10 @@ if str(REPO_ROOT) not in sys.path:
 from llm_deepseek import (
     API_KEY_ENV,
     DEFAULT_BASE_URL,
+    DEFAULT_MAX_TOKENS,
     DEFAULT_MODEL,
+    MAX_TOKENS_ENV,
+    MAX_TOKENS_LIMIT,
     MOCK_CONTENT,
     DeepSeekClient,
     DeepSeekConfig,
@@ -222,6 +225,32 @@ class DeepSeekFailureTests(unittest.TestCase):
         client = DeepSeekClient()
         with self.assertRaises(DeepSeekError):
             client.chat([])
+
+    def test_live_enforces_default_and_bounded_max_tokens(self) -> None:
+        server = FakeDeepSeekServer()
+        self.addCleanup(server.close)
+        client = DeepSeekClient(
+            DeepSeekConfig(api_key="sk-unit", base_url=server.base_url),
+            live=True,
+        )
+        client.chat([{"role": "user", "content": "hi"}])
+        body = json.loads(server.requests[0]["body"].decode("utf8"))
+        self.assertEqual(body["max_tokens"], DEFAULT_MAX_TOKENS)
+        self.assertLessEqual(body["max_tokens"], MAX_TOKENS_LIMIT)
+
+        # Invalid max_tokens rejected before touching network
+        def fail_opener(_req, _timeout):
+            raise AssertionError("非法 max_tokens 不得触网")
+
+        guarded = DeepSeekClient(
+            DeepSeekConfig(api_key="sk-unit"), live=True, opener=fail_opener
+        )
+        for bad in (0, -5, MAX_TOKENS_LIMIT + 1, True):
+            with self.assertRaises(DeepSeekError):
+                guarded.chat([{"role": "user", "content": "hi"}], max_tokens=bad)
+        for bad_env in ("abc", "0", str(MAX_TOKENS_LIMIT + 1)):
+            with self.assertRaises(DeepSeekError):
+                DeepSeekConfig.from_env({MAX_TOKENS_ENV: bad_env})
 
 
 if __name__ == "__main__":

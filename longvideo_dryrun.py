@@ -18,7 +18,7 @@ import re
 import sys
 import tempfile
 import time
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
@@ -489,6 +489,12 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="允许真实 DeepSeek 请求（需 DEEPSEEK_API_KEY，默认关闭）",
     )
+    parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="覆盖单次 LLM 请求 max_tokens 上限（1–8192）",
+    )
     return parser
 
 
@@ -504,8 +510,11 @@ def main(argv: Sequence[str] | None = None, *, cli: MediaCLI | None = None) -> i
     cli = cli or MediaCLI()
     workspace = MediaWorkspace(here, out_dir, tela_dir=out_dir / "Tela", cli=cli)
     try:
+        config = DeepSeekConfig.from_env()
+        if args.max_tokens is not None:
+            config = replace(config, max_tokens=args.max_tokens)
         client = DeepSeekClient(
-            DeepSeekConfig.from_env(), live=bool(args.live), mock_reply=_mock_reply
+            config, live=bool(args.live), mock_reply=_mock_reply
         )
     except DeepSeekError as error:
         print(f"配置错误：{error}", file=sys.stderr)

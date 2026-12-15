@@ -158,7 +158,7 @@ class CanvasHost:
                 raise web.HTTPForbidden()
         if request.headers.get("Sec-Fetch-Site") == "cross-site":
             raise web.HTTPForbidden()
-        origin_host = None if expected_host is None else request.host
+        origin_host = None if expected_host is None else (request.host or "").lower()
         expected_origin = self._origin_for(request, origin_host)
         origin = request.headers.get("Origin")
         if origin is not None and origin != expected_origin:

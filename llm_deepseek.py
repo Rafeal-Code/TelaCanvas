@@ -19,10 +19,13 @@ DEFAULT_BASE_URL = "https://api.deepseek.com"
 DEFAULT_MODEL = "deepseek-chat"
 DEFAULT_TIMEOUT = 60.0
 DEFAULT_TEMPERATURE = 0.7
+DEFAULT_MAX_TOKENS = 2048
+MAX_TOKENS_LIMIT = 8192
 API_KEY_ENV = "DEEPSEEK_API_KEY"
 BASE_URL_ENV = "DEEPSEEK_BASE_URL"
 MODEL_ENV = "DEEPSEEK_MODEL"
 TIMEOUT_ENV = "DEEPSEEK_TIMEOUT"
+MAX_TOKENS_ENV = "DEEPSEEK_MAX_TOKENS"
 CHAT_PATH = "/chat/completions"
 ERROR_TAIL = 300
 MOCK_CONTENT = "（mock）未配置 mock 回复"
@@ -42,6 +45,14 @@ def redact(text: object, secret: str) -> str:
     return raw.replace(secret, "***") if secret else raw
 
 
+def _validate_max_tokens(value: object, *, label: str = "max_tokens") -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise DeepSeekError(f"{label} 必须是整数")
+    if not 1 <= value <= MAX_TOKENS_LIMIT:
+        raise DeepSeekError(f"{label} 需在 1–{MAX_TOKENS_LIMIT} 之间")
+    return value
+
+
 @dataclass(frozen=True)
 class DeepSeekConfig:
     api_key: str = ""
@@ -49,6 +60,7 @@ class DeepSeekConfig:
     model: str = DEFAULT_MODEL
     timeout: float = DEFAULT_TIMEOUT
     temperature: float = DEFAULT_TEMPERATURE
+    max_tokens: int = DEFAULT_MAX_TOKENS
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str] | None = None) -> "DeepSeekConfig":
@@ -62,11 +74,20 @@ class DeepSeekConfig:
                 raise DeepSeekError(f"{TIMEOUT_ENV} 必须是数字")
             if not 0 < timeout <= 600:
                 raise DeepSeekError(f"{TIMEOUT_ENV} 需在 0–600 秒之间")
+        raw_max_tokens = str(env.get(MAX_TOKENS_ENV) or "").strip()
+        max_tokens = DEFAULT_MAX_TOKENS
+        if raw_max_tokens:
+            try:
+                parsed_tokens = int(raw_max_tokens)
+            except ValueError:
+                raise DeepSeekError(f"{MAX_TOKENS_ENV} 必须是整数")
+            max_tokens = _validate_max_tokens(parsed_tokens, label=MAX_TOKENS_ENV)
         return cls(
             api_key=str(env.get(API_KEY_ENV) or "").strip(),
             base_url=str(env.get(BASE_URL_ENV) or DEFAULT_BASE_URL).strip() or DEFAULT_BASE_URL,
             model=str(env.get(MODEL_ENV) or DEFAULT_MODEL).strip() or DEFAULT_MODEL,
             timeout=timeout,
+            max_tokens=max_tokens,
         )
 
     @property
@@ -81,6 +102,7 @@ class DeepSeekConfig:
             "model": self.model,
             "key_present": bool(self.api_key),
             "timeout": self.timeout,
+            "max_tokens": self.max_tokens,
         }
 
     def validate(self) -> None:
@@ -89,6 +111,7 @@ class DeepSeekConfig:
             raise DeepSeekError("base URL 必须是 http(s) 地址")
         if not self.model:
             raise DeepSeekError("模型名不能为空")
+        _validate_max_tokens(self.max_tokens)
 
 
 def _default_opener(request: urllib.request.Request, timeout: float) -> tuple[int, bytes]:
@@ -157,7 +180,9 @@ class DeepSeekClient:
             ),
         }
         if max_tokens is not None:
-            payload["max_tokens"] = int(max_tokens)
+            payload["max_tokens"] = _validate_max_tokens(max_tokens)
+        elif self.live:
+            payload["max_tokens"] = self.config.max_tokens
         if response_format is not None:
             payload["response_format"] = dict(response_format)
         return payload

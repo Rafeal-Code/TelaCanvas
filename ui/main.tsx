@@ -189,9 +189,14 @@ export function disposeControls(container: Element) {
     host.remove();
   }
   for (const wrapper of container.querySelectorAll("[data-glass-wrapper]")) {
-    const control = wrapper.querySelector(":scope > select, :scope > input");
-    if (control) wrapper.replaceWith(control);
-    else wrapper.remove();
+    const control = wrapper.querySelector<HTMLElement>(":scope > select, :scope > input");
+    if (control) {
+      const hadFocus = document.activeElement === control;
+      wrapper.replaceWith(control);
+      if (hadFocus) control.focus({ preventScroll: true });
+    } else {
+      wrapper.remove();
+    }
   }
   for (const close of container.querySelectorAll(".glassClose")) {
     close.classList.remove("glassClose");
@@ -229,6 +234,7 @@ export function enhanceFields(container: Element) {
   if (!enabled) return;
   for (const control of container.querySelectorAll<HTMLSelectElement | HTMLInputElement>(FIELD_SELECTOR)) {
     if (control.parentElement?.hasAttribute("data-glass-wrapper")) continue;
+    const hadFocus = document.activeElement === control;
     const wrapper = document.createElement("div");
     wrapper.className = "glassField";
     wrapper.dataset.glassWrapper = "";
@@ -239,6 +245,7 @@ export function enhanceFields(container: Element) {
     optics.dataset.glassHost = "";
     optics.setAttribute("aria-hidden", "true");
     wrapper.append(optics, control);
+    if (hadFocus) control.focus({ preventScroll: true });
     mount(optics, <ShellLayer slot={0} material="tinted" swell={false} pull={false} />);
   }
 }

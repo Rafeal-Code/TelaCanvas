@@ -193,6 +193,7 @@ function toast(msg) {
   glass.enhanceToast(elToast);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
+    glass.disposeControls(elToast);
     elToast.hidden = true;
   }, 5000);
 }
@@ -4869,6 +4870,7 @@ function applyVersion(n, index, reuse, fromPanel, first = undefined) {
 
 function closePanel() {
   historyRequest?.abort();
+  glass.disposeControls(panel);
   panel.hidden = true;
   if (panel.querySelector(".serviceCheck")) $("#health").focus({ preventScroll: true });
   if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });

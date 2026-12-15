@@ -11403,7 +11403,10 @@ function Dt(e) {
 	for (let t of e.querySelectorAll("[data-glass-island]")) _t(t), t.remove();
 	for (let t of e.querySelectorAll("[data-glass-wrapper]")) {
 		let e = t.querySelector(":scope > select, :scope > input");
-		e ? t.replaceWith(e) : t.remove();
+		if (e) {
+			let n = document.activeElement === e;
+			t.replaceWith(e), n && e.focus({ preventScroll: !0 });
+		} else t.remove();
 	}
 	for (let t of e.querySelectorAll(".glassClose")) t.classList.remove("glassClose");
 }
@@ -11436,10 +11439,10 @@ function jt(e) {
 function Mt(e) {
 	if (ct) for (let t of e.querySelectorAll(ot)) {
 		if (t.parentElement?.hasAttribute("data-glass-wrapper")) continue;
-		let e = document.createElement("div");
-		e.className = "glassField", e.dataset.glassWrapper = "", t.replaceWith(e);
-		let n = document.createElement("span");
-		n.className = "fieldOptics", n.dataset.glassIsland = "", n.dataset.glassHost = "", n.setAttribute("aria-hidden", "true"), e.append(n, t), gt(n, /* @__PURE__ */ (0, He.jsx)(yt, {
+		let e = document.activeElement === t, n = document.createElement("div");
+		n.className = "glassField", n.dataset.glassWrapper = "", t.replaceWith(n);
+		let r = document.createElement("span");
+		r.className = "fieldOptics", r.dataset.glassIsland = "", r.dataset.glassHost = "", r.setAttribute("aria-hidden", "true"), n.append(r, t), e && t.focus({ preventScroll: !0 }), gt(r, /* @__PURE__ */ (0, He.jsx)(yt, {
 			slot: 0,
 			material: "tinted",
 			swell: !1,

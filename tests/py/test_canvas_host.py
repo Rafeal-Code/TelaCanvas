@@ -247,6 +247,12 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
                 headers={"Host": "localhost:17888", "Origin": "http://localhost:17888"},
             )
             self.assertEqual(r_post_ok.status, 200)
+            r_post_upper_host = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "LOCALHOST:17888", "Origin": "http://localhost:17888"},
+            )
+            self.assertEqual(r_post_upper_host.status, 200)
             r_post_no_origin = await strict_client.post(
                 "/tools/config",
                 json={},
