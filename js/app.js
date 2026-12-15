@@ -84,6 +84,8 @@ import {
   currentTakeIndex,
   pushTake,
   resolveTake,
+  setTake,
+  takeSettings,
   setTakeVerdict,
   switchTakeStack,
   takeCount,
@@ -91,6 +93,7 @@ import {
   takeRefOf,
   takeVerdict,
 } from "./takes.js";
+import { compareTakes } from "./take-compare.js";
 import {
   applyVoiceDurations,
   cuesFromTimeline,
@@ -1755,12 +1758,13 @@ function cardHtml(n, band) {
   const emptyMedia = `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
     k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
   }</div>`;
+  const versions = g ? takeCount(n) : 0;
   const foot = g
     ? `<div class="status"></div><div class="pressure"></div><div class="nodeActions">${
         n.url
           ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>`
           : ""
-      }<button class="run" data-action="run" data-node="${id}"></button></div>`
+      }${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"></button></div>`
     : "";
   const body =
     k === "text"
@@ -4975,6 +4979,29 @@ document.addEventListener("click", (e) => {
     case "reload-boards":
       if (confirm("重新载入会丢弃本页未保存的修改。已导出需要保留的内容吗？")) location.reload();
       return;
+    case "compare-takes": {
+      const n = get(nodeId);
+      if (!n) return;
+      return compareTakes(n, {
+        mediaHtml, esc, labels: PARAM_LABELS,
+        blocked: () => get(nodeId) !== n || store.current.nodes.some(x => x.busy || x.job || x.submissionId || x.batch) || director.isBusy,
+        apply: (index, reuse) => {
+          snapshot();
+          if (reuse) Object.assign(n.p, takeSettings(resolveTake(n, index)));
+          else {
+            setTake(n, index);
+            n.audit = takeVerdict(n, index);
+            if (!n.failed && !n.cancelled) n.msg = n.audit || "当前版本 · " + (index + 1);
+          }
+          store.notify(reuse ? "reuse-take" : "select-take");
+          draw();
+          if (!panel.hidden && panel.classList.contains("editor") && panel.dataset.node === nodeId) details(nodeId);
+          const opener = el(n)?.querySelector('[data-action="compare-takes"]');
+          if (opener instanceof HTMLButtonElement) opener.focus({ preventScroll: true });
+          toast((reuse ? "已复用第 " : "已切换到第 ") + (index + 1) + " 版" + (reuse ? "参数" : "") + " · 可撤销");
+        },
+      });
+    }
     case "open-result": {
       const resultNode = get(nodeId);
       if (!resultNode?.url) return toast("这个节点还没有结果");

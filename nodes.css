@@ -687,6 +687,7 @@ body:has(nav[data-side="top"]) #canvasNotices:has(#importIssues:not([hidden])) {
 }
 #cards article .nodeActions {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   gap: var(--space-2);
   margin-top: var(--space-2);
@@ -696,6 +697,7 @@ body:has(nav[data-side="top"]) #canvasNotices:has(#importIssues:not([hidden])) {
   flex: none;
   display: flex;
 }
+#cards article .nodeActions [data-action="compare-takes"],
 #cards article .nodeActions .resultActions button {
   height: var(--control-height);
   padding: 0 var(--space-2);
@@ -705,6 +707,7 @@ body:has(nav[data-side="top"]) #canvasNotices:has(#importIssues:not([hidden])) {
   color: var(--muted);
   gap: var(--space-1);
 }
+#cards article .nodeActions [data-action="compare-takes"]:hover,
 #cards article .nodeActions .resultActions button:hover {
   color: var(--ink);
   background: var(--hover);
@@ -777,4 +780,91 @@ body:has(nav[data-side="top"]) #canvasNotices:has(#importIssues:not([hidden])) {
 }
 #cards article.gen > .pixelNote[data-mp] {
   color: var(--faint);
+}
+
+dialog.takeCompare {
+  width: min(94vw, 64rem);
+  padding: var(--space-5);
+  overflow: auto;
+}
+dialog.takeCompare:has(section:only-child) { width: min(94vw, 32rem); }
+.takePanes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-4);
+}
+.takePanes section {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  border-radius: var(--radius-md);
+  padding: var(--space-3);
+  border: thin solid var(--line);
+}
+.takePanes select {
+  width: 100%;
+  font-weight: 600;
+  font-size: var(--text-md);
+}
+.takePreview {
+  margin-block: var(--space-3);
+  background: var(--media);
+  aspect-ratio: 16 / 9;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+}
+.takePreview .media {
+  object-fit: contain;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  min-height: 0;
+  max-height: none;
+}
+.takeChoices {
+  display: flex;
+  gap: var(--space-2);
+}
+.takeChoices button {
+  flex: 1;
+  border: thin solid var(--line-strong);
+  min-height: var(--control-height);
+}
+.takeCompare small { display: block; margin-top: var(--space-3); }
+
+.takePanes section:only-child { grid-column: 1 / -1; }
+.takePanes p { margin: var(--space-2) 0 0; }
+:root body .takeChoices button:disabled {
+  color: var(--muted);
+  background: var(--input);
+  border-color: transparent;
+  cursor: default;
+}
+.takeCompare table {
+  width: 100%;
+  table-layout: fixed;
+  margin-top: var(--space-3);
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  font-variant-numeric: tabular-nums;
+}
+.takeCompare :is(th, td) {
+  padding: var(--space-1) var(--space-3);
+  text-align: start;
+  overflow-wrap: anywhere;
+}
+.takeCompare tbody th { font-weight: 400; color: var(--muted); }
+.takeCompare thead { border-bottom: thin solid var(--line); }
+.takeCompare tr.changed { background: var(--accent-soft); }
+.takeCompare tr.changed td { color: var(--key-text); font-weight: 600; }
+@media (max-width: 680px) {
+  dialog.takeCompare { padding: var(--space-3); }
+  .takePanes { gap: var(--space-2); }
+  .takePanes section { padding: var(--space-1); }
+  .takePanes select { padding-inline: var(--space-1); font-size: var(--text-xs); }
+  .takeChoices { flex-direction: column; gap: var(--space-1); }
+  .takeCompare :is(th, td) { font-size: var(--text-xs); padding: var(--space-1); }
 }
