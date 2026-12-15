@@ -149,6 +149,24 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(await manuscript.inputValue(), draft.slice(0, 29) + "夜幕" + draft.slice(31), "剧本从原有选区继续输入");
     eq(errors, [], "剧本编辑无异常");
     pass("保留 AI 创作剧本框的焦点和滚动");
+    // The first character changes the role-panel heading and its open markup.
+    await page.locator("#cards .story .castPanel:not(.voicePanel) summary").click();
+    const cast = page.locator('#cards .story textarea[data-prop="cast"]');
+    await cast.fill(draft);
+    await cast.evaluate((input) => {
+      input.focus();
+      input.setSelectionRange(29, 31, "backward");
+      input.scrollTop = 120;
+      window.telaCanvas.setVal("movie", "seconds", 6);
+      window.telaCanvas.draw();
+    });
+    eq(await cast.evaluate((input) => [
+      document.activeElement === input, input.selectionStart, input.selectionEnd, input.selectionDirection, input.scrollTop,
+    ]), [true, 29, 31, "backward", 120], "角色卡首次填写触发结构变化也要保留焦点、选区和滚动");
+    await page.keyboard.insertText("主角");
+    eq(await cast.inputValue(), draft.slice(0, 29) + "主角" + draft.slice(31), "角色卡原位替换选中内容");
+    eq(errors, [], "角色卡编辑无异常");
+    pass("角色卡标题变化后继续输入");
     return counts;
   } finally {
     await browser.close();
