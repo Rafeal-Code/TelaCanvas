@@ -24,6 +24,7 @@ import { runSubmissionSuite } from "./submission.spec.mjs";
 import { runWriterSuite } from "./writer.spec.mjs";
 import { runRecoverySuite } from "./recovery.spec.mjs";
 import { runCanvasUiSuite } from "./canvas-ui.spec.mjs";
+import { runReviewSuite } from "./review.spec.mjs";
 import { runStorageRecoverySuite } from "./storage-recovery.spec.mjs";
 import { runVisualSuite } from "./visual.spec.mjs";
 import { resetArtifacts, writeIndex } from "./artifacts.mjs";
@@ -49,7 +50,8 @@ let visual;
 try {
   existing = { cases: 0, assertions: 0 };
   for (const suite of [runShellUiSuite, runDockSuite, runInspectorSuite, runServiceSuite, runCreationSuite, runHistorySuite, runImportRetrySuite, runTakeCompareSuite, runWorkspaceSuite, runPreferencesSuite, runJobFeedbackSuite,
-    runRenderingSuite, runWriterSuite, runSubmissionSuite, runSnapshotSuite, runRecoverySuite, runCanvasUiSuite]) {
+    runRenderingSuite, runWriterSuite, runSubmissionSuite, runSnapshotSuite, runRecoverySuite, runCanvasUiSuite,
+    runReviewSuite]) {
     const { cases, assertions } = await suite({ base, chromePath });
     if (!(cases > 0 && assertions > 0)) throw Error(suite.name + " 没有返回用例或断言");
     existing.cases += cases;
