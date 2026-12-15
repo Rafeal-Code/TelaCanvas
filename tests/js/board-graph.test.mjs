@@ -21,12 +21,31 @@ import {
   normalizeLegacyUrl,
   normalizePromptTags,
   paintContrast,
+  pictureIndex,
   reorderPicture,
   repairLegacyBoard,
   toggleConnection,
   validateClipEdits,
   validateSceneBoxes,
 } from "../../js/board-graph.js";
+
+test("参考图索引保持连线顺序，共享图片按目标去重，重绘后不保留旧链接", () => {
+  const a = { id: "a", k: "file", path: "a.PNG" };
+  const b = { id: "b", k: "image", path: "b.webp" };
+  const video = { id: "v", k: "video", links: ["b", "gone", "a", "a"] };
+  const swap = { id: "s", k: "swap", links: ["a"] };
+  const board = { nodes: [video, swap, a, b, { id: "c", k: "cut", links: ["b"] }] };
+  const first = pictureIndex(board);
+  assert.deepEqual(first.inputs.get(video), [b, a, a]);
+  assert.deepEqual(first.consumers.get(a), [video, swap]);
+  assert.deepEqual(first.consumers.get(b), [video]);
+  b.path = "b.mp4";
+  video.links.splice(2);
+  const next = pictureIndex(board);
+  assert.deepEqual(next.inputs.get(video), []);
+  assert.deepEqual(next.consumers.get(a), [swap]);
+  assert.equal(next.consumers.has(b), false);
+});
 
 test("canConnect enforces compatibility and rejects cycles", () => {
   const b = createBoard("video");

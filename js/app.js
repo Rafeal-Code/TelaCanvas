@@ -42,10 +42,10 @@ import {
   fileTitle,
   formatPixels,
   imagesForNode,
+  pictureIndex,
   isAllowedConnection,
   isGen,
   isMie,
-  isPic,
   isSpecial,
   normalizePromptTags,
   reorderPicture,
@@ -1256,22 +1256,18 @@ function fieldHtml(n, k, label, values) {
   }</div>`;
 }
 
-function fileNumberHtml(n) {
-  if (!isPic(n)) return "";
-  const consumers = store.current.nodes.filter(
-    (o) => o.links.includes(n.id) && ["video", "image", "mie", "swap"].includes(o.k),
-  );
+function fileNumberHtml(n, index) {
+  const consumers = index.consumers.get(n) || [];
   if (consumers.length !== 1) return consumers.length ? "<small>编号见各生成节点</small>" : "";
   const target = consumers[0];
-  const pics = imagesForNode(store.current, target);
+  const pics = index.inputs.get(target);
   if (pics.length < 2) return "";
   const idx = pics.indexOf(n);
   return `<select class="fileNumber" title="调整图像编号" data-change="order-pic" data-node="${target.id}" data-from="${idx}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), idx)}</select>`;
 }
 
-function pictureStripHtml(n) {
-  const pics = imagesForNode(store.current, n);
-  if (!pics.length || !["video", "image", "mie", "swap"].includes(n.k)) return "";
+function pictureStripHtml(n, pics) {
+  if (!pics?.length) return "";
   if (pics.length === 1) {
     const ref = pics[0];
     return `<div class="pictures oneRef"><div><img data-ref="${esc(ref.id)}" src="${esc(ref.url)}" alt=""><button data-action="jump" data-node="${esc(ref.id)}" aria-label="定位参考素材 picture1" title="定位参考素材 · ${esc(ref.path)}">picture1</button></div></div>`;
@@ -1772,7 +1768,7 @@ function resizeGrip(n) {
   return `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" data-resize="1" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`;
 }
 
-function cardHtml(n, band) {
+function cardHtml(n, band, pictures) {
   const grip = resizeGrip(n);
   if (isSpecial(n.k)) return workCardHtml(n, band, grip);
   const k = n.k;
@@ -1818,11 +1814,11 @@ function cardHtml(n, band) {
             ["hd", "image", "video", "mie", "seedvr"].includes(k)
               ? { hd: "target_mp", image: "megapixels", seedvr: "resolution" }[k] || "mp"
               : "",
-          )}${pictureStripHtml(n)}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
+          )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
 
   const titleText = n.shot || names[k];
   return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
-    k === "file" ? fileNumberHtml(n) : ""
+    k === "file" ? fileNumberHtml(n, pictures) : ""
   }${
     g
       ? '<div class="port in"></div>'
@@ -1934,7 +1930,8 @@ function draw() {
   $("#boards").setAttribute("aria-label", "项目画布 · " + B.title);
   const band = readPref("grabMode") !== "title"
     ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
-  const { changed, restoreEditor } = renderCards(B.nodes, (node) => cardHtml(node, band));
+  const pictures = pictureIndex(B);
+  const { changed, restoreEditor } = renderCards(B.nodes, (node) => cardHtml(node, band, pictures));
   for (const node of B.nodes) {
     if (node.k !== "text" && !isSpecial(node.k)) continue;
     const card = el(node);
@@ -3558,10 +3555,11 @@ function writePrompt(id, method) {
   const targets = store.current.nodes.filter(
     (m) => m.links.includes(id) && ["video", "image", "mie", "swap"].includes(m.k),
   );
+  const pictures = pictureIndex(store.current);
   const d = modalStart(
     "writer",
     method === "write" ? "AI 扩写" : "六段结构化提示词",
-    `<div class="row"><select id="writingTarget">${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${imagesForNode(store.current, x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
+    `<div class="row"><select id="writingTarget">${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
     <button data-action="writer-model-settings">模型设置</button></div>
     <label id="writerInfo"></label>
     <textarea id="draft" rows="11"></textarea>

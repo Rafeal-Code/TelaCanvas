@@ -391,18 +391,35 @@ export function repairLegacyBoard(board) {
 
 // ---------- Images, Prompt Helpers, Clips & Scene Validation ----------
 
-export function imagesForNode(board, node) {
-  const byId = new Map(board.nodes.map((n) => [n.id, n]));
+export function imagesForNode(board, node, byId = new Map(board.nodes.map(n => [n.id, n]))) {
   return (node.links || []).map((id) => byId.get(id)).filter(isPic);
+}
+
+// Build once per projection. Links and file types can change in place between draws.
+export function pictureIndex(board) {
+  const byId = new Map(board.nodes.map(n => [n.id, n]));
+  const inputs = new Map();
+  const consumers = new Map();
+  for (const node of board.nodes) {
+    if (!["video", "image", "mie", "swap"].includes(node.k)) continue;
+    const pictures = imagesForNode(board, node, byId);
+    inputs.set(node, pictures);
+    for (const image of pictures) {
+      if (!consumers.has(image)) consumers.set(image, []);
+      const targets = consumers.get(image);
+      if (targets.at(-1) !== node) targets.push(node);
+    }
+  }
+  return { inputs, consumers };
 }
 
 export function reorderPicture(board, nodeId, fromIndex, toIndex) {
   const target = board.nodes.find((n) => n.id === nodeId);
   if (!target) return false;
-  const pics = imagesForNode(board, target);
+  const byId = new Map(board.nodes.map((n) => [n.id, n]));
+  const pics = imagesForNode(board, target, byId);
   if (!pics[fromIndex] || !pics[toIndex] || fromIndex === toIndex) return false;
   pics.splice(toIndex, 0, pics.splice(fromIndex, 1)[0]);
-  const byId = new Map(board.nodes.map((n) => [n.id, n]));
   target.links = target.links.map((id) => (isPic(byId.get(id)) ? pics.shift().id : id));
   return true;
 }
