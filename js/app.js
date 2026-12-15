@@ -4842,6 +4842,7 @@ document.addEventListener("change", async (e) => {
       if (target.value === "") return;
       const n = get(nodeId);
       const val = n.versions[Number(target.value)];
+      target.value = "";
       snapshot();
       const key = parseShots(val, false).length ? "md" : "script";
       n[key] = val;

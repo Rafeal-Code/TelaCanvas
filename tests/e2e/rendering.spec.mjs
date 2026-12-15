@@ -246,6 +246,44 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(errors, [], "平移和缩放无异常");
     pass("滚轮缩放保留编辑状态，平移时屏外节点尺寸稳定");
 
+    await cast.fill("");
+    await page.evaluate(() => window.telaCanvas.draw());
+    eq(await cast.evaluate(input => [input.closest("details").open, document.activeElement === input]),
+      [true, true], "清空最后的角色信息时仍保持展开和焦点");
+    await page.keyboard.insertText("旁白");
+    eq(await cast.inputValue(), "旁白", "清空后可以继续输入角色");
+    pass("清空角色卡不折叠正在编辑的面板");
+
+    await page.evaluate(() => {
+      const app = window.telaCanvas;
+      app.getBoard().nodes.find(n => n.k === "story").versions = ["第一稿", "第二稿"];
+      app.draw();
+    });
+    const versions = page.locator('.story [data-change="story-version"]');
+    await versions.selectOption("0");
+    eq(await manuscript.inputValue(), "第一稿", "应用第一稿");
+    eq(await versions.inputValue(), "", "切换后版本选择器复位");
+    await manuscript.fill("修改后");
+    await versions.press("ArrowDown");
+    if (await versions.evaluate(select => select.matches(":open"))) {
+      // Chrome's base-select opens the picker on the first arrow key.
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+    }
+    eq(await manuscript.inputValue(), "第一稿", "修改后仍可再次选中同一稿");
+    eq(await versions.inputValue(), "", "重复应用后再次复位");
+    pass("剧本草稿可重复应用");
+
+    const minutes = page.locator('.story input[data-prop="targetMinutes"]');
+    await minutes.fill("10");
+    await page.evaluate(() => window.telaCanvas.draw());
+    eq(await minutes.evaluate(input => [document.activeElement === input, input.value]),
+      [true, "10"], "刷新长篇计划时保留时长输入焦点");
+    await page.keyboard.press("ArrowUp");
+    eq(await minutes.inputValue(), "11", "刷新后继续编辑时长");
+    eq(errors, [], "时长输入没有调用不支持的选区 API");
+    pass("长篇目标重绘后可继续输入");
+
     const history = await browser.newPage({ viewport: { width: 1366, height: 900 } });
     history.on("pageerror", error => errors.push(error.message));
     await history.route(url => url.origin !== base, route => route.abort());

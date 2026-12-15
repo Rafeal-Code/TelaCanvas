@@ -15,14 +15,20 @@ export function createCardRenderer(container, observer) {
       } else {
         // A first edit can change a summary ("已填"), replacing the whole card.
         // Match the original node object, not just its ID across different boards.
-        if (editor instanceof HTMLTextAreaElement && old?.element.contains(editor)) {
+        if ((editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) &&
+            editor.dataset.input === "node-prop" && old?.element.contains(editor)) {
           const { selectionStart, selectionEnd, selectionDirection, scrollTop, scrollLeft, value } = editor;
+          const wasExpanded = editor.closest("details")?.open;
           restoreEditor = () => {
-            const fields = next.get(node).element.querySelectorAll("textarea[data-prop]");
+            const fields = next.get(node).element.querySelectorAll('[data-input="node-prop"]');
             const field = Array.from(fields).find(el => el.dataset.prop === editor.dataset.prop);
-            if (!field || field.value !== value || !field.getClientRects().length) return;
+            if (!field || field.type !== editor.type || field.value !== value) return;
+            const panel = field.closest("details");
+            if (wasExpanded && panel) panel.open = true;
+            if (!field.getClientRects().length) return;
             field.focus({ preventScroll: true });
-            field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
+            // Numeric inputs support focus but do not support selection ranges.
+            if (selectionStart !== null) field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
             field.scrollTop = scrollTop;
             field.scrollLeft = scrollLeft;
           };
