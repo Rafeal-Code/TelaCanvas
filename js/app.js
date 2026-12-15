@@ -118,6 +118,7 @@ import {
   EngineStatusStore,
   estimateLocalPressure,
   getAdapter,
+  serviceLight,
   validateUpstreamReady,
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
@@ -5326,9 +5327,9 @@ const refreshAll = visiblePoll(async () => {
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
   queuePressure(source !== pressureSource);
   pressureSource = source;
-  const online = Boolean(studio.version && health.ok);
-  $("#health").classList.toggle("online", online);
-  $("#health").innerHTML = `<span class="dot ${online ? "online" : ""}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
+  const light = serviceLight(statusStore.ports);
+  $("#health").classList.toggle("online", light === "online");
+  $("#health").innerHTML = `<span class="dot ${light}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
   renderCanvasHints();
   return !health.ok || !studio.version;
 }, 15000);

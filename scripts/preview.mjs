@@ -57,6 +57,37 @@ const BOOTSTRAP = `<script>
 <\/script>
 `;
 
+// Preview-only service panel: switches the mocked /ports response so the
+// three lamp states can be inspected without touching real endpoints.
+const SERVICE_MODES = {
+  all: { 17860: true, 17870: true, 8191: true, 8192: true },
+  partial: { 17860: true, 17870: true, 8191: false, 8192: false },
+  none: { 17860: false, 17870: false, 8191: false, 8192: false },
+};
+let serviceMode = "partial";
+
+const servicePanel = (mode) => `<style>
+#previewServices{position:fixed;left:12px;bottom:96px;z-index:9999;display:flex;gap:6px;align-items:center;padding:6px 8px;border-radius:10px;font:12px/1.2 system-ui;background:light-dark(#fff,#202024);color:light-dark(#1a1a1a,#eee);border:1px solid light-dark(#d9d9de,#3a3a40);box-shadow:0 6px 18px light-dark(rgba(0,0,0,.12),rgba(0,0,0,.4))}
+#previewServices b{font-size:11px;font-weight:600;opacity:.65}
+#previewServices button{border:1px solid light-dark(#d9d9de,#3a3a40);background:transparent;color:inherit;border-radius:6px;padding:2px 6px;font-size:11px;cursor:pointer}
+#previewServices button[aria-pressed="true"]{background:light-dark(#1a1a1a,#eee);color:light-dark(#fff,#202024);border-color:transparent}
+</style>
+<div id="previewServices" role="group" aria-label="Mock 服务连接状态">
+  <b>Mock 服务</b>
+  <button data-mode="all" aria-pressed="${mode === "all"}">全连</button>
+  <button data-mode="partial" aria-pressed="${mode === "partial"}">部分</button>
+  <button data-mode="none" aria-pressed="${mode === "none"}">全断</button>
+</div>
+<script>
+document.getElementById("previewServices").addEventListener("click", async (event) => {
+  const button = event.target.closest("button[data-mode]");
+  if (!button) return;
+  await fetch("/__preview/services?mode=" + button.dataset.mode);
+  location.reload();
+});
+<\/script>
+`;
+
 async function frontendStamps() {
   const files = ["index.html", "icons.js"];
   for (const name of await readdir(root)) {
@@ -103,7 +134,7 @@ const upstream = await mock.listen(0);
 const html = await readFile(path.join(root, "index.html"), "utf8");
 const marker = '<script type="module" src="js/app.js"></script>';
 if (!html.includes(marker)) throw Error("index.html 缺少 app.js 入口，预览脚本未注入");
-const page = html.replace(marker, `${BOOTSTRAP}${marker}`);
+const page = (mode) => html.replace(marker, `${BOOTSTRAP}${servicePanel(mode)}${marker}`);
 let version = await frontendStamps();
 
 const server = http.createServer(async (req, res) => {
@@ -114,9 +145,19 @@ const server = http.createServer(async (req, res) => {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     return res.end(JSON.stringify({ version }));
   }
+  if (url.pathname === "/__preview/services") {
+    const mode = url.searchParams.get("mode");
+    if (SERVICE_MODES[mode]) serviceMode = mode;
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ mode: serviceMode, ports: SERVICE_MODES[serviceMode] }));
+  }
+  if (url.pathname === "/ports") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify(SERVICE_MODES[serviceMode]));
+  }
   if (url.pathname === "/" || url.pathname === "/index.html") {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
-    return res.end(page);
+    return res.end(page(serviceMode));
   }
   return proxy(req, res, upstream);
 });

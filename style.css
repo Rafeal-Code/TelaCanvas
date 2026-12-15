@@ -3587,6 +3587,14 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   background: var(--success);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
 }
+:root body #health .dot.partial {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 18%, transparent);
+}
+:root body #health .dot.offline {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+}
 :root body header #health.online,
 :root body header #health.online .version { color: var(--success); }
 :root body header #stats:hover {

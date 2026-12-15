@@ -37,6 +37,7 @@ export async function runServiceSuite({ base, chromePath }) {
     await page.locator("#studioState").filter({ hasText: "0.4.15-test" }).waitFor();
     eq(await page.locator("#mieState").textContent(), "Mie-test", "晚到服务刷新已打开面板");
     eq(await page.locator("#comfyState").textContent(), "已连接", "可连接但缺版本号");
+    eq(await page.locator("#health .dot").getAttribute("class"), "dot partial", "部分服务连接显示黄灯");
     eq(await sync.evaluate(b => b === document.activeElement), true, "刷新不丢失焦点");
     await page.screenshot({ path: artifactPath("screenshots/services-dark.png") });
     await page.keyboard.press("Escape");

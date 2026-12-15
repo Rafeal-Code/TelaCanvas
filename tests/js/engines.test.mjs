@@ -5,12 +5,14 @@ import { api } from "../../js/api.js";
 import { BoardStore, createBoard, createNode } from "../../js/board-graph.js";
 import {
   EngineStatusStore,
+  SERVICE_PORTS,
   buildStudioReport,
   estimateLocalPressure,
   getAdapter,
   mieAdapter,
   parseProgressText,
   seedvrAdapter,
+  serviceLight,
   studioAdapter,
 } from "../../js/engines.js";
 
@@ -22,6 +24,18 @@ test("getAdapter routes node kinds symmetrically to Studio, Mie, and SeedVR2 ada
   assert.equal(getAdapter("mie"), mieAdapter);
   assert.equal(getAdapter("hd"), mieAdapter);
   assert.equal(getAdapter("seedvr"), seedvrAdapter);
+});
+
+test("serviceLight reports all, some and none of the four services", () => {
+  assert.deepEqual([...SERVICE_PORTS], ["17860", "17870", "8191", "8192"]);
+  assert.equal(serviceLight({ 17860: true, 17870: true, 8191: true, 8192: true }), "online");
+  assert.equal(serviceLight({ 17860: true, 17870: true, 8191: false, 8192: false }), "partial");
+  assert.equal(serviceLight({ 17860: true }), "partial");
+  assert.equal(serviceLight({ 17860: true, 17870: false, 8191: false, 8192: false }), "partial");
+  assert.equal(serviceLight({ 17860: false, 17870: false, 8191: false, 8192: false }), "offline");
+  assert.equal(serviceLight({ 17860: undefined, 17870: null, 8191: 0, 8192: false }), "offline");
+  assert.equal(serviceLight({}), "offline");
+  assert.equal(serviceLight(), "offline");
 });
 
 test("buildInput & validate work across Studio, Mie, and SeedVR2 edge cases", () => {
