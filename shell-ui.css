@@ -184,6 +184,9 @@
   }
   @media (max-width: 850px) {
     --notice-height: var(--space-24);
+    /* The compact device label stays in place while the initial request is pending. */
+    & header #stats { font-size: 0; gap: 0; }
+    & header #stats:has(> .bad)::before { color: var(--danger); }
     & #backendHintText { flex-basis: 100%; text-align: center; }
     & #backendHint button { padding: var(--space-1) var(--space-2); }
   }
@@ -243,6 +246,13 @@
       bottom: var(--space-16);
     }
   }
+  @media (max-width: 480px) {
+    & header #saved:not([data-state="saved"]) {
+      max-width: var(--space-14);
+      padding: 0;
+    }
+    & header #saved:not([data-state="saved"])::before { content: none; }
+  }
   @media (max-width: 440px) {
     & > header { gap: 0; padding-inline: var(--space-1); }
     & header button { min-width: var(--space-8); }
@@ -251,12 +261,6 @@
     & header #saved { line-height: 1.25; }
   }
   @media (max-width: 380px) {
-    & header #saved:not([data-state="saved"]) {
-      max-width: var(--space-14);
-      padding: 0;
-      text-wrap: balance;
-    }
-    & header #saved:not([data-state="saved"])::before { content: none; }
     & header #boards { padding-inline: 0; }
     & header #stats, & header #health { padding-inline: 0; }
   }

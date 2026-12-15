@@ -114,6 +114,7 @@ export async function runShellUiSuite({ base, chromePath }) {
         const saved = document.querySelector("#saved");
         saved.dataset.state = "blocked";
         saved.textContent = "保护模式 · 未写入";
+        document.querySelector("#stats").textContent = "正在读取设备…";
         const header = document.querySelector("header");
         const buttons = [...header.querySelectorAll("button")];
         return header.scrollWidth <= header.clientWidth && saved.scrollHeight <= saved.clientHeight &&
