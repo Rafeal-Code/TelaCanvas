@@ -36,18 +36,36 @@ def git(*args: str, data: bytes = b"") -> bytes:
     return subprocess.check_output(["git", *args], cwd=ROOT, input=data)
 
 
+def runtime_at(commit: str) -> frozenset[str]:
+    # Rollback must follow the allowlist at the requested revision. Extract the
+    # literal as data, never import or execute historical packaging code.
+    source = git("show", commit + ":scripts/portable.py").decode("utf8")
+    match = re.search(r'^RUNTIME = frozenset\("""(.*?)"""\.split\(\)\)$', source, re.M | re.S)
+    if not match:
+        raise ValueError("无法读取该提交的运行文件清单")
+    names = match[1].split()
+    if not names or len(names) != len({name.casefold() for name in names}):
+        raise ValueError("运行文件清单为空或重复")
+    for name in names:
+        if not all(re.fullmatch(r"[\w-][\w.-]*", part) and not part.endswith(".")
+                   for part in name.split("/")):
+            raise ValueError("运行文件路径无效 " + name)
+    return frozenset(names)
+
+
 def sources(commit: str) -> dict[str, bytes]:
-    listing = git("ls-tree", "-rz", commit, "--", *sorted(RUNTIME))
+    runtime = runtime_at(commit)
+    listing = git("ls-tree", "-rz", commit, "--", *sorted(runtime))
     entries = {}
     for line in listing.decode("utf8").split("\0"):
         if not line:
             continue
         attrs, name = line.split("\t", 1)
         mode, kind, oid = attrs.split()
-        if mode not in ("100644", "100755") or kind != "blob" or name not in RUNTIME:
+        if mode not in ("100644", "100755") or kind != "blob" or name not in runtime:
             raise ValueError("运行清单中有目录或链接，无法组装 " + name)
         entries[name] = oid
-    missing = RUNTIME.difference(entries)
+    missing = runtime.difference(entries)
     if missing:
         raise ValueError("提交缺少运行文件 " + "、".join(sorted(missing)))
     # Reading blobs also avoids machine-specific Git checkout filters and line endings.
@@ -126,7 +144,7 @@ def unpack(path: Path, folder: Path) -> tuple[str, bytes]:
     folder.mkdir(parents=True, exist_ok=False)
     # Only write the verified in-memory payload. Never reopen a replaceable input.
     with ZipFile(BytesIO(payload)) as package:
-        for name in sorted(RUNTIME):
+        for name in package.namelist():
             dest = folder / name
             dest.parent.mkdir(parents=True, exist_ok=True)
             with dest.open("xb") as stream:

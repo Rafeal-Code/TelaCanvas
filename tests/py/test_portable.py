@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -47,6 +48,17 @@ class PortableTests(unittest.TestCase):
             if name.endswith(".json"):
                 self.assertEqual(name, "seed.json")
         self.assertEqual(files["index.html"], portable.git("show", self.commit + ":index.html"))
+
+    def test_rollback_uses_historical_allowlist(self):
+        self.assertEqual(portable.runtime_at(self.commit), portable.RUNTIME)
+        with patch.object(portable, "RUNTIME", portable.RUNTIME | {"README.md"}):
+            self.assertEqual(portable.verify(self.path), (self.commit, self.payload))
+            portable.unpack(self.path, self.base / "回滚")
+            self.assertFalse((self.base / "回滚" / "README.md").exists())
+        for name in ("../escape", "D:/other", "file:stream", "a\\b", "sub/./app"):
+            raw = ('RUNTIME = frozenset("""' + name + '""".split())').encode()
+            with patch.object(portable, "git", return_value=raw), self.assertRaises(ValueError):
+                portable.runtime_at(self.commit)
 
     def test_version_is_data_not_executed_code(self):
         version = portable.version({"host_identity.py": b'raise RuntimeError\nAPP_VERSION = "0.1.0.dev0"'})
