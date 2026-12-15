@@ -152,7 +152,8 @@ if ([string]::IsNullOrWhiteSpace($pythonExe)) { Exit-Usage "Python 3.13 interpre
 
 $nodeExe = Resolve-Tool "node" @()
 if ([string]::IsNullOrWhiteSpace($nodeExe)) { Exit-Usage "node not found on PATH" }
-$npmExe = Resolve-Tool "npm" @()
+$npmExe = Resolve-Tool "npm.cmd" @()
+if ([string]::IsNullOrWhiteSpace($npmExe)) { $npmExe = Resolve-Tool "npm" @() }
 if ([string]::IsNullOrWhiteSpace($npmExe)) { Exit-Usage "npm not found on PATH" }
 
 $chromeCandidates = @($env:CHROME_PATH)
@@ -460,11 +461,13 @@ function Get-LastInt([string]$Text, [string]$Pattern) {
 function Invoke-GateStep($Step) {
     $logPath = Join-Path $logDir $Step.LogName
     $wrapper = Join-Path $logDir ($Step.LogName + ".cmd")
+    $invokePrefix = ''
+    if ($Step.Exe -match '(?i)\.(cmd|bat)$') { $invokePrefix = 'call ' }
     $wrapperLines = @(
         '@echo off',
         'chcp 65001 >nul',
         ('cd /d "' + $RepoRoot + '"'),
-        ('"' + $Step.Exe + '" ' + $Step.ArgLine + ' > "' + $logPath + '" 2>&1'),
+        ($invokePrefix + '"' + $Step.Exe + '" ' + $Step.ArgLine + ' > "' + $logPath + '" 2>&1'),
         'exit /b %ERRORLEVEL%'
     )
     Write-TextFile $wrapper (($wrapperLines -join "`r`n") + "`r`n")
@@ -481,7 +484,37 @@ function Invoke-GateStep($Step) {
         if ([string]::IsNullOrWhiteSpace($comspec) -or -not (Test-Path -LiteralPath $comspec)) {
             throw ("cmd.exe not found (ComSpec='" + $env:ComSpec + "'); this gate requires Windows")
         }
-        $proc = Start-Process -FilePath $comspec -ArgumentList ('/d /c "' + $wrapper + '"') -WorkingDirectory $RepoRoot -NoNewWindow -PassThru
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $comspec
+        $psi.Arguments = ('/d /c "' + $wrapper + '"')
+        $psi.WorkingDirectory = $RepoRoot
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $proc = New-Object System.Diagnostics.Process
+        $proc.StartInfo = $psi
+        if (-not $proc.Start()) {
+            throw "failed to start cmd.exe process"
+        }
+        $milliseconds = $TimeoutMinutes * 60 * 1000
+        $exited = $proc.WaitForExit($milliseconds)
+        if (-not $exited) {
+            try {
+                $proc.Kill()
+                $null = $proc.WaitForExit(10000)
+            } catch { }
+            $Step.Status = 'TIMEOUT'
+            $Step.ExitCode = 124
+            $Step.Note = $Step.Note + ' | timed out after ' + $TimeoutMinutes + ' minutes'
+        } else {
+            $proc.WaitForExit()
+            $code = [int]$proc.ExitCode
+            $Step.ExitCode = $code
+            if ($code -eq 0) {
+                $Step.Status = 'PASS'
+            } else {
+                $Step.Status = 'FAIL'
+            }
+        }
     } catch {
         $Step.Status = 'FAIL'
         $Step.ExitCode = 1
@@ -490,26 +523,8 @@ function Invoke-GateStep($Step) {
         Write-TextFile $logPath (("step did not start: " + $_.Exception.Message) + "`r`n")
         Write-Host ("  FAIL could not start: " + $_.Exception.Message) -ForegroundColor Red
         return
-    }
-
-    $milliseconds = $TimeoutMinutes * 60 * 1000
-    $exited = $proc.WaitForExit($milliseconds)
-    if (-not $exited) {
-        try {
-            $proc.Kill()
-            $null = $proc.WaitForExit(10000)
-        } catch { }
-        $Step.Status = 'TIMEOUT'
-        $Step.ExitCode = 124
-        $Step.Note = $Step.Note + ' | timed out after ' + $TimeoutMinutes + ' minutes'
-    } else {
-        $code = $proc.ExitCode
-        $Step.ExitCode = $code
-        if ($code -eq 0) {
-            $Step.Status = 'PASS'
-        } else {
-            $Step.Status = 'FAIL'
-        }
+    } finally {
+        if ($null -ne $proc) { $proc.Dispose() }
     }
     $Step.Seconds = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
 
