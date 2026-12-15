@@ -88,3 +88,34 @@ test("切换画布时丢弃迟到的取帧结果，不改动节点或启动生�
   assert.equal(ctx.board.nodes.some((x) => x.path === "late.png"), false);
   assert.deepEqual(calls, []);
 });
+
+test("预检期间暂停不覆盖旧成片，提交后暂停仍保留回执", async () => {
+  const { job, ctx, video, calls } = fixture();
+  Object.assign(video, { completed: true, path: "previous.mp4" });
+  let stopped = false;
+  ctx.check = () => { if (stopped) throw Error("托管已暂停"); };
+  ctx.p.runNode = async (id, check) => {
+    stopped = true;
+    check();
+    calls.push(id);
+  };
+  await assert.rejects(runBatch(ctx), /托管已暂停/);
+  assert.equal(video.completed, true);
+  assert.equal(video.path, "previous.mp4");
+  assert.equal(video.managed, undefined);
+  assert.equal(job.phase, "video");
+  assert.deepEqual(calls, []);
+
+  stopped = false;
+  ctx.p.runNode = async (id, check) => {
+    check();
+    calls.push(id);
+    Object.assign(video, { completed: false, submissionId: "in-flight" });
+    stopped = true;
+  };
+  await assert.rejects(runBatch(ctx), /托管已暂停/);
+  assert.equal(video.submissionId, "in-flight");
+  assert.equal(video.managed, true);
+  assert.equal(job.phase, "video");
+  assert.deepEqual(calls, ["v"]);
+});

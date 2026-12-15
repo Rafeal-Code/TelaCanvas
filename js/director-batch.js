@@ -144,10 +144,9 @@ function currentShot({ n, getNode }, job) {
 
 async function runStageNode({ p, getNode, check, signal }, job, node) {
   if (node.job || node.submissionId || node.busy) throw Error("节点不可用，请检查任务");
-  node.completed = false;
   node.managed = true;
   try {
-    await p.runNode(node.id);
+    await p.runNode(node.id, check);
     check();
     if (!node.job && !node.completed) throw Error(node.msg || "任务未提交");
     while (node.job) {

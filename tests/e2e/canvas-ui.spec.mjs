@@ -402,6 +402,77 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ok(v.selectedText.includes("已选"), "多选提示可见");
   });
 
+  const batchNodes = () => [
+    { id: "story", k: "story", x: 40, y: 100, links: [], p: {}, shots: ["shot"], shotGate: true, cutGate: true },
+    { id: "shot", k: "text", x: 600, y: 100, links: ["story"], text: PROMPT, shot: "镜头 1", video: "v1", p: {} },
+    { id: "v1", k: "video", x: 1020, y: 100, links: ["shot"], p: { aspect: "16:9", mp: "0.5", seconds: 5 } },
+  ];
+  for (const stop of ["结束托管", "切换画布"]) {
+    const nodes = batchNodes();
+    Object.assign(nodes[2], { completed: true, path: "previous.mp4" });
+    await caseRun(`预检中${stop}，迟到的预检不触发生成`, async (page) => {
+      let posts = 0;
+      const hold = Promise.withResolvers();
+      await page.route("**/t/api/preview-cmd", async (route) => {
+        await hold.promise;
+        await route.continue();
+      });
+      page.on("request", (request) => {
+        if (request.url().endsWith("/t/api/generate/video")) posts++;
+      });
+      try {
+        const pending = page.waitForRequest("**/t/api/preview-cmd");
+        await page.evaluate(() => {
+          const app = window.telaCanvas;
+          app.setDirectorPorts({ confirm: () => true });
+          window.batchRun = app.work("story", "auto");
+        });
+        await pending;
+        eq(await page.evaluate(() => window.telaCanvas.getNode("v1").busy), true, "正预检托管镜头");
+        if (stop === "结束托管") {
+          await page.locator('#batchStatus [data-work="end"]').click();
+        } else {
+          await page.locator("#boards").click();
+          await page.locator('[data-action="create-board"][data-arg="video"]').click();
+          await page.locator("#boards").click();
+          await page.locator('[data-action="change-board"][data-arg="0"]').click();
+        }
+      } finally {
+        hold.resolve();
+      }
+      await page.evaluate(() => window.batchRun);
+      eq(posts, 0, "预检返回后未提交");
+      const [story, , video] = await page.evaluate(() => JSON.parse(localStorage.telaBoards).boards[0].nodes);
+      eq(story.batch?.phase, stop === "结束托管" ? undefined : "video", "保留正确的中断状态");
+      eq(video.job, undefined, "没有后台任务");
+      eq(video.submissionId, undefined, "没有待核对的回执");
+      eq(video.managed, undefined, "清除托管标记");
+      eq(video.completed, true, "保留上次成片的完成状态");
+      eq(video.path, "previous.mp4", "保留上次成片");
+    }, { nodes });
+  }
+
+  await caseRun("新镜头预检失败，不能把上次成片当作新结果", async (page) => {
+    await page.route("**/t/api/preview-cmd", (route) => route.fulfill({
+      json: {
+        vram_plan: { level: "ok", summary: "显存正常", vram_budget_gb: 0 },
+        readiness: { ready: false, reasons: ["缺少模型"] },
+      },
+    }));
+    const state = await page.evaluate(async () => {
+      const app = window.telaCanvas;
+      app.setDirectorPorts({ confirm: () => true });
+      Object.assign(app.getNode("v1"), { completed: true, path: "previous.mp4" });
+      await app.work("story", "auto");
+      return { story: app.getNode("story"), video: app.getNode("v1") };
+    });
+    eq(state.story.batch.phase, "video", "仍停在视频生成阶段");
+    eq(state.story.batch.index, 0, "没有跳过该镜头");
+    ok(state.story.note.includes("缺少模型"), "提示预检失败原因");
+    eq(state.video.completed, true, "保留上次成片的完成状态");
+    eq(state.video.path, "previous.mp4", "上次成片可用");
+  }, { nodes: batchNodes() });
+
   await caseRun("托管审核时刷新，批准只继续剪辑与导出", async (page) => {
     const setup = () => page.evaluate(() => {
       const app = window.telaCanvas;
@@ -432,11 +503,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => sessionStorage.batchRuns), "1", "只生成一次");
     eq(await page.evaluate(() => sessionStorage.exports), "1", "只导出一次");
     eq(await page.evaluate(() => window.telaCanvas.getNode("story").note), "成片已导出 · final.mp4", "完成导出");
-  }, { nodes: [
-    { id: "story", k: "story", x: 40, y: 100, links: [], p: {}, shots: ["shot"], shotGate: true, cutGate: true },
-    { id: "shot", k: "text", x: 600, y: 100, links: ["story"], text: PROMPT, shot: "镜头 1", video: "v1", p: {} },
-    { id: "v1", k: "video", x: 1020, y: 100, links: ["shot"], p: { aspect: "16:9", mp: "0.5", seconds: 5 } },
-  ] });
+  }, { nodes: batchNodes() });
 
   await browser.close();
   return counts;

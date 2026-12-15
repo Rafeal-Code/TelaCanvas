@@ -2393,13 +2393,13 @@ function toggleNode(id) {
   return runNode(id);
 }
 
-async function runNode(id, owner = store.current, chainKey = "") {
+async function runNode(id, owner = store.current, chainKey = "", checkBatch) {
   const findNode = (x) => owner.nodes.find((o) => o.id === x);
   const n = findNode(id);
   if (!n || n.job || n.submissionId || n.busy) return;
   if (owner.temp || !isBoardWriter()) return toast("请先在可保存的画布中生成");
   if (!director.lock?.n?.batch) delete n.managed;
-  if (!n.managed && director.lock?.n?.batch) {
+  if (!checkBatch && director.lock?.n?.batch) {
     return toast("托管运行中，请等待审核点或结束托管");
   }
   if (store.hasRunningJobs()) {
@@ -2423,11 +2423,14 @@ async function runNode(id, owner = store.current, chainKey = "") {
     const res = await adapter.submit(n, payload, {
       api,
       ensureSessionWrite: () => {
+        checkBatch?.();
         if (!isBoardWriter() || !store.db.boards.includes(owner) || findNode(id) !== n || !persistBoard()) {
           throw Error("当前画布无法保存，未创建 Mie 会话");
         }
       },
       submitJob: (url, data) => {
+        // Staging and preflight may outlive the batch, even after switching back.
+        checkBatch?.();
         if (!store.db.boards.includes(owner) || findNode(id) !== n) throw Error("画布已更改，未提交");
         if (chainKey && (readPref(chainKey) || !writePref(chainKey, "1"))) {
           throw Error("自动任务已暂停 · 请核对生成记录");
@@ -2458,6 +2461,7 @@ async function runNode(id, owner = store.current, chainKey = "") {
     toast(n.msg);
   } finally {
     delete n.busy;
+    if (checkBatch && !n.job && !n.submissionId) delete n.managed;
     if (owner === store.current) status(n);
     lines();
     persistAndCheck();
@@ -4367,7 +4371,12 @@ const director = new DirectorEngine({
   updateNodeStatus: status,
   askDirector,
   extractFrame: (path, at) => prod("frame", { path, at }),
-  runNode: (id) => runNode(id),
+  runNode: async (id, checkBatch) => {
+    const node = get(id);
+    await runNode(id, store.current, "", checkBatch);
+    // An older completed take can still be present when preflight failed.
+    if (checkBatch && !node?.job) throw Error(node?.msg || "任务未提交");
+  },
   renderCut,
   splitShots: splitShotsOnCanvas,
   focusNodes: (selectIds, fitList) => {
