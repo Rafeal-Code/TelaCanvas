@@ -14,7 +14,8 @@ if str(REPO_ROOT) not in sys.path:
 
 from media_cli import AudioInfo, MediaCLI, VideoInfo
 from media_workspace import MediaWorkspace, ResourceNotFoundError
-from server import CanvasHost, _ass_timecode, _srt_timecode
+from media_production import MediaProduction, _ass_timecode, _srt_timecode
+from server import CanvasHost
 
 
 class FakeProbeRunner:
@@ -217,6 +218,28 @@ class AudioFakeCLI(MediaCLI):
         self.ffmpeg_calls.append(cmd)
         Path(cmd[-1]).write_bytes(b"mp4")
         return b""
+
+
+class MediaProductionTests(unittest.TestCase):
+    def test_failed_mix_cleans_partial_file_and_allows_retry_without_http(self) -> None:
+        class FailingCLI(AudioFakeCLI):
+            def run_ffmpeg(self, args, timeout=3600.0):
+                super().run_ffmpeg(args, timeout)
+                raise ValueError("测试混音中断")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            ws = MediaWorkspace(root / "Canvas", root, tela_dir=root / "Tela")
+            ws.exports_dir.mkdir(parents=True)
+            video = ws.exports_dir / "input.mp4"
+            video.write_bytes(b"mp4")
+            payload = {"video": str(video)}
+            with self.assertRaisesRegex(ValueError, "测试混音中断"):
+                MediaProduction(ws, FailingCLI()).mix(payload)
+            self.assertEqual(list(ws.exports_dir.iterdir()), [video])
+            result = MediaProduction(ws, AudioFakeCLI()).mix(payload)
+            self.assertTrue(Path(result["path"]).is_file())
+            self.assertEqual(video.read_bytes(), b"mp4")
 
 
 class AudioRoutesTests(unittest.IsolatedAsyncioTestCase):
