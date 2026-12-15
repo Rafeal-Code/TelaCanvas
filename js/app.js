@@ -4787,7 +4787,12 @@ document.addEventListener("click", (e) => {
     case "recheck-job": return recheckJob(nodeId);
     case "job-history": return historyPanel();
     case "clear-job": return stopTracking(get(nodeId));
-    case "details": return details(nodeId);
+    case "details": {
+      details(nodeId);
+      const close = panel.querySelector('[data-action="close-panel"]');
+      if (close instanceof HTMLButtonElement) close.focus({ preventScroll: true });
+      return;
+    }
     case "details-from-menu": dismissChoices(); return details(nodeId);
     case "details-pathway": details(nodeId); if (expand) expandParams(); return;
     case "node-actions": return nodeActions(btn, nodeId);

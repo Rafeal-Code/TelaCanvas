@@ -202,6 +202,10 @@ export async function runShellUiSuite({ base, chromePath }) {
       }, theme);
       await page.locator("#generation [data-action=details]").click();
       const sidebar = page.locator("aside.editor");
+      await page.keyboard.press("Escape");
+      eq(await sidebar.isVisible(), false, "打开侧栏后可立即退出");
+      await page.keyboard.press("Enter");
+      eq(await sidebar.isVisible(), true, "键盘可从原节点重新打开侧栏");
       const geometry = await sidebar.evaluate((s) => {
         const fields = s.querySelector("#fields");
         const first = s.querySelector("#fields section");
