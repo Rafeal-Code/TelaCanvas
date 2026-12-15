@@ -230,6 +230,40 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         try:
             r4 = await strict_client.get("/ports")
             self.assertEqual(r4.status, 403)
+            # Loopback alias localhost:17888 redirects "/" to canonical origin (127.0.0.1:17888)
+            r_root = await strict_client.get(
+                "/?foo=1",
+                headers={"Host": "localhost:17888"},
+                allow_redirects=False,
+            )
+            self.assertEqual(r_root.status, 302)
+            self.assertEqual(r_root.headers.get("Location"), "http://127.0.0.1:17888/?foo=1")
+            # API requests with localhost:17888 succeed and enforce matching Origin
+            r_ports = await strict_client.get("/ports", headers={"Host": "localhost:17888"})
+            self.assertEqual(r_ports.status, 200)
+            r_post_ok = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "localhost:17888", "Origin": "http://localhost:17888"},
+            )
+            self.assertEqual(r_post_ok.status, 200)
+            r_post_no_origin = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "localhost:17888"},
+            )
+            self.assertEqual(r_post_no_origin.status, 403)
+            r_post_cross_origin = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "localhost:17888", "Origin": "http://127.0.0.1:17888"},
+            )
+            self.assertEqual(r_post_cross_origin.status, 403)
+            # Wrong port or non-loopback host stays 403
+            r_bad_port = await strict_client.get("/ports", headers={"Host": "localhost:19999"})
+            self.assertEqual(r_bad_port.status, 403)
+            r_bad_host = await strict_client.get("/ports", headers={"Host": "evil.example:17888"})
+            self.assertEqual(r_bad_host.status, 403)
         finally:
             await strict_client.close()
 

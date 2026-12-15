@@ -147,6 +147,17 @@ class MediaWorkspaceTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 self.ws.mkdir(str(self.lib_root), "", bad)
 
+        # Windows reserved device names rejected for generated output filenames
+        for bad_sub in ("CON.srt", "nul.ass", "LPT1.srt"):
+            with self.assertRaises(ValueError):
+                self.ws.subtitle_dest("deadbeef1234", "srt", bad_sub)
+        for bad_frame in ("CON.png", "aux.png"):
+            with self.assertRaises(ValueError):
+                self.ws._frame_name(bad_frame)
+        for bad_audio in ("NUL.wav", "COM1.mp3"):
+            with self.assertRaises(ValueError):
+                self.ws._audio_name(bad_audio)
+
         before = self.ws.search_library(str(self.lib_root))
         self.assertEqual(before["total"], 1)
         old_url = before["items"][0]["url"]

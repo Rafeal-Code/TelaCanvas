@@ -54,10 +54,34 @@ STATIC_ROOT_FILES = frozenset(
         "/shell-ui.css",
         "/inspector.css",
         "/icons.js",
+        "/liquid.js",
+        "/liquid.css",
     }
 )
 JS_MODULE_PATTERN = re.compile(r"^/js/([a-z0-9-]+\.js)$")
 MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "[::1]"})
+
+
+def _split_host_port(host: str) -> tuple[str, str]:
+    raw = (host or "").strip().lower()
+    if raw.startswith("["):
+        end = raw.find("]")
+        if end != -1:
+            rest = raw[end + 1 :]
+            return raw[: end + 1], rest[1:] if rest.startswith(":") else ""
+    if ":" in raw:
+        name, port = raw.rsplit(":", 1)
+        return name, port
+    return raw, ""
+
+
+def _allowed_hosts_for(expected_host: str) -> frozenset[str]:
+    name, port = _split_host_port(expected_host)
+    if name in LOOPBACK_HOSTS:
+        suffix = f":{port}" if port else ""
+        return frozenset(f"{item}{suffix}" for item in LOOPBACK_HOSTS)
+    return frozenset({expected_host.strip().lower()})
 AUDIO_CONTENT_TYPES = {
     "wav": "audio/wav",
     "mp3": "audio/mpeg",
@@ -128,11 +152,14 @@ class CanvasHost:
     def _check_local_request(
         self, request: web.Request, expected_host: str | None, *, require_origin_on_mutating: bool = True
     ) -> None:
-        if expected_host is not None and request.host != expected_host:
-            raise web.HTTPForbidden()
+        if expected_host is not None:
+            allowed_hosts = _allowed_hosts_for(expected_host)
+            if (request.host or "").lower() not in allowed_hosts:
+                raise web.HTTPForbidden()
         if request.headers.get("Sec-Fetch-Site") == "cross-site":
             raise web.HTTPForbidden()
-        expected_origin = self._origin_for(request, expected_host)
+        origin_host = None if expected_host is None else request.host
+        expected_origin = self._origin_for(request, origin_host)
         origin = request.headers.get("Origin")
         if origin is not None and origin != expected_origin:
             raise web.HTTPForbidden()
@@ -610,6 +637,15 @@ class CanvasHost:
         @web.middleware
         async def local_guard(request: web.Request, handler):
             self._check_local_request(request, self.expected_host)
+            if (
+                self.expected_host is not None
+                and request.method in ("GET", "HEAD")
+                and request.path == "/"
+                and (request.host or "").lower() != self.expected_host.lower()
+            ):
+                raise web.HTTPFound(
+                    location=f"http://{self.expected_host}{request.rel_url.path_qs}"
+                )
             return await handler(request)
 
         app = web.Application(

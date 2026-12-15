@@ -671,7 +671,7 @@ class MediaWorkspace:
     @staticmethod
     def _frame_name(name: object) -> str:
         clean = str(name or "")
-        if not FRAME_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean:
+        if not FRAME_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean or _is_reserved_name(clean):
             raise ValueError("无效帧文件名")
         return clean
 
@@ -694,14 +694,14 @@ class MediaWorkspace:
     @staticmethod
     def _audio_name(name: object) -> str:
         clean = str(name or "")
-        if not AUDIO_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean:
+        if not AUDIO_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean or _is_reserved_name(clean):
             raise ValueError("无效音频文件名")
         return clean
 
     @staticmethod
     def _subtitle_name(name: object) -> str:
         clean = str(name or "")
-        if not SUBTITLE_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean:
+        if not SUBTITLE_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean or _is_reserved_name(clean):
             raise ValueError("无效字幕文件名")
         return clean
 

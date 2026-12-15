@@ -353,6 +353,25 @@ class SystemProbeSetupRenderTests(unittest.TestCase):
             self.assertNotIn("PYTHONHOME", env)
             self.assertNotIn("PYTHONPATH", env)
 
+    def test_cuda_probe_uses_utf8_replace_and_pythonutf8(self) -> None:
+        mgr = SetupManager(self.here, self.root)
+        captured: dict[str, object] = {}
+
+        def fake_check_output(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return ""
+
+        with mock.patch("setup_manager.subprocess.check_output", side_effect=fake_check_output):
+            out = mgr._probe_cuda_missing_dlls(self.here / "python.exe", self.here)
+
+        self.assertEqual(out, "")
+        kwargs = captured["kwargs"]
+        assert isinstance(kwargs, dict)
+        self.assertEqual(kwargs.get("encoding"), "utf-8")
+        self.assertEqual(kwargs.get("errors"), "replace")
+        self.assertEqual(kwargs["env"]["PYTHONUTF8"], "1")
+
         # M-4: backend_status("studio") and install("studio") agree on Tela vs tela-cu134
         cu = self.root / "tela-cu134"
         (cu / "studio").mkdir(parents=True)

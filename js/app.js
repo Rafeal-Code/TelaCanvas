@@ -2,6 +2,7 @@
 // Zero inline event handlers, zero global window function leaks.
 // All pure graph math, engine adapters, and director batch logic live in deep modules.
 
+import * as glass from "../liquid.js";
 import {
   DEEPSEEK_BASE,
   MIE_ORIGIN,
@@ -186,8 +187,10 @@ let toastTimer;
 function toast(msg) {
   const elToast = $("#toast");
   delete elToast.dataset.importNotice;
+  glass.disposeControls(elToast);
   elToast.textContent = msg;
   elToast.hidden = false;
+  glass.enhanceToast(elToast);
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => {
     elToast.hidden = true;
@@ -902,14 +905,18 @@ function show(title, html, isBoards = false) {
   panel.classList.remove("matrix", "historyView", "dockHistory", "library", "editor", "expanded");
   panel.classList.toggle("boards", isBoards);
   panel.hidden = false;
+  glass.disposeControls(panel);
   panel.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button aria-label="关闭侧栏" title="关闭侧栏 (Esc)" aria-keyshortcuts="Escape" data-action="close-panel">${icon("x")}</button></div>${html}`;
   panel.scrollTop = 0;
+  glass.enhancePanel(panel);
   icons();
 }
 
 function modalStart(id, title, html) {
   const d = $("#" + id);
+  glass.disposeControls(d);
   d.innerHTML = `<div class="title"${id === "archiveDialog" ? ' id="archiveTitle"' : ""}>${esc(title)}<div class="sp"></div><button aria-label="关闭" data-action="close-dialog">${icon("x")}</button></div>${html}`;
+  glass.enhanceDialog(d);
   icons();
   if (!d.open) d.showModal();
   return d;
@@ -2848,7 +2855,7 @@ window.addEventListener("keydown", (e) => {
   if (e.isComposing || e.defaultPrevented) return;
   if (e.target instanceof Element && e.target.closest("textarea,input,select,[contenteditable]")) return;
   if (e.key === "Delete" && e.target instanceof Element && e.target.closest("nav,header,footer,#choices")) return;
-  if (panel.contains(e.target) && (!editorOpen() || e.key === "Delete")) return;
+  if (!panel.hidden && panel.contains(e.target) && (!editorOpen() || e.key === "Delete")) return;
   if (e.key === "Delete" && marked.size > 1) {
     return toast("已选多项，按 Esc 退出多选后可单独删除");
   }
@@ -3476,9 +3483,24 @@ function paintPanel() {
   updatePaintInputs();
 }
 
+function isLiquidGlassEnabled() {
+  return readPref("telaLiquidGlass", "off") === "on";
+}
+
+function setLiquidGlass(enabled) {
+  const on = Boolean(enabled);
+  writePref("telaLiquidGlass", on ? "on" : "off");
+  if (on) rootUI.dataset.liquidGlass = "on";
+  else delete rootUI.dataset.liquidGlass;
+  glass.setEnabled(on);
+  const select = $("#prefGlass");
+  if (select instanceof HTMLSelectElement) select.value = on ? "on" : "off";
+}
+
 applyPalette(readPref("canvasPalette"));
 schemeMedia.addEventListener("change", () => setTheme(readPref("themeChoice") || "system"));
 setTheme(readPref("themeChoice") || "system");
+if (isLiquidGlassEnabled()) setLiquidGlass(true);
 
 // ---------- Preferences, Native Studio Iframe, LLM Provider, Memory ----------
 
@@ -3535,7 +3557,7 @@ function preferences() {
     `<div class="prefTabs" role="tablist" aria-label="设置分类">${["外观", "提示词模型", "Tela Studio", "环境安装"]
       .map((label, i) => `<button role="tab" id="settingsTab${i}" data-action="pref-tab" data-arg="${i}">${label}</button>`)
       .join("")}</div>
-    <section id="appearance"><label for="scheme">明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select>
+    <section id="appearance"><div class="prefOptions"><div><label for="scheme">明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select></div><div><label for="prefGlass">液态玻璃</label><select id="prefGlass" data-change="liquid-glass">${optionsHtml({ off: "关闭（默认）", on: "开启" }, isLiquidGlassEnabled() ? "on" : "off")}</select></div></div>
     <label>主题皮肤</label><div class="swatches skins">${Object.entries(PALETTES)
       .slice(4)
       .map(
@@ -3591,6 +3613,7 @@ function preferences() {
     }
   });
   prefTab(0);
+  glass.enhancePreferences(preferencesDialog);
   renderPaint();
   syncStudioActions();
   studioHintUnsub?.();
@@ -3671,6 +3694,7 @@ function providerType(cfg) {
 async function loadProvider() {
   const box = $("#provider");
   if (box.contains(document.activeElement)) $("#settingsTab1").focus();
+  glass.disposeControls(box);
   box.textContent = "读取中…";
   try {
     // A reopened dialog can read the previous config while its save is in flight.
@@ -3695,6 +3719,7 @@ async function loadProvider() {
   $("#sourceType").value = providerType(configNow);
   sourceChanged();
   setProviderSaving(savingProvider);
+  glass.enhanceFields(box);
   icons();
 }
 
@@ -6124,6 +6149,7 @@ document.addEventListener("change", async (e) => {
     }
     case "edit-lora": return editLora(nodeId, Number(idx), prop, target.value);
     case "set-theme": return setTheme(target.value);
+    case "liquid-glass": return setLiquidGlass(target.value === "on");
     case "toggle-art": rootUI.dataset.art = localStorage.telaArt = target.checked ? "on" : "off"; return;
     case "dock-side": localStorage.telaDock = target.value; return dockToolbar(target.value);
     case "grab-mode": writePref("grabMode", target.value); return draw();
@@ -6270,6 +6296,8 @@ window.telaCanvas = {
   setVal,
   applyPalette,
   setTheme,
+  isLiquidGlassEnabled,
+  setLiquidGlass,
   sampleColors,
   preferences,
   prefTab,
