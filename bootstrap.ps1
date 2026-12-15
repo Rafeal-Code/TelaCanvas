@@ -25,8 +25,11 @@ function Invoke-SetupStep([string]$Exe, [string[]]$Arguments, [string]$Failure) 
         throw $Failure
     }
     if ($code -ne 0) {
-        $detail = $output -join [Environment]::NewLine
+        $detail = ($output | Where-Object { "$_" -notmatch '^WARN Skipping file for ' }) -join [Environment]::NewLine
         Write-SetupLog "$Exe ($code) $detail"
+        if ($detail -match 'Hash mismatch') {
+            throw "下载的依赖与校验清单不一致，已停止安装。请核对画布压缩包来源，重新完整解压后使用官方直连。"
+        }
         if ($detail -match '(?m)^(ModuleNotFoundError|ImportError):.*\b_?tkinter\b') { throw "Python 缺少 Tk 组件。请使用包含 Tk 的 Python 3.13。" }
         if ($detail -match 'ModuleNotFoundError|ImportError') { throw "画布依赖缺失或无法加载。" }
         throw $Failure

@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import shutil
 import site
+import sys
 import subprocess
 import tempfile
 import unittest
@@ -106,6 +107,24 @@ if os.name == "nt":
             (packages / "test.pth").write_text("\n".join(site.getsitepackages()), encoding="utf-8")
             self.launch(0)
             self.assertFalse((self.root / ".packages").exists())
+
+        def test_dependency_hash_failure_explained_before_retry(self):
+            source = (self.root / "bootstrap.ps1").read_text(encoding="utf-8-sig")
+            functions = source[:source.index("function Assert-CanvasEnvironment")]
+            probe = self.root / "probe.ps1"
+            probe.write_text(functions + """
+Invoke-SetupStep $env:TEST_PYTHON @("-I", "-c", "print('WARN Skipping file for pillow: old'); print('Hash mismatch for wheel'); exit(1)") "fallback"
+""", encoding="utf-8-sig")
+            result = subprocess.run(
+                [str(self.shell), "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command",
+                 'try { & .\\probe.ps1 } catch { Add-Content -LiteralPath bootstrap.log -Value $_.Exception.Message -Encoding UTF8; exit 1 }'],
+                cwd=self.root, env=dict(self.env, TEST_PYTHON=sys.executable), capture_output=True, timeout=30,
+            )
+            self.assertEqual(result.returncode, 1, result)
+            log = self.log.read_text(encoding="utf-8-sig")
+            self.assertIn("Hash mismatch for wheel", log)
+            self.assertIn("校验清单不一致", log)
+            self.assertNotIn("WARN Skipping file", log)
 
         def test_corrupt_archive_never_runs_or_publishes(self):
             cache = self.root / ".packages"
