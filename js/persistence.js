@@ -1,18 +1,37 @@
 // Canvas persistence helpers: storage writes, save-state labels, and JSON backup.
 // DOM-free so save failures and restores can be exercised in Node.
+//
+// 存档安全层：加载结果分级（EMPTY / VALID / INVALID_JSON / INVALID_STRUCTURE / READ_FAILED），
+// 损坏时进入粘性写入保护，所有写入入口都不再触碰原始键，原始字符串可逐字节导出。
 
+export const STORAGE_KEY = "telaBoards";
+export const RECOVERY_KEY = "telaBoards.recovery";
 export const BACKUP_KIND = "tela-canvas-backup";
 export const BACKUP_VERSION = 1;
 export const BACKUP_NOTE =
   "仅备份画布结构、节点参数和素材引用路径，不包含图片、视频、音频等媒体文件。";
 
+export const LOAD_STATUS = Object.freeze({
+  EMPTY: "EMPTY",
+  VALID: "VALID",
+  INVALID_JSON: "INVALID_JSON",
+  INVALID_STRUCTURE: "INVALID_STRUCTURE",
+  READ_FAILED: "READ_FAILED",
+});
+
+const PROTECTED_STATUSES = new Set([
+  LOAD_STATUS.INVALID_JSON,
+  LOAD_STATUS.INVALID_STRUCTURE,
+  LOAD_STATUS.READ_FAILED,
+]);
+
+// 只有读不到、读坏了才禁止写；EMPTY/VALID 都是可写状态。
+export function isWriteProtected(status) {
+  return PROTECTED_STATUSES.has(status);
+}
+
 export function writeBoards(storage, db) {
-  try {
-    storage.setItem("telaBoards", JSON.stringify(db));
-    return { ok: true };
-  } catch (error) {
-    return { ok: false, error };
-  }
+  return writeArchive(storage, db, STORAGE_KEY);
 }
 
 export function saveLabel(savedAt = 0) {
@@ -88,4 +107,328 @@ export function parseBackup(raw) {
     });
   }
   return { ok: true, boards, exportedAt: data.exportedAt || "" };
+}
+
+// ---------- 存档读取与状态分类 ----------
+
+const isPlainObject = (v) => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+const isText = (v) => typeof v === "string" && v.length > 0;
+
+function describe(error) {
+  if (!error) return "unknown error";
+  return error.message || String(error);
+}
+
+function resolveStorage(storage) {
+  if (storage) return storage;
+  try {
+    return globalThis.localStorage || null;
+  } catch {
+    return null;
+  }
+}
+
+function finiteOr(value, fallback) {
+  const n = typeof value === "number" ? value : Number(value);
+  return Number.isFinite(n) ? n : fallback;
+}
+
+// 每个 storage + 键记录最近一次加载/写入的状态，用于粘性写入保护。
+const archiveStates = new WeakMap();
+
+function stateOf(storage, key) {
+  if (!storage || typeof storage !== "object") return null;
+  return archiveStates.get(storage)?.get(key) ?? null;
+}
+
+function rememberState(storage, key, status) {
+  if (!storage || typeof storage !== "object") return;
+  let byKey = archiveStates.get(storage);
+  if (!byKey) {
+    byKey = new Map();
+    archiveStates.set(storage, byKey);
+  }
+  byKey.set(key, { status, at: Date.now() });
+}
+
+function protectionError(status, detail) {
+  const base =
+    {
+      [LOAD_STATUS.INVALID_JSON]: "本地存档不是有效 JSON，已暂停自动保存以保护原始内容",
+      [LOAD_STATUS.INVALID_STRUCTURE]: "本地存档结构异常，已暂停自动保存以保护原始内容",
+      [LOAD_STATUS.READ_FAILED]: "无法读取本地存档，已暂停保存",
+    }[status] || "本地存档不可写";
+  const error = new Error(detail ? `${base}（${detail}）` : base);
+  error.reason = "PROTECTED";
+  error.status = status;
+  return error;
+}
+
+// 原样返回 getItem 的字符串；只有键不存在（null/undefined）才算 EMPTY。
+export function readRawArchive(storage, key = STORAGE_KEY) {
+  const target = resolveStorage(storage);
+  if (!target || typeof target.getItem !== "function") {
+    return { ok: false, raw: null, error: "storage-unavailable" };
+  }
+  let raw;
+  try {
+    raw = target.getItem(key);
+  } catch (error) {
+    return { ok: false, raw: null, error: describe(error) };
+  }
+  return { ok: true, raw: raw === null || raw === undefined ? null : String(raw), error: null };
+}
+
+// 只拦无法安全表示的损坏；可修复问题交给 normalizeBoardArchive。
+export function validateBoardArchive(value) {
+  if (!isPlainObject(value)) return { ok: false, issues: ["root-not-object"] };
+  if (!Array.isArray(value.boards)) return { ok: false, issues: ["boards-not-array"] };
+  // 空 boards 无法区分"写了一半"和"用户清空"，一旦放行会被默认画布覆盖并丢未知顶层字段。
+  if (!value.boards.length) return { ok: false, issues: ["boards-empty"] };
+  for (let i = 0; i < value.boards.length; i += 1) {
+    const board = value.boards[i];
+    if (!isPlainObject(board)) return { ok: false, issues: [`board-${i}-not-object`] };
+    if (!Array.isArray(board.nodes)) return { ok: false, issues: [`board-${i}-nodes-not-array`] };
+    const seen = new Set();
+    for (let j = 0; j < board.nodes.length; j += 1) {
+      const node = board.nodes[j];
+      const at = `board-${i}-node-${j}`;
+      if (!isPlainObject(node)) return { ok: false, issues: [`${at}-not-object`] };
+      if (!isText(node.id)) return { ok: false, issues: [`${at}-id-missing`] };
+      if (seen.has(node.id)) return { ok: false, issues: [`${at}-id-duplicate`] };
+      seen.add(node.id);
+      if (!isText(node.k)) return { ok: false, issues: [`${at}-kind-missing`] };
+      if (node.links !== undefined && node.links !== null && !Array.isArray(node.links)) {
+        return { ok: false, issues: [`${at}-links-not-array`] };
+      }
+      if (node.p !== undefined && node.p !== null && !isPlainObject(node.p)) {
+        return { ok: false, issues: [`${at}-p-not-object`] };
+      }
+    }
+  }
+  return { ok: true, issues: [] };
+}
+
+function normalizeNode(node, known, issues, at) {
+  const out = { ...node };
+  const x = finiteOr(out.x, null);
+  const y = finiteOr(out.y, null);
+  if (x !== out.x) issues.push(`${at}.x`);
+  if (y !== out.y) issues.push(`${at}.y`);
+  out.x = x ?? 0;
+  out.y = y ?? 0;
+  if (!isPlainObject(out.p)) {
+    if (out.p !== undefined && out.p !== null) issues.push(`${at}.p`);
+    out.p = {};
+  }
+  if (!Array.isArray(out.links)) {
+    if (out.links !== undefined && out.links !== null) issues.push(`${at}.links`);
+    out.links = [];
+    return out;
+  }
+  const links = [];
+  for (const id of out.links) {
+    if (typeof id !== "string" || !known.has(id) || links.includes(id)) {
+      issues.push(`${at}.links.dangling`);
+      continue;
+    }
+    links.push(id);
+  }
+  out.links = links;
+  return out;
+}
+
+function normalizeBoard(board, issues, i) {
+  const known = new Set(board.nodes.map((n) => n.id));
+  const out = {
+    ...board,
+    nodes: board.nodes.map((n, j) => normalizeNode(n, known, issues, `board-${i}.node-${j}`)),
+  };
+  if (typeof out.title !== "string") {
+    issues.push(`board-${i}.title`);
+    out.title = "";
+  }
+  for (const key of ["z", "x", "y"]) {
+    const v = finiteOr(out[key], null);
+    if (v !== out[key]) issues.push(`board-${i}.${key}`);
+    out[key] = v ?? (key === "z" ? 1 : 0);
+  }
+  return out;
+}
+
+// 返回新对象，未知字段原样保留，输入不被修改。
+export function normalizeBoardArchive(value) {
+  const issues = [];
+  const db = { ...value, boards: value.boards.map((board, i) => normalizeBoard(board, issues, i)) };
+  const rawIndex = finiteOr(db.index, null);
+  const last = Math.max(0, db.boards.length - 1);
+  const index = rawIndex === null ? 0 : Math.min(Math.max(0, Math.trunc(rawIndex)), last);
+  if (index !== db.index) issues.push("index-normalized");
+  db.index = index;
+  return { db, issues, repaired: issues.length > 0 };
+}
+
+// raw 为 null 才是 EMPTY；空字符串/纯空白走 JSON 解析失败，JSON 合法但结构不对走结构错误。
+export function inspectBoardArchive(raw) {
+  if (raw === null || raw === undefined) {
+    return { status: LOAD_STATUS.EMPTY, raw: null, db: null, issues: [], error: null };
+  }
+  const text = typeof raw === "string" ? raw : String(raw);
+  let parsed;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    return { status: LOAD_STATUS.INVALID_JSON, raw: text, db: null, issues: [], error: describe(error) };
+  }
+  const check = validateBoardArchive(parsed);
+  if (!check.ok) {
+    return {
+      status: LOAD_STATUS.INVALID_STRUCTURE,
+      raw: text,
+      db: null,
+      issues: check.issues,
+      error: check.issues[0] || null,
+    };
+  }
+  const { db, issues } = normalizeBoardArchive(parsed);
+  return { status: LOAD_STATUS.VALID, raw: text, db, issues, error: null };
+}
+
+// ---------- 写入保护 ----------
+
+function writeArchive(storage, db, key) {
+  const state = stateOf(storage, key);
+  if (state && isWriteProtected(state.status)) {
+    return { ok: false, reason: "PROTECTED", status: state.status, error: protectionError(state.status) };
+  }
+  // 未加载过也先看现有存档，损坏就绝不覆盖，并把保护态记下来。
+  if (!state) {
+    const read = readRawArchive(storage, key);
+    if (!read.ok) {
+      rememberState(storage, key, LOAD_STATUS.READ_FAILED);
+      return {
+        ok: false,
+        reason: "PROTECTED",
+        status: LOAD_STATUS.READ_FAILED,
+        error: protectionError(LOAD_STATUS.READ_FAILED, read.error),
+      };
+    }
+    if (read.raw !== null) {
+      const inspected = inspectBoardArchive(read.raw);
+      if (isWriteProtected(inspected.status)) {
+        rememberState(storage, key, inspected.status);
+        return {
+          ok: false,
+          reason: "PROTECTED",
+          status: inspected.status,
+          error: protectionError(inspected.status, inspected.error),
+        };
+      }
+    }
+  }
+  const check = validateBoardArchive(db);
+  if (!check.ok) {
+    return {
+      ok: false,
+      reason: "INVALID_DB",
+      status: state?.status ?? null,
+      error: new Error(`画布结构不合法，未写入：${check.issues[0]}`),
+    };
+  }
+  const target = resolveStorage(storage);
+  if (!target || typeof target.setItem !== "function") {
+    rememberState(storage, key, LOAD_STATUS.READ_FAILED);
+    return {
+      ok: false,
+      reason: "PROTECTED",
+      status: LOAD_STATUS.READ_FAILED,
+      error: protectionError(LOAD_STATUS.READ_FAILED, "storage-unavailable"),
+    };
+  }
+  try {
+    target.setItem(key, JSON.stringify(db));
+  } catch (error) {
+    return { ok: false, reason: "WRITE_FAILED", status: state?.status ?? null, error };
+  }
+  rememberState(storage, key, LOAD_STATUS.VALID);
+  return { ok: true, status: LOAD_STATUS.VALID };
+}
+
+export class BoardArchive {
+  constructor(storage = null, { key = STORAGE_KEY, recoveryKey = RECOVERY_KEY } = {}) {
+    this.storage = storage;
+    this.key = key;
+    this.recoveryKey = recoveryKey;
+    this.result = null;
+    this.load();
+  }
+
+  get status() {
+    return this.result?.status ?? null;
+  }
+
+  get issues() {
+    return this.result?.issues ?? [];
+  }
+
+  get db() {
+    return this.result?.db ?? null;
+  }
+
+  get raw() {
+    return this.result?.raw ?? null;
+  }
+
+  get protected() {
+    return isWriteProtected(this.status);
+  }
+
+  load() {
+    const read = readRawArchive(this.storage, this.key);
+    if (!read.ok) {
+      this.result = {
+        status: LOAD_STATUS.READ_FAILED,
+        raw: null,
+        db: null,
+        issues: [],
+        error: read.error,
+      };
+    } else {
+      this.result = inspectBoardArchive(read.raw);
+    }
+    rememberState(this.storage, this.key, this.result.status);
+    return this.result;
+  }
+
+  save(db) {
+    return writeArchive(this.storage, db, this.key);
+  }
+
+  // 原始字符串原样返回：不解析、不重排、不格式化、不截断。
+  exportRaw() {
+    const raw = this.result?.raw;
+    return typeof raw === "string" ? raw : null;
+  }
+
+  // 仅保护态可用，且只在调用方显式触发时写独立键，绝不动原键。
+  preserveProtectedCopy(raw = null) {
+    if (!this.protected) return { ok: false, reason: "NOT_PROTECTED" };
+    const payload = typeof raw === "string" ? raw : this.exportRaw();
+    if (payload === null) return { ok: false, reason: "NO_RAW" };
+    const target = resolveStorage(this.storage);
+    if (!target || typeof target.setItem !== "function") {
+      return { ok: false, reason: "READ_FAILED", error: "storage-unavailable" };
+    }
+    try {
+      target.setItem(this.recoveryKey, payload);
+    } catch (error) {
+      return { ok: false, reason: "WRITE_FAILED", error: describe(error) };
+    }
+    return { ok: true, key: this.recoveryKey };
+  }
+}
+
+export function loadBoardArchive(storage, options) {
+  const archive = new BoardArchive(storage, options);
+  return { ...archive.result, protected: archive.protected };
 }

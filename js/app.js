@@ -100,7 +100,8 @@ import {
   validateUpstreamReady,
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
-import { createBackup, parseBackup, saveLabel, writeBoards } from "./persistence.js";
+import { BoardArchive, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
+import { mountRecoveryUI } from "./board-recovery-ui.js";
 import {
   claimNotice,
   createJobLoop,
@@ -167,12 +168,57 @@ window.addEventListener("unhandledrejection", (e) => {
 // ---------- Core Deep Module Instances ----------
 
 const statusStore = new EngineStatusStore(api, names);
-let initialDb = null;
-try {
-  initialDb = JSON.parse(localStorage.telaBoards || "null");
-} catch {
-  initialDb = null;
+
+// ---------- Storage Boundary ----------
+// 存档只有一条读写路径：加载分级与粘性写入保护都在 persistence.js 内完成。
+// 保护态（INVALID_JSON / INVALID_STRUCTURE / READ_FAILED）下原始键一个字节都不落盘。
+//
+// window.localStorage 的**访问器本身**就可能抛 SecurityError（站点数据被禁用、
+// 无 allow-same-origin 的沙箱 iframe）。拿不到真实 storage 时交给 BoardArchive
+// 一个"三个方法全抛"的桩：加载分级落到 READ_FAILED，由恢复面板接管，
+// 而不是整个模块停在 import 阶段（window.telaCanvas 缺失、无恢复入口）。
+function getSafeStorage() {
+  try {
+    const storage = window.localStorage;
+    storage.getItem("__tela_probe__");
+    return storage;
+  } catch {
+    return null;
+  }
 }
+
+function createBlockedStorage() {
+  const blocked = () => {
+    throw new DOMException("localStorage is not available", "SecurityError");
+  };
+  return { getItem: blocked, setItem: blocked, removeItem: blocked };
+}
+
+const safeStorage = getSafeStorage();
+
+// 偏好读写统一走安全通道：读失败退回默认值，写失败只影响本次会话。
+function readPref(key, fallback) {
+  try {
+    return safeStorage?.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+function writePref(key, value) {
+  try {
+    safeStorage?.setItem(key, value);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const boardStorage = safeStorage || createBlockedStorage();
+const archive = new BoardArchive(boardStorage);
+let loadResult = archive.load();
+let loadStatus = archive.status;
+const initialDb = loadStatus === LOAD_STATUS.VALID ? archive.db : null;
 const store = new BoardStore(initialDb);
 const get = (id) => store.getNode(id);
 const el = (n) => (n ? document.getElementById(n.id) : null);
@@ -185,27 +231,64 @@ let pendingMenu = null;
 let gestureId = null;
 
 // Decoupled persistence & pressure preflight via BoardStore change subscription.
+// 所有写入口（fit / zoom / 拖动 / 增删 / 改参 / 异步回调 / pagehide / 启动修复）都汇聚到这里。
 let saveFailed = false;
+let saveBlocked = Boolean(archive.protected);
+let blockedWrites = 0;
 let lastSavedAt = 0;
 let saveWarnedAt = 0;
+let reloading = false;
+let recoveryUI = null;
+
+const currentIsTemp = () => Boolean(store.current?.temp);
+
+// 临时画布不进存档：序列化前剔除，index 钳制到剩余画布范围。
+function archivePayload() {
+  const db = store.db;
+  if (!db.boards.some((b) => b.temp)) return db;
+  const boards = db.boards.filter((b) => !b.temp);
+  return { ...db, index: Math.max(0, Math.min(db.index, boards.length - 1)), boards };
+}
 
 function renderSaveState(error) {
   const box = $("#saved");
   if (!box) return;
-  box.dataset.state = saveFailed ? "failed" : "saved";
-  const text = saveFailed ? "未保存 · 重试" : saveLabel(lastSavedAt);
+  const onTemp = currentIsTemp();
+  box.dataset.state = saveBlocked ? "blocked" : onTemp ? "temp" : saveFailed ? "failed" : "saved";
+  const text = saveBlocked
+    ? "保护模式 · 未写入"
+    : onTemp
+      ? "临时画布 · 未写入"
+      : saveFailed
+        ? "未保存 · 重试"
+        : saveLabel(lastSavedAt);
   if (box.textContent !== text) box.textContent = text;
-  box.title = saveFailed
-    ? `本地保存失败${error?.message ? "：" + error.message : ""}。编辑仍在当前页面，可重试或在画板菜单导出 JSON 备份。`
-    : "画布保存在当前浏览器，导出备份不包含媒体文件";
+  box.title = saveBlocked
+    ? "本地存档无法读取，已暂停自动保存以保护原始数据；点此打开恢复选项"
+    : saveFailed
+      ? `本地保存失败${error?.message ? "：" + error.message : ""}。编辑仍在当前页面，可重试或在画板菜单导出 JSON 备份。`
+      : "画布保存在当前浏览器，导出备份不包含媒体文件";
+  syncRecovery();
 }
 
 function persistBoard() {
-  const result = writeBoards(localStorage, store.db);
-  saveFailed = !result.ok;
-  if (result.ok) lastSavedAt = Date.now();
+  if (reloading) return false;
+  const result = archive.save(archivePayload());
+  if (result.ok) {
+    saveFailed = false;
+    saveBlocked = false;
+    lastSavedAt = Date.now();
+  } else if (result.reason === "PROTECTED") {
+    saveFailed = false;
+    saveBlocked = true;
+    blockedWrites += 1;
+    loadStatus = archive.status;
+  } else {
+    saveFailed = true;
+    saveBlocked = false;
+  }
   renderSaveState(result.error);
-  if (!result.ok && Date.now() - saveWarnedAt > 15000) {
+  if (!result.ok && !saveBlocked && Date.now() - saveWarnedAt > 15000) {
     saveWarnedAt = Date.now();
     toast("本地保存失败，画布仍在当前页面 · 点顶栏「未保存」重试，或在画板菜单导出备份");
   }
@@ -213,6 +296,12 @@ function persistBoard() {
 }
 
 function retrySave() {
+  if (saveBlocked || archive.protected) {
+    destroyRecovery();
+    ensureRecovery();
+    toast("本地存档暂不可写 · 请先在恢复面板导出备份或打开临时画布");
+    return;
+  }
   if (persistBoard()) {
     queuePressure();
     return toast("已保存到当前浏览器");
@@ -225,6 +314,161 @@ function save() {
   queuePressure();
 }
 store.onChange(() => save());
+
+// ---------- Recovery panel (js/board-recovery-ui.js) ----------
+
+// app 拥有容器；D 只在容器内渲染，并自行注入 scoped <style>（不改 index.html）。
+const recoveryHost = document.createElement("section");
+recoveryHost.id = "tela-recovery";
+recoveryHost.hidden = true;
+document.body.append(recoveryHost);
+
+const PROTECTION_TEXT = {
+  INVALID_JSON: {
+    title: "本地存档无法解析",
+    message:
+      "上次的画布存档不是合法 JSON。已停止自动保存，原始内容保持原样、没有被覆盖。建议先导出备份，再新建临时画布继续工作。",
+  },
+  INVALID_STRUCTURE: {
+    title: "本地存档结构异常",
+    message:
+      "存档能解析，但不是画布数据结构。已停止自动保存以免覆盖原始内容。建议先导出备份，再新建临时画布继续工作。",
+  },
+  READ_FAILED: {
+    title: "无法读取本地存储",
+    message:
+      "浏览器拒绝访问本地存储（可能被策略禁用或处于隐私模式）。当前改动只存在内存里，刷新会丢失。",
+  },
+};
+
+function recoveryState() {
+  const copy = PROTECTION_TEXT[loadStatus] || {
+    title: "存档状态异常",
+    message: "本地存档当前不可写，请先导出备份。",
+  };
+  const raw = archive.exportRaw();
+  return {
+    status: loadStatus,
+    protected: Boolean(archive.protected),
+    saveState: currentIsTemp() ? "temp" : saveBlocked ? "blocked" : saveFailed ? "quota" : "saved",
+    title: copy.title,
+    message: copy.message,
+    detail: loadResult?.error || (loadResult?.issues || []).join(" / "),
+    rawBytes: raw ? raw.length : 0,
+    attempts: blockedWrites,
+    tempBoards: store.db.boards.filter((b) => b.temp).length,
+    canRetryRead: true,
+    canExportRaw: Boolean(raw),
+    canStartTempCanvas: true,
+  };
+}
+
+let recoveryKey = "";
+
+function ensureRecovery() {
+  if (recoveryUI) return recoveryUI;
+  recoveryUI = mountRecoveryUI({
+    container: recoveryHost,
+    state: recoveryState(),
+    callbacks: {
+      onRetryRead: reloadArchive,
+      onExportRaw: exportRawArchive,
+      onStartTempCanvas: openTempCanvas,
+    },
+  });
+  recoveryKey = "";
+  return recoveryUI;
+}
+
+// 只在状态指纹变化时 update()，避免轮询写入把面板反复重渲染。
+function syncRecovery(force = false) {
+  if (!recoveryUI) {
+    if (archive.protected) ensureRecovery();
+    return;
+  }
+  const next = recoveryState();
+  const key = [
+    next.status,
+    next.protected,
+    next.saveState,
+    next.rawBytes,
+    next.attempts,
+    next.tempBoards,
+  ].join("|");
+  if (!force && key === recoveryKey) return;
+  recoveryKey = key;
+  recoveryUI.update(next);
+}
+
+function destroyRecovery() {
+  if (!recoveryUI) return;
+  recoveryUI.destroy();
+  recoveryUI = null;
+  recoveryKey = "";
+}
+
+// 原始串逐字节下载：不 parse、不 re-stringify、不 pretty-print。
+function exportRawArchive() {
+  const raw = archive.exportRaw();
+  if (typeof raw !== "string" || !raw) throw new Error("没有可导出的原始存档");
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([raw], { type: "text/plain;charset=utf-8" }));
+  a.download = `tela-canvas-raw-${new Date().toISOString().slice(0, 19).replaceAll(":", "-")}.json`;
+  a.rel = "noopener";
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return true;
+}
+
+function openTempCanvas() {
+  if (!currentIsTemp()) {
+    const board = createBoard("video", uid, names);
+    board.temp = true;
+    board.title = `${board.title} · 临时`;
+    store.db.boards.push(board);
+    changeBoard(store.db.boards.length - 1);
+    fit();
+  }
+  renderSaveState();
+  return true;
+}
+
+function swapBoardDb(db) {
+  reloading = true;
+  const fresh = new BoardStore(db);
+  for (const b of fresh.db.boards) repairLegacyBoard(b);
+  store.db = fresh.db;
+  store.undoStack.clear();
+  selected = null;
+  marked.clear();
+  drag = temp = null;
+  panel.hidden = true;
+  draw();
+  if (!store.current.x) fit();
+  reloading = false;
+  lines();
+}
+
+async function reloadArchive() {
+  loadResult = archive.load();
+  loadStatus = archive.status;
+  if (archive.protected) {
+    syncRecovery(true);
+    throw new Error("本地存档仍然无法读取");
+  }
+  swapBoardDb(archive.db);
+  saveFailed = false;
+  saveBlocked = false;
+  lastSavedAt = 0;
+  blockedWrites = 0;
+  renderSaveState();
+  destroyRecovery();
+  toast(
+    loadStatus === LOAD_STATUS.EMPTY ? "本地没有存档 · 已从空白画布继续" : "已重新载入本地存档",
+  );
+}
 
 function snapshot() {
   store.snapshot();
@@ -467,12 +711,12 @@ function dockToolbar(side) {
   togglePositions(false);
 }
 
-dockToolbar(localStorage.telaDock || "bottom");
+dockToolbar(readPref("telaDock") || "bottom");
 $("#dock").addEventListener("click", () => togglePositions(positions.hidden));
 positions.addEventListener("click", (event) => {
   const side = event.target.closest("button")?.dataset.side;
   if (!side) return;
-  localStorage.telaDock = side;
+  writePref("telaDock", side);
   dockToolbar(side);
   $("#dock").focus({ preventScroll: true });
 });
@@ -1433,7 +1677,7 @@ function draw() {
   monitorBatch();
   for (const n of B.nodes) {
     const a = el(n);
-    if (localStorage.grabMode !== "title") {
+    if (readPref("grabMode") !== "title") {
       a.insertAdjacentHTML(
         "afterbegin",
         '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>',
@@ -1827,7 +2071,7 @@ view.addEventListener("pointerdown", (e) => {
     return;
   }
   const port = e.target.closest(".port");
-  const handle = e.target.closest(localStorage.grabMode === "title" ? ".title" : ".dragBand");
+  const handle = e.target.closest(readPref("grabMode") === "title" ? ".title" : ".dragBand");
   if (port) {
     selectNodes([n.id]);
     temp = { n, reverse: !!e.target.closest(".in") };
@@ -2267,10 +2511,10 @@ async function pollNode(n, board) {
     if (automatic.length === 1 && n.url) {
       const key = `tela-chain-${res.jobId}-${automatic[0].id}`;
       await navigator.locks.request(key, async () => {
-        if (res.jobId && localStorage.getItem(key)) return;
+        if (res.jobId && readPref(key)) return;
         await runNode(automatic[0].id, board);
         const child = board.nodes.find((x) => x.id === automatic[0].id);
-        if (res.jobId && child?.job) localStorage.setItem(key, "1");
+        if (res.jobId && child?.job) writePref(key, "1");
       });
     } else if (automatic.length > 1) {
       toast("多个自动分支，请手动选择一个启动");
@@ -2297,14 +2541,14 @@ const schemeMedia = matchMedia("(prefers-color-scheme: dark)");
 let lastPaint = null;
 
 function fontSize(size) {
-  localStorage.telaSize = size;
+  writePref("telaSize", size);
   rootUI.style.setProperty("--size", size + "px");
   if ($("#fontNum")) $("#fontNum").textContent = size + " px";
   requestAnimationFrame(lines);
 }
 
 function background(mode) {
-  localStorage.background = mode;
+  writePref("background", mode);
   view.style.backgroundImage = mode === "plain" ? "none" : "";
 }
 
@@ -2342,8 +2586,9 @@ function renderPaint() {
 
 function applyPalette(k) {
   if (!Object.hasOwn(PALETTES, k)) k = "graphite";
-  rootUI.dataset.palette = localStorage.canvasPalette = k;
-  rootUI.dataset.art = localStorage.telaArt || "on";
+  rootUI.dataset.palette = k;
+  writePref("canvasPalette", k);
+  rootUI.dataset.art = readPref("telaArt", "on") || "on";
   document.querySelectorAll("[data-swatch]").forEach((a) => {
     a.setAttribute("aria-pressed", String(a.dataset.swatch === k));
   });
@@ -2352,7 +2597,7 @@ function applyPalette(k) {
 }
 
 function setTheme(mode) {
-  localStorage.themeChoice = mode;
+  writePref("themeChoice", mode);
   rootUI.dataset.theme = mode === "system" ? (schemeMedia.matches ? "dark" : "light") : mode;
   renderPaint();
   if ($("#paintEditor")?.open) paintPanel();
@@ -2396,7 +2641,12 @@ function updatePaintInputs() {
 }
 
 function savePaint(p) {
-  localStorage.setItem(paintKey(), JSON.stringify(cleanPaint(p)));
+  const payload = JSON.stringify(cleanPaint(p));
+  try {
+    localStorage.setItem(paintKey(), payload);
+  } catch {
+    toast("外观配色无法写入本地存储");
+  }
   renderPaint();
   if ($("#paintEditor")?.open) updatePaintInputs();
 }
@@ -2481,9 +2731,9 @@ function paintPanel() {
   updatePaintInputs();
 }
 
-applyPalette(localStorage.canvasPalette);
-schemeMedia.addEventListener("change", () => setTheme(localStorage.themeChoice || "system"));
-setTheme(localStorage.themeChoice || "system");
+applyPalette(readPref("canvasPalette"));
+schemeMedia.addEventListener("change", () => setTheme(readPref("themeChoice") || "system"));
+setTheme(readPref("themeChoice") || "system");
 
 // ---------- Preferences, Native Studio Iframe, LLM Provider, Memory ----------
 
@@ -2538,12 +2788,12 @@ function preferences() {
     "preferences",
     "全局设置",
     `<div class="prefTabs"><button data-action="pref-tab" data-arg="0">外观</button><button data-action="pref-tab" data-arg="1">提示词模型</button><button data-action="pref-tab" data-arg="2">Tela Studio</button><button data-action="pref-tab" data-arg="3">环境安装</button></div>
-    <section><label>明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, localStorage.themeChoice || "system")}</select>
+    <section><label>明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select>
     <label>主题皮肤</label><div class="swatches skins">${Object.entries(PALETTES)
       .slice(4)
       .map(
         ([k, v]) =>
-          `<button data-swatch="${k}" data-action="apply-palette" data-arg="${k}" aria-pressed="${localStorage.canvasPalette === k}"><i></i>${v}</button>`,
+          `<button data-swatch="${k}" data-action="apply-palette" data-arg="${k}" aria-pressed="${readPref("canvasPalette") === k}"><i></i>${v}</button>`,
       )
       .join("")}</div>
     <label class="artSetting"><input type="checkbox" ${rootUI.dataset.art === "on" ? "checked" : ""} data-change="toggle-art"> 显示画布装饰</label>
@@ -2551,14 +2801,14 @@ function preferences() {
       .slice(0, 4)
       .map(
         ([k, v]) =>
-          `<button data-swatch="${k}" data-action="apply-palette" data-arg="${k}" aria-pressed="${localStorage.canvasPalette === k}"><i></i>${v}</button>`,
+          `<button data-swatch="${k}" data-action="apply-palette" data-arg="${k}" aria-pressed="${readPref("canvasPalette") === k}"><i></i>${v}</button>`,
       )
       .join("")}</div>
     <details id="paintEditor"><summary>自定义配色与动效 <small id="paintLabel"></small></summary><div id="paintContent"></div></details>
-    <label>界面字号　<b id="fontNum">${localStorage.telaSize || 16} px</b></label><input type="range" min="14" max="22" value="${localStorage.telaSize || 16}" data-input="font-size">
+    <label>界面字号　<b id="fontNum">${readPref("telaSize", 16)} px</b></label><input type="range" min="14" max="22" value="${readPref("telaSize", 16)}" data-input="font-size">
     <label>工具栏位置</label><select data-change="dock-side">${optionsHtml({ top: "上方", bottom: "下方", left: "左侧", right: "右侧" }, toolbar.dataset.side)}</select>
-    <label>拖动节点</label><select data-change="grab-mode">${optionsHtml({ band: "顶部专用拖动条", title: "整个标题栏（原方式）" }, localStorage.grabMode || "band")}</select>
-    <label>画布背景</label><select data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, localStorage.background || "dots")}</select>
+    <label>拖动节点</label><select data-change="grab-mode">${optionsHtml({ band: "顶部专用拖动条", title: "整个标题栏（原方式）" }, readPref("grabMode", "band"))}</select>
+    <label>画布背景</label><select data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, readPref("background") || "dots")}</select>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
     <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.4.15。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
@@ -2930,7 +3180,7 @@ function hardwarePanel() {
 }
 
 function floatStats(open) {
-  localStorage.monitorOpen = open ? "1" : "0";
+  writePref("monitorOpen", open ? "1" : "0");
   let box = $("#monitor");
   if (!open) {
     box?.remove();
@@ -2988,7 +3238,7 @@ window.addEventListener("resize", () => {
     floatStats(true);
   }
 });
-if (localStorage.monitorOpen === "1") floatStats(true);
+if (readPref("monitorOpen") === "1") floatStats(true);
 
 async function pollMetrics() {
   const d = await api("/metrics").catch(() => ({}));
@@ -4533,7 +4783,7 @@ document.addEventListener("change", async (e) => {
     case "set-theme": return setTheme(target.value);
     case "toggle-art": rootUI.dataset.art = localStorage.telaArt = target.checked ? "on" : "off"; return;
     case "dock-side": localStorage.telaDock = target.value; return dockToolbar(target.value);
-    case "grab-mode": localStorage.grabMode = target.value; return draw();
+    case "grab-mode": writePref("grabMode", target.value); return draw();
     case "bg-mode": return background(target.value);
     case "paint-one": return paintOne(prop, target.value);
     case "paint-hex": {
@@ -4633,13 +4883,15 @@ document.addEventListener(
 
 // ---------- Boot & Narrow Public Facade ----------
 
-fontSize(localStorage.telaSize || 16);
-background(localStorage.background || "dots");
+fontSize(readPref("telaSize", 16));
+background(readPref("background", "dots"));
 let repairedLegacy = false;
 for (const b of store.db.boards) {
   if (repairLegacyBoard(b)) repairedLegacy = true;
 }
 if (repairedLegacy) persistBoard();
+// 读档损坏：先挂恢复面板，界面照常渲染但写入一律被保护拦截。
+if (archive.protected) ensureRecovery();
 
 const workObserver = new ResizeObserver((entries) => {
   for (const { target } of entries) {
@@ -4682,13 +4934,29 @@ window.telaCanvas = {
   setDirectorPorts: (overrides) => Object.assign(director.ports, overrides),
   getElement: (n) => el(n),
   statusStore,
+  storage: {
+    status: () => ({
+      load: loadStatus,
+      protected: Boolean(archive.protected),
+      blocked: saveBlocked,
+      failed: saveFailed,
+      blockedWrites,
+      tempBoards: store.db.boards.filter((b) => b.temp).length,
+    }),
+    retry: retrySave,
+    reload: reloadArchive,
+    tempBoard: openTempCanvas,
+    exportRaw: () => archive.exportRaw(),
+  },
 };
 
 draw();
 if (!store.current.x) fit();
+// 启动期默认适配不算用户改动，避免保护态误报「有改动尚未写入」。
+blockedWrites = 0;
 refreshAll();
 pollMetrics();
 jobLoop.start();
 repairPaths().catch(() => toast("目录服务未连接，请重新双击启动画布"));
-if (localStorage.telaPendingModels) setupView.pollModels();
+if (readPref("telaPendingModels")) setupView.pollModels();
 renderSaveState();
