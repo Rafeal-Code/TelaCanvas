@@ -6,6 +6,14 @@ export function inspectorPan(rect, left, right) {
   return Math.max(left + visibleWidth - rect.right, Math.min(0, right - rect.right));
 }
 
+// If a small, fully visible graph would just miss the available width, keep
+// its inputs in view. Never zoom out a large graph or reframe a zoomed-in detail.
+export function overviewScale(start, end, left, right, viewport) {
+  if (start < 0 || end > viewport || end <= start || right <= left) return 1;
+  const ratio = (right - left) / (end - start);
+  return ratio >= 0.9 && ratio < 1 ? ratio : 1;
+}
+
 // Only the visible pair mounts media, regardless of the length of the take stack.
 export function takeWindow(count, current) {
   const start = Math.max(0, Math.min(count - 2, current - 1));

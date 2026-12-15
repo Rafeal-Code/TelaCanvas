@@ -637,6 +637,7 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   inset: 0;
 }
 #cards .oneRef button:hover { color: var(--key-text); }
+#cards .oneRef .missingThumb + button { display: none; }
 #cards .oneRef .missingThumb { width: var(--space-24); flex: none; }
 #cards article .status {
   --job-accent: var(--ink);

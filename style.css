@@ -2202,6 +2202,7 @@ body:has(> #batchStatus) #hint {
   --space-16: 64px;
   --space-24: 96px;
   --space-28: 112px;
+  --canvas-tint: light-dark(color-mix(in srgb, var(--key) 5%, transparent), color-mix(in srgb, var(--key) 12%, transparent));
   --shell-offset: calc(var(--space-16) + var(--space-6));
   --radius-panel: 20px;
   --radius-ctrl: 10px;
@@ -3002,6 +3003,13 @@ aside.historyView > .title {
 }
 :root body {
   --mut: var(--muted);
+}
+:root[data-palette="graphite"]:not([data-custom-canvas]) #view:not([data-plain])::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(ellipse at 16% 0%, var(--canvas-tint), transparent 72%);
 }
 :root body #view {
   background-image: radial-gradient(var(--dots) 0.85px, transparent 1px);

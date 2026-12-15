@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { inspectorPan, takeTray, takeWindow } from "../../js/inspector.js";
+import { inspectorPan, overviewScale, takeTray, takeWindow } from "../../js/inspector.js";
 
 test("参数侧栏只平移被遮住的节点，保留缩放并优先显示右侧操作", () => {
   assert.equal(inspectorPan({ width: 300, right: 750 }, 20, 900), 0);
@@ -8,6 +8,13 @@ test("参数侧栏只平移被遮住的节点，保留缩放并优先显示右�
   assert.equal(inspectorPan({ width: 300, right: 440 }, 400, 900), 260);
   assert.equal(inspectorPan({ width: 900, right: 650 }, 20, 600), -50);
   assert.equal(inspectorPan({ width: 300, right: 720 }, 20, 8), 0);
+});
+
+test("仅为本来完整显示、接近可用宽度的项目略微调小视图", () => {
+  assert.equal(overviewScale(100, 1100, 20, 960, 1200), 0.94);
+  assert.equal(overviewScale(100, 1100, 20, 770, 1200), 1);
+  assert.equal(overviewScale(-1, 999, 20, 980, 1200), 1);
+  assert.equal(overviewScale(30, 780, 20, 980, 1200), 1);
 });
 
 test("任意版本数量只加载当前版和邻近一版，旧版无预览也能选", () => {

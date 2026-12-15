@@ -176,6 +176,59 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await strip.locator("img").first().getAttribute("data-ref"), "f2", "调整编号同步到预览顺序");
   });
 
+  await caseRun("属性栏临时适配小画布，收起还原，手动变焦优先", async page => {
+    const view = () => page.evaluate(() => {
+      const { x, y, z } = window.telaCanvas.getBoard();
+      return [x, y, z];
+    });
+    const initial = await view();
+    const details = page.locator("#v1 [data-action=details]");
+    await details.click();
+    const bounds = await page.evaluate(() => {
+      const left = document.querySelector("#p1").getBoundingClientRect().left;
+      const end = document.querySelector("#v1").getBoundingClientRect().right;
+      const edge = document.querySelector("aside").getBoundingClientRect().left;
+      return [left, edge - end];
+    });
+    ok(bounds.every(n => n >= 16), "两侧都留出可见间距 " + bounds);
+    ok((await view())[2] < initial[2], "只略微缩小即可容纳全部输入");
+    await page.keyboard.press("Escape");
+    eq(JSON.stringify(await view()), JSON.stringify(initial), "自动平移和缩放可还原");
+    await details.click();
+    await page.locator('[data-action="actual-size"]').click();
+    await page.locator("aside [data-action=close-panel]").click();
+    eq((await view())[2], 1, "手动恢复原始大小后不再自动重置");
+    await page.route(base + "/lib/roots", route => route.fulfill({ json: [] }));
+    await page.locator("header [data-action=open-lib]").click();
+    await page.locator("#vault").waitFor();
+    await page.locator("#v1 .oneRef button").click();
+    ok(await page.evaluate(() => {
+      const card = document.querySelector("#f1").getBoundingClientRect();
+      return card.left >= document.querySelector("#vault").getBoundingClientRect().right && card.right <= innerWidth;
+    }), "定位参考素材时避开素材库");
+  }, { width: 1366, height: 800, zoom: 1, nodes: baseNodes().slice(0, 3).map(n =>
+    n.id === "v1" ? { ...n, x: 540, width: 560 } : n) });
+
+  await caseRun("工作流预览失败或迟到时保留当前参数", async page => {
+    await page.locator("#v1 [data-action=details]").click();
+    await page.locator("aside .nodeTools > summary").click();
+    const inspect = page.locator('aside [data-action="inspect"]');
+    const path = "**/t/api/preview-cmd";
+    await page.route(path, r => r.fulfill({ status: 502, json: { detail: "offline" } }));
+    await inspect.click();
+    await page.locator("#toast").filter({ hasText: "暂时无法查看工作流" }).waitFor({ timeout: 4000 });
+    ok(await inspect.isEnabled(), "请求失败后仍可重试");
+    const pending = new Promise(resolve => page.route(path, resolve, { times: 1 }));
+    await inspect.click();
+    const request = await pending;
+    ok(await inspect.isDisabled(), "请求期间防止重复操作");
+    await page.locator('#v1 [data-field-key="aspect"]').selectOption("9:16");
+    await request.fulfill({ json: { ok: true } });
+    await page.locator("#toast").filter({ hasText: "参数已改变" }).waitFor({ timeout: 4000 });
+    eq(await page.locator("aside.editor").getAttribute("data-node"), "v1", "迟到结果不替换侧栏");
+    eq(await page.locator('#v1 [data-field-key="aspect"]').inputValue(), "9:16", "保留新画幅");
+  }, { nodes: baseNodes().slice(0, 3).map(n => n.id === "v1" ? { ...n, links: [] } : n) });
+
   await caseRun("节点按用途命名并带类型行", async (page) => {
     const titles = await page.$$eval("#cards article .titles", (list) =>
       list.map((x) => [x.querySelector("b").textContent.trim(), x.querySelector(".nodeType").textContent.trim()]),

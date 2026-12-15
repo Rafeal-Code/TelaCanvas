@@ -94,7 +94,7 @@ import {
   takeVerdict,
 } from "./takes.js";
 import { compareTakes } from "./take-compare.js";
-import { inspectorPan, takeTray } from "./inspector.js";
+import { inspectorPan, overviewScale, takeTray } from "./inspector.js";
 import {
   applyVoiceDurations,
   cuesFromTimeline,
@@ -2101,8 +2101,12 @@ window.addEventListener("pageshow", (event) => {
 });
 
 function zoom(s, x = view.clientWidth / 2, y = view.clientHeight / 2) {
+  zoomTo(store.current.z * s, x, y);
+}
+
+function zoomTo(scale, x = view.clientWidth / 2, y = view.clientHeight / 2) {
   const B = store.current;
-  const z = Math.min(2.4, Math.max(0.12, B.z * s));
+  const z = Math.min(2.4, Math.max(0.12, scale));
   B.x = x - ((x - B.x) * z) / B.z;
   B.y = y - ((y - B.y) * z) / B.z;
   B.z = z;
@@ -2934,6 +2938,7 @@ function fontSize(size) {
 function background(mode) {
   writePref("background", mode);
   view.style.backgroundImage = mode === "plain" ? "none" : "";
+  view.toggleAttribute("data-plain", mode === "plain");
 }
 
 function paintKey() {
@@ -2951,6 +2956,7 @@ function currentPaint() {
 function renderPaint() {
   const p = currentPaint();
   const conf = { ...PAINT_DEFAULTS, ...p };
+  rootUI.toggleAttribute("data-custom-canvas", Boolean(p.canvas));
   for (const k of PAINT_KEYS) {
     if (p[k]) rootUI.style.setProperty("--" + k, p[k]);
     else rootUI.style.removeProperty("--" + k);
@@ -4268,23 +4274,53 @@ function editorOpen(id = panel.dataset.node) {
   return !panel.hidden && panel.classList.contains("editor") && panel.dataset.node === id;
 }
 
-function revealNode(n) {
-  const card = el(n);
-  if (!card || innerWidth <= 600) return;
-  const gap = parseFloat(getComputedStyle(panel).paddingInlineStart);
+function canvasLane() {
+  const gap = parseFloat(getComputedStyle(document.body).getPropertyValue("--space-5"));
   const tool = document.querySelector("nav");
   const toolbar = tool?.getBoundingClientRect();
   const vertical = toolbar && toolbar.height > toolbar.width;
   const left = Math.max(vault.hidden ? 0 : vault.getBoundingClientRect().right,
     vertical && tool.getAttribute("data-side") === "left" ? toolbar.right : 0) + gap;
-  const right = Math.min(panel.getBoundingClientRect().left,
+  const right = Math.min(panel.hidden ? innerWidth : panel.getBoundingClientRect().left,
     vertical && tool.getAttribute("data-side") === "right" ? toolbar.left : innerWidth) - gap;
+  return right > left ? { left, right } : { left: gap, right: innerWidth - gap };
+}
+
+let inspectorView;
+function revealNode(n) {
+  const card = el(n);
+  if (!card || innerWidth <= 600) return;
+  const { left, right } = canvasLane();
   const dx = inspectorPan(card.getBoundingClientRect(), left, right);
-  if (dx) {
-    store.current.x += dx;
-    transform();
-    lines();
+  if (!dx) return;
+
+  const board = store.current;
+  const { x, y, z } = board;
+  const rects = board.nodes.map(item => el(item).getBoundingClientRect());
+  const start = Math.min(...rects.map(r => r.left));
+  const end = Math.max(...rects.map(r => r.right));
+  const ratio = overviewScale(start, end, left, right, innerWidth);
+  if (ratio < 1 && z * ratio >= 0.12) {
+    board.x = left + (x - start) * ratio;
+    board.y = y * ratio + view.clientHeight * (1 - ratio) / 2;
+    board.z = z * ratio;
+  } else {
+    board.x += dx;
   }
+  inspectorView = { board, x, y, z, shownX: board.x, shownY: board.y, shownZ: board.z };
+  transform();
+  lines();
+}
+
+function restoreInspectorView() {
+  const saved = inspectorView;
+  inspectorView = undefined;
+  const board = store.current;
+  if (!saved || saved.board !== board || board.x !== saved.shownX ||
+      board.y !== saved.shownY || board.z !== saved.shownZ) return;
+  Object.assign(board, { x: saved.x, y: saved.y, z: saved.z });
+  transform();
+  lines();
 }
 
 function openDetails(id, expanded = false) {
@@ -4355,6 +4391,7 @@ function closePanel() {
   if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });
   if (panel.classList.contains("historyView")) $('header [data-action="history-panel"]').focus({ preventScroll: true });
   if (panel.classList.contains("editor")) {
+    restoreInspectorView();
     panel.querySelector(".takeTray")?.replaceChildren();
     const node = get(panel.dataset.node);
     const opener = el(node)?.querySelector('[data-action="details"]');
@@ -4405,8 +4442,24 @@ async function inspectNode(id) {
   const n = get(id);
   const adapter = getAdapter(n.k);
   const payload = adapter.buildInput(n, get);
-  const res = await adapter.inspect(n, payload, { api, statusStore, prepareMedia });
-  if (!editorOpen(id) || get(id) !== n) return;
+  const button = panel.querySelector('[data-action="inspect"]');
+  if (!(button instanceof HTMLButtonElement) || button.disabled) return;
+  const signature = JSON.stringify(payload);
+  const current = () => button.isConnected && editorOpen(id) && get(id) === n;
+  button.disabled = true;
+  let res;
+  try {
+    res = await adapter.inspect(n, payload, { api, statusStore, prepareMedia });
+  } catch (error) {
+    if (current()) toast("暂时无法查看工作流，请检查服务后重试 · " + error.message);
+    return;
+  } finally {
+    button.disabled = false;
+  }
+  if (!current()) return;
+  if (JSON.stringify(adapter.buildInput(n, get)) !== signature) {
+    return toast("参数已改变，请重新查看工作流");
+  }
   show(
     "工作流详情",
     actionBtn("details", "返回参数", "arrow-left", { node: id }) +
@@ -4778,13 +4831,10 @@ function jump(n) {
   if (!n || !el(n)) return;
   const B = store.current;
   selectNodes([n.id]);
-  B.z = Math.max(
-    0.55,
-    Math.min(1, (view.clientWidth - 80) / el(n).offsetWidth, (view.clientHeight - 135) / el(n).offsetHeight),
-  );
-  B.x =
-    (view.clientWidth - (panel.hidden ? 0 : panel.offsetWidth) - el(n).offsetWidth * B.z) / 2 -
-    n.x * B.z;
+  const { left, right } = canvasLane();
+  const card = el(n);
+  B.z = Math.max(0.55, Math.min(1, (right - left) / card.offsetWidth, (view.clientHeight - 135) / card.offsetHeight));
+  B.x = (left + right - card.offsetWidth * B.z) / 2 - n.x * B.z;
   B.y = 84 - n.y * B.z;
   transform();
   persistAndCheck();
@@ -5180,7 +5230,7 @@ document.addEventListener("click", (e) => {
     case "add": return addNode(arg);
     case "undo": return undo();
     case "redo": return redo();
-    case "actual-size": return zoom(1 / store.current.z);
+    case "actual-size": return zoomTo(1);
     case "layout": return layout();
     case "zoom": return zoom(Number(arg));
     case "fit": return fit();

@@ -46,7 +46,7 @@ aside.editor .title .workflow {
   padding: var(--space-1) var(--space-2);
   border: 0;
   box-shadow: none;
-  background-color: var(--input);
+  background-color: var(--control-fill);
   font-weight: 500;
   min-height: var(--space-8);
 }
@@ -64,6 +64,9 @@ aside.editor :is(input, select) {
   border-radius: var(--radius-ctrl);
   box-shadow: var(--control-shadow);
   padding-block: var(--space-1);
+}
+:root body > aside.editor[data-node] :is(#paramSearch, input:not([type="checkbox"]), select, .takeTray > button) {
+  background-color: var(--control-fill);
 }
 aside.editor .parambar, aside.editor .tabs { flex: none; }
 aside.editor .parambar input { width: 0; }

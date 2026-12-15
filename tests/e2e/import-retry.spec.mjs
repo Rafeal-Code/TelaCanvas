@@ -70,6 +70,7 @@ export async function runImportRetrySuite({ base, chromePath }) {
     await page.goto(base);
     await page.locator("#ref1 .fileUnavailable").waitFor();
     await page.locator("#film1 .missingThumb").waitFor();
+    eq(await page.locator("#film1 .pictures [data-action=jump]:visible").count(), 1, "无法预览时只保留一个定位按钮");
     eq(await relink.textContent(), "重新关联", "无法预览时可改选文件");
     await shot("missing");
     missing = false;
