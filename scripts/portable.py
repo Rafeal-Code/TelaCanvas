@@ -20,7 +20,7 @@ media_production.py render_planner.py assets/scene_build.py seed.json 托管工�
 index.html style.css skins.css nodes.css setup-ui.css shell-ui.css inspector.css icons.js LUCIDE-LICENSE.txt
 js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js js/board-writer.js
 js/card-renderer.js js/consistency.js js/director-batch.js js/director.js js/engines.js
-js/export-check.js js/history.js js/inspector.js js/job-feedback.js js/job-tracker.js js/media-import.js
+js/export-check.js js/history.js js/inspector-groups.js js/inspector.js js/job-feedback.js js/job-tracker.js js/media-import.js
 js/persistence.js js/review.js js/setup-view.js js/snapshots.js js/story-plan.js js/submission.js
 js/take-compare.js js/takes.js js/visible-poll.js js/voice.js js/wires.js
 mie-template/app/server.py
