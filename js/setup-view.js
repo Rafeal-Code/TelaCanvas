@@ -56,15 +56,21 @@ export function createSetupView({
   onSwitchPrefTab,
 }) {
   let setupPoll = null;
+  let inspection = 0;
   let modelPoll = null;
 
   async function inspectSystem() {
     const panel = document.querySelector("#setupPanel");
     if (!panel) return;
+    // Switching tabs reuses the panel. Only the latest check owns its controls and timer.
+    const id = ++inspection;
+    const current = () => id === inspection && panel.isConnected;
+    clearTimeout(setupPoll);
     if (panel.contains(document.activeElement)) document.getElementById(panel.getAttribute("aria-labelledby"))?.focus();
     panel.innerHTML = '<p role="status">正在检查本机环境与服务…</p>';
     try {
       const d = await api("/setup/check");
+      if (!current()) return;
       const [s, m, c] = await Promise.all([
         d.ports?.["17860"] !== false
           ? api("/t/api/status").catch(() => null)
@@ -76,7 +82,7 @@ export function createSetupView({
           ? api("/c/system_stats").catch(() => null)
           : Promise.resolve(null),
       ]);
-      if (!panel.isConnected) return;
+      if (!current()) return;
       statusStore.setStatuses({ studio: s || {}, health: m || {} });
       const env = s?.environment || {};
       const driver = env.driver || {};
@@ -154,38 +160,43 @@ export function createSetupView({
         localStorage.pkgSource = e.target.value;
       });
       panel.querySelectorAll("[data-install-kind]").forEach((btn) => {
-        btn.addEventListener("click", () => installBackend(btn.dataset.installKind));
+        btn.addEventListener("click", () => installBackend(btn.dataset.installKind, current));
       });
-      pollInstall(d.install || {});
+      pollInstall(d.install || {}, current);
     } catch (e) {
+      if (!current()) return;
       panel.innerHTML = `<div class="prefError"><b>未能检测本机环境</b><p role="alert">${esc(e.message)}</p><button data-setup-act="recheck">重新检测</button></div>`;
       panel.querySelector('[data-setup-act="recheck"]')?.addEventListener("click", inspectSystem);
     }
   }
 
-  async function pollInstall(status) {
+  function pollInstall(status, current) {
+    if (!current()) return;
     clearTimeout(setupPoll);
     const line = document.querySelector("#installProgress");
     if (!line) return;
     line.textContent = status.message || "";
     if (status.running) {
       setupPoll = setTimeout(async () => {
+        if (!current()) return;
         try {
           const next = await api("/setup/progress");
+          if (!current()) return;
           if (!next.running) {
             onRefreshAll();
             await inspectSystem();
           } else {
-            pollInstall(next);
+            pollInstall(next, current);
           }
         } catch {
-          line.textContent = "与安装服务失去连接，请重新检测";
+          if (current()) line.textContent = "与安装服务失去连接，请重新检测";
         }
       }, 1800);
     }
   }
 
-  async function installBackend(kind) {
+  async function installBackend(kind, current) {
+    if (!current()) return;
     const source = document.querySelector("#pkgSource")?.value || "mirror";
     if (
       !confirm(
@@ -201,8 +212,9 @@ export function createSetupView({
     const buttons = document.querySelectorAll(".pkg button");
     buttons.forEach((b) => (b.disabled = true));
     try {
-      pollInstall(await api("/setup/install", { kind, source }));
+      pollInstall(await api("/setup/install", { kind, source }), current);
     } catch (e) {
+      if (!current()) return;
       const progressEl = document.querySelector("#installProgress");
       if (progressEl) progressEl.textContent = e.message;
       buttons.forEach((b) => (b.disabled = false));

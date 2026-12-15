@@ -196,8 +196,74 @@ export async function runPreferencesSuite({ base, chromePath }) {
     await page.close();
     counts.cases++;
     console.log("PASS 模型设置保存中继续编辑与重开弹窗");
+    await installRace(browser, base, eq);
+    counts.cases++;
+    console.log("PASS 过期环境检测和进度响应不能中断正在安装的任务");
     return counts;
   } finally {
     await browser.close();
+  }
+}
+
+async function installRace(browser, base, eq) {
+  const page = await browser.newPage();
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route(url => url.origin !== base, route => route.abort());
+  const firstCheck = Promise.withResolvers();
+  const firstProgress = Promise.withResolvers();
+  let checks = 0;
+  let polls = 0;
+  await page.route(base + "/setup/check", async route => {
+    const n = ++checks;
+    if (n === 1) await firstCheck.promise;
+    await route.fulfill({ json: {
+      ...environment,
+      ports: { 17860: false, 17870: false, 8191: false },
+      packages: { studio: "new", mie: "new" },
+      install: { running: n > 1, message: n === 1 ? "旧检测" : "检测 " + n },
+    } });
+  });
+  await page.route(base + "/setup/progress", async route => {
+    const n = ++polls;
+    if (n === 1) await firstProgress.promise;
+    await route.fulfill({ json: { running: n !== 1, message: "进度 " + n } });
+  });
+  const release = async (pending, url) => {
+    const complete = page.waitForEvent("requestfinished", r => r.url() === base + url);
+    pending.resolve();
+    await complete;
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+  };
+  try {
+    await page.goto(base);
+    await page.waitForFunction(() => Boolean(window.telaCanvas));
+    await page.locator('[data-action="preferences"]').press("Enter");
+    const pending = page.waitForRequest(base + "/setup/check");
+    await page.getByRole("tab", { name: "外观" }).press("End");
+    await pending;
+    await page.keyboard.press("Home");
+    const progress = page.locator("#installProgress");
+    const install = page.locator('[data-install-kind="studio"]');
+    const revisit = async () => {
+      await page.keyboard.press("End");
+      await progress.filter({ hasText: "检测 2" }).waitFor();
+      eq(await install.isDisabled(), true, "新检测发现安装中，禁止重复安装");
+      await release(firstCheck, "/setup/check");
+      eq(await install.isDisabled(), true, "迟到的空闲状态不能解锁安装按钮");
+      eq(await progress.textContent(), "检测 2", "保留最新检测结果");
+    };
+    await Promise.all([page.waitForRequest(base + "/setup/progress", { timeout: 6000 }), revisit()]);
+    await page.getByRole("button", { name: "重新检测" }).click();
+    await progress.filter({ hasText: "检测 3" }).waitFor();
+    await release(firstProgress, "/setup/progress");
+    await progress.filter({ hasText: "进度 2" }).waitFor({ timeout: 6000 });
+    eq(checks, 3, "旧进度完成不能启动额外检测");
+    eq(await install.isDisabled(), true, "新检测的轮询仍在继续");
+    eq(errors, [], "并发检测无页面异常");
+  } finally {
+    firstCheck.resolve();
+    firstProgress.resolve();
+    await page.close();
   }
 }
