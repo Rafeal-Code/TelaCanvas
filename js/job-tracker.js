@@ -73,6 +73,46 @@ export function claimNotice(seen, jobId) {
   return true;
 }
 
+// Studio stops the active worker, not a named job. Two queue snapshots taken
+// together must not both dispatch a stop after the worker changes hands.
+export function createCancellationGuard() {
+  const pending = new Map();
+  const keyOf = (adapter, job) => adapter.id + ":" + job;
+  return {
+    async cancel(adapter, node, context) {
+      const job = node.job;
+      const key = keyOf(adapter, job);
+      if (!job || pending.has(key)) return;
+      const request = { sent: false };
+      pending.set(key, request);
+      try {
+        const response = await adapter.cancel(node, context);
+        request.sent = response !== undefined && node.job === job;
+      } finally {
+        if (!request.sent) pending.delete(key);
+      }
+    },
+    async poll(adapter, node, context) {
+      const key = keyOf(adapter, node.job);
+      const request = pending.get(key);
+      // An in-flight poll started before the stop cannot confirm it is safe
+      // to retry. Wait for a fresh response or a definitive terminal state.
+      const sent = request?.sent;
+      const result = await adapter.poll(node, context);
+      const terminal = result.status === "done" || result.status === "error" || result.confirmed;
+      const current = pending.get(key);
+      if (current?.sent && (terminal || (sent && result.status === "running" && current === request))) {
+        pending.delete(key);
+      }
+      return result;
+    },
+    forget(adapter, job) {
+      const key = keyOf(adapter, job);
+      if (pending.get(key)?.sent) pending.delete(key);
+    },
+  };
+}
+
 export function createJobLoop({
   getBoards,
   poll,

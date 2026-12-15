@@ -111,6 +111,7 @@ import { acquireBoardWriter, pauseMessages } from "./board-writer.js";
 import { mountRecoveryUI } from "./board-recovery-ui.js";
 import {
   claimNotice,
+  createCancellationGuard,
   createJobLoop,
   markSyncError,
   markSyncGone,
@@ -2554,11 +2555,13 @@ async function runNode(id, owner = store.current, chainKey = "", checkBatch) {
   }
 }
 
+const cancellations = createCancellationGuard();
+
 async function cancelNode(n) {
   const job = n.job;
   const canCancel = () => isBoardWriter() && get(n.id) === n && n.job === job;
   try {
-    await getAdapter(n.k).cancel(n, { api, canCancel });
+    await cancellations.cancel(getAdapter(n.k), n, { api, canCancel });
   } catch {
     if (canCancel()) toast("未能确认任务已停止，画布仍在追踪。请检查服务连接后重试");
   }
@@ -2575,6 +2578,7 @@ function stopTracking(n) {
     return;
   }
   store.clearHistory();
+  cancellations.forget(getAdapter(n.k), n.job);
   delete n.submissionId;
   delete n.job;
   delete n.queued;
@@ -2640,7 +2644,7 @@ async function pollNode(n, board) {
   const adapter = getAdapter(n.k);
   let res;
   try {
-    res = await adapter.poll(n, { api, statusStore });
+    res = await cancellations.poll(adapter, n, { api, statusStore });
   } catch (error) {
     if (n.job !== original) return;
     throw error;

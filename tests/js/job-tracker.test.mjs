@@ -4,12 +4,62 @@ import assert from "node:assert/strict";
 import {
   claimNotice,
   classifyPollError,
+  createCancellationGuard,
   createJobLoop,
   markSyncError,
   markSyncGone,
   markSyncOk,
   markSyncUnknown,
 } from "../../js/job-tracker.js";
+
+test("同服务同任务的取消不能并发，旧轮询不能解锁，新轮询仍运行时可手动重试", async () => {
+  const guard = createCancellationGuard();
+  const node = { job: "one" };
+  const cancel = Promise.withResolvers();
+  const stale = Promise.withResolvers();
+  const calls = [];
+  const studio = {
+    id: "studio",
+    cancel: n => { calls.push(n.job); return cancel.promise; },
+    poll: () => stale.promise,
+  };
+  const first = guard.cancel(studio, node);
+  const oldPoll = guard.poll(studio, node);
+  await guard.cancel(studio, { ...node });
+  assert.deepEqual(calls, ["one"]);
+  cancel.resolve({});
+  await first;
+  stale.resolve({ status: "running" });
+  await oldPoll;
+  await guard.cancel(studio, node);
+  assert.deepEqual(calls, ["one"]);
+  await guard.cancel({ ...studio, id: "mie" }, node);
+  await guard.cancel(studio, { job: "two" });
+  assert.deepEqual(calls, ["one", "one", "two"]);
+  await guard.poll(studio, node);
+  await guard.cancel(studio, node);
+  assert.deepEqual(calls, ["one", "one", "two", "one"]);
+});
+
+test("取消出错或未匹配到任务时立即允许手动重试，清除标记不会遗留锁", async () => {
+  const guard = createCancellationGuard();
+  const node = { job: "wanted" };
+  let attempts = 0;
+  const adapter = {
+    id: "studio",
+    cancel() {
+      attempts++;
+      if (attempts === 1) throw Error("offline");
+      if (attempts > 2) return {};
+    },
+  };
+  await assert.rejects(guard.cancel(adapter, node), /offline/);
+  await guard.cancel(adapter, node);
+  await guard.cancel(adapter, node);
+  guard.forget(adapter, node.job);
+  await guard.cancel(adapter, node);
+  assert.equal(attempts, 4);
+});
 
 function boardWithJob(id = "job-1") {
   return {

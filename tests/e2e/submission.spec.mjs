@@ -171,6 +171,42 @@ export async function runSubmissionSuite({ base, chromePath }) {
       eq(await page.evaluate(() => localStorage.telaBoards), "{broken", "external data preserved");
     });
 
+    const studio = nodes();
+    studio[1].job = "active";
+    await scenario("双击停止只取消当前 Studio 任务，保留下一个任务", studio, async (page) => {
+      const workers = ["active", "next"];
+      const stopped = [];
+      const hold = Promise.withResolvers();
+      let snapshots = 0;
+      await page.route("**/t/api/history/active", route => route.fulfill({
+        json: { task: { id: "active", status: stopped.length ? "cancelled" : "queued" } },
+      }));
+      await page.route("**/t/api/task", async route => {
+        const active = { id: workers[0] };
+        snapshots++;
+        await hold.promise;
+        await route.fulfill({ json: { queue: { active, pending: [] } } });
+      });
+      await page.route("**/t/api/task/cancel", route => {
+        stopped.push(workers.shift());
+        return route.fulfill({ json: { ok: true } });
+      });
+      await page.goto(base);
+      await page.waitForFunction(() => window.telaCanvas?.getNode("render")?.queued);
+      try {
+        const snapshot = page.waitForRequest("**/t/api/task");
+        await page.locator("#render .run").dblclick();
+        await snapshot;
+      } finally {
+        hold.resolve();
+      }
+      await page.waitForFunction(() => window.telaCanvas.getNode("render").cancelled);
+      eq(snapshots, 1, "只查询一次活动队列");
+      eq(stopped, ["active"], "只有一个取消请求");
+      eq(workers, ["next"], "下一项任务保留");
+      eq(await page.evaluate(() => window.telaCanvas.getNode("render").job), undefined, "确认取消后结束追踪");
+    });
+
     await scenario("取消请求断线，提示并保留追踪", taskNodes("seedvr"), async (page) => {
       let attempts = 0;
       await page.route("**/seed/" + seedJob, (route) => {
@@ -188,6 +224,12 @@ export async function runSubmissionSuite({ base, chromePath }) {
       eq(await page.evaluate(() => window.telaCanvas.getNode("render").job), seedJob, "still tracking");
       eq(await page.evaluate(() => JSON.parse(localStorage.telaBoards).boards[0].nodes[1].job), seedJob, "stored");
       await page.screenshot({ path: artifactPath("screenshots/cancel-offline.png") });
+      const retry = page.waitForEvent("requestfailed",
+        request => request.method() === "POST" && request.url().endsWith("/seed/" + seedJob));
+      await page.locator("#render .run").click();
+      await retry;
+      await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("仍在追踪"));
+      eq(attempts, 2, "失败后可再次手动取消");
     });
 
     const countWrites = (page) => page.addInitScript(() => {
