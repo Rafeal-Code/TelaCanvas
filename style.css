@@ -3283,3 +3283,61 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
     #f5f5f7 67%
   );
 }
+
+/* Local archive and tab coordination */
+#archiveDialog {
+  --archive-gap: 8px;
+  --archive-pad: 24px;
+  --archive-line: 1.6;
+  --archive-size: 14px;
+  --archive-heading: 16px;
+  --archive-weight: 600;
+  --archive-highlight: color-mix(in srgb, var(--key) 14%, var(--sheet));
+  --archive-width: 480px;
+  width: min(var(--archive-width), 94vw);
+  padding: var(--archive-pad);
+  background: var(--sheet);
+  color: var(--ink);
+}
+#archiveTitle {
+  font-size: var(--archive-heading);
+  font-weight: var(--archive-weight);
+}
+#archiveDialog button[data-action="export-backup"],
+#archiveDialog button[data-action="save-snapshot"] {
+  background: var(--archive-highlight);
+  color: var(--ink);
+  border-color: var(--key);
+}
+#archiveDialog button:hover {
+  border-color: var(--key);
+  background: color-mix(in srgb, var(--key) 22%, var(--sheet));
+}
+#archiveDialog p {
+  margin: calc(2 * var(--archive-gap)) 0;
+  color: var(--ink);
+  line-height: var(--archive-line);
+  font-size: var(--archive-size);
+}
+.archiveActions {
+  display: flex;
+  gap: var(--archive-gap);
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+#archiveDialog button {
+  gap: var(--archive-gap);
+  border: 1px solid var(--edge);
+}
+#archiveDialog button:focus-visible {
+  outline: 2px solid var(--key);
+  outline-offset: 2px;
+}
+:root body #saved:is([data-state="paused"], [data-state="blocked"], [data-state="temp"]) {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--key) 12%, var(--sheet));
+}
+:root body #saved:not([data-state="saved"])::before {
+  content: "!";
+  color: inherit;
+}

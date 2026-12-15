@@ -7,6 +7,7 @@
 //   TELA_E2E_BASELINE_PORT=18778     baseline mock host port
 
 import { createMockHost } from "./mock-host.mjs";
+import { runWriterSuite } from "./writer.spec.mjs";
 import { runRecoverySuite } from "./recovery.spec.mjs";
 import { runCanvasUiSuite } from "./canvas-ui.spec.mjs";
 import { runStorageRecoverySuite } from "./storage-recovery.spec.mjs";
@@ -38,6 +39,7 @@ let existing;
 let storage;
 let visual;
 try {
+  await runWriterSuite({ base, chromePath });
   const counts = await runRecoverySuite({ base, chromePath });
   const uiCounts = await runCanvasUiSuite({ base, chromePath });
   existing = {

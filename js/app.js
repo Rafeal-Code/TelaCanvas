@@ -101,6 +101,7 @@ import {
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
 import { BoardArchive, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
+import { acquireBoardWriter, pauseMessages } from "./board-writer.js";
 import { mountRecoveryUI } from "./board-recovery-ui.js";
 import {
   claimNotice,
@@ -215,8 +216,10 @@ function writePref(key, value) {
 }
 
 const boardStorage = safeStorage || createBlockedStorage();
+const writer = await acquireBoardWriter(navigator.locks);
+let paused = writer.reason;
 const archive = new BoardArchive(boardStorage);
-let loadResult = archive.load();
+let loadResult = archive.result;
 let loadStatus = archive.status;
 const initialDb = loadStatus === LOAD_STATUS.VALID ? archive.db : null;
 const store = new BoardStore(initialDb);
@@ -253,6 +256,12 @@ function archivePayload() {
 function renderSaveState(error) {
   const box = $("#saved");
   if (!box) return;
+  if (paused && !archive.protected) {
+    box.dataset.state = "paused";
+    box.textContent = "本页未保存";
+    box.title = pauseMessages[paused][0] + " · 点击查看选项";
+    return;
+  }
   const onTemp = currentIsTemp();
   box.dataset.state = saveBlocked ? "blocked" : onTemp ? "temp" : saveFailed ? "failed" : "saved";
   const text = saveBlocked
@@ -271,13 +280,42 @@ function renderSaveState(error) {
   syncRecovery();
 }
 
+function isBoardWriter() {
+  return !paused && !archive.protected && !reloading && !currentIsTemp();
+}
+
+function showWritePause() {
+  const [title, message] = pauseMessages[paused];
+  modalStart("archiveDialog", title,
+    '<p>' + message + '</p><div class="archiveActions">' +
+    actionBtn("export-backup", "导出本页", "download") +
+    actionBtn("close-dialog", "仅在本页编辑", "pencil") +
+    actionBtn("reload-boards", "重新载入", "refresh-cw") + '</div>');
+}
+
+function pauseWrites() {
+  if (paused || archive.protected) return;
+  paused = "stale";
+  writer.release?.();
+  renderSaveState();
+  showWritePause();
+}
+
+window.addEventListener("storage", (event) => {
+  if (event.storageArea !== safeStorage || (event.key && event.key !== archive.key)) return;
+  if (event.key === null || event.newValue !== archive.raw) pauseWrites();
+});
+
 function persistBoard() {
-  if (reloading) return false;
+  if (reloading || paused) return false;
   const result = archive.save(archivePayload());
   if (result.ok) {
     saveFailed = false;
     saveBlocked = false;
     lastSavedAt = Date.now();
+  } else if (result.reason === "CONFLICT") {
+    pauseWrites();
+    return false;
   } else if (result.reason === "PROTECTED") {
     saveFailed = false;
     saveBlocked = true;
@@ -296,6 +334,7 @@ function persistBoard() {
 }
 
 function retrySave() {
+  if (paused && !archive.protected) return showWritePause();
   if (saveBlocked || archive.protected) {
     destroyRecovery();
     ensureRecovery();
@@ -741,7 +780,7 @@ function show(title, html, isBoards = false) {
 
 function modalStart(id, title, html) {
   const d = $("#" + id);
-  d.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button aria-label="关闭" data-action="close-dialog">${icon("x")}</button></div>${html}`;
+  d.innerHTML = `<div class="title"${id === "archiveDialog" ? ' id="archiveTitle"' : ""}>${esc(title)}<div class="sp"></div><button aria-label="关闭" data-action="close-dialog">${icon("x")}</button></div>${html}`;
   icons();
   if (!d.open) d.showModal();
   return d;
@@ -1824,6 +1863,14 @@ function fitNodes(nodes) {
 let zoomTimer = null;
 window.addEventListener("pagehide", () => {
   if (zoomTimer) save();
+  paused = "stale";
+  writer.release?.();
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && !archive.protected) {
+    renderSaveState();
+    showWritePause();
+  }
 });
 
 function zoom(s, x = view.clientWidth / 2, y = view.clientHeight / 2) {
@@ -2524,7 +2571,7 @@ async function pollNode(n, board) {
 
 // Scheduling, storage failures, and transient service errors stay inside the loop.
 const jobLoop = createJobLoop({
-  getBoards: () => store.db.boards,
+  getBoards: () => isBoardWriter() ? store.db.boards : [],
   poll: pollNode,
   persist: persistBoard,
   onNode: (board, node) => {
@@ -4432,6 +4479,9 @@ document.addEventListener("click", (e) => {
     case "export-backup": return exportBackup();
     case "import-backup": panel.hidden = true; return $("#backupPicker")?.click();
     case "retry-save": return retrySave();
+    case "reload-boards":
+      if (confirm("重新载入会丢弃本页未保存的修改。已导出需要保留的内容吗？")) location.reload();
+      return;
     case "open-result": {
       const resultNode = get(nodeId);
       if (!resultNode?.url) return toast("这个节点还没有结果");
@@ -4892,6 +4942,7 @@ for (const b of store.db.boards) {
 if (repairedLegacy) persistBoard();
 // 读档损坏：先挂恢复面板，界面照常渲染但写入一律被保护拦截。
 if (archive.protected) ensureRecovery();
+else if (paused) showWritePause();
 
 const workObserver = new ResizeObserver((entries) => {
   for (const { target } of entries) {
@@ -4938,7 +4989,8 @@ window.telaCanvas = {
     status: () => ({
       load: loadStatus,
       protected: Boolean(archive.protected),
-      blocked: saveBlocked,
+      blocked: saveBlocked || Boolean(paused),
+      paused,
       failed: saveFailed,
       blockedWrites,
       tempBoards: store.db.boards.filter((b) => b.temp).length,

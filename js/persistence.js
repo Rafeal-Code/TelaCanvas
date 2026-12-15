@@ -141,14 +141,14 @@ function stateOf(storage, key) {
   return archiveStates.get(storage)?.get(key) ?? null;
 }
 
-function rememberState(storage, key, status) {
+function rememberState(storage, key, status, raw = null) {
   if (!storage || typeof storage !== "object") return;
   let byKey = archiveStates.get(storage);
   if (!byKey) {
     byKey = new Map();
     archiveStates.set(storage, byKey);
   }
-  byKey.set(key, { status, at: Date.now() });
+  byKey.set(key, { status, raw });
 }
 
 function protectionError(status, detail) {
@@ -296,8 +296,7 @@ export function inspectBoardArchive(raw) {
 
 // ---------- 写入保护 ----------
 
-function writeArchive(storage, db, key) {
-  const state = stateOf(storage, key);
+function writeArchive(storage, db, key, state = stateOf(storage, key)) {
   if (state && isWriteProtected(state.status)) {
     return { ok: false, reason: "PROTECTED", status: state.status, error: protectionError(state.status) };
   }
@@ -345,13 +344,21 @@ function writeArchive(storage, db, key) {
       error: protectionError(LOAD_STATUS.READ_FAILED, "storage-unavailable"),
     };
   }
+  let raw;
   try {
-    target.setItem(key, JSON.stringify(db));
+    raw = JSON.stringify(db);
+    // Each instance owns its baseline. A second reader must never advance it.
+    if (state) {
+      const latest = readRawArchive(target, key);
+      if (!latest.ok) return { ok: false, reason: "WRITE_FAILED", error: new Error(latest.error) };
+      if (latest.raw !== state.raw) return { ok: false, reason: "CONFLICT" };
+    }
+    target.setItem(key, raw);
   } catch (error) {
     return { ok: false, reason: "WRITE_FAILED", status: state?.status ?? null, error };
   }
-  rememberState(storage, key, LOAD_STATUS.VALID);
-  return { ok: true, status: LOAD_STATUS.VALID };
+  rememberState(storage, key, LOAD_STATUS.VALID, raw);
+  return { ok: true, status: LOAD_STATUS.VALID, raw };
 }
 
 export class BoardArchive {
@@ -396,12 +403,16 @@ export class BoardArchive {
     } else {
       this.result = inspectBoardArchive(read.raw);
     }
-    rememberState(this.storage, this.key, this.result.status);
+    rememberState(this.storage, this.key, this.result.status, this.result.raw);
     return this.result;
   }
 
   save(db) {
-    return writeArchive(this.storage, db, this.key);
+    const result = writeArchive(this.storage, db, this.key, this.result);
+    if (result.ok) {
+      this.result = { status: LOAD_STATUS.VALID, db, raw: result.raw, issues: [], error: null };
+    }
+    return result;
   }
 
   // 原始字符串原样返回：不解析、不重排、不格式化、不截断。
