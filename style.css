@@ -1166,21 +1166,21 @@ aside.boards {
     width: 86vw;
   }
 }
-body:has(#vault:not([hidden])) {
+body:has(> #vault:not([hidden])) {
   --dock-left: calc(clamp(370px, 28vw, 540px) + 26px);
 }
 #vault:not([hidden]) { bottom: var(--tools-offset); }
-body:has(nav[data-side="top"]) #vault:not([hidden]) {
+body:has(> :where(.canvasTools) > nav[data-side="top"]) #vault:not([hidden]) {
   top: calc(var(--space-14) + var(--space-12) + var(--space-8));
 }
-body:has(aside:not(.library, .boards, [hidden])) nav[data-side="right"] {
+body:has(> aside:not(.library, .boards, [hidden])) nav[data-side="right"] {
   right: 505px;
 }
-body:has(aside:not([hidden])) #hint {
+body:has(> aside:not([hidden])) #hint {
   display: none;
 }
 @media (max-width: 1100px) {
-  body:has(#vault:not([hidden])) {
+  body:has(> #vault:not([hidden])) {
     --dock-left: calc(min(390px, 45vw) + 25px);
   }
 }
@@ -2153,7 +2153,7 @@ aside.matrix {
   line-height: 1.55;
   overflow-wrap: anywhere;
 }
-body:has(#batchStatus) #hint {
+body:has(> #batchStatus) #hint {
   display: none;
 }
 .gen selectedcontent span {
@@ -2437,7 +2437,7 @@ body:has(#batchStatus) #hint {
   width: 100%;
   justify-content: space-between;
 }
-body:has(aside.historyView:not([hidden])) #backendHint {
+body:has(> aside.historyView:not([hidden])) #backendHint {
   display: none;
 }
 .historyView .historyJobs:not(:empty) {
@@ -3353,11 +3353,11 @@ aside.historyView > .title {
   font-size: 0.9em;
   z-index: 3;
 }
-body:has(#selectionInfo:not([hidden])) #hint,
-body:has(#batchStatus) #selectionInfo {
+body:has(> #selectionInfo:not([hidden])) #hint,
+body:has(> #batchStatus) #selectionInfo {
   display: none;
 }
-body:has(#selectionInfo:not([hidden])) #cards article.focus {
+body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   box-shadow: 0 0 0 5px color-mix(in srgb, var(--focus) 12%, transparent);
 }
 
@@ -3585,7 +3585,7 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   height: auto;
   top: calc((100dvh + var(--space-14) - var(--space-8)) / 2);
 }
-:root body:has(nav[data-side="top"]) aside.editor:not(.expanded) {
+:root body:has(> :where(.canvasTools) > nav[data-side="top"]) aside.editor:not(.expanded) {
   top: calc(var(--space-14) + var(--tools-offset));
   max-height: calc(100dvh - var(--space-14) - 2 * var(--tools-offset));
 }
@@ -3600,15 +3600,15 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 :root body .canvasTools nav[data-side="right"] {
   right: var(--space-4);
 }
-:root body:has(aside.editor:not([hidden])) .canvasTools nav[data-side="right"] {
+:root body:has(> aside.editor:not([hidden])) .canvasTools nav[data-side="right"] {
   right: min(52vw, calc(480px + var(--space-8)));
 }
 @media (max-width: 760px) {
-  :root body:has(aside.editor:not([hidden])) .canvasTools nav[data-side="right"] { right: var(--space-2); }
+  :root body:has(> aside.editor:not([hidden])) .canvasTools nav[data-side="right"] { right: var(--space-2); }
 }
 @media (max-width: 600px) {
-  :root body:has(nav:not([data-side="bottom"])) { --tools-offset: calc(var(--space-12) + var(--space-8)); }
-  :root body:has(nav[data-side="top"]) aside.editor:not(.expanded) {
+  :root body:has(> :where(.canvasTools) > nav:not([data-side="bottom"])) { --tools-offset: calc(var(--space-12) + var(--space-8)); }
+  :root body:has(> :where(.canvasTools) > nav[data-side="top"]) aside.editor:not(.expanded) {
     top: calc(var(--space-14) + var(--space-12) + var(--space-8));
     max-height: calc(100dvh - var(--space-14) - var(--space-12) - var(--space-8) - var(--tools-offset));
   }
@@ -3635,7 +3635,7 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   text-overflow: ellipsis;
 }
 @media (min-width: 1121px) {
-  body:not(:has(aside:not([hidden]), #batchStatus, #selectionInfo:not([hidden]))) .canvasTools #hint:not([hidden]) ~ footer { margin-inline-start: 0; }
+  body:not(:has(> aside:not([hidden]), > #batchStatus, > #selectionInfo:not([hidden]))) .canvasTools #hint:not([hidden]) ~ footer { margin-inline-start: 0; }
 }
 :root body nav > button, :root body footer button {
   height: var(--control-height);
@@ -3713,7 +3713,7 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   font-size: var(--text-xs);
 }
 @media (max-width: 1440px) {
-  body:has(nav[data-side="top"]) #backendHint { top: calc(var(--space-14) + var(--space-12) + var(--space-6)); }
+  body:has(> :where(.canvasTools) > nav[data-side="top"]) #backendHint { top: calc(var(--space-14) + var(--space-12) + var(--space-6)); }
 }
 :root body #emptyGuide .guideCard {
   border: 1px solid var(--line);

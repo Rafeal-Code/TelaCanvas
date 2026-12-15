@@ -457,6 +457,43 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(await paths(), ["new.png"], "放弃过期替换不影响重做");
     eq(errors, [], "导入无未捕获异常");
     pass("并发替换、部分失败和重试不会损坏已有素材");
+
+    const sizing = await browser.newPage({ viewport: { width: 1366, height: 768 } });
+    sizing.on("pageerror", error => errors.push(error.message));
+    await sizing.route(url => url.origin !== base, route => route.abort());
+    await sizing.addInitScript(item => {
+      localStorage.telaBoards = JSON.stringify({ index: 0, boards: [item] });
+    }, board("尺寸", "午后的街角", 5));
+    await sizing.goto(base);
+    await sizing.locator("#movie .pressure summary").waitFor();
+    eq(await sizing.locator("#cards article").evaluateAll(cards => cards.map(c => c.style.minWidth)),
+      ["", ""], "默认宽度足够时不再写入冗余的最小宽度");
+    const defaultWidth = await sizing.locator("#movie").evaluate(card => card.offsetWidth);
+    const grip = sizing.locator("#movie .resizeHandle");
+    const start = await grip.boundingBox();
+    const point = [start.x + start.width / 2, start.y + start.height / 2];
+    await sizing.mouse.move(...point);
+    await sizing.mouse.down();
+    await sizing.mouse.move(point[0] - defaultWidth, point[1]);
+    await sizing.mouse.up();
+    const compact = await sizing.locator("#movie").evaluate(card => ({
+      width: card.offsetWidth,
+      min: parseFloat(card.style.minWidth),
+      titleFits: card.querySelector(".title").scrollWidth <= card.clientWidth,
+    }));
+    eq(compact.width, compact.min, "首轮缩窄就应用实测下限");
+    eq(compact.titleFits && compact.width > 100 && compact.width < defaultWidth, true, "标题和设置入口不被挤出");
+    await grip.dblclick();
+    eq(await sizing.locator("#movie").evaluate(c => c.offsetWidth), defaultWidth, "重置恢复默认布局");
+    eq(await sizing.evaluate(() => {
+      window.telaCanvas.getNode("script").width = 1;
+      window.telaCanvas.draw();
+      const card = document.getElementById("script");
+      return card.offsetWidth > 1 && card.offsetWidth === parseFloat(card.style.minWidth);
+    }), true, "同一节点从默认宽度切到指定宽度，立即应用下限");
+    eq(errors, [], "宽度测量无未捕获异常");
+    await sizing.close();
+    pass("宽度足够时只读测量，首次拖动与指定窄宽度仍执行约束");
     return counts;
   } finally {
     await browser.close();

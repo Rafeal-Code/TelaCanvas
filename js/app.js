@@ -567,7 +567,14 @@ const widthProbe = document.createElement("canvas").getContext("2d");
 
 function sizeCard(cardEl, n) {
   if (!cardEl) return;
-  if (n.width) cardEl.style.width = n.width + "px";
+  if (n.width) {
+    // Capture the title and action width before the first drag shrinks the card.
+    if (!cardEl.style.minWidth) {
+      const minimum = measureMinimum(cardEl);
+      if (minimum) cardEl.style.minWidth = minimum;
+    }
+    cardEl.style.width = n.width + "px";
+  }
   if (n.height) cardEl.style.minHeight = n.height + "px";
 }
 
@@ -607,7 +614,12 @@ function measureMinimum(cardEl) {
 
 // Keep layout reads together. A write between reads forces another layout.
 function applyMinimums(elements) {
-  const values = elements.map(measureMinimum);
+  const values = elements.map(card => {
+    const px = measureMinimum(card);
+    // A redundant min-width invalidates the layout just read for wire endpoints.
+    if (px && !card.style.width && !card.style.minWidth && card.offsetWidth >= parseFloat(px)) return;
+    return px;
+  });
   elements.forEach((card, i) => {
     const px = values[i];
     if (px && card.style.minWidth !== px) card.style.minWidth = px;
@@ -1932,16 +1944,19 @@ function draw() {
   reflectSelection();
   for (const node of B.nodes) status(node, true);
   monitorBatch();
+  const sizing = new Set(changed.map(el));
   for (const node of B.nodes) {
     const card = el(node);
     card.style.left = node.x + "px";
     card.style.top = node.y + "px";
+    if (node.width && !card.style.minWidth) sizing.add(card);
     card.style.width = node.width ? node.width + "px" : "";
     card.style.minHeight = node.height ? node.height + "px" : "";
     if (node.k === "scene") paintScene(node);
   }
+  transform();
   icons();
-  applyMinimums(changed.map(el));
+  applyMinimums([...sizing]);
   for (const n of B.nodes) {
     if (!isGen(n)) continue;
     const cached = pressureCache.get(n);
@@ -1956,7 +1971,6 @@ function draw() {
       }
     }
   }
-  transform();
   lines();
   renderCanvasHints();
   restoreEditor?.();
