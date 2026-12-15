@@ -102,6 +102,7 @@ import {
 import { createSetupView } from "./setup-view.js";
 import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
 import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
+import { createCardRenderer, createIconRenderer } from "./card-renderer.js";
 import { createSnapshotPanel } from "./snapshots.js";
 import { acquireBoardWriter, pauseMessages } from "./board-writer.js";
 import { mountRecoveryUI } from "./board-recovery-ui.js";
@@ -134,7 +135,7 @@ const esc = (v) =>
     .replaceAll("'", "&#39;");
 
 const icon = (n) => `<i data-lucide="${n}"></i>`;
-const icons = () => window.lucide?.createIcons();
+const icons = createIconRenderer(window.lucide);
 const uid = defaultUid;
 
 function actionBtn(action, txt, iconName = "chevron-right", attrs = {}) {
@@ -539,7 +540,7 @@ function sizeCard(cardEl, n) {
   if (n.height) cardEl.style.minHeight = n.height + "px";
 }
 
-function cardMinimum(cardEl) {
+function measureMinimum(cardEl) {
   if (!cardEl || !widthProbe) return;
   const style = getComputedStyle(cardEl);
   const title = cardEl.querySelector(".title");
@@ -570,9 +571,16 @@ function cardMinimum(cardEl) {
     min = Math.max(min, width);
   }
   const px = Math.ceil(min + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 4) + "px";
-  if (cardEl.style.getPropertyValue("--minimum") !== px) {
-    cardEl.style.setProperty("--minimum", px);
-  }
+  return px;
+}
+
+// Keep layout reads together. A write between reads forces another layout.
+function applyMinimums(elements) {
+  const values = elements.map(measureMinimum);
+  elements.forEach((card, i) => {
+    const px = values[i];
+    if (px && card.style.minWidth !== px) card.style.minWidth = px;
+  });
 }
 
 // ---------- Pressure Preflight (via Engine Adapters) ----------
@@ -1522,7 +1530,7 @@ function takeMarkHtml(cut, srcId) {
   return `${pick}${verdict ? `<small class="takeVerdict" title="${esc(verdict)}">${esc(verdict)}</small>` : ""}`;
 }
 
-function workCardHtml(n) {
+function workCardHtml(n, band, grip) {
   const id = n.id;
   const b = (fn, t, i = "chevron-right", arg) =>
     actionBtn("work", t, i, { node: id, work: fn, arg });
@@ -1566,7 +1574,7 @@ function workCardHtml(n) {
       )
       .join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
-  return `<article id="${id}" class="workNode ${n.k} ${selected === id ? "focus current" : ""}" style="left:${n.x}px;top:${n.y}px"><div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</article>`;
+  return `<article id="${id}" class="workNode ${n.k}">${band}<div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
 
 function kindLabel(n) {
@@ -1596,8 +1604,13 @@ function nodeTitle(text, type, id, menu) {
   }</div>`;
 }
 
-function cardHtml(n) {
-  if (isSpecial(n.k)) return workCardHtml(n);
+function resizeGrip(n) {
+  return `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" data-resize="1" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`;
+}
+
+function cardHtml(n, band) {
+  const grip = resizeGrip(n);
+  if (isSpecial(n.k)) return workCardHtml(n, band, grip);
   const k = n.k;
   const id = n.id;
   const f = (...a) => fieldHtml(n, ...a);
@@ -1612,7 +1625,7 @@ function cardHtml(n) {
     k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
   }</div>`;
   const foot = g
-    ? `<div class="status"></div><div class="nodeActions">${
+    ? `<div class="status"></div><div class="pressure"></div><div class="nodeActions">${
         n.url
           ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>`
           : ""
@@ -1620,7 +1633,7 @@ function cardHtml(n) {
     : "";
   const body =
     k === "text"
-      ? `<textarea placeholder="描述主体、动作、场景和镜头…" data-input="node-prop" data-node="${id}" data-prop="text">${esc(n.text)}</textarea>${writerButtonsHtml(n)}`
+      ? `<textarea placeholder="描述主体、动作、场景和镜头…" data-input="node-prop" data-node="${id}" data-prop="text"></textarea>${writerButtonsHtml(n)}`
       : k === "file"
         ? `${mediaHtml(n.url) || `<button class="drop" data-action="pick" data-node="${id}">${icon("upload")}点击或拖入素材<small>图片 · 视频 · 音频</small></button>`}${
             n.url
@@ -1647,9 +1660,7 @@ function cardHtml(n) {
           )}${pictureStripHtml(n)}${chainHtml(n)}${foot}`;
 
   const titleText = n.shot || names[k];
-  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k} ${
-    selected === id ? "focus " : ""
-  }${selected === id ? "current" : ""}" style="left:${n.x}px;top:${n.y}px;">${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
+  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
     k === "file" ? fileNumberHtml(n) : ""
   }${
     g
@@ -1657,7 +1668,7 @@ function cardHtml(n) {
       : n.shot && n.links.includes(n.owner)
         ? '<div class="port in" style="pointer-events:none"></div>'
         : ""
-  }<div class="port out"></div></article>`;
+  }<div class="port out"></div>${grip}</article>`;
 }
 
 function status(n) {
@@ -1740,32 +1751,30 @@ function status(n) {
 function draw() {
   const B = store.current;
   $("#boards").innerHTML = esc(B.title) + icon("chevron-down");
-  $("#cards").innerHTML = B.nodes.map(cardHtml).join("");
+  const band = readPref("grabMode") !== "title"
+    ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
+  const changed = renderCards(B.nodes, (node) => cardHtml(node, band));
+  for (const node of B.nodes) {
+    if (node.k !== "text") continue;
+    const text = el(node).querySelector("textarea");
+    const value = node.text ?? "";
+    if (text.value !== value) text.value = value;
+  }
   if (selected && !marked.has(selected)) marked.clear();
   for (const key of marked) if (!get(key)) marked.delete(key);
   reflectSelection();
   B.nodes.forEach(status);
   monitorBatch();
-  for (const n of B.nodes) {
-    const a = el(n);
-    if (readPref("grabMode") !== "title") {
-      a.insertAdjacentHTML(
-        "afterbegin",
-        '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>',
-      );
-    }
-    sizeCard(a, n);
-    a.insertAdjacentHTML(
-      "beforeend",
-      `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" data-resize="1" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`,
-    );
-    if (isGen(n)) {
-      a.querySelector(".nodeActions")?.insertAdjacentHTML("beforebegin", '<div class="pressure"></div>');
-    }
-    if (n.k === "scene") paintScene(n);
+  for (const node of B.nodes) {
+    const card = el(node);
+    card.style.left = node.x + "px";
+    card.style.top = node.y + "px";
+    card.style.width = node.width ? node.width + "px" : "";
+    card.style.minHeight = node.height ? node.height + "px" : "";
+    if (node.k === "scene") paintScene(node);
   }
   icons();
-  B.nodes.forEach((n) => cardMinimum(el(n)));
+  applyMinimums(changed.map(el));
   for (const n of B.nodes) {
     if (!isGen(n)) continue;
     const cached = pressureCache.get(n);
@@ -1843,9 +1852,10 @@ function lines() {
     svg += `<path class="wireBase" d="${path}"/><path class="wireFlow ${live ? "live" : ""}" d="${path}"/>`;
   }
   const busy = (n) => n.job || n.submissionId || n.busy || director.lock?.n === n;
+  const sources = new Map(B.nodes.map(node => [node.id, node]));
   for (const n of B.nodes) {
     for (const id of n.links) {
-      const a = get(id);
+      const a = sources.get(id);
       if (a && el(a) && el(n)) {
         addCurve(a, n.x, n.y + el(n).offsetHeight / 2, busy(n) || busy(a));
       }
@@ -4997,16 +5007,10 @@ if (archive.protected) ensureRecovery();
 else if (paused) showWritePause();
 
 const workObserver = new ResizeObserver((entries) => {
-  for (const { target } of entries) {
-    if (target.isConnected) cardMinimum(target);
-  }
+  applyMinimums(entries.map(entry => entry.target).filter(target => target.isConnected));
   if (!drag) requestAnimationFrame(lines);
 });
-const watchCards = new MutationObserver(() => {
-  workObserver.disconnect();
-  document.querySelectorAll("#cards article").forEach((a) => workObserver.observe(a));
-});
-watchCards.observe($("#cards"), { childList: true });
+const renderCards = createCardRenderer($("#cards"), workObserver);
 
 // Single narrow public seam (zero global function pollution).
 window.telaCanvas = {

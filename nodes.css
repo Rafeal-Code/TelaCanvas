@@ -1,7 +1,7 @@
 #cards article {
   display: flex;
   flex-direction: column;
-  min-width: var(--minimum, 10em);
+  min-width: 10em;
   overflow-wrap: anywhere;
 }
 #cards article > * {

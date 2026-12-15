@@ -1,0 +1,73 @@
+// Project each node into markup once per draw. Its upstream inputs can change
+// without changing the node itself, so comparing node identity alone is unsafe.
+export function createCardRenderer(container, observer) {
+  let previous = new Map();
+  return function render(nodes, htmlFor) {
+    const next = new Map();
+    const changed = [];
+    for (const node of nodes) {
+      const html = htmlFor(node);
+      const old = previous.get(node);
+      if (old && old.html === html && old.element.parentNode === container) {
+        next.set(node, old);
+      } else {
+        changed.push(node);
+        next.set(node, { html, element: null });
+      }
+    }
+
+    if (changed.length === nodes.length) {
+      observer.disconnect();
+      container.innerHTML = changed.map(node => next.get(node).html).join("");
+      let card = container.firstElementChild;
+      for (const node of nodes) {
+        next.get(node).element = card;
+        observer.observe(card);
+        card = card.nextElementSibling;
+      }
+    } else {
+      for (const [node, record] of previous) {
+        if (next.get(node) !== record) {
+          observer.unobserve(record.element);
+          record.element.remove();
+        }
+      }
+      let cursor = container.firstElementChild;
+      for (const node of nodes) {
+        const record = next.get(node);
+        if (!record.element) {
+          if (cursor) cursor.insertAdjacentHTML("beforebegin", record.html);
+          else container.insertAdjacentHTML("beforeend", record.html);
+          record.element = cursor ? cursor.previousElementSibling : container.lastElementChild;
+          observer.observe(record.element);
+        } else if (record.element !== cursor) {
+          container.insertBefore(record.element, cursor);
+        }
+        cursor = record.element.nextElementSibling;
+      }
+    }
+    previous = next;
+    return changed;
+  };
+}
+
+// Lucide marks both placeholders and finished SVGs with data-lucide.
+// Only replace placeholders. Reprocessing existing SVGs resets unrelated DOM.
+export function createIconRenderer(lucide) {
+  const icons = new Map();
+  return function renderIcons() {
+    if (!lucide) return;
+    for (const item of document.querySelectorAll("i[data-lucide]")) {
+      const name = item.getAttribute("data-lucide");
+      if (!icons.has(name)) {
+        const root = document.createElement("div");
+        root.append(item.cloneNode(false));
+        lucide.createIcons({ root });
+        const svg = root.querySelector("svg");
+        if (!svg) continue;
+        icons.set(name, svg);
+      }
+      item.replaceWith(icons.get(name).cloneNode(true));
+    }
+  };
+}
