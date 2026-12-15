@@ -70,6 +70,38 @@ export async function runSubmissionSuite({ base, chromePath }) {
       eq(calls, 1, "no automatic or manual resubmission");
     });
 
+    await scenario("提交中刷新，回执接管原任务", nodes(), async (page) => {
+      let token;
+      let calls = 0;
+      let release;
+      const hold = new Promise((resolve) => { release = resolve; });
+      await page.route("**/t/api/generate/video", async (route) => {
+        token = route.request().headers()["x-tela-submission"];
+        calls++;
+        await hold;
+        await route.abort();
+      });
+      await page.route("**/jobs/receipts/*", (route) => route.fulfill({
+        json: route.request().url().endsWith("/" + token)
+          ? { state: "accepted", job: { id: "job-e2e" } } : { state: "unknown" },
+      }));
+      await page.goto(base);
+      try {
+        const sent = page.waitForRequest("**/t/api/generate/video");
+        await page.locator("#render .run").click();
+        await sent;
+        const stored = await page.evaluate(() => JSON.parse(localStorage.telaBoards).boards[0].nodes[1]);
+        eq(stored.busy, true, "submission still in flight");
+        eq(stored.submissionId, token, "marker already persisted before response");
+        await page.reload();
+        await page.waitForFunction(() => window.telaCanvas?.getNode("render").job === "job-e2e");
+        eq(await page.evaluate(() => window.telaCanvas.getNode("render").busy), undefined, "transient flag cleared");
+        eq(calls, 1, "reload did not regenerate");
+      } finally {
+        release();
+      }
+    });
+
     await scenario("存储失败时禁止发送生成请求", nodes(), async (page) => {
       let calls = 0;
       await page.route("**/t/api/generate/video", (route) => { calls++; return route.abort(); });
