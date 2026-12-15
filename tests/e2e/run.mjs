@@ -7,6 +7,7 @@
 //   TELA_E2E_BASELINE_PORT=18778     baseline mock host port
 
 import { createMockHost } from "./mock-host.mjs";
+import { runRenderingSuite } from "./rendering.spec.mjs";
 import { runSnapshotSuite } from "./snapshots.spec.mjs";
 import { runSubmissionSuite } from "./submission.spec.mjs";
 import { runWriterSuite } from "./writer.spec.mjs";
@@ -35,14 +36,15 @@ let existing;
 let storage;
 let visual;
 try {
+  const rendering = await runRenderingSuite({ base, chromePath });
   const writer = await runWriterSuite({ base, chromePath });
   const submission = await runSubmissionSuite({ base, chromePath });
   const snapshots = await runSnapshotSuite({ base, chromePath });
   const counts = await runRecoverySuite({ base, chromePath });
   const uiCounts = await runCanvasUiSuite({ base, chromePath });
   existing = {
-    cases: counts.cases + uiCounts.cases + writer.cases + submission.cases + snapshots.cases,
-    assertions: counts.assertions + uiCounts.assertions + writer.assertions + submission.assertions + snapshots.assertions,
+    cases: counts.cases + rendering.cases + uiCounts.cases + writer.cases + submission.cases + snapshots.cases,
+    assertions: counts.assertions + rendering.assertions + uiCounts.assertions + writer.assertions + submission.assertions + snapshots.assertions,
   };
   storage = await runStorageRecoverySuite({ base, chromePath });
   visual = await runVisualSuite({ base, baselineBase, chromePath });

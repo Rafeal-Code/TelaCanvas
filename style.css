@@ -1656,8 +1656,11 @@ body.canvasGesture * {
   cursor: grabbing !important;
 }
 /* Canvas production tools */
-#world {
-  will-change: transform;
+/* Keep the measured card height while Chrome skips distant controls. */
+#view.navigating #cards article {
+  --card-overflow: 32px;
+  content-visibility: auto;
+  overflow-clip-margin: var(--card-overflow);
 }
 .canvasGesture main {
   cursor: grabbing;

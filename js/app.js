@@ -1749,7 +1749,7 @@ function draw() {
   $("#boards").innerHTML = esc(B.title) + icon("chevron-down");
   const band = readPref("grabMode") !== "title"
     ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
-  const changed = renderCards(B.nodes, (node) => cardHtml(node, band));
+  const { changed, restoreEditor } = renderCards(B.nodes, (node) => cardHtml(node, band));
   for (const node of B.nodes) {
     if (node.k !== "text" && !isSpecial(node.k)) continue;
     const card = el(node);
@@ -1793,6 +1793,7 @@ function draw() {
   transform();
   lines();
   renderCanvasHints();
+  restoreEditor?.();
 }
 
 let backendHintDismissed = false;
@@ -1927,10 +1928,12 @@ function zoom(s, x = view.clientWidth / 2, y = view.clientHeight / 2) {
   B.x = x - ((x - B.x) * z) / B.z;
   B.y = y - ((y - B.y) * z) / B.z;
   B.z = z;
+  view.classList.add("navigating");
   transform();
   clearTimeout(zoomTimer);
   zoomTimer = setTimeout(() => {
     zoomTimer = null;
+    if (!drag) view.classList.remove("navigating");
     persistBoard();
     lines();
   }, 160);
@@ -2140,6 +2143,7 @@ function stopGesture() {
   const id = gestureId;
   gestureId = null;
   document.body.classList.remove("canvasGesture");
+  if (!zoomTimer) view.classList.remove("navigating");
   temp = drag = null;
   if (view.hasPointerCapture(id)) view.releasePointerCapture(id);
   lines();
@@ -2241,6 +2245,7 @@ function moveCanvas(e) {
   drag.x = e.clientX;
   drag.y = e.clientY;
   if (!n) {
+    view.classList.add("navigating");
     B.x += dx;
     B.y += dy;
     transform();
@@ -5013,7 +5018,14 @@ if (archive.protected) ensureRecovery();
 else if (paused) showWritePause();
 
 const workObserver = new ResizeObserver((entries) => {
+  if (view.classList.contains("navigating")) return;
   applyMinimums(entries.map(entry => entry.target).filter(target => target.isConnected));
+  for (const entry of entries) {
+    const card = entry.target;
+    if (card instanceof HTMLElement && entry.borderBoxSize[0]) {
+      card.style.containIntrinsicHeight = entry.borderBoxSize[0].blockSize + "px";
+    }
+  }
   if (!drag) requestAnimationFrame(lines);
 });
 const renderCards = createCardRenderer($("#cards"), workObserver);

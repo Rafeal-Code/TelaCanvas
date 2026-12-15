@@ -40,7 +40,7 @@ try {
         document.querySelector("#cards").lastElementChild.getBoundingClientRect();
         return performance.now() - start;
       };
-      const full = [], unchanged = [], edit = [], zoom = [];
+      const full = [], unchanged = [], edit = [], feedback = [], zoom = [];
       for (let i=-2;i<9;i++) {
         replace("bench"+(i%2===0?"A":"B"));
         await frame();
@@ -56,6 +56,8 @@ try {
         api.setVal(board.nodes[1].id,"seconds",String(5+i%2));
         document.querySelector("#cards").getBoundingClientRect();
         if (i>=4) edit.push(performance.now()-start);
+        await frame();
+        if (i>=4) feedback.push(performance.now()-start);
       }
       let previous = await frame();
       for (let i=0;i<64;i++) {
@@ -64,14 +66,34 @@ try {
         if (i>=4) zoom.push(next-previous);
         previous = next;
       }
-      return {count, full, unchanged, edit, zoom, cards:document.querySelectorAll("#cards article").length,
+      return {count, full, unchanged, edit, feedback, zoom, cards:document.querySelectorAll("#cards article").length,
         wires:document.querySelectorAll("#lines .wireBase").length};
     }, count);
+    await page.mouse.move(12, 152);
+    await page.mouse.down();
+    samples.pan = await page.evaluate(async () => {
+      const frames = [];
+      const x = window.telaCanvas.getBoard().x;
+      const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+      let prev = await frame();
+      for (let i=0;i<64;i++) {
+        window.dispatchEvent(new PointerEvent("pointermove", {
+          pointerId:1, isPrimary:true, pointerType:"mouse", clientX:18+i, clientY:152, buttons:1,
+        }));
+        const now = await frame();
+        if (i>=4) frames.push(now-prev);
+        prev=now;
+      }
+      if (Math.abs(window.telaCanvas.getBoard().x-x)<55) throw Error("Pan gesture did not move the canvas");
+      return frames;
+    });
+    await page.mouse.up();
     assert.equal(samples.cards,count);
     assert.equal(samples.wires,count/2);
     const percentile = (values, p) => Number([...values].sort((a,b)=>a-b)[Math.ceil(p*values.length)-1].toFixed(2));
     const summary = {count, fullMedian:percentile(samples.full,.5), unchangedMedian:percentile(samples.unchanged,.5),
-      editSyncP95:percentile(samples.edit,.95), zoomFrameP95:percentile(samples.zoom,.95)};
+      editSyncP95:percentile(samples.edit,.95), editNextFrameP95:percentile(samples.feedback,.95),
+      zoomFrameP95:percentile(samples.zoom,.95), panFrameP95:percentile(samples.pan,.95)};
     console.log(summary);
     results.runs.push({summary, samples});
   }
