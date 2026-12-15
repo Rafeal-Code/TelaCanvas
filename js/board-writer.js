@@ -1,15 +1,15 @@
 // Resolve before reading the archive. The browser also releases the lock if a tab crashes.
 export async function acquireBoardWriter(locks) {
-  if (!locks?.request) return { reason: "unavailable" };
-  return new Promise((resolve) => {
+  return new Promise((resolve, reject) => {
+    if (!locks?.request) return resolve({ reason: "unavailable" });
     locks.request("telaBoards.writer", { ifAvailable: true }, (lock) => {
       if (!lock) {
         resolve({ reason: "occupied" });
         return;
       }
       return new Promise((release) => resolve({ release }));
-    }).catch(() => resolve({ reason: "unavailable" }));
-  });
+    }).catch(reject);
+  }).catch(() => ({ reason: "unavailable" }));
 }
 
 export const pauseMessages = {

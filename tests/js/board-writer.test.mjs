@@ -49,6 +49,9 @@ test("写前读取失败不能写，读取恢复后可重试", () => {
 test("无法获得浏览器锁时安全退回只在本页编辑", async () => {
   assert.equal((await acquireBoardWriter(null)).reason, "unavailable");
   assert.equal((await acquireBoardWriter({ request: async () => { throw Error(); } })).reason, "unavailable");
+  assert.equal((await acquireBoardWriter({
+    request() { throw new DOMException("denied", "SecurityError"); },
+  })).reason, "unavailable");
   const locks = { request: async (_, opts, cb) => opts.ifAvailable && cb(null) };
   assert.equal((await acquireBoardWriter(locks)).reason, "occupied");
 });
