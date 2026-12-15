@@ -54,6 +54,14 @@ export async function runWriterSuite({ base, chromePath }) {
       await save(b, "旧值");
       eq(await b.evaluate(() => localStorage.telaBoards), "{broken");
       eq(await b.evaluate(() => window.telaCanvas.storage.status().paused), "stale");
+      // 冲突落败方的本页内容另存为副本，较新/外部内容仍在原键。
+      const conflict = await b.evaluate(() => window.telaCanvas.storage.status().conflict);
+      eq(conflict?.preserved, true);
+      const keptCopy = await b.evaluate(() =>
+        JSON.parse(localStorage.getItem("telaBoards.conflict") || "null"));
+      eq(keptCopy?.boards?.[0]?.title, "旧值");
+      eq(await b.evaluate(() => localStorage.telaBoards), "{broken");
+      eq(/冲突副本/.test(await b.locator("#archiveDialog").textContent()), true);
       eq(errors, []);
       await ctx.close();
       counts.cases++;

@@ -263,6 +263,7 @@ let lastSavedAt = 0;
 let saveWarnedAt = 0;
 let reloading = false;
 let recoveryUI = null;
+let conflictInfo = null;
 let booted = false;
 const snapshots = createSnapshotPanel({
   api, modalStart, actionBtn, toast, appendBackup, isBoardWriter,
@@ -312,8 +313,17 @@ function isBoardWriter() {
 
 function showWritePause() {
   const [title, message] = pauseMessages[paused];
+  const conflict = conflictInfo
+    ? '<p>本页读取的是第 ' + (conflictInfo.revision || 0) + ' 版，本地存档已推进到第 ' +
+      (conflictInfo.latestRevision || 0) + ' 版' +
+      (conflictInfo.behind ? '（本页版本落后）' : '（本地存档不是本页读取的版本）') +
+      (conflictInfo.preserved
+        ? '。本页内容已另存为冲突副本，关闭本页也不会丢；建议先导出本页，再重新载入最新画布。'
+        : '。本页内容只在内存中，建议先导出本页，再重新载入最新画布的版本。') +
+      '</p>'
+    : "";
   modalStart("archiveDialog", title,
-    '<p>' + message + '</p><div class="archiveActions">' +
+    '<p>' + message + '</p>' + conflict + '<div class="archiveActions">' +
     actionBtn("export-backup", "导出本页", "download") +
     actionBtn("close-dialog", "仅在本页编辑", "pencil") +
     actionBtn("reload-boards", "重新载入", "refresh-cw") + '</div>');
@@ -342,6 +352,15 @@ function persistBoard() {
     lastSavedAt = Date.now();
     if (booted && isBoardWriter()) snapshots.schedule();
   } else if (result.reason === "CONFLICT") {
+    // 先保留本页快照再弹提示：即使旧标签页随后关闭，双方数据都还在。
+    const kept = archive.preserveConflictCopy(archivePayload(), result);
+    conflictInfo = {
+      revision: result.revision ?? 0,
+      latestRevision: result.latestRevision ?? 0,
+      behind: Boolean(result.behind),
+      preserved: kept.ok,
+      key: kept.ok ? kept.key : "",
+    };
     pauseWrites();
     return false;
   } else if (result.reason === "PROTECTED") {
@@ -534,6 +553,7 @@ async function reloadArchive() {
   saveBlocked = false;
   lastSavedAt = 0;
   blockedWrites = 0;
+  conflictInfo = null;
   renderSaveState();
   destroyRecovery();
   toast(
@@ -6069,6 +6089,8 @@ window.telaCanvas = {
       paused,
       failed: saveFailed,
       blockedWrites,
+      revision: archive.revision,
+      conflict: conflictInfo,
       tempBoards: store.db.boards.filter((b) => b.temp).length,
     }),
     retry: retrySave,

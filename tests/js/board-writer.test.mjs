@@ -4,11 +4,20 @@ import { acquireBoardWriter } from "../../js/board-writer.js";
 import { BoardArchive, writeBoards } from "../../js/persistence.js";
 
 const db = (title) => ({ index: 0, boards: [{title, nodes: []}] });
-const storage = () => ({
-  raw: null,
-  getItem() { return this.raw; },
-  setItem(_, raw) { this.raw = raw; },
-});
+// 真实 localStorage 按 key 分槽；版本元数据写在 telaBoards.meta，
+// 所以测试替身也必须分槽，否则元数据会盖掉画布键。
+const storage = () => {
+  const data = new Map();
+  return {
+    get raw() { return data.get("telaBoards") ?? null; },
+    set raw(value) {
+      if (value === null) data.delete("telaBoards");
+      else data.set("telaBoards", value);
+    },
+    getItem(key) { return data.has(key) ? data.get(key) : null; },
+    setItem(key, value) { data.set(key, String(value)); },
+  };
+};
 
 test("两个存档实例各自保留读取基线，旧页不能抹去新记录", () => {
   const s = storage();
