@@ -167,9 +167,7 @@ nav[data-side="top"] {
 nav[data-side="bottom"] {
   bottom: 16px;
 }
-nav[data-side="bottom"] ~ #hint {
-  display: none;
-}
+
 nav:is([data-side="left"], [data-side="right"]) {
   flex-direction: column;
   top: calc(50% + 32px);
@@ -549,7 +547,7 @@ summary {
 #toast {
   background: #171717;
   color: white;
-  bottom: 70px;
+  bottom: var(--tools-offset);
   left: 50%;
   transform: translateX(-50%);
   padding: 12px 20px;
@@ -1064,9 +1062,7 @@ aside.boards {
 body:has(#vault:not([hidden])) {
   --dock-left: calc(clamp(370px, 28vw, 540px) + 26px);
 }
-body:has(#vault:not([hidden])) :is(footer, nav[data-side="left"]) {
-  left: var(--dock-left);
-}
+body:has(#vault:not([hidden])) .canvasTools { left: var(--dock-left); }
 body:has(aside:not(.library, .boards, [hidden])) nav[data-side="right"] {
   right: 505px;
 }
@@ -1082,8 +1078,8 @@ body:has(aside:not([hidden])) #hint {
   #vault:not([hidden]) {
     bottom: 76px;
   }
-  body:has(#vault:not([hidden])) footer {
-    left: 10px;
+  body:has(#vault:not([hidden])) .canvasTools {
+    left: var(--space-2);
   }
 }
 .writeButtons,
@@ -1304,7 +1300,7 @@ dialog small {
 }
 [data-theme="dark"]
   :is(
-    button:hover,
+    button:not(.run):hover,
     a:hover,
     #branches summary:hover,
     #assets .folderTile:hover
@@ -1896,7 +1892,7 @@ aside.matrix {
 
 #batchStatus {
   position: fixed;
-  bottom: 24px;
+  bottom: var(--tools-offset);
   left: 50%;
   transform: translateX(-50%);
   max-width: min(680px, 92vw);
@@ -1989,6 +1985,7 @@ body:has(#batchStatus) #hint {
   --control-height: var(--space-9);
   --z-toolbar: 2;
   --z-header: 4;
+  --tools-offset: calc(var(--space-12) + var(--space-8));
   color-scheme: light;
   --sheet: light-dark(#ffffff, #16181d);
   --surface: var(--sheet);
@@ -2117,7 +2114,7 @@ body:has(#batchStatus) #hint {
 :root
   body
   :is(
-    button:hover,
+    button:not(.run):hover,
     a:hover,
     #branches summary:hover,
     #assets .folderTile:hover,
@@ -2999,7 +2996,7 @@ aside.historyView > .title {
 }
 #selectionInfo {
   position: fixed;
-  bottom: 17px;
+  bottom: var(--tools-offset);
   left: 50%;
   transform: translateX(-50%);
   padding: 9px 16px;
@@ -3080,73 +3077,101 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   -webkit-font-smoothing: antialiased;
 }
 :root body header {
-  gap: 2px;
+  z-index: var(--z-header);
+  gap: var(--space-1);
+  height: var(--space-14);
+  padding-inline: var(--space-4);
   background: var(--sheet);
   border-bottom: 1px solid var(--line);
+  white-space: nowrap;
 }
 :root body header button {
-  height: 30px;
-  padding: 0 9px;
-  border-radius: 6px;
-  font-size: 12px;
-  gap: 6px;
+  height: var(--control-height);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  gap: var(--space-2);
   color: var(--muted);
+  flex: none;
 }
 :root body header button:hover {
   background: var(--hover);
   color: var(--ink);
 }
 :root body header .logo {
-  font: 600 19px/1 "Noto Serif CJK SC", Georgia, serif;
+  font: 600 var(--text-xl)/1 Georgia, serif;
   letter-spacing: -0.01em;
-  gap: 9px;
-  padding-right: 4px;
+  gap: var(--space-2);
+  padding-right: var(--space-1);
 }
 :root body header .logo svg {
-  width: 24px;
-  height: 24px;
+  width: var(--space-6);
+  height: var(--space-6);
 }
-:root body header .logo rect {
-  fill: var(--action);
-}
+:root body header .logo rect { fill: var(--action); }
+:root body header .logo path { stroke: var(--actionText); }
 :root body header .sep {
-  height: 18px;
+  height: var(--space-5);
   border-color: var(--line);
-  margin: 0 6px;
+  margin-inline: var(--space-1);
 }
 :root body #boards {
-  font-weight: 500;
-  font-size: 12.5px;
+  font-weight: 600;
   color: var(--ink);
+  flex: 0 1 auto;
+  max-width: 28vw;
+}
+#boards span {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 :root body #boards svg {
-  width: 13px;
-  height: 13px;
+  width: var(--space-4);
+  height: var(--space-4);
   color: var(--faint);
 }
 :root body #saved {
-  font-size: 11px;
-  color: var(--faint);
-  padding: 5px 8px;
-  gap: 5px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+  gap: var(--space-1);
 }
-:root body #saved::before {
-  content: "✓";
-  color: var(--action);
-  font-size: 11px;
-}
+:root body #saved::before { content: "✓"; color: var(--success); }
 :root body #saved[data-state="failed"] {
-  color: light-dark(#b3261e, #ffb4a8);
-  background: color-mix(in srgb, #d9534f 10%, transparent);
-}
-:root body #saved[data-state="failed"]::before {
-  content: "!";
-  color: inherit;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 8%, transparent);
 }
 :root body #stats {
-  gap: 8px;
-  font-size: 11.5px;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
   color: var(--muted);
+  position: static;
+}
+@media (max-width: 1120px) {
+  :root body header { padding-inline: var(--space-2); }
+  :root body #health .version { display: none; }
+}
+@media (max-width: 850px) {
+  :root body #stats { display: none; }
+  :root body header button { padding-inline: var(--space-1); }
+  :root body header .logo { font-size: 0; gap: 0; }
+}
+@media (max-width: 680px) {
+  :root body header .commandText { display: none; }
+  :root body header #boards { max-width: none; }
+  :root body header button { gap: var(--space-1); }
+}
+@media (max-width: 480px) {
+  :root body header:has(#saved:not([data-state="saved"])) .logo { display: none; }
+  :root body #saved { max-width: 24vw; white-space: normal; }
+}
+:root body :is(header, footer, nav) button {
+  transition: color var(--duration-fast) var(--ease-standard), background-color var(--duration-fast) var(--ease-standard);
+}
+:root body button:disabled { cursor: not-allowed; }
+:root body :is(nav, header, footer) button:active:not(:disabled) { background-color: var(--selected); color: var(--ink); }
+@media (prefers-reduced-motion: reduce) {
+  :root { --duration-fast: 0s; --duration-normal: 0s; }
+  *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
 :root body #stats b {
   font-size: 12px;
@@ -3168,126 +3193,150 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 :root body header #stats:hover {
   background: var(--hover);
 }
-:root body nav {
-  gap: 2px;
-  height: 48px;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--sheet);
-  box-shadow: var(--shadow);
+/* Keep commands, optional guidance and zoom in separate flex slots. */
+.canvasTools {
+  position: fixed;
+  inset: auto var(--space-4) var(--space-4);
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  pointer-events: none;
+  z-index: var(--z-toolbar);
 }
-:root body nav > button {
-  height: 38px;
-  padding: 0 9px;
-  border-radius: 7px;
-  font-size: 11.5px;
+.canvasTools :is(nav, footer) {
+  pointer-events: auto;
+  flex-shrink: 0;
+}
+:root[data-theme][data-palette] body .canvasTools :is(nav, footer) {
+  height: var(--space-12);
+  padding: var(--space-1);
+  gap: var(--space-1);
+  background-color: var(--glass);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: var(--shadow);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+:root body .canvasTools nav[data-side="bottom"] {
+  position: relative;
+  inset: auto;
+  transform: none;
+}
+:root body .canvasTools nav:not([data-side="bottom"]) {
+  position: fixed;
+}
+:root body .canvasTools nav[data-side="top"] {
+  top: calc(var(--space-14) + var(--space-4));
+}
+:root body .canvasTools nav:is([data-side="left"], [data-side="right"]) {
+  height: auto;
+  top: 50%;
+}
+:root body .canvasTools nav[data-side="left"] {
+  left: var(--dock-left, var(--space-4));
+}
+:root body .canvasTools nav[data-side="right"] {
+  right: var(--space-4);
+}
+:root body:has(aside.editor:not([hidden])) .canvasTools nav[data-side="right"] {
+  right: min(52vw, calc(480px + var(--space-8)));
+}
+:root body .canvasTools footer {
+  position: static;
+  margin-inline-start: auto;
+}
+:root body .canvasTools #hint {
+  order: 0;
+  position: static;
+  transform: none;
+  margin-inline: auto;
+  padding: var(--space-1) var(--space-3);
+  font-size: var(--text-xs);
   color: var(--muted);
-  gap: 6px;
+  background: transparent;
+  border-radius: var(--radius-md);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@media (min-width: 1121px) {
+  body:not(:has(aside:not([hidden]), #batchStatus, #selectionInfo:not([hidden]))) .canvasTools #hint:not([hidden]) ~ footer { margin-inline-start: 0; }
+}
+:root body nav > button, :root body footer button {
+  height: var(--control-height);
+  min-width: var(--control-height);
+  padding-inline: var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--muted);
+  gap: var(--space-2);
   white-space: nowrap;
 }
-:root body nav > button:hover {
+:root body nav > button:hover, :root body footer button:hover {
   background: var(--hover);
   color: var(--ink);
 }
 :root body nav > button > svg.lucide {
-  width: 15px;
-  height: 15px;
+  width: var(--space-4);
+  height: var(--space-4);
 }
 :root body nav > button.dark {
   background: var(--ink);
   color: var(--canvas);
-  padding: 0 12px;
+  padding-inline: var(--space-3);
   font-weight: 500;
 }
 :root body nav > button.dark:hover {
-  background: var(--ink);
+  background: color-mix(in srgb, var(--ink) 90%, var(--canvas));
   color: var(--canvas);
-  opacity: 0.88;
 }
 :root body nav hr {
   width: 1px;
-  height: 22px;
-  margin: 0 3px;
+  height: var(--space-5);
+  margin: 0 var(--space-1);
   border: 0;
   background: var(--line);
-}
-:root body nav[data-side="bottom"] {
-  bottom: 16px;
-  left: 22px;
-  transform: none;
-}
-:root body nav[data-side="top"] {
-  top: 70px;
-  left: 50%;
-  transform: translateX(-50%);
-}
-:root body nav[data-side="bottom"] ~ #hint {
-  display: block;
-}
-:root body nav:is([data-side="left"], [data-side="right"]) {
-  height: auto;
 }
 :root body nav:is([data-side="left"], [data-side="right"]) .dockLabel {
   display: none;
 }
 :root body nav:is([data-side="left"], [data-side="right"]) hr {
-  width: 24px;
+  width: var(--space-6);
   height: 1px;
-  margin: 4px;
-}
-:root body footer {
-  left: auto;
-  right: 22px;
-  bottom: 16px;
-  height: 40px;
-  padding: 4px;
-  gap: 1px;
-  border: 1px solid var(--line);
-  border-radius: 10px;
-  background: var(--sheet);
-  box-shadow: var(--shadow);
-}
-:root body footer button {
-  font-size: 15px;
-  height: 30px;
-  min-width: 30px;
-  padding: 0 6px;
-  border-radius: 6px;
-  color: var(--muted);
+  margin: var(--space-1);
 }
 :root body footer #scale {
-  min-width: 42px;
-  text-align: center;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-:root body #hint {
-  bottom: 26px;
-  font-size: 11px;
-  color: var(--faint);
+  min-width: var(--space-12);
+  color: var(--ink);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
 }
 @media (max-width: 1440px) {
-  :root body nav .dockLabel {
-    display: none;
-  }
-  :root body nav > button.dark {
-    padding: 0 9px;
-  }
+  :root body nav .dockLabel { display: none; }
+  :root body nav > button.dark { padding-inline: var(--space-2); }
 }
-@media (max-width: 1180px) {
-  :root body nav[data-side="bottom"] ~ #hint,
-  :root body nav[data-side="top"] ~ #hint {
-    display: none;
-  }
+@media (max-width: 1120px) {
+  :root body .canvasTools #hint { display: none; }
+}
+@media (max-width: 600px) {
+  :root { --tools-offset: calc(var(--space-14) * 2 + var(--space-6)); }
+  .canvasTools { inset-inline: var(--space-2); flex-wrap: wrap; gap: var(--space-2); }
+  :root body .canvasTools nav[data-side="bottom"] { margin-inline: auto; order: 1; }
+}
+@media (max-width: 380px) {
+  :root body .canvasTools nav { gap: 0; }
+  :root body .canvasTools nav hr { margin: 0; }
 }
 :root body #backendHint {
-  top: 64px;
-  right: 16px;
+  top: calc(var(--space-14) + var(--space-2));
+  right: var(--space-4);
   border: 1px solid var(--line);
-  border-radius: 8px;
+  border-radius: var(--radius-md);
   box-shadow: var(--shadow);
-  font-size: 11.5px;
+  font-size: var(--text-xs);
+}
+@media (max-width: 1440px) {
+  body:has(nav[data-side="top"]) #backendHint { top: calc(var(--space-14) + var(--space-12) + var(--space-6)); }
 }
 :root body #emptyGuide .guideCard {
   border: 1px solid var(--line);

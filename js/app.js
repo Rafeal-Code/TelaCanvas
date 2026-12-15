@@ -807,7 +807,10 @@ document.addEventListener("pointerdown", (e) => {
   if (!e.target.closest("#choices")) dismissChoices();
 });
 document.addEventListener("keydown", (e) => {
-  if (e.key === "Escape") togglePositions(false);
+  if (e.key === "Escape" && !positions.hidden) {
+    togglePositions(false);
+    $("#dock").focus({ preventScroll: true });
+  }
 });
 
 // ---------- Side Panel & Modal Helpers ----------
@@ -816,7 +819,7 @@ function show(title, html, isBoards = false) {
   panel.classList.remove("matrix", "historyView", "library", "editor", "expanded");
   panel.classList.toggle("boards", isBoards);
   panel.hidden = false;
-  panel.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button data-action="close-panel">${icon("x")}</button></div>${html}`;
+  panel.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button aria-label="关闭侧栏" data-action="close-panel">${icon("x")}</button></div>${html}`;
   panel.scrollTop = 0;
   icons();
 }
@@ -1651,7 +1654,7 @@ function cardHtml(n, band) {
         n.url
           ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>`
           : ""
-      }<button class="dark run" data-action="run" data-node="${id}"></button></div>`
+      }<button class="run" data-action="run" data-node="${id}"></button></div>`
     : "";
   const body =
     k === "text"
@@ -1772,7 +1775,8 @@ function status(n) {
 // Pure view projection — decoupled from save() & queuePressure()!
 function draw() {
   const B = store.current;
-  $("#boards").innerHTML = esc(B.title) + icon("chevron-down");
+  $("#boards").innerHTML = "<span>" + esc(B.title) + "</span>" + icon("chevron-down");
+  $("#boards").title = B.title;
   const band = readPref("grabMode") !== "title"
     ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
   const { changed, restoreEditor } = renderCards(B.nodes, (node) => cardHtml(node, band));
@@ -1886,7 +1890,7 @@ function fit() {
   fitNodes(store.current.nodes);
 }
 
-function fitNodes(nodes) {
+function fitNodes(nodes, readingAnchor = null) {
   if (!nodes.length) return;
   const B = store.current;
   const l = Math.min(...nodes.map((n) => n.x));
@@ -1904,7 +1908,17 @@ function fitNodes(nodes) {
   );
   B.x = (view.clientWidth + margin - end - w * B.z) / 2 - l * B.z;
   B.y = (view.clientHeight - h * B.z) / 2 - t * B.z;
+  if (readingAnchor && B.z < 0.75) {
+    // Keep the selected card readable after arranging a large board.
+    // The explicit fit button still shows the entire graph.
+    B.z = 0.85;
+    const card = el(readingAnchor);
+    const offset = (view.clientWidth - margin - end - card.offsetWidth * B.z) / 2;
+    B.x = margin + Math.max(24, offset) - readingAnchor.x * B.z;
+    B.y = Math.max(24, (view.clientHeight - 64 - card.offsetHeight * B.z) / 2) - readingAnchor.y * B.z;
+  }
   transform();
+  lines();
   persistAndCheck();
 }
 
@@ -1950,7 +1964,7 @@ function layout() {
   computeLayout(store.current, sizes);
   store.notify("layout");
   draw();
-  fit();
+  fitNodes(store.current.nodes, get(selected) || store.current.nodes[0]);
 }
 
 // ---------- Resize & Canvas Gestures ----------
@@ -4173,7 +4187,7 @@ const refreshAll = visiblePoll(async () => {
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
   queuePressure(source !== pressureSource);
   pressureSource = source;
-  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? ` · ${esc(studio.version)}` : ""}`;
+  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
   renderCanvasHints();
   return !health.ok || !studio.version;
 }, 15000);
@@ -4601,6 +4615,8 @@ document.addEventListener("click", (e) => {
     case "menu": return menu();
     case "add": return addNode(arg);
     case "undo": return undo();
+    case "redo": return redo();
+    case "actual-size": return zoom(1 / store.current.z);
     case "layout": return layout();
     case "zoom": return zoom(Number(arg));
     case "fit": return fit();
