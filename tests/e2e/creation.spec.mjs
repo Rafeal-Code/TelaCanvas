@@ -67,7 +67,9 @@ export async function runCreationSuite({ base, chromePath }) {
       r.fulfill({ status: 502, json: { detail: "离线" } }) : r.continue());
     await create.route(base + "/tools/config", r => r.fulfill({ json: {} }));
     await create.route(base + "/tools/write", r => { writes++; return r.abort(); });
-    await create.route(base + "/t/api/preview-cmd", r => r.fulfill({ json: {
+    let previewOffline = true;
+    await create.route(base + "/t/api/preview-cmd", r => previewOffline ?
+      r.fulfill({ status: 502, json: { detail: "无法访问预检接口" } }) : r.fulfill({ json: {
       vram_plan: { level: "ok" }, readiness: { ready: false, reasons: ["缺少视频模型"] },
     } }));
     await create.goto(base);
@@ -83,6 +85,10 @@ export async function runCreationSuite({ base, chromePath }) {
     await create.keyboard.press("Escape");
     down = false;
     await create.locator('[data-action="retry-backend"]').click();
+    await create.getByText(/参数预检暂不可用/).waitFor();
+    eq(await create.locator(".pressure[data-level=error]").count(), 0, "仅预检服务中断不误报参数错误");
+    previewOffline = false;
+    await create.locator('[data-action="retry-backend"]').click();
     await create.locator("#v .pressure[data-level=error]").waitFor();
     eq(await create.locator("#v .pressure p").textContent(), "缺少视频模型", "恢复后展示真实错误");
     eq(writes, 0, "配置检查不调用推理");
@@ -94,7 +100,7 @@ export async function runCreationSuite({ base, chromePath }) {
       nodes: [
         { id: "v", k: "video", x: -900, y: 0, links: [], p: {}, take: 0,
           takes: [{ path: "first.mp4" }, { path: "second.mp4" }] },
-        { id: "c", k: "cut", x: 0, y: 0, width: 354, links: ["v"], p: {}, takeRefs: { v: 1 } },
+        { id: "c", k: "cut", x: 0, y: 0, width: 354, links: ["v"], p: {}, takeRefs: { v: 7 } },
       ],
     }], 400, 840, "dark");
     let budget, render, release;
@@ -112,6 +118,10 @@ export async function runCreationSuite({ base, chromePath }) {
     await edit.goto(base);
     const check = edit.locator('[data-action="check-export"]');
     const report = edit.locator(".exportCheck");
+    await check.click();
+    await edit.getByText(/版本已失效/).waitFor();
+    eq(budget, undefined, "失效版本不会静默改用当前视频");
+    await edit.locator(".takePick").selectOption("1");
     await check.click();
     await edit.getByText(/预计时长 4 秒/).waitFor();
     eq(budget[0].path, "second.mp4", "检查应用指定版本");

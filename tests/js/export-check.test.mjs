@@ -6,6 +6,7 @@ test("export respects the cut's version and reports missing clips in timeline or
   const cut = { links: ["a"], takeRefs: { a: 1 }, trims: { a: { start: 1, end: 2 } } };
   const get = id => id === "a" ? { take: 0, takes: [{ path: "a.mp4" }, { path: "b.mp4" }] } : null;
   assert.deepEqual(exportClips(cut, get), [{ id: "a", start: 1, end: 2, path: "b.mp4" }]);
+  assert.throws(() => exportClips({ ...cut, takeRefs: { a: 7 } }, get), /版本已失效/);
   cut.links.push("b");
   assert.throws(() => exportClips(cut, get), /第 2 段/);
   assert.throws(() => exportClips({}, get), /请先连接/);

@@ -709,7 +709,8 @@ async function checkAllPressure(cache) {
     } catch (e) {
       record.failed = true;
       record.result = {
-        level: "error",
+        offline: e.offline,
+        level: e.offline ? "unknown" : "error",
         summary: "暂无法预检 · " + e.message,
         messages: [],
         fixes: [],
@@ -723,6 +724,7 @@ async function checkAllPressure(cache) {
       showPressure(n, record.result);
     }
   }
+  renderCanvasHints();
 }
 
 // ---------- Pixel Formatting Helpers (reading video dims from DOM at the edge) ----------
@@ -1655,12 +1657,14 @@ function syncClipTrims(card, cut) {
 function clipRowHtml(cut, clip, i) {
   const src = get(clip.id);
   const takes = takeList(src);
-  const idx = resolveTake(src, takeRefOf(cut, clip.id))?.index ?? -1;
+  const pinned = takeRefOf(cut, clip.id);
+  const invalid = pinned !== null && (pinned < 0 || pinned >= takes.length);
+  const idx = invalid ? -1 : resolveTake(src, pinned)?.index ?? -1;
   const verdict = idx >= 0 ? takeVerdict(src, idx) : "";
   const label = `片段 ${i + 1}`;
   const attrs = `data-node="${cut.id}" data-idx="${i}"`;
-  const pick = takes.length > 1
-    ? `<select class="takePick" title="镜头版本" aria-label="${label}版本" data-change="take-ref" data-node="${cut.id}" data-ref="${clip.id}">${takes.map((_, j) => `<option value="${j}" ${j === idx ? "selected" : ""}>${j + 1} / ${takes.length}</option>`).join("")}</select>`
+  const pick = takes.length > 1 || (invalid && takes.length)
+    ? `<select class="takePick" title="镜头版本" aria-label="${label}版本" data-change="take-ref" data-node="${cut.id}" data-ref="${clip.id}">${invalid ? '<option value="" selected disabled>请重选</option>' : ""}${takes.map((_, j) => `<option value="${j}" ${j === idx ? "selected" : ""}>${j + 1} / ${takes.length}</option>`).join("")}</select>`
     : `<small class="takeMark">${takes.length ? "1 / 1" : "待生成"}</small>`;
   return `<div class="shotRow">
     <button title="预览${label}" aria-label="预览${label}" data-action="preview-clip" ${attrs}>${icon("play")}${i + 1}</button>
@@ -1978,9 +1982,10 @@ function renderCanvasHints() {
   }
   const hint = $("#backendHint");
   if (hint) {
-    hint.hidden = ready || backendHintDismissed;
+    const unavailable = ready && store.current.nodes.some(n => pressureCache.get(n)?.result?.offline);
+    hint.hidden = (ready && !unavailable) || backendHintDismissed;
     if (!hint.hidden) {
-      $("#backendHintText").textContent = "Tela Studio 未连接 · 仍可编辑画布";
+      $("#backendHintText").textContent = unavailable ? "参数预检暂不可用 · 仍可编辑画布" : "Tela Studio 未连接 · 仍可编辑画布";
     }
   }
 }
@@ -4922,6 +4927,8 @@ function focusClip(cut, index, selector) {
 function previewClip(id, i) {
   const n = get(id);
   const c = clipListWithTakes(n, get)[i];
+  const pinned = takeRefOf(n, c?.id);
+  if (pinned !== null && pinned !== c?.take) return toast("所选版本已失效，请重新选择");
   const u = c?.url;
   if (!u) return toast("上游还没有视频");
   let v = el(n).querySelector("video");
