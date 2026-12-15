@@ -91,6 +91,16 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(await seconds.inputValue(), "5", "恢复原值时不得复用过期的输入值");
     const pixels = page.locator("#movie .pixelNote");
     const initial = await pixels.textContent();
+    eq(await page.evaluate(() => {
+      const changes = new MutationObserver(() => {});
+      for (const item of document.querySelectorAll("#movie .pixelNote, #movie option")) {
+        changes.observe(item, { subtree: true, childList: true, characterData: true });
+      }
+      window.telaCanvas.setVal("movie", "seconds", 6);
+      const count = changes.takeRecords().length;
+      changes.disconnect();
+      return count;
+    }), 0, "修改时长不改写分辨率选项或说明");
     await seconds.fill("8");
     await seconds.blur();
     await page.locator('#movie select[data-field-key="aspect"]').selectOption("9:16");

@@ -736,20 +736,31 @@ function pixelNote(n, k) {
 }
 
 function syncPixels(n) {
-  const out = el(n)?.querySelector(".nativeSize");
-  if (out) out.textContent = computeNativeSize(n, statusStore.studio);
+  const card = el(n);
+  const out = card?.querySelector(".nativeSize");
+  if (out) {
+    const text = computeNativeSize(n, statusStore.studio);
+    if (out.textContent !== text) out.textContent = text;
+  }
   if (!isGen(n)) return;
-  document.querySelectorAll(`[data-mp][data-id="${n.id}"]`).forEach((p) => {
-    p.textContent = pixelsText(n, p.dataset.mp, n.p[p.dataset.mp]);
-  });
-  const selects = [
-    ...(el(n)?.querySelectorAll("select[data-field-key]") || []),
-    ...(panel.dataset.node === n.id ? panel.querySelectorAll("select[data-key]") : []),
-  ];
-  for (const s of selects) {
-    const k = s.dataset.key || s.dataset.fieldKey;
-    if (["mp", "megapixels"].includes(k)) {
-      for (const o of s.options) o.innerHTML = pixelOption(n, k, o.value);
+  const roots = panel.dataset.node === n.id ? [card, panel] : [card];
+  for (const root of roots) {
+    if (!root) continue;
+    for (const note of root.querySelectorAll("[data-mp]")) {
+      if (!(note instanceof HTMLElement) || note.dataset.id !== n.id) continue;
+      const k = note.dataset.mp;
+      const text = pixelsText(n, k, n.p[k]);
+      if (note.textContent !== text) note.textContent = text;
+    }
+    for (const s of root.querySelectorAll("select[data-field-key]")) {
+      if (!(s instanceof HTMLSelectElement)) continue;
+      const k = s.dataset.fieldKey;
+      if (k !== "mp" && k !== "megapixels") continue;
+      for (const option of s.options) {
+        if (option.textContent !== String(pixelsText(n, k, option.value))) {
+          option.innerHTML = pixelOption(n, k, option.value);
+        }
+      }
     }
   }
 }
@@ -1104,7 +1115,7 @@ function setVal(id, k, v) {
   store.current.nodes
     .filter((m) => ["hd", "seedvr"].includes(m.k) && m.links.includes(n.id))
     .forEach(syncPixels);
-  requestAnimationFrame(lines);
+  // The card observer updates wires if a label actually changes its dimensions.
 }
 
 // ---------- Card Rendering ----------
