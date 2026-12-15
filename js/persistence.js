@@ -42,6 +42,44 @@ export function saveLabel(savedAt = 0) {
   return `已保存 ${hh}:${mm}`;
 }
 
+// Include nested takes, audio and cut references without embedding media.
+export const MEDIA_FIELDS = Object.freeze([
+    "ref_items",
+    "ref_images",
+    "ref_image",
+    "first_frame",
+    "last_frame",
+    "audio_file",
+    "control_media",
+    "guide_video",
+    "role_image",
+    "extra_ref_images",
+    "canvas_path",
+    "mask_path",
+    "input_path",
+    "ref_mask",
+  ]);
+
+function mediaPaths(boards) {
+  const paths = new Set();
+  const pending = [...boards];
+  const seen = new Set();
+  while (pending.length) {
+    const item = pending.pop();
+    if (!item || typeof item !== "object" || seen.has(item)) continue;
+    seen.add(item);
+    for (const [key, value] of Object.entries(item)) {
+      if (MEDIA_FIELDS.includes(key) || /path$/i.test(key)) {
+        for (const path of Array.isArray(value) ? value : [value]) {
+          if (typeof path === "string" && path) paths.add(path);
+        }
+      }
+      if (value && typeof value === "object") pending.push(value);
+    }
+  }
+  return [...paths];
+}
+
 export function createBackup(db, now = Date.now()) {
   return {
     app: "TelaCanvas",
@@ -49,6 +87,7 @@ export function createBackup(db, now = Date.now()) {
     version: BACKUP_VERSION,
     exportedAt: new Date(now).toISOString(),
     note: BACKUP_NOTE,
+    mediaPaths: mediaPaths(db.boards),
     index: db.index || 0,
     boards: structuredClone(db.boards),
   };
@@ -71,6 +110,9 @@ export function parseBackup(raw) {
   if (data.kind !== BACKUP_KIND) {
     return invalid("不是 Tela 画布备份，未找到匹配的 kind");
   }
+  if (data.version !== undefined && data.version !== BACKUP_VERSION) {
+    return invalid("当前版本无法读取此备份，请使用导出时的版本");
+  }
   if (!Array.isArray(data.boards) || !data.boards.length) {
     return invalid("备份中没有画布");
   }
@@ -85,7 +127,9 @@ export function parseBackup(raw) {
         !node ||
         typeof node !== "object" ||
         typeof node.id !== "string" ||
+        /[\s"'<>&]/.test(node.id) ||
         typeof node.k !== "string" ||
+        /[\s"'<>&]/.test(node.k) ||
         !Array.isArray(node.links)
       ) {
         return invalid(`${label}含无法识别的节点`);
@@ -106,7 +150,9 @@ export function parseBackup(raw) {
       })),
     });
   }
-  return { ok: true, boards, exportedAt: data.exportedAt || "" };
+  if (!validateBoardArchive(data).ok) return invalid("画布节点重复或参数格式错误");
+  const normalized = normalizeBoardArchive({ boards, index: data.index }).db;
+  return { ok: true, ...normalized, exportedAt: data.exportedAt || "" };
 }
 
 // ---------- 存档读取与状态分类 ----------
@@ -197,6 +243,18 @@ export function validateBoardArchive(value) {
       if (!isText(node.id)) return { ok: false, issues: [`${at}-id-missing`] };
       if (seen.has(node.id)) return { ok: false, issues: [`${at}-id-duplicate`] };
       seen.add(node.id);
+      for (const field of ["shots", "targets", "auditLog"]) {
+        if (node[field] != null && !Array.isArray(node[field])) {
+          return { ok: false, issues: [at + "-" + field + "-not-array"] };
+        }
+      }
+      if (node.targets?.some((target) => !isPlainObject(target))) {
+        return { ok: false, issues: [at + "-invalid-target"] };
+      }
+      if (node.batch && (!Array.isArray(node.batch.queue) ||
+          (node.batch.audit != null && !Array.isArray(node.batch.audit)))) {
+        return { ok: false, issues: [at + "-invalid-batch"] };
+      }
       if (!isText(node.k)) return { ok: false, issues: [`${at}-kind-missing`] };
       if (node.links !== undefined && node.links !== null && !Array.isArray(node.links)) {
         return { ok: false, issues: [`${at}-links-not-array`] };

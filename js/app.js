@@ -101,7 +101,8 @@ import {
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
 import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
-import { BoardArchive, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
+import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
+import { createSnapshotPanel } from "./snapshots.js";
 import { acquireBoardWriter, pauseMessages } from "./board-writer.js";
 import { mountRecoveryUI } from "./board-recovery-ui.js";
 import {
@@ -243,6 +244,11 @@ let lastSavedAt = 0;
 let saveWarnedAt = 0;
 let reloading = false;
 let recoveryUI = null;
+let booted = false;
+const snapshots = createSnapshotPanel({
+  api, modalStart, actionBtn, toast, appendBackup, isBoardWriter,
+  getDb: archivePayload,
+});
 
 const currentIsTemp = () => Boolean(store.current?.temp);
 
@@ -314,6 +320,7 @@ function persistBoard() {
     saveFailed = false;
     saveBlocked = false;
     lastSavedAt = Date.now();
+    if (booted && isBoardWriter()) snapshots.schedule();
   } else if (result.reason === "CONFLICT") {
     pauseWrites();
     return false;
@@ -821,6 +828,7 @@ function toggleBoardsMenu() {
       actionBtn("create-board", "新建二阶段画布", "plus", { arg: "mie" }) +
       actionBtn("create-board", "新建图片画布", "plus", { arg: "image" }) +
       "<hr>" +
+      actionBtn("snapshots", "本机备份与恢复", "history") +
       actionBtn("export-backup", "导出画布 JSON（不含媒体）", "download") +
       actionBtn("import-backup", "导入画布 JSON", "upload"),
     true,
@@ -873,8 +881,16 @@ async function importBackup(file) {
   } catch {
     return toast("导入失败 · 无法读取文件");
   }
+  try {
+    appendBackup(text);
+  } catch (error) {
+    toast("导入失败 · " + error.message);
+  }
+}
+
+function appendBackup(text) {
   const parsed = parseBackup(text);
-  if (!parsed.ok) return toast("导入失败 · " + parsed.error);
+  if (!parsed.ok) throw new Error(parsed.error);
   const boards = parsed.boards.map((board) => {
     const copy = structuredClone(board);
     copy.title = (copy.title || "画布") + " · 导入";
@@ -888,10 +904,13 @@ async function importBackup(file) {
   });
   const start = store.db.boards.length;
   store.db.boards.push(...boards);
-  changeBoard(start);
+  changeBoard(start + parsed.index);
   fit();
+  if (!isBoardWriter() || saveFailed) {
+    return toast("已在本页打开备份，尚未保存。关闭前请导出画布。");
+  }
   const running = boards.reduce(
-    (sum, board) => sum + board.nodes.filter((n) => n.job).length,
+    (sum, board) => sum + board.nodes.filter((n) => n.job || n.submissionId).length,
     0,
   );
   toast(
@@ -1645,6 +1664,7 @@ function status(n) {
   const cardEl = el(n);
   if (!cardEl || !isGen(n)) return;
   const runBtn = cardEl.querySelector(".run");
+  if (!(runBtn instanceof HTMLButtonElement)) return;
   runBtn.disabled = !!n.busy;
   const box = cardEl.querySelector(".status");
   let meter = box.querySelector("progress");
@@ -2333,22 +2353,7 @@ view.addEventListener("drop", (e) => {
 // ---------- Generation Execution & Polling (via Symmetric Engine Adapters) ----------
 
 async function prepareMedia(p) {
-  const keys = [
-    "ref_items",
-    "ref_images",
-    "ref_image",
-    "first_frame",
-    "last_frame",
-    "audio_file",
-    "control_media",
-    "guide_video",
-    "role_image",
-    "extra_ref_images",
-    "canvas_path",
-    "mask_path",
-    "input_path",
-    "ref_mask",
-  ];
+  const keys = MEDIA_FIELDS;
   const files = keys.flatMap((k) => p[k] || []).filter(Boolean);
   if (!files.length) return p;
   const map = await callTool("stage", { files });
@@ -3550,7 +3555,7 @@ async function listAssets(skip = 0) {
     `<span title="${esc(folder)}">${esc(q ? "全库搜索" : allFiles ? "全部素材" : folder || "根目录")}</span>` +
     (folder ? actionBtn("browse-up", "", "arrow-up") : "");
   icons();
-  const params = new URLSearchParams({ root, folder, q, kind, skip });
+  const params = new URLSearchParams({ root, folder, q, kind, skip: String(skip) });
   const r = await (deep ? libApi("search?" + params) : vaultApi("browse?" + params));
   if (seq !== assetRev || !$("#assets")) return;
   assets = r.items;
@@ -4511,6 +4516,7 @@ document.addEventListener("click", (e) => {
     case "native-board": return openNativeBoard(arg);
     case "ref-board": return openRefBoard();
     case "create-board": return createNewBoard(arg);
+    case "snapshots": panel.hidden = true; return snapshots.open();
     case "export-backup": return exportBackup();
     case "import-backup": panel.hidden = true; return $("#backupPicker")?.click();
     case "retry-save": return retrySave();
@@ -5041,6 +5047,7 @@ draw();
 if (!store.current.x) fit();
 // 启动期默认适配不算用户改动，避免保护态误报「有改动尚未写入」。
 blockedWrites = 0;
+booted = true;
 refreshAll();
 pollMetrics();
 jobLoop.start();

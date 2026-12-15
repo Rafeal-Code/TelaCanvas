@@ -71,6 +71,7 @@ export function createMockHost({ root: rootOption = "", baseline = false } = {})
       state.statusDown = url.searchParams.get("statusDown") === "1";
       return json(res, state);
     }
+    if (p === "/backups" && url.searchParams.has("auto")) return json(res, { created: true });
     if (p === "/ports") {
       return json(res, { 17860: !state.statusDown, 17870: false, 8191: false, 8192: false });
     }

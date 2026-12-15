@@ -31,6 +31,17 @@ def validate_backup(data):
                     or not isinstance(node.get("k"), str) or not node["k"]
                     or not isinstance(node.get("links"), list)):
                 raise ValueError("画布节点无效")
+            if node.get("p") is not None and not isinstance(node["p"], dict):
+                raise ValueError("节点参数无效")
+            for field in ("shots", "targets", "auditLog"):
+                if node.get(field) is not None and not isinstance(node[field], list):
+                    raise ValueError("分镜字段无效")
+            if any(not isinstance(target, dict) for target in node.get("targets") or []):
+                raise ValueError("分镜引用无效")
+            batch = node.get("batch")
+            if batch and (not isinstance(batch, dict) or not isinstance(batch.get("queue"), list)
+                          or batch.get("audit") is not None and not isinstance(batch["audit"], list)):
+                raise ValueError("托管字段无效")
             seen.add(node["id"])
 
 
@@ -45,7 +56,11 @@ class CanvasBackups:
             match = NAME.fullmatch(path.name)
             if not match or path.is_symlink() or not path.is_file():
                 continue
-            rows.append({"id": path.name, "time": datetime.strptime(match[1], STAMP).isoformat(),
+            try:
+                time = datetime.strptime(match[1], STAMP).isoformat()
+            except ValueError:
+                continue
+            rows.append({"id": path.name, "time": time,
                          "auto": match[2] == "auto", "bytes": path.stat().st_size})
         return sorted(rows, key=lambda item: item["id"], reverse=True)
 

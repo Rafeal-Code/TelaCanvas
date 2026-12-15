@@ -34,6 +34,7 @@ class BackupRoutes(unittest.IsolatedAsyncioTestCase):
         results = await asyncio.gather(self.save(sample(), True), self.save(sample(), True))
         self.assertEqual(sorted([(await r.json())["created"] for r in results]), [False, True])
         self.assertEqual((await self.save(sample("下一版"))).status, 200)
+        (self.folder / "00000000-000000-000000-auto-0123456789abcdef.json").write_bytes(b"{}")
         rows = await (await self.client.get("/backups")).json()
         self.assertEqual(len(rows), 2)
         for row in rows:
@@ -47,6 +48,10 @@ class BackupRoutes(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.client.post("/backups", json=sample())).status, 403)
         self.assertEqual((await self.save({"boards": []})).status, 400)
         self.assertEqual((await self.save(dict(sample(), version=9))).status, 400)
+        for field in ({"p": []}, {"shots": {}}, {"batch": {"queue": "broken"}}):
+            data = sample()
+            data["boards"][0]["nodes"][0].update(field)
+            self.assertEqual((await self.save(data)).status, 400)
         self.assertEqual((await self.client.get("/backups/seed.json")).status, 404)
         item = await (await self.save(sample())).json()
         (self.folder / item["id"]).write_bytes(b"{}")

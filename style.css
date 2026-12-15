@@ -3341,3 +3341,25 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   content: "!";
   color: inherit;
 }
+#archiveDialog .snapshots {
+  display: grid;
+  gap: var(--archive-gap);
+}
+#archiveDialog .snapshots button {
+  white-space: normal;
+  text-align: left;
+  justify-content: space-between;
+  color: var(--ink);
+}
+#archiveDialog .snapshots button span {
+  font-variant-numeric: tabular-nums;
+}
+#archiveDialog .archiveActions:has([role="status"]) {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  margin-bottom: calc(2 * var(--archive-gap));
+}
+#archiveDialog [role="status"] {
+  margin: 0;
+}

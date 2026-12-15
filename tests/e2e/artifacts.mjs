@@ -59,7 +59,7 @@ export async function writeIndex({ base, baselineBase, existing, storage, visual
     table(
       ["范围", "用例", "断言", "结果"],
       [
-        ["既有 e2e（recovery/canvas-ui）", existing?.cases ?? 0, existing?.assertions ?? 0, existing?.failed ? "FAIL" : "PASS"],
+        ["画布、任务、多页与备份", existing?.cases ?? 0, existing?.assertions ?? 0, existing?.failed ? "FAIL" : "PASS"],
         ["新增 E01–E12", storage?.counts?.cases ?? 0, storage?.counts?.assertions ?? 0, (storage?.failures || []).length ? "FAIL" : "PASS"],
         ["视觉 S01–S10", visual?.counts?.cases ?? 0, visual?.counts?.assertions ?? 0, (visual?.failures || []).length ? "FAIL" : "PASS"],
       ],

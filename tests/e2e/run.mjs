@@ -7,6 +7,7 @@
 //   TELA_E2E_BASELINE_PORT=18778     baseline mock host port
 
 import { createMockHost } from "./mock-host.mjs";
+import { runSnapshotSuite } from "./snapshots.spec.mjs";
 import { runSubmissionSuite } from "./submission.spec.mjs";
 import { runWriterSuite } from "./writer.spec.mjs";
 import { runRecoverySuite } from "./recovery.spec.mjs";
@@ -34,13 +35,14 @@ let existing;
 let storage;
 let visual;
 try {
-  await runWriterSuite({ base, chromePath });
-  await runSubmissionSuite({ base, chromePath });
+  const writer = await runWriterSuite({ base, chromePath });
+  const submission = await runSubmissionSuite({ base, chromePath });
+  const snapshots = await runSnapshotSuite({ base, chromePath });
   const counts = await runRecoverySuite({ base, chromePath });
   const uiCounts = await runCanvasUiSuite({ base, chromePath });
   existing = {
-    cases: counts.cases + uiCounts.cases,
-    assertions: counts.assertions + uiCounts.assertions,
+    cases: counts.cases + uiCounts.cases + writer.cases + submission.cases + snapshots.cases,
+    assertions: counts.assertions + uiCounts.assertions + writer.assertions + submission.assertions + snapshots.assertions,
   };
   storage = await runStorageRecoverySuite({ base, chromePath });
   visual = await runVisualSuite({ base, baselineBase, chromePath });
@@ -52,7 +54,7 @@ try {
 const failures = [...storage.failures, ...visual.failures];
 await writeIndex({ base, baselineBase, existing, storage, visual, startedAt, chromePath });
 
-console.log(`existing ${existing.cases} cases · ${existing.assertions} assertions`);
+console.log(`functional ${existing.cases} cases · ${existing.assertions} assertions`);
 console.log(`new E01–E12 ${storage.counts.cases} cases · ${storage.counts.assertions} assertions`);
 console.log(`visual S01–S10 ${visual.counts.cases} screenshots · ${visual.counts.assertions} assertions`);
 console.log(

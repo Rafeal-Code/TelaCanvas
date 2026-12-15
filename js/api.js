@@ -34,12 +34,15 @@ export async function api(url, data, method, fetchImpl = fetch, signal = undefin
       offline: true,
     });
   }
-  let body = await resp.text();
+  const raw = await resp.text();
+  let body;
   let parsed = false;
   try {
-    body = JSON.parse(body);
+    body = JSON.parse(raw);
     parsed = true;
-  } catch {}
+  } catch {
+    body = raw;
+  }
   if (!resp.ok || (body?.ok === false && !url.endsWith("health"))) {
     throw new ApiError(
       typeof body === "string"
