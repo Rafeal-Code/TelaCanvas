@@ -1,10 +1,8 @@
 {
   "js/app.js | 2339 | lucide | Property 'lucide' does not exist on type 'Window & typeof globalThis'.": 1,
-  "js/app.js | 2339 | dataset | Property 'dataset' does not exist on type 'Element'.": 10,
+  "js/app.js | 2339 | dataset | Property 'dataset' does not exist on type 'Element'.": 9,
   "js/app.js | 2339 | closest | Property 'closest' does not exist on type 'EventTarget'.": 8,
-  "js/app.js | 2339 | value | Property 'value' does not exist on type 'Element'.": 2,
-  "js/app.js | 2339 | options | Property 'options' does not exist on type 'Element'.": 1,
-  "js/app.js | 2339 | add | Property 'add' does not exist on type 'Element'.": 1,
+  "js/app.js | 2339 | value | Property 'value' does not exist on type 'Element'.": 1,
   "js/app.js | 2353 | targetSeconds | Object literal may only specify known properties, and 'targetSeconds' does not exist in type '{ shotSeconds?: number; }'.": 1,
   "js/app.js | 2339 | title | Property 'title' does not exist on type 'Element'.": 4,
   "js/app.js | 2339 | base | Property 'base' does not exist on type '{ n: any; x: any; y: any; sx: any; sy: any; moved: boolean; selecting: any; toggle: boolean; before: Set<any>; members: any; }'.": 1,

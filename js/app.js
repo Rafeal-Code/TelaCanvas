@@ -593,6 +593,7 @@ function queuePressure(force = false) {
   clearTimeout(pressureTimer);
   refreshRequested ||= force;
   pressureTimer = setTimeout(() => {
+    if (zoomTimer || drag) return queuePressure();
     const fresh = refreshRequested;
     refreshRequested = false;
     checkAllPressure(fresh);
@@ -1063,19 +1064,14 @@ function setVal(id, k, v) {
   if (!panel.hidden && $("#fields") && panel.dataset.node === id) {
     const f = [...document.querySelectorAll("#fields [data-key]")].find((x) => x.dataset.key === k);
     if (f) f.value = v;
-    if (panel.classList.contains("editor")) {
-      for (const control of el(n)?.querySelectorAll(".row [data-field-key]") || []) {
-        if (control.dataset.fieldKey === k) {
-          if (
-            control.tagName === "SELECT" &&
-            ![...control.options].some((o) => o.value === String(v))
-          ) {
-            control.add(new Option(v, v));
-          }
-          control.value = v;
-        }
-      }
+  }
+  for (const control of el(n)?.querySelectorAll(".row [data-field-key]") || []) {
+    if (!(control instanceof HTMLSelectElement || control instanceof HTMLInputElement)) continue;
+    if (control.dataset.fieldKey !== k) continue;
+    if (control instanceof HTMLSelectElement && ![...control.options].some(o => o.value === String(v))) {
+      control.add(new Option(v, v));
     }
+    if (control.value !== String(v)) control.value = v;
   }
   if (n.k === "video" && k === "aspect" && n.p.mp === "custom") {
     const customSize = computeCustomVideoSize(v);
@@ -1214,8 +1210,8 @@ function shotNodeFor(n, number) {
 function castPanelHtml(n, id) {
   const filled = Boolean(n.cast || n.scenes);
   return `<details class="castPanel" ${filled ? "open" : ""}><summary>角色卡 / 场景卡${filled ? " · 已填" : ""}</summary>
-    <label>角色卡<textarea rows="3" placeholder="林默｜28｜黑短发、左侧眉尾旧疤｜深灰长风衣、白衬衫｜主角" data-input="node-prop" data-node="${id}" data-prop="cast">${esc(n.cast)}</textarea></label>
-    <label>场景卡<textarea rows="2" placeholder="S1 站台·夜｜顶灯冷白、湿地面反光｜铁栅栏、长椅、电子屏｜站台东侧" data-input="node-prop" data-node="${id}" data-prop="scenes">${esc(n.scenes)}</textarea></label>
+    <label>角色卡<textarea rows="3" placeholder="林默｜28｜黑短发、左侧眉尾旧疤｜深灰长风衣、白衬衫｜主角" data-input="node-prop" data-node="${id}" data-prop="cast"></textarea></label>
+    <label>场景卡<textarea rows="2" placeholder="S1 站台·夜｜顶灯冷白、湿地面反光｜铁栅栏、长椅、电子屏｜站台东侧" data-input="node-prop" data-node="${id}" data-prop="scenes"></textarea></label>
     <small>一行一个角色或场景，全角竖线分隔。生成分镜与拆镜时会带上，并逐镜前置出场角色与场景锚点。</small>
   </details>`;
 }
@@ -1262,7 +1258,7 @@ function voicePanelHtml(n, id) {
     )
     .join("");
   return `<details class="castPanel voicePanel" ${n.voiceLines ? "open" : ""}><summary>配音表${lines.length ? ` · ${lines.length} 句` : ""}${head}</summary>
-    <label>配音表<textarea rows="4" placeholder="镜头 1｜林默｜列车进站了。｜男声·低沉｜0｜D:\\audio\\line1.wav" data-input="node-prop" data-node="${id}" data-prop="voiceLines">${esc(n.voiceLines)}</textarea></label>
+    <label>配音表<textarea rows="4" placeholder="镜头 1｜林默｜列车进站了。｜男声·低沉｜0｜D:\\audio\\line1.wav" data-input="node-prop" data-node="${id}" data-prop="voiceLines"></textarea></label>
     <div class="workBtns">${actionBtn("voice-measure", "测时长", "timer", { node: id })}</div>
     <small>每行「镜号｜说话人｜台词｜音色｜语速｜音频路径」。语速写 -5% 或 5；路径留空的行不计时长。仅读取已有音频，不合成、不上传。</small>
     ${stale ? '<small class="voiceWarn">配音表已修改，旧时长不再写镜，请重新「测时长」。</small>' : ""}
@@ -1499,13 +1495,13 @@ function prepWorkspaceHtml(n, b, area) {
     <div class="prepManuscript"><div class="prepTabs">${Object.entries(PREP_TABS)
       .map(
         ([k, t]) =>
-          `<button data-tab="${k}" aria-pressed="${tab === k}" data-action="tab-prep" data-node="${id}" data-arg="${k}">${t}${n[k] ? " ·" : ""}</button>`,
+          `<button data-tab="${k}" aria-pressed="${tab === k}" data-action="tab-prep" data-node="${id}" data-arg="${k}">${t}</button>`,
       )
       .join("")}</div>
     ${Object.keys(PREP_TABS)
       .map(
         (k) =>
-          `<div data-prep="${k}" ${k === tab ? "" : "hidden"}><textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}">${esc(n[k])}</textarea></div>`,
+          `<div data-prep="${k}" ${k === tab ? "" : "hidden"}><textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea></div>`,
       )
       .join("")}
     ${area("feedback", "回答问题，或输入修改意见…", 2)}
@@ -1535,7 +1531,7 @@ function workCardHtml(n, band, grip) {
   const b = (fn, t, i = "chevron-right", arg) =>
     actionBtn("work", t, i, { node: id, work: fn, arg });
   const area = (k, h, rows) =>
-    `<textarea rows="${rows}" placeholder="${h}" data-input="node-prop" data-node="${id}" data-prop="${k}">${esc(n[k])}</textarea>`;
+    `<textarea rows="${rows}" placeholder="${h}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`;
   const check = (k, t, def = false) =>
     `<label><input type="checkbox" ${(n[k] ?? def) ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="${k}"> ${t}</label>`;
 
@@ -1755,10 +1751,19 @@ function draw() {
     ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
   const changed = renderCards(B.nodes, (node) => cardHtml(node, band));
   for (const node of B.nodes) {
-    if (node.k !== "text") continue;
-    const text = el(node).querySelector("textarea");
-    const value = node.text ?? "";
-    if (text.value !== value) text.value = value;
+    if (node.k !== "text" && !isSpecial(node.k)) continue;
+    const card = el(node);
+    for (const field of card.querySelectorAll('textarea[data-input="node-prop"]')) {
+      if (!(field instanceof HTMLTextAreaElement)) continue;
+      const value = node[field.dataset.prop] ?? "";
+      if (field.value !== value) field.value = value;
+    }
+    for (const tab of card.querySelectorAll("button[data-tab]")) {
+      if (!(tab instanceof HTMLButtonElement)) continue;
+      const key = tab.dataset.tab;
+      const title = PREP_TABS[key] + (node[key] ? " ·" : "");
+      if (tab.textContent !== title) tab.textContent = title;
+    }
   }
   if (selected && !marked.has(selected)) marked.clear();
   for (const key of marked) if (!get(key)) marked.delete(key);
@@ -1926,7 +1931,7 @@ function zoom(s, x = view.clientWidth / 2, y = view.clientHeight / 2) {
   clearTimeout(zoomTimer);
   zoomTimer = setTimeout(() => {
     zoomTimer = null;
-    save();
+    persistBoard();
     lines();
   }, 160);
 }
@@ -2131,7 +2136,7 @@ function stopGesture() {
   if (gestureId === null) return;
   flushMotion();
   marquee.hidden = true;
-  if (drag?.moved && !drag.selecting) save();
+  if (drag?.moved && !drag.selecting) persistBoard();
   const id = gestureId;
   gestureId = null;
   document.body.classList.remove("canvasGesture");
