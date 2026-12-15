@@ -102,6 +102,8 @@ import {
 import { createSetupView } from "./setup-view.js";
 import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
 import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
+import { createWireRenderer } from "./wires.js";
+import { visiblePoll } from "./visible-poll.js";
 import { createCardRenderer, createIconRenderer } from "./card-renderer.js";
 import { createSnapshotPanel } from "./snapshots.js";
 import { acquireBoardWriter, pauseMessages } from "./board-writer.js";
@@ -1831,10 +1833,9 @@ function transform() {
   if (!drag) $("#scale").textContent = Math.round(B.z * 100) + "%";
 }
 
-let lastLines = null;
+const renderWires = createWireRenderer($("#lines"));
 function lines() {
   const B = store.current;
-  let svg = "";
   const hint = $("#hint");
   const bounds = hint.getBoundingClientRect();
   hint.style.visibility = B.nodes.some((n) => {
@@ -1850,36 +1851,7 @@ function lines() {
     ? "hidden"
     : "visible";
 
-  function addCurve(a, x, y, live = false) {
-    const l = a.x + el(a).offsetWidth;
-    const t = a.y + el(a).offsetHeight / 2;
-    const d = Math.max(55, Math.abs(x - l) * 0.5);
-    const path = `M${l} ${t} C${l + d} ${t} ${x - d} ${y} ${x} ${y}`;
-    svg += `<path class="wireBase" d="${path}"/><path class="wireFlow ${live ? "live" : ""}" d="${path}"/>`;
-  }
-  const busy = (n) => n.job || n.submissionId || n.busy || director.lock?.n === n;
-  const sources = new Map(B.nodes.map(node => [node.id, node]));
-  for (const n of B.nodes) {
-    for (const id of n.links) {
-      const a = sources.get(id);
-      if (a && el(a) && el(n)) {
-        addCurve(a, n.x, n.y + el(n).offsetHeight / 2, busy(n) || busy(a));
-      }
-    }
-  }
-  if (temp && temp.x != null && el(temp.n)) {
-    if (temp.reverse) {
-      const x = temp.n.x;
-      const y = temp.n.y + el(temp.n).offsetHeight / 2;
-      svg += `<path d="M${temp.x} ${temp.y} C${temp.x + 70} ${temp.y} ${x - 70} ${y} ${x} ${y}" fill="none" stroke="var(--wire)" stroke-width="var(--thickness)"/>`;
-    } else {
-      addCurve(temp.n, temp.x, temp.y);
-    }
-  }
-  if (svg !== lastLines) {
-    $("#lines").innerHTML = svg;
-    lastLines = svg;
-  }
+  renderWires(B.nodes, el, n => n.job || n.submissionId || n.busy || director.lock?.n === n, temp);
 }
 
 function fit() {
@@ -3359,7 +3331,7 @@ window.addEventListener("resize", () => {
 });
 if (readPref("monitorOpen") === "1") floatStats(true);
 
-async function pollMetrics() {
+const pollMetrics = visiblePoll(async () => {
   const d = await api("/metrics").catch(() => ({}));
   const hot = d.temp >= 85 || d.ct >= 95;
   const txt = `CPU ${d.cpu ?? "—"}%　${d.ct ?? "—"}°C`;
@@ -3391,8 +3363,7 @@ async function pollMetrics() {
     "GPU ≥ 85°C 或 CPU ≥ 95°C 时标红提醒，阈值仅用于提示，不会自动停机。",
   ].join("\n\n");
   if ($("#device")) $("#device").textContent = latestDevice;
-  setTimeout(pollMetrics, 2200);
-}
+}, 2200);
 
 // ---------- Library & Vault Sidebar (Same-Origin /lib & /vault) ----------
 
@@ -4112,16 +4083,14 @@ async function restoreAsset(i) {
   historyPanel();
 }
 
-let refreshTimer = null;
-async function refreshAll() {
+const refreshAll = visiblePoll(async () => {
   const { studio, health } = await statusStore.refreshAll();
   store.current.nodes.forEach(syncPixels);
   queuePressure(true);
   $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? ` · ${esc(studio.version)}` : ""}`;
   renderCanvasHints();
-  clearTimeout(refreshTimer);
-  if (!health.ok || !studio.version) refreshTimer = setTimeout(refreshAll, 15000);
-}
+  return !health.ok || !studio.version;
+}, 15000);
 
 async function retryBackend() {
   toast("正在重新检测本地服务…");
