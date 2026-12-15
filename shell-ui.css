@@ -308,3 +308,72 @@
     }
   }
 }
+
+:root[data-theme][data-palette] body {
+  & header:has(~ #vault:not([hidden])) [data-action="open-lib"],
+  & header:has(~ aside.boards:not([hidden])) #boards {
+    color: var(--key-text);
+    background: var(--selected);
+  }
+  & > aside.dockHistory {
+    left: 50%;
+    right: auto;
+    transform: translateX(-50%);
+  }
+  @media (min-width: 761px) and (min-height: 461px) {
+    &:has(nav[data-side="left"]):not(:has(#vault:not([hidden]))) > aside.dockHistory:not(.matrix) {
+      left: calc(var(--shell-gap) + var(--dock-reserve));
+      transform: none;
+    }
+    &:has(nav[data-side="right"]):not(:has(#vault:not([hidden]))) > aside.dockHistory:not(.matrix) {
+      left: auto;
+      right: calc(var(--shell-gap) + var(--dock-reserve));
+      transform: none;
+    }
+    &:has(> aside.dockHistory:not(.matrix, [hidden])):not(:has(#vault:not([hidden]))) .canvasTools nav[data-side="right"] {
+      right: var(--shell-gap);
+    }
+  }
+  & #nodePicker {
+    position: fixed;
+    inset: auto;
+    margin: 0;
+    width: min(calc(var(--space-24) * 4), 100vw - var(--space-4));
+    max-height: calc(100dvh - 2 * var(--space-16));
+    overflow: auto;
+    overscroll-behavior: contain;
+    padding: var(--space-2);
+    color: var(--ink);
+    background: var(--sheet);
+    border: thin solid var(--surface-edge);
+    border-radius: var(--radius-panel);
+    box-shadow: var(--surface-shadow), var(--surface-inset);
+  }
+  & #nodePicker:popover-open {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-1);
+  }
+  & #nodePicker button {
+    justify-content: flex-start;
+    gap: var(--space-2);
+    padding: var(--space-2);
+    min-height: var(--space-10);
+    font-size: var(--text-sm);
+    text-align: start;
+    text-wrap: balance;
+    color: inherit;
+    background: transparent;
+    border: none;
+    border-radius: var(--radius-ctrl);
+  }
+  & #nodePicker button svg { color: var(--key-text); flex-shrink: 0; }
+  & #nodePicker button:is(:hover, :focus-visible) {
+    background: var(--selected);
+    color: var(--key-text);
+    outline-offset: 0;
+  }
+  @media (max-width: 400px) {
+    & #nodePicker button { padding: var(--space-1); gap: var(--space-1); white-space: normal; }
+  }
+}

@@ -97,12 +97,46 @@ export async function runDockSuite({ base, chromePath }) {
         await page.setViewportSize({ width, height });
         if (width === 320 || width === 1280) await shot(label);
         eq(await page.evaluate(blockedControls, false), [], label + " 工具与缩放均可用");
+        const open = page.locator('nav [data-action="menu"]');
+        await open.click();
+        const picker = page.locator("#nodePicker");
+        await picker.waitFor();
+        await page.evaluate(() => new Promise(resolve => requestAnimationFrame(resolve)));
+        eq(await picker.evaluate(el => {
+          const box = el.getBoundingClientRect();
+          const b = document.querySelector('nav [data-action="menu"]').getBoundingClientRect();
+          return box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight &&
+            el.scrollWidth <= el.clientWidth && !el.contains(document.elementFromPoint(b.x + b.width/2, b.y + b.height/2)) &&
+            Math.max(b.left - box.right, box.left - b.right,
+              b.top - box.bottom, box.top - b.bottom) <= 32;
+        }), true, label + " 添加菜单紧邻入口且不溢出");
+        eq(await picker.locator("button").count(), 12, label + " 全部节点可用");
+        if (width === 320 || width === 1280) await shot(label + "-picker");
+        await page.keyboard.press("ArrowDown");
+        eq(await page.evaluate(() => document.activeElement.dataset.arg), "video", label + " 按列导航");
+        await page.keyboard.press("Escape");
+        await picker.waitFor({ state: "hidden" });
+        eq(await open.evaluate(el => el === document.activeElement), true, label + " 关闭后焦点回到添加按钮");
         await dock.click();
         eq(await page.evaluate(blockedControls, true), [], label + " 换边菜单可用");
         await page.keyboard.press("Escape");
         eq(await page.evaluate(() => [document.activeElement.id, document.querySelector("#positions").hidden]),
           ["dock", true], label + " 关闭换边菜单后焦点归位");
 
+        if (width === 1280 || width === 360) {
+          const history = page.locator('nav [data-action="history-panel"]');
+          await history.click();
+          await page.locator("aside.historyView .histBar").waitFor();
+          await shot(label + "-history");
+          eq(await history.evaluate(el => {
+            const box = document.querySelector("aside.historyView").getBoundingClientRect();
+            const b = el.getBoundingClientRect();
+            return box.left >= 0 && box.right <= innerWidth && Math.max(b.left - box.right,
+              box.left - b.right, b.top - box.bottom, box.top - b.bottom) <= 96;
+          }), true, label + " 生成结果靠近工具栏");
+          await page.keyboard.press("Escape");
+          eq(await history.evaluate(el => el === document.activeElement), true, label + " 返回生成结果入口");
+        }
         if (width >= 1024) {
           await page.locator("#video [data-action=details]").click();
           await page.locator("aside.editor").waitFor();

@@ -855,7 +855,7 @@ document.addEventListener("keydown", (e) => {
 function show(title, html, isBoards = false) {
   historyRequest?.abort();
   delete panel.dataset.node;
-  panel.classList.remove("matrix", "historyView", "library", "editor", "expanded");
+  panel.classList.remove("matrix", "historyView", "dockHistory", "library", "editor", "expanded");
   panel.classList.toggle("boards", isBoards);
   panel.hidden = false;
   panel.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button aria-label="关闭侧栏" data-action="close-panel">${icon("x")}</button></div>${html}`;
@@ -873,15 +873,48 @@ function modalStart(id, title, html) {
 
 // ---------- Boards & Nodes Operations ----------
 
-function menu() {
-  show(
-    "添加节点",
-    Object.keys(names)
-      .map((k) => actionBtn("add", names[k], glyph[k] || "box", { arg: k }))
-      .join("") +
-      "<hr><p>点选已有卡片后再添加生成节点，会自动接线。也可以拖动端点自行组合。</p>",
-  );
+const nodePicker = $("#nodePicker");
+const addButton = toolbar.querySelector('[data-action="menu"]');
+
+function positionPicker() {
+  const dock = toolbar.getBoundingClientRect();
+  const anchor = addButton.getBoundingClientRect();
+  const gap = parseFloat(getComputedStyle(nodePicker).paddingLeft);
+  const vertical = dock.height > dock.width;
+  nodePicker.style.maxWidth = vertical
+    ? Math.max(dock.left, innerWidth - dock.right) - gap * 2 + "px" : "";
+  const left = vertical
+    ? (dock.left < innerWidth / 2 ? dock.right + gap : dock.left - nodePicker.offsetWidth - gap)
+    : anchor.left;
+  const top = vertical ? anchor.top
+    : (dock.top < innerHeight / 2 ? dock.bottom + gap : dock.top - nodePicker.offsetHeight - gap);
+  nodePicker.style.left = Math.max(gap, Math.min(left, innerWidth - nodePicker.offsetWidth - gap)) + "px";
+  nodePicker.style.top = Math.max(gap, Math.min(top, innerHeight - nodePicker.offsetHeight - gap)) + "px";
 }
+
+nodePicker.addEventListener("beforetoggle", event => {
+  if (event.newState !== "open") return;
+  dismissChoices();
+  togglePositions(false);
+  nodePicker.innerHTML = Object.keys(names)
+    .map(k => actionBtn("insert-node", names[k], glyph[k] || "box", { arg: k })).join("");
+  icons();
+  nodePicker.firstElementChild.autofocus = true;
+  requestAnimationFrame(() => {
+    if (nodePicker.matches(":popover-open")) positionPicker();
+  });
+});
+nodePicker.addEventListener("focusout", e => {
+  if (e.relatedTarget && !nodePicker.contains(e.relatedTarget)) nodePicker.hidePopover();
+});
+nodePicker.addEventListener("keydown", e => {
+  e.stopPropagation();
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[e.key];
+  if (!step) return;
+  e.preventDefault();
+  const buttons = Array.from(nodePicker.children);
+  buttons.at((buttons.indexOf(e.target) + step) % buttons.length)?.focus();
+});
 
 function toggleBoardsMenu() {
   if (!panel.hidden && panel.classList.contains("boards")) {
@@ -3770,6 +3803,7 @@ function floatStats(open) {
 }
 
 window.addEventListener("resize", () => {
+  if (nodePicker.matches(":popover-open")) positionPicker();
   const b = $("#monitor");
   if (b) {
     b.remove();
@@ -4472,7 +4506,7 @@ function closePanel() {
   panel.hidden = true;
   if (panel.querySelector(".serviceCheck")) $("#health").focus({ preventScroll: true });
   if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });
-  if (panel.classList.contains("historyView")) $('header [data-action="history-panel"]').focus({ preventScroll: true });
+  if (panel.classList.contains("historyView")) historyOpener.focus({ preventScroll: true });
   if (panel.classList.contains("editor")) {
     restoreInspectorView();
     panel.querySelector(".takeTray")?.replaceChildren();
@@ -4557,6 +4591,14 @@ async function inspectNode(id) {
 let records = [];
 let deletedItems = [];
 let historyIssues = [];
+let historyOpener = $('header [data-action="history-panel"]');
+
+function showHistory(html) {
+  show("生成历史", html);
+  panel.classList.add("historyView");
+  panel.classList.toggle("dockHistory", toolbar.contains(historyOpener));
+}
+
 let historyLimit = 24;
 let historyRequest;
 let queueFrame;
@@ -4610,8 +4652,7 @@ function jumpToJob(index, id) {
 }
 
 async function historyPanel(limit = 24, recycle = false) {
-  show("生成历史", '<div class="historyJobs"></div><p role="status">正在读取生成记录…</p>');
-  panel.classList.add("historyView");
+  showHistory('<div class="historyJobs"></div><p role="status">正在读取生成记录…</p>');
   updateHistoryJobs();
   const request = new AbortController();
   historyRequest = request;
@@ -4627,7 +4668,7 @@ async function historyPanel(limit = 24, recycle = false) {
     paintHistory(limit, recycle && deletedItems !== null);
   } catch (error) {
     if (signal.aborted || panel.hidden) return;
-    show("生成历史", '<p role="alert">读取历史失败，请检查本地服务。</p>' +
+    showHistory('<p role="alert">读取历史失败，请检查本地服务。</p>' +
       actionBtn("history-panel", "重新读取", "refresh-cw"));
     console.error(error);
   } finally {
@@ -4681,8 +4722,7 @@ function paintHistory(limit = 24, recycle = false) {
       html += actionBtn("more-history", `显示更多 · 共 ${records.length} 项`, "chevron-down");
     }
   }
-  show("生成历史", html);
-  panel.classList.add("historyView");
+  showHistory(html);
   panel.querySelector(recycle ? ".histBack button" : ".histBar select").focus({ preventScroll: true });
   panel.classList.toggle("matrix", grid && !recycle);
   syncHistoryActions();
@@ -5308,9 +5348,17 @@ document.addEventListener("click", (e) => {
     case "open-lib": return openLib();
     case "hardware": return hardwarePanel();
     case "director-home": return directorHome();
-    case "history-panel": return historyPanel();
+    case "history-panel":
+      if (!panel.contains(btn)) {
+        if (!panel.hidden && panel.classList.contains("historyView") && historyOpener === btn) return closePanel();
+        historyOpener = btn;
+      }
+      return historyPanel();
     case "services": return servicesPanel();
-    case "menu": return menu();
+    case "insert-node":
+      nodePicker.hidePopover();
+      addButton.focus({ preventScroll: true });
+      return addNode(arg);
     case "add": return addNode(arg);
     case "undo": return undo();
     case "redo": return redo();
@@ -5379,7 +5427,9 @@ document.addEventListener("click", (e) => {
     case "pick-from-menu": dismissChoices(); return pick(nodeId);
     case "run": return toggleNode(nodeId);
     case "recheck-job": return recheckJob(nodeId);
-    case "job-history": return historyPanel();
+    case "job-history":
+      historyOpener = $('header [data-action="history-panel"]');
+      return historyPanel();
     case "clear-job": return stopTracking(get(nodeId));
     case "details": return openDetails(nodeId);
     case "details-from-menu": dismissChoices(); return openDetails(nodeId);

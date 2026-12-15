@@ -28,10 +28,10 @@
     ><span class="sep"></span
     ><button id="boards" data-action="toggle-boards"></button>
     <button id="saved" class="saveState" data-action="retry-save" title="画布保存在当前浏览器">本地保存</button>
-    <div class="sp"></div>
-    <button title="素材库" aria-label="素材库" data-action="open-lib">
+    <button title="素材库" aria-controls="vault" aria-label="素材库" data-action="open-lib">
       <i data-lucide="folder-open"></i><span class="commandText">素材库</span>
     </button>
+    <div class="sp"></div>
     <button title="导演" aria-label="导演" data-action="director-home">
       <i data-lucide="clapperboard"></i><span class="commandText">导演</span>
     </button>
@@ -83,7 +83,7 @@
   </div>
   <div class="canvasTools">
   <nav aria-label="画布工具栏">
-    <button class="dark" title="添加节点" aria-label="添加节点" data-action="menu">
+    <button class="dark" title="添加节点" aria-label="添加节点" data-action="menu" popovertarget="nodePicker">
       <i data-lucide="plus"></i><span class="dockLabel">添加节点</span></button
     ><button title="导入素材" aria-label="导入素材" data-action="add" data-arg="file">
       <i data-lucide="image-plus"></i><span class="dockLabel">导入素材</span></button
@@ -129,6 +129,7 @@
     </button>
   </footer>
   </div>
+  <section id="nodePicker" popover aria-label="添加节点"></section>
   <aside hidden></aside>
   <aside id="vault" class="library" hidden></aside>
   <dialog id="archiveDialog" aria-labelledby="archiveTitle"></dialog>
