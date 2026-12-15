@@ -640,7 +640,7 @@ export function contrastWarnings(colors) {
   return pairs
     .filter(([a, b]) => {
       const ratio = paintContrast(colors[a]) / paintContrast(colors[b]);
-      return Math.max(ratio, 1 / ratio) < 3;
+      return Math.max(ratio, 1 / ratio) < 4.5;
     })
     .map(([, , label]) => label);
 }

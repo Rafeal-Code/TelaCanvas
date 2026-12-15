@@ -318,6 +318,12 @@ test("paint cleaning and WCAG contrast check", () => {
     nodeHead: "#ffffff",
   });
   assert.deepEqual(bad, ["节点"]);
+  const dark = {
+    ink: "#f5f5f7", node: "#16181d", sheet: "#16181d", input: "#1c1f25",
+    action: "#0a84ff", actionText: "#ffffff", nodeHead: "#f5f5f7",
+  };
+  assert.deepEqual(contrastWarnings(dark), ["主按钮"]);
+  assert.deepEqual(contrastWarnings({ ...dark, actionText: "#101923" }), []);
 });
 
 test("computeNativeSize guards against NaN from malformed size, scale, or seconds", () => {

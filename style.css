@@ -1955,6 +1955,40 @@ body:has(#batchStatus) #hint {
 }
 /* Shared canvas surfaces, accent and contrast pairs */
 :root {
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --space-9: 36px;
+  --space-10: 40px;
+  --space-12: 48px;
+  --space-14: 56px;
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+  --radius-xl: 16px;
+  --radius-full: 999px;
+  --text-xs: 12px;
+  --text-sm: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 20px;
+  --duration-fast: 120ms;
+  --duration-normal: 180ms;
+  --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --success: light-dark(#146644, #70dfaf);
+  --warning: light-dark(#824800, #ffc574);
+  --danger: light-dark(#a11d30, #ff93a1);
+  --key-text: color-mix(in srgb, var(--key) 76%, var(--ink));
+  --glass: color-mix(in srgb, var(--toolbar) 93%, transparent);
+  --glass-blur: blur(12px);
+  --control-height: var(--space-9);
+  --z-toolbar: 2;
+  --z-header: 4;
   color-scheme: light;
   --sheet: light-dark(#ffffff, #16181d);
   --surface: var(--sheet);
@@ -1962,8 +1996,8 @@ body:has(#batchStatus) #hint {
   --input: light-dark(#f5f6f8, #1c1f25);
   --ink: light-dark(#1d1d1f, #f5f5f7);
   --action: light-dark(#0071e3, #0a84ff);
-  --action-hover: light-dark(#0062c4, #2e9bff);
-  --actionText: #ffffff;
+  --action-hover: color-mix(in srgb, var(--action) 90%, light-dark(black, white));
+  --actionText: light-dark(#ffffff, #101923);
   --key: light-dark(#0071e3, #0a84ff);
   --wire: light-dark(#7c8a9c, #5ac8fa);
   --line: color-mix(in srgb, var(--ink) 12%, var(--sheet));
@@ -2595,7 +2629,7 @@ aside.historyView > .title {
   --nodeHead: var(--ink);
   --toolbar: var(--sheet);
   --muted: light-dark(#5a5a5f, #a1a1a6);
-  --faint: light-dark(#6e6e73, #8e8e93);
+  --faint: light-dark(#6e6e73, #96969c);
   --focus: var(--key);
   --port: light-dark(#6f7d90, #7c8493);
   --dots: var(--dot);
