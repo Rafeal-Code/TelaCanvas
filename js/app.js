@@ -3248,6 +3248,7 @@ const DEEPSEEK_MODELS = {
   "deepseek-v4-pro": "DeepSeek · V4 Pro",
 };
 let configNow = {};
+let lastProviderSave;
 let foundLocal = [];
 let savingProvider = false;
 
@@ -3274,10 +3275,12 @@ async function loadProvider() {
   if (box.contains(document.activeElement)) $("#settingsTab1").focus();
   box.textContent = "读取中…";
   try {
+    // A reopened dialog can read the previous config while its save is in flight.
+    const before = lastProviderSave;
     const config = await callTool("config");
     if (!box.isConnected) return;
-    configNow = config;
-    displayModel(config);
+    configNow = before === lastProviderSave ? config : lastProviderSave;
+    displayModel(configNow);
   } catch (error) {
     box.innerHTML = `<div class="prefError"><b>无法读取模型设置</b><p role="alert">${esc(error.message)}</p><button>重试</button></div>`;
     box.querySelector("button").addEventListener("click", loadProvider);
@@ -3290,6 +3293,7 @@ async function loadProvider() {
     <label for="modelName">模型名称</label><input id="modelName"></div>
     <div id="cloudArea"><label for="secret">API Key</label><input id="secret" type="password" autocomplete="new-password"><small>密钥由 Tela Studio 保存。更换接口会清除旧密钥，发送内容前会单独确认。</small></div>
     <div class="row modelActions"><button class="dark" data-action="save-provider">保存配置</button><button data-action="save-provider-test">保存并测试</button></div><small id="providerMsg" role="status"></small>`;
+  box.addEventListener("input", () => { box.dataset.edited = "1"; }, { once: true });
   $("#sourceType").value = providerType(configNow);
   sourceChanged();
   setProviderSaving(savingProvider);
@@ -3373,6 +3377,7 @@ async function saveProvider(test = false) {
       key: secret.value.trim(),
       clear: local,
     });
+    lastProviderSave = saved;
     displayModel(saved);
     // The dialog may have reopened with an entirely different draft.
     if (secret.isConnected) {
@@ -3380,6 +3385,14 @@ async function saveProvider(test = false) {
       if (!editedKey) secret.value = "";
       if (source.value === selection && (ds || url.value.trim() === base)) {
         secret.placeholder = saved.hasKey ? "已保存，留空保留" : "输入 API Key";
+      }
+    } else if ($("#sourceType")) {
+      if ($("#provider").dataset.edited) {
+        $("#providerMsg").textContent = "上次配置已保存 · 当前草稿尚未保存";
+      } else {
+        configNow = saved;
+        $("#sourceType").value = providerType(configNow);
+        sourceChanged();
       }
     }
     report("已保存到 Tela Studio");
@@ -5089,6 +5102,7 @@ document.addEventListener("click", (e) => {
     case "use-local": {
       const item = foundLocal[Number(idx)];
       if (item) {
+        $("#provider").dataset.edited = "1";
         $("#modelURL").value = item.base;
         $("#modelName").value = item.model;
       }

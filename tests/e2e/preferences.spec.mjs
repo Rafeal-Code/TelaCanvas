@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium } from "playwright-core";
+import { artifactPath } from "./artifacts.mjs";
 
 const environment = {
   ports: { 17860: true, 17870: false, 8191: false, 8192: false },
@@ -169,6 +170,7 @@ export async function runPreferencesSuite({ base, chromePath }) {
     pending.resolve();
     await page.waitForFunction(() => !document.querySelector('[data-action="save-provider"]').disabled);
     eq(await secret.inputValue(), "mock-draft", "旧保存响应不清空新面板的输入");
+    eq(await page.locator("#providerMsg").textContent(), "上次配置已保存 · 当前草稿尚未保存", "重开已有编辑仍标识草稿");
     await page.locator("#sourceType").selectOption("local");
     await page.locator("#sourceType").selectOption("cloud");
     eq(await page.locator("#modelName").inputValue(), mock.model, "旧响应不覆盖新面板读取的配置");
@@ -196,12 +198,77 @@ export async function runPreferencesSuite({ base, chromePath }) {
     await page.close();
     counts.cases++;
     console.log("PASS 模型设置保存中继续编辑与重开弹窗");
+    await providerRace(browser, base, eq);
+    counts.cases++;
+    console.log("PASS 保存和重新读取模型以两种顺序返回，均保留最新配置");
     await installRace(browser, base, eq);
     counts.cases++;
     console.log("PASS 过期环境检测和进度响应不能中断正在安装的任务");
     return counts;
   } finally {
     await browser.close();
+  }
+}
+
+async function providerRace(browser, base, eq) {
+  const page = await browser.newPage({ viewport: { width: 1366, height: 800 } });
+  page.setDefaultTimeout(6000);
+  const errors = [];
+  page.on("pageerror", error => errors.push(error.message));
+  await page.route(url => url.origin !== base, r => r.abort());
+  await page.addInitScript(() => {
+    localStorage.telaBoards = JSON.stringify({ index: 0, boards: [{
+      title: "晚班列车", x: 16, y: 48, z: 0.8,
+      nodes: [{ id: "story", k: "story", x: 0, y: 0, p: {}, links: [] }],
+    }] });
+  });
+  let current = { base: "http://127.0.0.1:11435/v1", model: "初稿" };
+  let pendingRead;
+  let pendingSave;
+  await page.route(base + "/tools/config", async r => {
+    const snapshot = current;
+    if (pendingRead) await pendingRead.promise;
+    await r.fulfill({ json: snapshot });
+  });
+  await page.route(base + "/tools/save", async r => {
+    const { model } = r.request().postDataJSON();
+    await pendingSave.promise;
+    current = { ...current, model };
+    await r.fulfill({ json: current });
+  });
+  try {
+    await page.goto(base);
+    const hint = page.locator(".modelHint span");
+    const open = page.locator(".modelHint button");
+    const model = page.locator("#modelName");
+    await hint.filter({ hasText: "初稿" }).waitFor();
+    await open.click();
+    for (const [lateRead, name] of [[true, "分镜助手"], [false, "剧本助手"]]) {
+      const previous = current.model;
+      await model.fill(name);
+      pendingSave = Promise.withResolvers();
+      const saving = page.waitForRequest(base + "/tools/save");
+      await page.locator('[data-action="save-provider"]').click();
+      await saving;
+      await page.keyboard.press("Escape");
+      if (lateRead) pendingRead = Promise.withResolvers();
+      const reading = page.waitForRequest(base + "/tools/config");
+      await open.click();
+      await reading;
+      if (!lateRead) eq(await model.inputValue(), previous, "提交前可编辑旧草稿");
+      pendingSave.resolve();
+      await hint.filter({ hasText: name }).waitFor({ state: "attached" });
+      pendingRead?.resolve();
+      await model.waitFor();
+      eq(await model.inputValue(), name, "未编辑的重开窗口跟随已保存模型");
+      eq(await hint.textContent(), "本地 · " + name, "创作提示与模型设置一致");
+      await page.screenshot({ path: artifactPath("screenshots/provider-" + (lateRead ? "late-read" : "late-save") + ".png") });
+    }
+    eq(errors, [], "无模型配置并发异常");
+  } finally {
+    pendingRead?.resolve();
+    pendingSave?.resolve();
+    await page.close();
   }
 }
 
