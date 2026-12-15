@@ -115,6 +115,115 @@ export async function runInspectorSuite({ base, chromePath }) {
       console.log("PASS 生成属性 / 版本 / 键盘 / 离线 · " + width + " " + theme);
       await page.close();
     }
+    const page = await browser.newPage({ viewport: { width: 1536, height: 900 }, reducedMotion: "reduce" });
+    const errors = [];
+    let submissions = 0;
+    page.setDefaultTimeout(6000);
+    page.on("pageerror", error => errors.push(error.message));
+    await page.route(url => url.origin !== base, route => route.abort());
+    await page.route(base + "/t/api/generate/**", route => { submissions++; return route.abort(); });
+    await page.route(base + "/preview/*.png", route => route.fulfill({
+      contentType: "image/svg+xml",
+      body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 180"><rect width="320" height="180" fill="#537786"/></svg>',
+    }));
+    await page.goto(base);
+    await page.waitForFunction(() => window.telaCanvas);
+    await page.evaluate(() => {
+      const app = window.telaCanvas;
+      const image = (id, x) => {
+        const takes = [0, 1].map(i => ({
+          path: id + i + ".png",
+          url: id === "second" && i === 0 ? "" : "/preview/" + id + i + ".png",
+        }));
+        return {
+          ...app.createNode("image", x, 0), id, takes, take: 1, ...takes[1],
+          p: { aspect: "16:9", megapixels: "4mp", steps: 9 },
+        };
+      };
+      Object.assign(app.getBoard(), { x: 84, y: 104, z: 0.9 });
+      app.setNodes([image("first", 0), image("second", 550), { ...app.createNode("text", 0, 490), id: "note" }]);
+      app.draw();
+    });
+    const panel = page.locator("aside.editor");
+    const target = () => panel.evaluate(s => [
+      document.querySelector("article.current")?.id || null, s.hidden ? null : s.dataset.node,
+    ]);
+    const open = id => page.locator("#" + id + " [data-action=details]").click();
+    const title = id => page.locator("#" + id + " .title").first();
+    const position = { x: 76, y: 14 };
+    const original = panel.locator(".nodeTools a");
+    const preview = panel.locator("[data-action=select-take]");
+    const search = panel.locator("#paramSearch");
+    await open("first");
+    await search.fill("steps");
+    await preview.first().click();
+    eq(await original.getAttribute("href"), "/preview/first0.png", "切版后原文件链接随预览更新");
+    eq(await search.inputValue(), "steps", "切版保留参数搜索");
+    await page.locator("nav [data-action=undo]").click();
+    eq(await target(), [null, null], "撤销后收起旧节点的属性");
+    await open("first");
+    eq(await original.getAttribute("href"), "/preview/first1.png", "撤销恢复原文件地址");
+    await title("second").click({ position, modifiers: ["Control"] });
+    eq(await target(), [null, null], "多选不保留单节点编辑入口");
+    eq(await page.locator("#cards article.focus").count(), 2, "多选仍生效");
+    await open("second");
+    await preview.first().click();
+    eq(await original.count(), 0, "只有本地路径的版本不能打开上一版的文件");
+    await preview.last().click();
+    eq(await original.getAttribute("href"), "/preview/second1.png", "重新选择带地址的版本恢复链接");
+    await page.locator("#note textarea").first().click();
+    await page.keyboard.insertText("继续输入");
+    eq(await target(), ["note", null], "选择文本收起生成属性");
+    eq(await page.locator("#note textarea").first().inputValue(), "继续输入", "收起时不抢输入焦点");
+    await open("first");
+    await title("second").click({ position });
+    await title("first").click({ position });
+    await title("second").click({ position });
+    eq(await target(), ["second", "second"], "快速切换后跟随最后一次选择");
+    const panStart = await page.evaluate(() => window.telaCanvas.getBoard().x);
+    await page.mouse.move(982, 665);
+    await page.mouse.down();
+    await page.mouse.move(1022, 685);
+    await page.mouse.up();
+    eq(await target(), ["second", "second"], "平移期间保留当前节点及面板");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().x), panStart + 40, "平移只移动拖动的距离");
+    await page.mouse.click(982, 665);
+    eq(await target(), [null, null], "单击空白退出选择");
+    await open("second");
+    await title("second").click({ button: "right", position });
+    await page.locator("#choices [data-action=duplicate-node]").click();
+    const copy = await page.locator("article.current").getAttribute("id");
+    eq(!!copy && !["first", "second", "note"].includes(copy), true, "复制后选中副本");
+    eq(await target(), [copy, copy], "副本与面板同步");
+    await panel.locator('[data-key="megapixels"]').selectOption("8mp");
+    eq(await page.evaluate(id => ["second", id].map(k => window.telaCanvas.getNode(k).p.megapixels), copy),
+      ["4mp", "8mp"], "侧栏参数只更改副本");
+    await page.screenshot({ path: artifactPath("screenshots/inspector-copy.png") });
+    await panel.locator(".nodeTools > summary").click();
+    await panel.locator("[data-action=remove]").click();
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.map(n => n.id)),
+      ["first", "second", "note"], "删除只移除当前副本");
+    await page.locator("nav [data-action=undo]").click();
+    eq(await page.evaluate(id => window.telaCanvas.getNode(id).p.megapixels, copy), "8mp", "撤销恢复副本");
+    counts.cases++;
+    console.log("PASS 选中目标 / 复制删除 / 多选 / 撤销 / 版本文件");
+    await page.route(base + "/t/api/history/inspector-case", route => route.fulfill({ json: { task: {
+      id: "inspector-case", status: "done", result_url: "/preview/complete.png", result: { path: "complete.png" },
+    } } }));
+    await open("first");
+    await search.fill("steps");
+    await page.evaluate(() => { window.telaCanvas.getNode("first").job = "inspector-case"; });
+    await page.waitForFunction(() => window.telaCanvas.getNode("first").path === "complete.png");
+    eq((await original.getAttribute("href")).endsWith("/preview/complete.png"), true, "新文件地址可达");
+    eq(await original.getAttribute("href"), await page.evaluate(() => window.telaCanvas.getNode("first").url),
+      "后台任务完成更新当前版本原文件");
+    eq(await panel.locator(".trayTitle span").textContent(), "3 / 3", "后台任务完成更新版本序号");
+    eq(await search.inputValue(), "steps", "任务完成保留筛选条件");
+    eq(submissions, 0, "面板操作未触发提交");
+    eq(errors, [], "选中和任务切换无异常");
+    counts.cases++;
+    console.log("PASS 后台任务完成时同步文件链接与版本");
+    await page.close();
     return counts;
   } finally {
     await browser.close();

@@ -2247,9 +2247,6 @@ function placeNode(k) {
   transform();
   lines();
   save();
-  if (!panel.hidden && panel.classList.contains("editor") && source?.id === panel.dataset.node) {
-    details(source.id);
-  }
 }
 
 function blankMenu(e) {
@@ -2294,14 +2291,24 @@ function reflectSelection() {
   $("#cards").classList.toggle("solo", generators === 1 && !selected && !marked.size);
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
+
+  // Copy, import and node creation can change the selection directly before draw().
+  if (!editorOpen()) return;
+  const n = get(selected);
+  if (!n || !isGen(n)) {
+    // Don't return focus to the previous card while the user is selecting or typing.
+    panel.hidden = true;
+    panel.querySelector(".takeTray")?.replaceChildren();
+    delete panel.dataset.node;
+  } else if (panel.dataset.node !== n.id) {
+    details(n.id);
+  }
 }
 
 function selectNodes(ids) {
   marked = new Set(ids);
   selected = marked.size === 1 ? [...marked][0] : undefined;
   reflectSelection();
-  const n = get(selected);
-  if (n && isGen(n) && editorOpen() && panel.dataset.node !== n.id) details(n.id);
 }
 
 function selectBox(e) {
@@ -2382,7 +2389,8 @@ view.addEventListener("pointerdown", (e) => {
     const before = new Set(marked);
     if (selected) before.add(selected);
     if (!a) {
-      if (!ctrl || !e.shiftKey) selectNodes([]);
+      // A blank click deselects on release. Panning keeps the inspector in place.
+      if (ctrl ? !e.shiftKey : !editorOpen()) selectNodes([]);
     } else if (!before.has(n.id)) {
       selectNodes(ctrl ? [...before, n.id] : [n.id]);
     }
@@ -2462,6 +2470,7 @@ window.addEventListener("pointerup", (e) => {
   flushMotion();
   if (drag) {
     moveCanvas(e);
+    if (!drag.moved && !drag.n && !drag.selecting && editorOpen()) selectNodes([]);
     if (!drag.moved && drag.toggle) {
       drag.before.delete(drag.n.id);
       selectNodes(drag.before);
@@ -3493,6 +3502,10 @@ async function releaseMemory(btn) {
 
 // ---------- Node Actions Menu & AI Prompt Writer ----------
 
+function originalLink(n) {
+  return n.url ? `<a href="${esc(n.url)}" target="_blank">打开原文件 ↗</a>` : "";
+}
+
 function nodeActions(anchorEl, id) {
   const rect = anchorEl.getBoundingClientRect();
   const n = get(id);
@@ -3507,7 +3520,7 @@ function nodeActions(anchorEl, id) {
         actionBtn("toggle-gate", n.gate ? "取消人工审核" : "托管时需人工审核", "user", { node: id })
       : "") +
     (n.k === "file" ? actionBtn("pick-from-menu", "更换素材", "upload", { node: id }) : "") +
-    (n.url ? `<a href="${esc(n.url)}" target="_blank">打开原文件 ↗</a>` : "") +
+    originalLink(n) +
     actionBtn("duplicate-node", "复制节点", "copy", { node: id }) +
     actionBtn("remove-from-menu", "删除节点", "trash-2", { node: id });
   icons();
@@ -4345,6 +4358,11 @@ function openDetails(id, expanded = false) {
 function refreshTakeTray(n, first = currentTakeIndex(n) - 1) {
   const tray = panel.querySelector(".takeTray");
   if (!tray) return;
+  const actions = panel.querySelector(".nodeTools .actions");
+  const original = actions?.querySelector("a");
+  if (!n.url) original?.remove();
+  else if (original) original.setAttribute("href", n.url);
+  else actions?.insertAdjacentHTML("afterbegin", originalLink(n));
   panel.querySelector(".takeFeedback").textContent = "";
   tray.innerHTML = takeTray(n, takeList(n), currentTakeIndex(n), { esc, icon }, first);
   icons();
@@ -4422,7 +4440,7 @@ function details(id) {
         '<small class="takeFeedback" role="status"></small>' +
         '<details class="nodeTools"><summary>节点操作</summary>' : "") +
       '<div class="actions">' +
-      (n.url ? `<a target="_blank" href="${esc(n.url)}">打开原文件 ↗</a>` : "") +
+      (isGen(n) ? "" : originalLink(n)) +
       (k === "file" ? actionBtn("pick", "更换素材", "upload", { node: id }) : "") +
       (isGen(n)
         ? actionBtn("inspect", "查看当前请求与工作流", "braces", { node: id }) +
