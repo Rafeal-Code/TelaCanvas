@@ -3694,6 +3694,15 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   color: var(--muted);
   position: static;
 }
+@media (max-width: 1440px) {
+  /* Keep long GPU/VRAM labels from widening the header at 1366. */
+  :root body #stats .extra {
+    max-width: min(220px, 18vw);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+}
 @media (max-width: 1120px) {
   :root body header { padding-inline: var(--space-2); }
   :root body #health .version { display: none; }
@@ -3722,6 +3731,23 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
 @media (prefers-reduced-motion: reduce) {
   :root { --duration-fast: 0s; --duration-normal: 0s; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
+}
+.skipLink {
+  position: fixed;
+  top: var(--space-2);
+  left: var(--space-2);
+  z-index: 100;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-ctrl);
+  background: var(--action);
+  color: var(--actionText);
+  font-weight: 600;
+  transform: translateY(-180%);
+}
+.skipLink:focus-visible {
+  transform: none;
+  outline: 2px solid var(--key);
+  outline-offset: 2px;
 }
 :root body #stats b {
   font-size: 12px;

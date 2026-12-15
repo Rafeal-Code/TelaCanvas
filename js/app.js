@@ -53,6 +53,7 @@ import {
   toggleConnection,
   validateClipEdits,
 } from "./board-graph.js";
+import { buildGroups } from "./inspector-groups.js";
 import {
   DirectorEngine,
   PREP_TABS,
@@ -901,7 +902,7 @@ function show(title, html, isBoards = false) {
   panel.classList.remove("matrix", "historyView", "dockHistory", "library", "editor", "expanded");
   panel.classList.toggle("boards", isBoards);
   panel.hidden = false;
-  panel.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button aria-label="关闭侧栏" data-action="close-panel">${icon("x")}</button></div>${html}`;
+  panel.innerHTML = `<div class="title">${esc(title)}<div class="sp"></div><button aria-label="关闭侧栏" title="关闭侧栏 (Esc)" aria-keyshortcuts="Escape" data-action="close-panel">${icon("x")}</button></div>${html}`;
   panel.scrollTop = 0;
   icons();
 }
@@ -2836,7 +2837,7 @@ window.addEventListener("keydown", (e) => {
     if (!choices.hidden) return dismissChoices();
     if (!panel.hidden && (panel.classList.contains("boards") || panel.querySelector(".serviceCheck"))) return closePanel();
     if (!panel.hidden && panel.classList.contains("historyView")) return closePanel();
-    if (!panel.hidden && panel.classList.contains("editor") && panel.contains(e.target)) {
+    if (!panel.hidden && panel.classList.contains("editor")) {
       if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
       return closePanel();
     }
@@ -4557,20 +4558,6 @@ const PARAM_LABELS = {
   extra_lora: "附加 LoRA",
 };
 
-const GROUP_NAMES = ["常用", "模型", "采样", "参考", "音频", "性能", "输出", "其他"];
-
-function groupOf(k) {
-  if (k === "size" || k.startsWith("latent_upscaler")) return 0;
-  if (/^(aspect|seconds|steps|mp|frames|seed|cfg|sampler|denoise|video_submode|megapixels|resolution|batch_size|target_mp|prompt_neg|temporal_overlap|color_correction)$/.test(k)) return 0;
-  if (/lora|checkpoint|encoder|adapter|image_vae/.test(k)) return 1;
-  if (/audio/.test(k)) return 4;
-  if (/ref|frame|mask|canvas|shot|role|guide/.test(k)) return 3;
-  if (/gpu|quant|spark|cache|cuda|vram|attention|window/.test(k)) return 5;
-  if (/out|upscal|crf|pix_fmt|batch|resolution/.test(k)) return 6;
-  if (/shift|knots|noise|denoise|sampl/.test(k)) return 2;
-  return 7;
-}
-
 function extraLoraPanelHtml(n) {
   const files = ["", ...(statusStore.studio.models?.available_loras || []).map((a) => a.filename)];
   return `<div class="wide multiLora" data-find="extra_loras 附加 LoRA"><label>附加 LoRA</label>${(n.p.extra_loras || [])
@@ -4667,10 +4654,7 @@ function editUIHtml(n) {
   const data = Object.entries(statusStore.schema[n.k] || n.p).filter(
     ([k]) => !["batch_count", "prompt", "ref_items", "ref_images"].includes(k),
   );
-  const groups = GROUP_NAMES.map((label, i) => ({
-    label,
-    items: data.filter(([k]) => groupOf(k) === i),
-  })).filter((g) => g.items.length);
+  const groups = buildGroups(data);
   return `<div class="parambar"><input id="paramSearch" type="search" aria-label="查找参数" placeholder="查找参数 · 中文或英文" data-input="filter-fields"><button title="在画布展开参数组" data-action="expand-params">${icon("panels-top-left")}全部参数</button></div>
     <div class="tabs" role="group" aria-label="参数分类">${groups.map((g, i) => `<button data-action="select-group" data-idx="${i}">${g.label}</button>`).join("")}</div>
     <p id="noFields" role="status" hidden>没有匹配的参数，请换个关键词。</p>

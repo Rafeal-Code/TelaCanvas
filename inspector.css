@@ -197,3 +197,39 @@ aside.editor .nodeTools .actions { border: 0; max-height: none; }
   :root body > aside.editor[data-node]:not(.expanded) { width: auto; right: var(--space-2); }
   aside.editor.expanded #fields { flex: none; padding: 0; }
 }
+:root body > aside.editor[data-node]:not([hidden]) {
+  max-width: calc(100vw - 2 * var(--space-4));
+}
+/* Wider desktop panels keep the grouped fields readable without scrolling. */
+@media (min-width: 1400px) {
+  body { --editor-width: clamp(340px, 23vw, 380px); }
+}
+@media (min-width: 1500px) {
+  :root body aside.editor:not(.expanded) .tabs {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+  }
+  :root body aside.editor:not(.expanded) .tabs button {
+    padding-inline: var(--space-1);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  aside.editor:not(.expanded) #fields .params {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-3) var(--space-4);
+  }
+  aside.editor:not(.expanded) #fields .params > [data-find].wide {
+    grid-column: 1 / -1;
+  }
+  aside.editor:not(.expanded) .params [data-find]:not(.wide, [hidden]) {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0;
+  }
+  aside.editor:not(.expanded) .params [data-find]:not(.wide) > label {
+    margin: 0 0 var(--space-1);
+  }
+}
