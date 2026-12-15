@@ -162,8 +162,9 @@ export function pushTake(node, entry) {
   if (source) take.source = source;
   if (entry.seed !== undefined && entry.seed !== null && entry.seed !== "") take.seed = entry.seed;
   if (text(entry.verdict)) take.verdict = entry.verdict;
+  rememberCurrentSource(node, list);
   list.push(take);
-  setTake(node, list.length - 1);
+  applyTake(node, list, list.length - 1);
   return take;
 }
 
@@ -171,13 +172,23 @@ export function pushTake(node, entry) {
 export function setTake(node, index) {
   const list = ensureTakes(node);
   if (!list || !Number.isInteger(index) || index < 0 || index >= list.length) return false;
+  rememberCurrentSource(node, list);
+  return applyTake(node, list, index);
+}
+
+function rememberCurrentSource(node, list) {
+  // Before appending, match legacy session IDs to the old mirrored output.
+  // An out-of-range saved index could become valid after the append.
+  const previous = mieSource(node.k, node.result);
+  if (!previous || !list.length) return;
+  const matches = t => (t.path || t.url) && (!t.path || t.path === node.path) && (!t.url || t.url === node.url);
+  const current = list[currentTakeIndex(node)];
+  const old = matches(current) ? current : list.find(matches);
+  if (old && !old.source) old.source = previous;
+}
+
+function applyTake(node, list, index) {
   if (node.k === "mie" || node.k === "hd") {
-    // Old boards kept the link to the current session only on the node.
-    const old = list[currentTakeIndex(node)];
-    const previous = mieSource(node.k, node.result);
-    if (previous && !old.source && (old.url && old.url === node.url || old.path && old.path === node.path)) {
-      old.source = previous;
-    }
     node.result = mieSource(node.k, list[index].source) || null;
   }
   node.take = index;

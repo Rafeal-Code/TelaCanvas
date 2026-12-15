@@ -257,6 +257,17 @@ test("switching Mie takes restores the exact session or leaves an old unknown ve
   assert.deepEqual(n.result, { session_id: "s2", attempt_id: "a2" });
 });
 
+test("an invalid saved take index never attaches an old Mie session to a newly appended take", () => {
+  const n = {
+    k: "mie", path: "first", takes: [{ path: "first" }], take: 1,
+    result: { session_id: "original", attempt_id: "a1" },
+  };
+  pushTake(n, { path: "second" });
+  assert.equal(n.result, null);
+  setTake(n, 0);
+  assert.deepEqual(n.result, { session_id: "original", attempt_id: "a1" });
+});
+
 test("workflow switches isolate outputs and cut overrides, preserving old results on return", () => {
   const n = video("v", "first");
   pushTake(n, { path: "second" });
