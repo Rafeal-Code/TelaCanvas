@@ -20,3 +20,4 @@ studio_config.json
 回收区/
 场景/
 .packages/
+.job-receipts.sqlite3*

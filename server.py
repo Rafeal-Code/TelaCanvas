@@ -24,6 +24,7 @@ from engine_adapters import (
     StudioGateway,
     has_unsafe_path_tokens,
 )
+from job_receipts import JobReceipts
 from media_cli import CHECK_NAMES, MediaCLI
 from media_workspace import (
     MediaWorkspace,
@@ -1098,6 +1099,9 @@ class CanvasHost:
             middlewares=[local_guard], client_max_size=512 * 1024**2
         )
         app[HOST_KEY] = self
+        receipts = JobReceipts(self.here / ".job-receipts.sqlite3")
+        app.middlewares.append(receipts.capture)
+        app.router.add_get("/jobs/receipts/{token}", receipts.lookup)
 
         async def on_startup(a: web.Application) -> None:
             a[HTTP_CLIENT_KEY] = ClientSession(
