@@ -324,6 +324,11 @@ export const mieAdapter = {
       if (session?.id !== j.session_id) return missing;
       const list = isHd ? session.refines : session.attempts;
       const record = Array.isArray(list) && list.find((i) => i?.id === recordId);
+      // _mark_failed persists an error on the exact attempt/refinement even
+      // after the live queue is lost. Conflicting live evidence remains unknown.
+      if (!live && record && ["error", "failed", "canceled", "cancelled"].includes(record.status)) {
+        return classifyJob(record, "Mie");
+      }
       if (
         !hasOutput(record?.video_url) ||
         !record.video_url.startsWith("/media/" + j.session_id + "/") ||
@@ -511,7 +516,7 @@ export const studioAdapter = {
       }
       return {
         status: "done",
-        url: j.result_url ? STUDIO_ORIGIN + j.result_url : "",
+        url: hasOutput(j.result_url) ? STUDIO_ORIGIN + j.result_url : "",
         path: j.result?.path,
         elapsedSec,
         jobId: j.id,

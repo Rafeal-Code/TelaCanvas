@@ -74,6 +74,12 @@ test("Mie recovers pruned previews and refinements only from a matching complete
     assert.equal(done.path, "D:/projects/s1/output.mp4");
     assert.equal(done.result.status, "done");
     assert.equal(done.jobId, "job");
+    record.status = "error";
+    record.error = "渲染中断";
+    assert.deepEqual(await poll(), { status: "error", error: "渲染中断" });
+    session.id = "other";
+    assert.equal((await poll()).status, "unknown");
+    session.id = "s1";
     record.status = "running";
     assert.equal((await poll()).status, "unknown");
     record.status = "done";

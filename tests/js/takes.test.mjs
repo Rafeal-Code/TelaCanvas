@@ -210,3 +210,21 @@ test("takes 中的坏条目被忽略且不影响兜底", () => {
   assert.equal(takeCount(n), 1);
   assert.equal(resolveTake(n, 0).path, "C:/Tela/outputs/videos/a.mp4");
 });
+
+test("只有预览或只有文件的新版本，不会将旧素材交给下游或剪辑台", () => {
+  const n = video("v1", "old.mp4");
+  pushTake(n, { url: "/new.mp4" });
+  assert.equal(n.path, "");
+  assert.equal(n.url, "/new.mp4");
+  pushTake(n, { path: "third.mp4" });
+  assert.equal(n.url, "");
+  assert.equal(n.path, "third.mp4");
+  setTake(n, 0);
+  assert.equal(n.path, "old.mp4");
+  const clip = (v1) => clipListWithTakes({ links: ["v1"], takeRefs: { v1 } }, () => n)[0];
+  assert.equal(clip(1).path, null);
+  assert.equal(clip(2).url, null);
+  setTake(n, 1);
+  assert.equal(n.path, "");
+  assert.equal(n.url, "/new.mp4");
+});

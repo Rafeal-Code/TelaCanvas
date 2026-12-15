@@ -67,9 +67,7 @@ export function pushTake(node, entry) {
   if (entry.seed !== undefined && entry.seed !== null && entry.seed !== "") take.seed = entry.seed;
   if (text(entry.verdict)) take.verdict = entry.verdict;
   list.push(take);
-  node.take = list.length - 1;
-  if (path) node.path = path;
-  if (url) node.url = url;
+  setTake(node, list.length - 1);
   return take;
 }
 
@@ -78,8 +76,9 @@ export function setTake(node, index) {
   const list = ensureTakes(node);
   if (!list || !Number.isInteger(index) || index < 0 || index >= list.length) return false;
   node.take = index;
-  if (text(list[index].path)) node.path = list[index].path;
-  if (text(list[index].url)) node.url = list[index].url;
+  // Never combine a new preview URL with a previous render's local file.
+  node.path = text(list[index].path) ? list[index].path : "";
+  node.url = text(list[index].url) ? list[index].url : "";
   return true;
 }
 
@@ -117,8 +116,8 @@ export function clipListWithTakes(cut, getNode) {
       id,
       start: 0,
       ...(trim && typeof trim === "object" ? trim : {}),
-      path: take?.path || (text(src?.path) ? src.path : null),
-      url: take?.url || (text(src?.url) ? src.url : null),
+      path: text(take?.path) ? take.path : null,
+      url: text(take?.url) ? take.url : null,
       take: take ? take.index : -1,
     };
   });
