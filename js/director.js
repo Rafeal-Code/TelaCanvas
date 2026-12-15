@@ -1,8 +1,8 @@
-// Zero-DOM Deep Director & Supervised 9-Phase Batch State Machine Module.
-// Unifies story-skill rules, output contracts, shot parsing, prep validation & batch orchestration.
+// Story preparation and user commands. Batch phases live in director-batch.js.
 
 import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
-import { setTakeVerdict } from "./takes.js";
+import { advanceOutput, runBatch, shotRecord, startBatch } from "./director-batch.js";
+export { childrenOf, shotRecord } from "./director-batch.js";
 import {
   auditLine,
   auditShots,
@@ -348,16 +348,6 @@ export function prepRequest(n, getNode) {
   };
 }
 
-export function shotRecord(n, id, getNode) {
-  return getNode(id) || n.targets?.find((t) => t.id === id);
-}
-
-export function childrenOf(n, getNode) {
-  return (n.shots || [])
-    .map((id) => shotRecord(n, id, getNode))
-    .filter((s) => s && getNode(s.video));
-}
-
 const REF_BUDGET = 3;
 
 function fileBase(path) {
@@ -530,11 +520,11 @@ function reviewInstruction(n, shotText, number = 1) {
     .join("\n");
 }
 
-// ---------- Deep 9-Phase Supervised Batch Controller ----------
+// ---------- Director actions ----------
 
 export class DirectorEngine {
   /**
-   * Pure state machine coordinating manual story actions and 9-phase supervised batches.
+   * Coordinates manual actions and supervised batches under one interruptible lock.
    * All side-effects (AI calls, node runs, cut rendering, confirmations, view updates)
    * cross an explicit ports seam.
    */
@@ -562,16 +552,7 @@ export class DirectorEngine {
   onNodeCompleted(board, completedNode) {
     if (!completedNode?.managed) return false;
     const host = board.nodes.find((x) => x.batch?.output === completedNode.id);
-    if (!host?.batch) return false;
-    if (host.batch.phase === "video") {
-      host.batch.phase = "review";
-      return true;
-    }
-    if (host.batch.phase === "hd") {
-      host.batch.phase = "reviewHD";
-      return true;
-    }
-    return false;
+    return advanceOutput(host?.batch, completedNode.id);
   }
 
   isNodeInActiveBatch(board, nodeId) {
@@ -584,63 +565,6 @@ export class DirectorEngine {
               ?.video === nodeId,
         ),
     );
-  }
-
-  // 接镜：取上一镜尾帧 → 建 file 节点 → 放在 video.links 首位（images[0] 即首帧）。
-  async attachChainFrame({ board, n, job, shot, video, getNode, p, label }) {
-    const textId = shot.source || shot.id;
-    const refs = (shot.refs || []).filter((id) => isPic(getNode(id)));
-    const manual = (video.links || []).filter(
-      (id) =>
-        id !== textId &&
-        !refs.includes(id) &&
-        isPic(getNode(id)) &&
-        getNode(id)?.msg !== "上一镜尾帧",
-    );
-    const fallback = (reason) => {
-      video.links = [textId, ...refs, ...manual];
-      video.p.video_submode = refs.length + manual.length ? "multiref" : "standard";
-      const msg = `${reason}，已退回${refs.length + manual.length ? "多参考" : "标准模式"}`;
-      p.setNote(n, `${label} ${msg}`);
-      return msg;
-    };
-    const scene = (x) => normalizeText(x?.sceneId);
-    const prevShot = job.index > 0 ? getNode(job.queue[job.index - 1]) : null;
-    if (scene(shot) && scene(prevShot) && scene(shot) !== scene(prevShot)) {
-      return fallback(`换场首镜（${shot.sceneId}）不继承上一镜尾帧`);
-    }
-    const prev = getNode(job.done.at(-1));
-    if (!prev?.path || !prev.completed) {
-      return fallback("上一镜未完成，无法取尾帧");
-    }
-    if (!p.extractFrame) {
-      return fallback("未配置取帧接口");
-    }
-    let frame;
-    try {
-      frame = await p.extractFrame(prev.path, 0.98);
-    } catch (e) {
-      return fallback(`取尾帧失败（${e.message}）`);
-    }
-    if (!frame?.path) {
-      return fallback("取尾帧失败（无输出）");
-    }
-    let node = board.nodes.find(
-      (x) => x.k === "file" && x.path === frame.path && x.msg === "上一镜尾帧",
-    );
-    if (!node) {
-      node = createNode("file", video.x - 180, video.y + 300, [], p.uid);
-      board.nodes.push(node);
-    }
-    Object.assign(node, {
-      path: frame.path,
-      url: frame.url || node.url || "",
-      msg: "上一镜尾帧",
-    });
-    video.links = [node.id, textId];
-    video.p.video_submode = "fl2va";
-    p.setNote(n, `${label} 已接上一镜尾帧作为首帧`);
-    return "已接上一镜尾帧";
   }
 
   async execute(id, action, arg) {
@@ -812,252 +736,23 @@ export class DirectorEngine {
         return;
       }
 
-      if (action === "auto") {
-        if (p.hasAnyBatchOrJob()) {
-          throw Error("请先结束其他批次或等待当前任务完成");
-        }
-        const existingShots = childrenOf(n, getNode);
-        if (!brief() && !existingShots.length && !n.links.length) {
-          throw Error("请先写创意或导入分镜");
-        }
-        const selectedShots = existingShots.filter((s) => !s.skip);
-        if (n.shots?.length && !selectedShots.length) {
-          throw Error("请勾选至少一个镜头");
-        }
-        if (
-          !p.confirm(
-            "启动本次托管？" +
-              (selectedShots.length
-                ? `将依次重新生成 ${selectedShots.length} 镜`
-                : "将根据创意生成最多 8 镜") +
-              (n.hd ? "，并进行超分" : "") +
-              "。请保持此画布打开，模型调用和生成可能消耗较长时间。",
-          )
-        ) {
-          return;
-        }
-        if (
-          n.shots?.length &&
-          shotSource(n) &&
-          n.splitText !== shotSource(n) &&
-          !p.confirm(
-            "分镜文稿已有改动，本次仍以画布上的镜头节点为准。继续吗？如需使用新稿请先重新拆分。",
-          )
-        ) {
-          return;
-        }
-        n.batch = {
-          phase: selectedShots.length ? "video" : n.md || n.script ? "board" : "script",
-          queue: selectedShots.map((s) => s.id),
-          index: 0,
-          done: [],
-          audit: [],
-          hd: n.hd,
-          review: n.reviewAI,
-          shotGate: n.shotGate ?? true,
-          cutGate: n.cutGate ?? true,
-        };
-        p.draw();
-      }
+      if (action === "auto" && !startBatch(n, getNode, p, brief, shotSource(n))) return;
+      if (!n.batch) throw Error("尚未启动托管");
+      if (action === "continue" && p.hasRunningJobs()) throw Error("请等待当前任务完成再继续");
 
-      const job = n.batch;
-      if (!job) throw Error("尚未启动托管");
-      if (action === "continue" && p.hasRunningJobs()) {
-        throw Error("请等待当前任务完成再继续");
-      }
-
-      const pause = (msg) => {
-        job.wait = msg;
-        p.setNote(n, msg);
-        p.draw();
-        if (job.phase === "next" || job.phase === "hd") p.jump(getNode(job.output));
-        else if (job.phase !== "export") p.jump(n);
-      };
-
-      const sleepMs = p.pollIntervalMs ?? 850;
-      const runStageNode = async (v) => {
-        if (!v || v.job || v.submissionId || v.busy) throw Error("节点不可用，请检查任务");
-        v.completed = false;
-        v.managed = true;
-        try {
-          await p.runNode(v.id);
-          check();
-          if (!v.job && !v.completed) throw Error(v.msg || "任务未提交");
-          while (v.job) {
-            await p.sleep(sleepMs, lock.controller?.signal);
-            check();
-            if (getNode(v.id) !== v) throw Error("生成节点已变化");
-          }
-          if (!v.completed || !v.path) throw Error(v.msg || "未获得视频");
-        } finally {
-          if (!v.job && !v.submissionId) delete v.managed;
-        }
-      };
-
-      if (job.selecting) {
-        const ids = childrenOf(n, getNode)
-          .filter((s) => !s.skip)
-          .map((s) => s.id);
-        if (!ids.length) throw Error("请选择镜头");
-        job.queue = ids;
-        delete job.selecting;
-      }
-      delete job.wait;
-
-      while (n.batch === job) {
-        check();
-        if (job.phase === "script") {
-          decodePrep(n, await plan("draft", PREP_INSTRUCTION), false);
-          job.phase = "board";
-          p.draw();
-          if (n.scriptGate ?? true) {
-            return pause("请审阅剧本，可直接编辑，批准后生成分镜");
-          }
-        } else if (job.phase === "board") {
+      await runBatch({
+        board, n, getNode, p, check, signal: controller?.signal,
+        prepareScript: async () => decodePrep(n, await plan("draft", PREP_INSTRUCTION), false),
+        prepareBoard: async () => {
           if (!shotSource(n)) rememberStoryboard(n, await plan("board", boardTask()));
           if (parseShots(shotSource(n)).length > 8) {
             throw Error("自动拆分超过 8 镜，请改为手动拆分后勾选");
           }
           p.splitShots(n);
-          job.queue = [...n.shots];
-          job.phase = "video";
-          if (n.scriptGate ?? true) {
-            job.selecting = true;
-            return pause("分镜已拆好。检查、勾选并调整顺序后批准。");
-          }
-        } else if (job.phase === "edit") {
-          const cut = createNode(
-            "cut",
-            Math.max(...board.nodes.map((a) => a.x)) + 560,
-            n.y,
-            [...job.done],
-            p.uid,
-          );
-          board.nodes.push(cut);
-          job.cut = cut.id;
-          job.phase = "export";
-          p.draw();
-          if (job.cutGate) {
-            p.jump(cut);
-            return pause("剪辑台已就绪，可修改顺序和入出点。返回创作节点批准导出。");
-          }
-        } else if (job.phase === "export") {
-          const cut = getNode(job.cut);
-          if (!cut) throw Error("剪辑节点已删除");
-          await p.renderCut(cut, check);
-          n.auditLog = job.audit;
-          delete n.batch;
-          p.setNote(n, "成片已导出 · " + cut.path);
-          p.draw();
-          p.jump(cut);
-          return;
-        } else {
-          const s = shotRecord(n, job.queue[job.index], getNode);
-          const v = getNode(s?.video);
-          if (!v || v.k !== "video" || !v.links.includes(s.source || s.id)) {
-            throw Error("镜头或视频节点已更改，请重新选择");
-          }
-          const label = `${s.shot} · ${job.index + 1}/${job.queue.length}`;
-          if (job.phase === "video") {
-            job.output = v.id;
-            if (n.chainMode) {
-              const manual = v.links.filter(
-                (id) =>
-                  id !== (s.source || s.id) &&
-                  !(s.refs || []).includes(id) &&
-                  isPic(getNode(id)),
-              );
-              if (job.index > 0) {
-                const chainMsg = await this.attachChainFrame({
-                  board,
-                  n,
-                  job,
-                  shot: s,
-                  video: v,
-                  getNode,
-                  p,
-                  label,
-                });
-                check();
-                p.setNote(n, `${label} 正在生成 · ${chainMsg}`);
-              } else {
-                if (!manual.length) {
-                  v.p.video_submode = (s.refs || []).length ? "multiref" : "standard";
-                }
-                p.setNote(n, label + " 正在生成");
-              }
-            } else {
-              p.setNote(n, label + " 正在生成");
-            }
-            await runStageNode(v);
-            job.output = v.id;
-            job.phase = "review";
-          } else if (job.phase === "review" || job.phase === "reviewHD") {
-            const target = getNode(job.output);
-            if (!target || !target.path) {
-              throw Error("产出节点已删除或缺少视频文件，请重新生成该镜头");
-            }
-            const beforeHD = job.phase === "review" && job.hd;
-            let verdict = null;
-            if (job.review) {
-              try {
-                const shotText =
-                  v.last?.prompt || getNode(s.source || s.id)?.text || "检查画面";
-                const r = jsonAnswer(
-                  await ai(
-                    reviewInstruction(
-                      n,
-                      shotText,
-                      Number(String(s.shot || "").match(/\d+/)?.[0]) || 1,
-                    ),
-                    shotText,
-                    target.path,
-                  ),
-                );
-                if (typeof r.reason !== "string" || !r.reason.trim()) throw Error("缺少意见");
-                verdict = r;
-              } catch (e) {
-                check();
-                verdict = { status: "待审", reason: e.message };
-              }
-              target.audit = `${verdict.status} · ${verdict.reason}`;
-              setTakeVerdict(target, target.take, verdict.status);
-              job.audit.push(`${label} ${target.audit}`);
-              target.msg = target.audit;
-              p.updateNodeStatus(target);
-            }
-            job.phase = beforeHD ? "hd" : "next";
-            if (job.shotGate || target.gate || (verdict && verdict.status !== "通过")) {
-              return pause(
-                `${label} 请检查${target.k === "seedvr" ? "超分" : "视频"}。${verdict ? target.audit : ""} 可手动重做，批准后继续。`,
-              );
-            }
-          } else if (job.phase === "hd") {
-            let hd = board.nodes.find(
-              (x) => x.k === "seedvr" && x.links.length === 1 && x.links[0] === v.id,
-            );
-            if (!hd) {
-              hd = createNode("seedvr", v.x + 490, v.y, [v.id], p.uid);
-              board.nodes.push(hd);
-              p.draw();
-            }
-            job.output = hd.id;
-            p.setNote(n, label + " 正在超分");
-            await runStageNode(hd);
-            job.output = hd.id;
-            job.phase = "reviewHD";
-          } else if (job.phase === "next") {
-            const t = getNode(job.output);
-            if (!t?.path || t.job || !t.completed) throw Error("请先完成该镜头");
-            job.done.push(job.output);
-            job.index++;
-            job.phase = job.index === job.queue.length ? "edit" : "video";
-          } else {
-            throw Error("请结束旧批次并重试");
-          }
-        }
-        p.save();
-      }
+        },
+        review: async (text, number, path) =>
+          jsonAnswer(await ai(reviewInstruction(n, text, number), text, path)),
+      });
     } catch (e) {
       if (getNode(id) === n && !lock.stop) {
         p.setNote(n, (action === "split" ? "未拆分 · " : "已暂停 · ") + e.message);

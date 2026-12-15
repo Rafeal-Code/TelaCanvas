@@ -46,7 +46,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.addInitScript(
       ({ nodes, theme }) => {
-        localStorage.setItem(
+        if (!localStorage.telaBoards) localStorage.setItem(
           "telaBoards",
           JSON.stringify({ index: 0, boards: [{ title: "咖啡馆 · 镜头 01", x: 30, y: 40, z: 0.86, nodes }] }),
         );
@@ -401,6 +401,42 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(v.filled, 0, "多选时没有填充蓝主按钮");
     ok(v.selectedText.includes("已选"), "多选提示可见");
   });
+
+  await caseRun("托管审核时刷新，批准只继续剪辑与导出", async (page) => {
+    const setup = () => page.evaluate(() => {
+      const app = window.telaCanvas;
+      app.setDirectorPorts({
+        confirm: () => true,
+        runNode: async (id) => {
+          sessionStorage.batchRuns = Number(sessionStorage.batchRuns || 0) + 1;
+          Object.assign(app.getNode(id), { completed: true, path: "mock.mp4" });
+        },
+        renderCut: async (cut) => {
+          sessionStorage.exports = Number(sessionStorage.exports || 0) + 1;
+          cut.path = "final.mp4";
+        },
+      });
+    });
+    await setup();
+    await page.evaluate(() => window.telaCanvas.work("story", "auto"));
+    eq(await page.evaluate(() => window.telaCanvas.getNode("story").batch.phase), "next", "等待审片");
+    await page.reload();
+    await page.waitForFunction(() => window.telaCanvas?.getNode("story")?.batch?.phase === "next");
+    await setup();
+    const approve = page.locator('#batchStatus [data-work="continue"]');
+    await approve.click({ timeout: 5000 });
+    await page.waitForFunction(() => window.telaCanvas.getNode("story").batch.phase === "export");
+    eq(await page.evaluate(() => sessionStorage.exports), undefined, "等待导出批准");
+    await approve.click({ timeout: 5000 });
+    await page.waitForFunction(() => !window.telaCanvas.getNode("story").batch);
+    eq(await page.evaluate(() => sessionStorage.batchRuns), "1", "只生成一次");
+    eq(await page.evaluate(() => sessionStorage.exports), "1", "只导出一次");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("story").note), "成片已导出 · final.mp4", "完成导出");
+  }, { nodes: [
+    { id: "story", k: "story", x: 40, y: 100, links: [], p: {}, shots: ["shot"], shotGate: true, cutGate: true },
+    { id: "shot", k: "text", x: 600, y: 100, links: ["story"], text: PROMPT, shot: "镜头 1", video: "v1", p: {} },
+    { id: "v1", k: "video", x: 1020, y: 100, links: ["shot"], p: { aspect: "16:9", mp: "0.5", seconds: 5 } },
+  ] });
 
   await browser.close();
   return counts;
