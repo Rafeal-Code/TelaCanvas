@@ -238,3 +238,20 @@ test("Studio still cancels the matching active or queued job", async () => {
     ]);
   }
 });
+
+test("HD preflight cannot send the previous attempt into another Mie session", async () => {
+  const n = { k: "hd", links: ["preview"], p: {} };
+  const upstream = { result: { session_id: "s1", attempt_id: "a1" } };
+  const getNode = () => upstream;
+  const payload = mieAdapter.buildInput(n, getNode);
+  const posts = [];
+  await assert.rejects(mieAdapter.submit(n, payload, {
+    getNode,
+    async api() {
+      upstream.result = { session_id: "s2", attempt_id: "a1" };
+      return { ok: true };
+    },
+    async submitJob(path) { posts.push(path); return { job: { id: "wrong" } }; },
+  }), /预览已变化/);
+  assert.deepEqual(posts, []);
+});

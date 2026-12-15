@@ -264,6 +264,8 @@ export const mieAdapter = {
   },
 
   async submit(node, payload, ctx) {
+    const previews = () => linkedNodes(node, ctx.getNode).filter(x => x.result?.attempt_id);
+    const sessionId = node.k === "hd" ? previews()[0]?.result.session_id : null;
     if (!(await ctx.api("/m/api/health")).ok) {
       throw Error("Mie 尚未就绪，请查看服务状态");
     }
@@ -274,8 +276,12 @@ export const mieAdapter = {
       const session = await ctx.api("/m/api/sessions", payload);
       job = (await ctx.submitJob(`/m/api/sessions/${session.id}/preview`, {})).jobs[0];
     } else {
-      const src = linkedNodes(node, ctx.getNode).find((x) => x.result?.attempt_id);
-      job = (await ctx.submitJob(`/m/api/sessions/${src.result.session_id}/refine`, payload)).job;
+      const sources = previews();
+      if (!sessionId || sources.length !== 1 || sources[0].result.session_id !== sessionId ||
+          sources[0].result.attempt_id !== payload.attempt_id) {
+        throw Error("上游预览已变化，请核对版本后重新启动高清重建");
+      }
+      job = (await ctx.submitJob(`/m/api/sessions/${encodeURIComponent(sessionId)}/refine`, payload)).job;
     }
     return { job, current: job };
   },
