@@ -9,6 +9,11 @@ const { chromium } = require("playwright-core"),
     const p = await b.newPage({ viewport: { width: 1700, height: 1150 } });
     const errors = [];
     p.on("pageerror", (e) => errors.push(e.message));
+    p.on("response", (response) => {
+      if (["stylesheet", "script"].includes(response.request().resourceType()) && !response.ok()) {
+        errors.push(response.status() + " " + response.url());
+      }
+    });
     let base = "http://127.0.0.1:17888";
     if (process.argv.includes("--mock")) {
       const { createMockHost } = await import("./tests/e2e/mock-host.mjs");
@@ -18,6 +23,7 @@ const { chromium } = require("playwright-core"),
     }
     await p.goto(base);
     await p.waitForFunction(() => Boolean(window.telaCanvas));
+    assert.deepEqual(errors, [], "画布静态资源未能正确加载");
     await p.waitForSelector(".pressure summary");
     for (const kind of await p.evaluate(() => Object.keys(window.telaCanvas.names))) {
       await p.evaluate((k) => {
@@ -58,9 +64,13 @@ const { chromium } = require("playwright-core"),
         JSON.stringify({ kind, a, r }),
       );
       await p.evaluate(() => window.telaCanvas.draw());
-      assert(Math.abs((await box.boundingBox()).width - r.width) < 1);
+      const redraw = await box.boundingBox();
+      assert(Math.abs(redraw.width - r.width) < 1, kind + " 重绘改变了用户设置的宽度");
+      assert(Math.abs(redraw.height - r.height) < 1, kind + " 重绘改变了用户设置的高度");
       await handle.dblclick();
-      assert(Math.abs((await box.boundingBox()).width - a.width) < 1);
+      const reset = await box.boundingBox();
+      assert(Math.abs(reset.width - a.width) < 1, kind + " 双击未恢复默认宽度");
+      assert(Math.abs(reset.height - a.height) < 1, kind + " 双击未恢复默认高度");
       console.log(kind, "ok");
     }
     assert.deepEqual(errors, []);
