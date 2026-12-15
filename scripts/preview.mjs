@@ -12,30 +12,61 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.TELA_PREVIEW_PORT || 4310);
 const host = process.env.TELA_PREVIEW_HOST || "0.0.0.0";
 
+const DEMO_STORY_MD = `## 镜头 1
+- 时长：5 秒
+- 模式：文生 / 单图
+- 状态：待生成
+- 参考：角色卡·林默；场景卡·S1
+
+A soaked man in a grey trench coat steps onto the platform, neon signs reflecting on the wet floor, slow push-in, cold top light.
+
+## 镜头 2
+- 时长：4 秒
+- 模式：首尾帧
+- 状态：待生成
+- 参考：角色卡·林默；场景卡·S1；首帧·picture1
+
+Close-up of his hand clutching a torn ticket, rain dripping from the sleeve, shallow depth of field, flickering sign light.`;
+
 const DEMO_NODES = [
-  { id: "demo-text", k: "text", x: 20, y: 40, links: [], p: {}, text: "霓虹雨夜，镜头缓慢推进，湿润路面反射招牌。" },
-  { id: "demo-ref", k: "file", x: 20, y: 300, path: "E:/preview/ref.png", url: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='152' height='96'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2367e8f9'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='152' height='96' fill='url(%23g)'/%3E%3Ccircle cx='112' cy='30' r='14' fill='%23fff' opacity='.55'/%3E%3C/svg%3E", links: [], p: {} },
-  { id: "demo-video", k: "video", x: 430, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" } },
-  { id: "demo-extend", k: "video", x: 430, y: 380, links: ["demo-text"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "extend" } },
-  { id: "demo-image", k: "image", x: 430, y: 720, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", megapixels: "4mp", image_submode: "inpaint" } },
-  { id: "demo-mie", k: "mie", x: 860, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", frames: 107, mp: 0.5, steps: 6, seed: -1 } },
-  { id: "demo-hd", k: "hd", x: 1290, y: 40, links: ["demo-mie"], p: { target_mp: 2, denoise: 0.3, steps: 4, seed: -1 } },
-  { id: "demo-seedvr", k: "seedvr", x: 860, y: 380, links: ["demo-video"], p: { resolution: 1088, batch_size: 5, temporal_overlap: 1, seed: 42, color_correction: "lab" } },
+  {
+    id: "demo-story",
+    k: "story",
+    x: 20,
+    y: 40,
+    links: ["demo-text", "demo-ref"],
+    p: {},
+    idea: "雨夜站台，一个男人在列车进站前找回丢失的车票。",
+    cast: "林默｜28｜黑短发、左侧眉尾旧疤｜深灰长风衣、白衬衫｜主角",
+    scenes: "S1 站台·夜｜顶灯冷白、湿地面反光｜铁栅栏、长椅、电子屏｜站台东侧",
+    md: DEMO_STORY_MD,
+    textFiles: [{ name: "旁白.md", text: "列车进站时，林默想起了那封没寄出的信。" }],
+    prepTab: "md",
+  },
+  { id: "demo-text", k: "text", x: 1020, y: 40, links: [], p: {}, text: "霓虹雨夜，镜头缓慢推进，湿润路面反射招牌。" },
+  { id: "demo-ref", k: "file", x: 1020, y: 300, path: "E:/preview/ref.png", url: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='152' height='96'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2367e8f9'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='152' height='96' fill='url(%23g)'/%3E%3Ccircle cx='112' cy='30' r='14' fill='%23fff' opacity='.55'/%3E%3C/svg%3E", links: [], p: {} },
+  { id: "demo-video", k: "video", x: 1430, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" } },
+  { id: "demo-extend", k: "video", x: 1430, y: 380, links: ["demo-text"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "extend" } },
+  { id: "demo-image", k: "image", x: 1430, y: 720, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", megapixels: "4mp", image_submode: "inpaint" } },
+  { id: "demo-mie", k: "mie", x: 1860, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", frames: 107, mp: 0.5, steps: 6, seed: -1 } },
+  { id: "demo-hd", k: "hd", x: 2290, y: 40, links: ["demo-mie"], p: { target_mp: 2, denoise: 0.3, steps: 4, seed: -1 } },
+  { id: "demo-seedvr", k: "seedvr", x: 1860, y: 380, links: ["demo-video"], p: { resolution: 1088, batch_size: 5, temporal_overlap: 1, seed: 42, color_correction: "lab" } },
 ];
 
 const BOOTSTRAP = `<script>
 (() => {
-  if (!localStorage.getItem("telaBoards")) {
+  if (localStorage.getItem("telaPreviewSeed") !== "storyboard-1") {
     localStorage.setItem("telaBoards", JSON.stringify({
       index: 0,
       boards: [{
-        title: "预览 · 工作流一览",
+        title: "预览 · 分镜契约",
         x: 60,
-        y: 60,
+        y: 40,
         z: 0.72,
         nodes: ${JSON.stringify(DEMO_NODES)},
       }],
     }));
+    localStorage.setItem("telaPreviewSeed", "storyboard-1");
   }
   localStorage.setItem("themeChoice", "dark");
 })();

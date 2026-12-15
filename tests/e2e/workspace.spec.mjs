@@ -109,7 +109,11 @@ export async function runWorkspaceSuite({ base, chromePath }) {
         "默认创作节点保持双栏，旧宽度单栏无溢出");
       await page.locator('.prepTabs [data-tab="md"]').press("Enter");
       eq(await page.locator('.prepTabs [aria-pressed="true"]').getAttribute("data-tab"), "md", "键盘进入分镜");
-      const script = page.locator('[data-prep="md"] textarea');
+      eq(await page.locator('[data-prep="md"] .shotTable').count(), 1, "分镜区以表格呈现");
+      eq(await page.locator('[data-prep="md"] .shotTable thead th').allTextContents(),
+        ["镜号", "时长", "模式", "提示词", "参考", "状态"], "分镜表列齐全");
+      await page.locator('[data-prep="md"] .shotMd summary').press("Enter");
+      const script = page.locator('[data-prep="md"] .shotMd textarea');
       await script.fill("镜头 1：站台上的钟。");
       await page.locator('.prepTabs [data-tab="script"]').press("Enter");
       await page.locator('.prepTabs [data-tab="md"]').press("Enter");

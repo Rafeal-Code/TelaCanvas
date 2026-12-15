@@ -2743,6 +2743,192 @@ aside.historyView > .title {
   margin: 0;
   gap: var(--space-1);
 }
+
+/* Storyboard table: one row per shot, edits write straight back to Markdown. */
+/* The storyboard table needs width: widen the manuscript column only while
+   the 分镜 tab is open, and let its rows wrap instead of squashing prompts. */
+.prepGrid:has([data-prep="md"]:not([hidden])) {
+  grid-template-columns: minmax(13em, 1fr) minmax(0, 2.5fr);
+}
+.shotTableWrap {
+  overflow-x: auto;
+  margin-block: var(--space-2);
+  scrollbar-width: thin;
+}
+.shotTable {
+  width: 100%;
+  min-width: 37em;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-sm);
+}
+.shotTable th,
+.shotTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: thin solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  font-weight: 400;
+}
+.shotTable thead th {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.shotTable thead th:nth-child(1) { width: 7%; }
+.shotTable thead th:nth-child(2) { width: 9%; }
+.shotTable thead th:nth-child(3) { width: 15%; }
+.shotTable thead th:nth-child(5) { width: 21%; }
+.shotTable thead th:nth-child(6) { width: 13%; }
+.shotTable tbody tr:hover { background: var(--control-fill); }
+.shotTable :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1);
+  border: thin solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.shotTable :is(input, select, textarea):hover { border-color: var(--line); }
+.shotTable :is(input, select, textarea):focus {
+  border-color: var(--key);
+  background: var(--node);
+  outline: none;
+}
+.shotTable textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+.shotTable .shotEmpty {
+  padding: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.shotOut {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shotRefs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+.shotRefs label {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.shotRefs label span {
+  padding-inline: var(--space-1);
+}
+.shotRefs input { font-size: var(--text-xs); }
+.shotNote {
+  display: block;
+  margin-block: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.shotMd summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.shotMd textarea {
+  min-height: 9em;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--text-xs);
+}
+
+/* Existing materials: canvas nodes plus text files, each with its type. */
+.materialBlock { margin-bottom: var(--space-2); }
+.materialTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  table-layout: fixed;
+}
+.materialTable th,
+.materialTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: thin solid var(--line);
+  text-align: start;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.materialTable thead th { font-size: var(--text-xs); color: var(--muted); }
+.materialTable th:nth-child(1) { width: 5.4em; }
+.materialTable th:nth-child(4) { width: 2.2em; }
+.materialTable td button {
+  padding: 0 var(--space-1);
+  min-height: var(--space-6);
+  color: var(--muted);
+}
+.materialTable td button:hover { color: var(--key-text); }
+.matKind {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--control-fill);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.matJump { color: var(--key-text); text-align: start; }
+.addText {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.addText:hover { color: var(--ink); background: var(--hover); }
+.addText input { display: none; }
+.assetCards {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+  margin-block: var(--space-1) var(--space-2);
+}
+.assetCard {
+  flex: 1 1 12em;
+  min-width: 0;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-sm);
+  background: var(--control-fill);
+}
+.assetCard b {
+  display: block;
+  font-size: var(--text-xs);
+  color: var(--key-text);
+}
+.assetCard small {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
 .story .loadMD {
   position: relative;
   overflow: hidden;

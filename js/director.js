@@ -17,6 +17,9 @@ import {
   shotAnchorLine,
 } from "./consistency.js";
 import { planLongVideo, storyboardBriefing, storyboardBudgetClause } from "./story-plan.js";
+import { parseShotBlocks, shotNumber } from "./storyboard.js";
+
+export { shotNumber } from "./storyboard.js";
 
 export const STORY_SKILL = {
   core: `导演技能 · 剧本拆解 v1
@@ -80,33 +83,8 @@ export function jsonAnswer(text) {
   return JSON.parse(String(text || "").replace(/^```(?:json)?\s*|\s*```$/gi, "").trim());
 }
 
-export function shotNumber(value) {
-  if (/^\d+$/.test(value)) return Number(value);
-  const digits = "零一二三四五六七八九";
-  const [a, b] = String(value).split("十");
-  if (b === undefined) return digits.indexOf(a);
-  const tens = a ? digits.indexOf(a) : 1;
-  const ones = b ? digits.indexOf(b) : 0;
-  return tens * 10 + ones;
-}
-
 export function parseShots(source = "", numbered = true) {
-  const md = String(source || "")
-    .trim()
-    .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
-    .trim();
-  const headings =
-    /^[ \t]*(?:#{1,6}[ \t]*)?(?:[-*][ \t]+)?(?:\*\*)?[【\[]?[ \t]*(?:(?:镜头|分镜|shot)[ \t]*#?[ \t]*(\d+|[一二三四五六七八九十]{1,3})|第[ \t]*(\d+|[一二三四五六七八九十]{1,3})[ \t]*镜头?)[ \t]*[】\]]?(?:\*\*)?[ \t]*(?:[:：、.．\-—][ \t]*)?(?:\*\*)?[ \t]*/gim;
-  let parts = [...md.matchAll(headings)];
-  if (!parts.length && numbered) {
-    parts = [...md.matchAll(/^[ \t]*(\d+)(?:[、)）]|[.．](?!\d))[ \t]*/gm)];
-    if (parts[0]?.index || parts.some((m, i) => Number(m[1]) !== i + 1)) return [];
-  }
-  return parts.map((m, i) => ({
-    number: shotNumber(m[1] || m[2]),
-    text: md.slice(m.index + m[0].length, parts[i + 1]?.index).trim(),
-    prefix: i === 0 && md.slice(0, m.index).trim(),
-  }));
+  return parseShotBlocks(source, numbered);
 }
 
 export function shotSource(n) {
@@ -299,8 +277,10 @@ export function decodeOutline(n, rawText) {
   return parsed;
 }
 
+// Materials already on the canvas (linked nodes) plus text files dropped into
+// the story card. Every entry carries a type label for the 已有素材 list.
 export function referenceList(n, getNode) {
-  return (n.links || [])
+  const linked = (n.links || [])
     .map((id) => getNode(id))
     .filter(Boolean)
     .map((a) => ({
@@ -320,11 +300,21 @@ export function referenceList(n, getNode) {
       text: a.k === "text" ? a.text : "",
       url: a.url,
     }));
+  const files = (n.textFiles || []).map((file, i) => ({
+    id: `text-file-${i}`,
+    path: file.name,
+    name: file.name,
+    note: n.notes?.[`text-file-${i}`] || file.note || "",
+    kind: "文本文件",
+    text: file.text || "",
+    url: "",
+  }));
+  return [...linked, ...files];
 }
 
 export function prepRequest(n, getNode) {
   const refs = referenceList(n, getNode);
-  const mediaRefs = refs.filter((r) => r.kind !== "文本");
+  const mediaRefs = refs.filter((r) => r.kind !== "文本" && r.kind !== "文本文件");
   if (mediaRefs.some((r) => !r.path)) {
     throw Error("有参考节点未就绪，请先添加素材或断开连接");
   }
@@ -341,7 +331,11 @@ export function prepRequest(n, getNode) {
       note: `画布参考 ${refs.indexOf(r) + 1} · ${r.note || "综合参考"}`,
     })),
     extra: refs
-      .map((r, i) => (r.kind === "文本" ? `参考 ${i + 1} 文本 · ${r.note}\n${r.text || ""}` : ""))
+      .map((r, i) =>
+        r.kind === "文本" || r.kind === "文本文件"
+          ? `参考 ${i + 1} ${r.kind}${r.name ? " · " + r.name : ""}${r.note ? " · " + r.note : ""}\n${r.text || ""}`
+          : "",
+      )
       .filter(Boolean)
       .join("\n"),
     count: frameCount,
@@ -444,6 +438,9 @@ export function createShotNodes(board, storyNode, getNode, idGen) {
     s.anchor = Boolean(anchor);
     s.shot = "镜头 " + number;
     s.owner = storyNode.id;
+    // Marks storyboard-made nodes so a later regenerate can delete only these.
+    s.createdBy = "storyboard";
+    s.sbKey = `S${number}`;
     s.video = v.id;
     s.refs = picked.map((r) => r.id);
     s.sceneId = sceneId;
@@ -457,6 +454,8 @@ export function createShotNodes(board, storyNode, getNode, idGen) {
     summary.refs += picked.length;
     summary.perShot.push({ roles: shotRoles, truncated: cut });
     v.owner = storyNode.id;
+    v.createdBy = "storyboard";
+    v.sbKey = `S${number}`;
     storyNode.shots.push(s.id);
     board.nodes.push(s, v);
     return [s, v];

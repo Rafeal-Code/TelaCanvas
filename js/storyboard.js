@@ -1,0 +1,279 @@
+// Storyboard contract: one shot record shared by the story card table, the
+// storyboard Markdown and the (future) automatic node builder.
+//
+// Markdown stays the persisted source text; every read projects it into the
+// shot records below and every table edit projects them back through
+// serializeStoryboard. Runtime-only fields (nodes / origin) are never written
+// to Markdown but let a later rebuild tell storyboard-made nodes from manual
+// ones and remove only its own.
+
+import { normalizeText } from "./consistency.js";
+import { SHOT_SECONDS } from "./story-plan.js";
+import { workflowGroup } from "./workflows.js";
+
+// Shot modes reuse the official video workflow enum, so a shot never invents
+// a value the generation payload would not understand.
+const VIDEO_GROUP = workflowGroup("video");
+export const SHOT_MODES = (VIDEO_GROUP?.workflows || []).map((workflow) => ({
+  value: workflow.value,
+  label: workflow.label,
+}));
+
+export const SHOT_MODE_OPTIONS = Object.fromEntries(
+  SHOT_MODES.map((mode) => [mode.value, mode.label]),
+);
+
+export const DEFAULT_SHOT_MODE = VIDEO_GROUP?.defaultValue || "standard";
+
+export const SHOT_STATUS = {
+  draft: "待生成",
+  running: "生成中",
+  done: "已生成",
+  rework: "需返工",
+};
+
+export const DEFAULT_SHOT_STATUS = "draft";
+
+// Reference kinds a shot can carry besides its prompt.
+export const SHOT_REF_KINDS = [
+  { key: "cast", token: "角色卡", label: "角色" },
+  { key: "scenes", token: "场景卡", label: "场景" },
+  { key: "first", token: "首帧", label: "首帧" },
+  { key: "last", token: "尾帧", label: "尾帧" },
+];
+
+const REF_BY_TOKEN = new Map(SHOT_REF_KINDS.map((kind) => [kind.token, kind]));
+const LIST_REF_KEYS = new Set(["cast", "scenes"]);
+
+const META_LINE = /^[ \t]*[-*][ \t]*(时长|模式|状态|参考|产物)[ \t]*[:：][ \t]*(.*)$/;
+const META_FIELD = { 时长: "seconds", 模式: "mode", 状态: "status", 参考: "refs", 产物: "output" };
+
+const SHOT_HEADING =
+  /^[ \t]*(?:#{1,6}[ \t]*)?(?:[-*][ \t]+)?(?:\*\*)?[【\[]?[ \t]*(?:(?:镜头|分镜|shot)[ \t]*#?[ \t]*(\d+|[一二三四五六七八九十]{1,3})|第[ \t]*(\d+|[一二三四五六七八九十]{1,3})[ \t]*镜头?)[ \t]*[】\]]?(?:\*\*)?[ \t]*(?:[:：、.．\-—][ \t]*)?(?:\*\*)?[ \t]*/gim;
+
+export function shotNumber(value) {
+  if (/^\d+$/.test(value)) return Number(value);
+  const digits = "零一二三四五六七八九";
+  const [a, b] = String(value).split("十");
+  if (b === undefined) return digits.indexOf(a);
+  const tens = a ? digits.indexOf(a) : 1;
+  const ones = b ? digits.indexOf(b) : 0;
+  return tens * 10 + ones;
+}
+
+function normalizeKey(value) {
+  const raw = String(value ?? "").trim();
+  if (Object.hasOwn(SHOT_STATUS, raw)) return raw;
+  const flat = normalizeText(raw);
+  return (
+    Object.keys(SHOT_STATUS).find((key) => normalizeText(SHOT_STATUS[key]) === flat) ||
+    DEFAULT_SHOT_STATUS
+  );
+}
+
+export function shotModeLabel(value) {
+  return SHOT_MODE_OPTIONS[value] || "";
+}
+
+export function normalizeShotMode(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return DEFAULT_SHOT_MODE;
+  const hit = SHOT_MODES.find(
+    (mode) => mode.value === raw || normalizeText(mode.label) === normalizeText(raw) ||
+      normalizeText(mode.label).includes(normalizeText(raw)),
+  );
+  return hit?.value || DEFAULT_SHOT_MODE;
+}
+
+export function normalizeShotStatus(value) {
+  return normalizeKey(value);
+}
+
+export function shotSeconds(value) {
+  const n = Number(String(value ?? "").match(/\d+(?:\.\d+)?/)?.[0] ?? value);
+  if (!Number.isFinite(n) || n <= 0) return SHOT_SECONDS.default;
+  return Math.min(SHOT_SECONDS.max, Math.max(SHOT_SECONDS.min, Math.round(n)));
+}
+
+export function emptyShotRefs() {
+  return { cast: [], scenes: [], first: "", last: "", extra: [] };
+}
+
+function splitNames(value) {
+  return String(value || "")
+    .split(/[、,，]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+// "角色卡·林默、阿九；场景卡·S1；首帧·picture1；尾帧·picture2"
+export function parseShotRefs(value = "") {
+  const refs = emptyShotRefs();
+  for (const part of String(value || "").split(/[；;｜|]+/)) {
+    const seg = part.trim();
+    if (!seg) continue;
+    const [head, ...rest] = seg.split(/[·:：]/);
+    const kind = REF_BY_TOKEN.get(head.trim());
+    const body = rest.join("·").trim();
+    if (!kind) {
+      refs.extra.push(seg);
+    } else if (LIST_REF_KEYS.has(kind.key)) {
+      refs[kind.key].push(...splitNames(body));
+    } else {
+      refs[kind.key] = body;
+    }
+  }
+  refs.cast = [...new Set(refs.cast)];
+  refs.scenes = [...new Set(refs.scenes)];
+  return refs;
+}
+
+export function formatShotRefs(refs = {}) {
+  const parts = [];
+  for (const kind of SHOT_REF_KINDS) {
+    const value = refs[kind.key];
+    if (LIST_REF_KEYS.has(kind.key)) {
+      if (value?.length) parts.push(`${kind.token}·${value.join("、")}`);
+    } else if (value) {
+      parts.push(`${kind.token}·${value}`);
+    }
+  }
+  for (const item of refs.extra || []) parts.push(item);
+  return parts.join("；");
+}
+
+// Leading "- 时长：4 秒" lines describe the shot; the rest is the prompt.
+function splitShotMeta(text = "") {
+  const meta = {};
+  const body = [];
+  let inMeta = true;
+  for (const line of String(text || "").split(/\r?\n/)) {
+    if (inMeta) {
+      if (!line.trim()) continue;
+      const m = line.match(META_LINE);
+      if (m) {
+        meta[META_FIELD[m[1]]] = m[2].trim();
+        continue;
+      }
+      inMeta = false;
+    }
+    body.push(line);
+  }
+  return { meta, text: body.join("\n").trim() };
+}
+
+export function shotFromBlock(block = {}) {
+  const number = Number(block.number) || 1;
+  return {
+    key: `S${number}`,
+    number,
+    seconds: shotSeconds(block.meta?.seconds),
+    mode: normalizeShotMode(block.meta?.mode),
+    status: normalizeShotStatus(block.meta?.status),
+    output: String(block.meta?.output || "").trim(),
+    refs: parseShotRefs(block.meta?.refs),
+    prompt: String(block.text || "").trim(),
+    nodes: [],
+    origin: "storyboard",
+  };
+}
+
+// Split Markdown into shot blocks without dropping the legacy heading and
+// numbered-list formats. Used by the contract and by the split flow.
+export function parseShotBlocks(source = "", numbered = true) {
+  const md = String(source || "")
+    .trim()
+    .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
+    .trim();
+  let parts = [...md.matchAll(SHOT_HEADING)];
+  if (!parts.length && numbered) {
+    parts = [...md.matchAll(/^[ \t]*(\d+)(?:[、)）]|[.．](?!\d))[ \t]*/gm)];
+    if (parts[0]?.index || parts.some((m, i) => Number(m[1]) !== i + 1)) return [];
+  }
+  return parts.map((m, i) => {
+    const { meta, text } = splitShotMeta(
+      md.slice(m.index + m[0].length, parts[i + 1]?.index),
+    );
+    return {
+      number: shotNumber(m[1] || m[2]),
+      text,
+      prefix: i === 0 ? md.slice(0, m.index).trim() : "",
+      meta,
+    };
+  });
+}
+
+export function parseStoryboard(source = "", numbered = true) {
+  return parseShotBlocks(source, numbered).map(shotFromBlock);
+}
+
+export function serializeStoryboard(shots = []) {
+  return shots
+    .map((shot) => {
+      const meta = [
+        `- 时长：${shot.seconds} 秒`,
+        `- 模式：${shotModeLabel(shot.mode)}`,
+        `- 状态：${SHOT_STATUS[shot.status] || SHOT_STATUS.draft}`,
+      ];
+      const refs = formatShotRefs(shot.refs);
+      if (refs) meta.push(`- 参考：${refs}`);
+      if (shot.output) meta.push(`- 产物：${shot.output}`);
+      const prompt = String(shot.prompt || "").trim();
+      return `## 镜头 ${shot.number}\n${meta.join("\n")}\n\n${prompt}`.trimEnd();
+    })
+    .join("\n\n");
+}
+
+// Apply one table edit and return the next Markdown plus shot records.
+export function patchStoryboard(source, index, patch = {}) {
+  const shots = parseStoryboard(source);
+  const shot = shots[index];
+  if (!shot) return null;
+  for (const [key, value] of Object.entries(patch)) {
+    if (key === "refs") {
+      shot.refs = { ...shot.refs, ...value };
+    } else if (key === "seconds") {
+      shot.seconds = shotSeconds(value);
+    } else if (key === "number") {
+      shot.number = Math.max(1, Math.round(Number(value) || shot.number));
+      shot.key = `S${shot.number}`;
+    } else if (key === "mode") {
+      shot.mode = normalizeShotMode(value);
+    } else if (key === "status") {
+      shot.status = normalizeShotStatus(value);
+    } else if (key === "prompt" || key === "output") {
+      shot[key] = String(value ?? "");
+    }
+  }
+  return { shots, md: serializeStoryboard(shots) };
+}
+
+/**
+ * Runtime link to the nodes this shot already produced. `output` falls back to
+ * the generated video path so the contract always exposes a product path.
+ * @param {Array<any>} shots
+ * @param {any} storyNode
+ * @param {(id: string) => any} [getNode]
+ */
+export function linkShotNodes(shots = [], storyNode, getNode = () => null) {
+  const created = (storyNode?.shots || []).map((id) => getNode(id)).filter(Boolean);
+  return shots.map((shot) => {
+    const text = created.find((node) => node.shot === `镜头 ${shot.number}`);
+    const video = text?.video ? getNode(text.video) : null;
+    return {
+      ...shot,
+      nodes: text ? [text.id, text.video].filter(Boolean) : [],
+      output: shot.output || String(video?.path || ""),
+    };
+  });
+}
+
+// Marker for nodes made by a storyboard split. A future regenerate step can
+// delete exactly `createdBy === "storyboard" && owner` nodes and keep manual ones.
+export function shotMarker(storyId, shot) {
+  return `sb:${storyId}:${shot?.key || shot?.number || ""}`;
+}
+
+export function isStoryboardNode(node) {
+  return node?.createdBy === "storyboard";
+}

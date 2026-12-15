@@ -49,10 +49,21 @@
 #cards article .prepManuscript [data-prep]:not([hidden]) {
   display: flex;
   flex: 1;
+  flex-direction: column;
 }
 #cards article .prepManuscript [data-prep] textarea {
   height: auto;
   min-height: 15em;
+}
+/* The storyboard table keeps its own compact cells inside the 分镜 tab. */
+#cards article .prepManuscript .shotTable textarea {
+  min-height: 2.6em;
+  margin: 0;
+}
+#cards article .prepManuscript .shotMd textarea {
+  min-height: 9em;
+  margin: var(--space-1) 0 0;
+  font-family: ui-monospace, monospace;
 }
 #cards article .longPlan {
   display: flex;

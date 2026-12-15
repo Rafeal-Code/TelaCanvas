@@ -90,6 +90,14 @@ import {
   parseCast,
   parseScenes,
 } from "./consistency.js";
+import {
+  SHOT_MODE_OPTIONS,
+  SHOT_REF_KINDS,
+  SHOT_STATUS,
+  linkShotNodes,
+  parseStoryboard,
+  patchStoryboard,
+} from "./storyboard.js";
 import { describeBudget, exportClips } from "./export-check.js";
 import { planLongVideo, SHOT_SECONDS, storyboardBriefing } from "./story-plan.js";
 import {
@@ -1503,7 +1511,7 @@ function writerButtonsHtml(n) {
 function referencePanelHtml(n) {
   const refs = referenceList(n, get);
   const id = n.id;
-  return `<section class="prepSources"><div class="prepHeading"><strong>参考素材 · ${refs.length}</strong><div class="sp"></div>${actionBtn("pick", "添加", "plus", { node: id })}</div>
+  return `<section class="prepSources"><div class="prepHeading"><strong>已有素材 · ${refs.length}</strong><div class="sp"></div><label class="addText" title="接收 txt / md / json，作为已有素材">文本<input type="file" accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json" data-change="ref-text" data-node="${id}"></label>${actionBtn("pick", "添加", "plus", { node: id })}</div>
     <div class="prepRefs">${
       refs
         .map((ref, i) => {
@@ -1514,13 +1522,13 @@ function referencePanelHtml(n) {
             ref.kind === "图片"
               ? `<label title="拆分时按角色/场景/道具把本图连入匹配的镜头"><input type="checkbox" ${carry ? "checked" : ""} data-change="carry-ref" data-node="${id}" data-ref="${ref.id}">随镜头</label><span class="carryMeta"><select title="参考类型" data-change="carry-ref" data-prop="role" data-node="${id}" data-ref="${ref.id}">${optionsHtml({ 角色: "角色", 场景: "场景", 道具: "道具", 通用: "通用" }, carry?.role || "通用")}</select><select title="视角（可选）" data-change="carry-ref" data-prop="view" data-node="${id}" data-ref="${ref.id}">${optionsHtml({ "": "空", 正: "正", 四分之三: "四分之三", 侧: "侧", 背: "背", 特写: "特写" }, carry?.view ?? "")}</select></span>`
               : ""
-          }<button title="断开参考" data-action="unref-story" data-node="${id}" data-ref="${ref.id}">${icon("x")}</button></div>
+          }<button title="断开参考" data-action="${ref.id.startsWith("text-file-") ? "unref-text-file" : "unref-story"}" data-node="${id}" data-ref="${ref.id}">${icon("x")}</button></div>
           <input maxlength="500" value="${esc(ref.note)}" placeholder="${ref.kind === "音频" ? "仅备注，如轻快钢琴" : "用途，如林默 · 正面"}" data-input="ref-note" data-node="${id}" data-ref="${ref.id}"></div></div>`;
         })
         .join("") ||
       `<button class="refEmpty" data-action="pick" data-node="${id}">${icon("image-plus")}拖入素材或点击添加<small>也可以从节点圆点连入</small></button>`
     }</div>
-    <small>图片看全图，视频取 3 帧，音频只读备注。勾选「随镜头」并标角色/视角后，拆镜时按本镜匹配，每镜最多 3 张（角色 &gt; 场景 &gt; 道具 &gt; 通用）。</small>
+    <small>图片看全图，视频取 3 帧，音频只读备注，文本与文本文件按原文引用。勾选「随镜头」并标角色/视角后，拆镜时按本镜匹配，每镜最多 3 张（角色 &gt; 场景 &gt; 道具 &gt; 通用）。</small>
     </section>`;
 }
 
@@ -1548,11 +1556,31 @@ function shotNodeFor(n, number) {
 }
 
 function castPanelHtml(n, id) {
-  const filled = Boolean(n.cast || n.scenes);
-  return `<details class="castPanel" ${filled ? "open" : ""}><summary>角色卡 / 场景卡${filled ? " · 已填" : ""}</summary>
+  const cast = parseCast(n.cast);
+  const scenes = parseScenes(n.scenes);
+  const shots = storyShots(n);
+  const used = (key, value) =>
+    shots.filter((shot) => (shot.refs[key] || []).includes(value)).length;
+  const assets = [
+    ...cast.map((entry) => ({
+      kind: "角色",
+      name: entry.name,
+      brief: [entry.look, entry.wardrobe].filter(Boolean).join(" · "),
+      refs: used("cast", entry.name),
+    })),
+    ...scenes.map((entry) => ({
+      kind: "场景",
+      name: [entry.id, entry.place].filter(Boolean).join(" "),
+      brief: [entry.light, entry.props].filter(Boolean).join(" · "),
+      refs: used("scenes", entry.id || entry.place),
+    })),
+  ];
+  const filled = assets.length > 0;
+  return `<details class="castPanel" ${filled ? "open" : ""}><summary>角色卡 / 场景卡${filled ? ` · ${assets.length} 项` : ""}</summary>
+    ${assets.length ? `<div class="assetCards">${assets.map((asset) => `<span class="assetCard"><b>${asset.kind} · ${esc(asset.name)}</b><small>${esc(asset.brief || "未写外观设定")}${asset.refs ? ` · 被 ${asset.refs} 镜引用` : ""}</small></span>`).join("")}</div>` : ""}
     <label>角色卡<textarea rows="3" placeholder="林默｜28｜黑短发、左侧眉尾旧疤｜深灰长风衣、白衬衫｜主角" data-input="node-prop" data-node="${id}" data-prop="cast"></textarea></label>
     <label>场景卡<textarea rows="2" placeholder="S1 站台·夜｜顶灯冷白、湿地面反光｜铁栅栏、长椅、电子屏｜站台东侧" data-input="node-prop" data-node="${id}" data-prop="scenes"></textarea></label>
-    <small>一行一个角色或场景，全角竖线分隔。生成分镜与拆镜时会带上，并逐镜前置出场角色与场景锚点。</small>
+    <small>一行一个角色或场景，全角竖线分隔。可复用为提示词资产：上表「参考」里写角色卡名或场号即可引用，生成分镜与拆镜时会逐镜前置锚点。</small>
   </details>`;
 }
 
@@ -1825,7 +1853,7 @@ function prepWorkspaceHtml(n, b, area) {
   const tips = {
     script: "剧本会显示在这里，可以直接改写。",
     outline: "每行「幕-节拍｜地点·时段｜秒数｜可见变化」，点「分幕大纲」按三幕生成。",
-    md: "每镜另起一行，正文也可写在标题下方。\n镜头 1：列车进站\n镜头 2：车门打开",
+    md: "分镜表由下方 MD 自动生成，表格改动会同步回 MD。",
     inventory: "AI 将按编号整理已有素材及可用细节。",
     missing: "缺少的角色、场景、道具和建议生成提示词。",
     questions: "点击追问，AI 会结合参考素材向你提问。",
@@ -1839,10 +1867,16 @@ function prepWorkspaceHtml(n, b, area) {
       )
       .join("")}</div>
     ${Object.keys(PREP_TABS)
-      .map(
-        (k) =>
-          `<div data-prep="${k}" ${k === tab ? "" : "hidden"}><textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea></div>`,
-      )
+      .map((k) => {
+        const body =
+          k === "md"
+            ? shotTableHtml(n)
+            : k === "inventory"
+              ? materialListHtml(n) +
+                `<textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`
+              : `<textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`;
+        return `<div data-prep="${k}" ${k === tab ? "" : "hidden"}>${body}</div>`;
+      })
       .join("")}
     ${area("feedback", "回答问题，或输入修改意见…", 2)}
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
@@ -1853,6 +1887,94 @@ function prepWorkspaceHtml(n, b, area) {
     <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
 }
+
+// ---------- Storyboard table & existing materials ----------
+
+// Markdown is the persisted source; the table is its projection. Runtime-only
+// node links let a future rebuild remove exactly the storyboard-made nodes.
+function storyShots(n) {
+  return linkShotNodes(parseStoryboard(shotSource(n) || ""), n, get);
+}
+
+// One table edit writes straight back to Markdown. Typing must not redraw the
+// card, so the raw MD field is synced in place instead.
+function patchShot(n, index, patch) {
+  const result = patchStoryboard(shotSource(n) || "", Number(index), patch);
+  if (!result) return null;
+  n.md = result.md;
+  save();
+  const field = el(n)?.querySelector('textarea[data-prop="md"]');
+  if (field instanceof HTMLTextAreaElement && field.value !== result.md) field.value = result.md;
+  return result.shots[Number(index)];
+}
+
+function refInputValue(kind, value) {
+  if (kind === "cast" || kind === "scenes") {
+    return [...new Set(String(value || "").split(/[、,，]+/).map((x) => x.trim()).filter(Boolean))];
+  }
+  return String(value || "").trim();
+}
+
+function shotRefsCell(n, index, shot) {
+  return `<div class="shotRefs">${SHOT_REF_KINDS.map((kind) => {
+    const value = kind.key === "cast" || kind.key === "scenes"
+      ? (shot.refs[kind.key] || []).join("、")
+      : shot.refs[kind.key] || "";
+    return `<label title="${kind.token}"><span>${kind.label}</span><input value="${esc(value)}" placeholder="—" data-input="shot-ref" data-node="${n.id}" data-idx="${index}" data-kind="${kind.key}"></label>`;
+  }).join("")}</div>`;
+}
+
+function shotRowsHtml(n) {
+  const id = n.id;
+  const rows = storyShots(n)
+    .map((shot, index) => {
+      const label = `镜头 ${shot.number}`;
+      return `<tr>
+      <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
+      <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
+      <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
+      <td><textarea rows="3" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
+      <td>${shotRefsCell(n, index, shot)}</td>
+      <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
+    </tr>`;
+    })
+    .join("");
+  return rows || `<tr><td colspan="6" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
+}
+
+function shotTableHtml(n) {
+  const id = n.id;
+  return `<div class="shotTableWrap"><table class="shotTable" aria-label="分镜表">
+    <thead><tr><th>镜号</th><th>时长</th><th>模式</th><th>提示词</th><th>参考</th><th>状态</th></tr></thead>
+    <tbody>${shotRowsHtml(n)}</tbody>
+  </table></div>
+  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 模式 / 参考 / 状态 / 产物。拆镜与后续自动建节点都读这份结构。</small>
+  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>`;
+}
+
+function materialName(ref) {
+  if (ref.name) return ref.name;
+  const base = String(ref.path || "").replaceAll("\\", "/").split("/").at(-1);
+  if (base) return base;
+  return String(ref.text || "").replace(/\s+/g, " ").slice(0, 28) || "未命名";
+}
+
+function materialListHtml(n) {
+  const refs = referenceList(n, get);
+  const rows = refs
+    .map((ref) => {
+      const file = ref.id.startsWith("text-file-");
+      return `<tr><td><span class="matKind">${esc(ref.kind)}</span></td>
+      <td>${file ? esc(ref.name) : `<button class="matJump" title="定位原节点" data-action="jump" data-node="${ref.id}">${esc(materialName(ref))}</button>`}</td>
+      <td>${esc(ref.note || "—")}</td>
+      <td>${file ? `<button title="移除文本文件" data-action="unref-text-file" data-node="${n.id}" data-ref="${ref.id}">${icon("x")}</button>` : ""}</td></tr>`;
+    })
+    .join("");
+  return `<div class="materialBlock"><div class="prepHeading"><strong>已有素材 · ${refs.length}</strong><div class="sp"></div><label class="addText" title="接收 txt / md / json 作为已有素材">文本文件<input type="file" accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json" data-change="ref-text" data-node="${n.id}"></label>${actionBtn("pick", "画布素材", "plus", { node: n.id })}</div>
+    <table class="materialTable" aria-label="已有素材"><thead><tr><th>类型</th><th>名称</th><th>用途</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="shotEmpty">还没有素材。连接画布上的图像 / 视频 / 音频 / 文本节点，或添加文本文件。</td></tr>`}</tbody></table>
+    <small>这里列出连入本卡的画布节点（标类型）和文本文件，创作与分镜都会引用。</small></div>`;
+}
+
 
 // A number field commits on blur, between pointerdown and click or during Tab.
 // Keep its row mounted so the browser can deliver the gesture to the next control.
@@ -6141,6 +6263,17 @@ document.addEventListener("click", (e) => {
       store.notify("unref");
       return draw();
     }
+    case "unref-text-file": {
+      const n = get(nodeId);
+      if (!n) return;
+      const index = Number(String(ref).replace("text-file-", ""));
+      if (!Number.isInteger(index) || !(n.textFiles || [])[index]) return;
+      snapshot();
+      n.textFiles = n.textFiles.filter((_, i) => i !== index);
+      if (n.notes) delete n.notes[ref];
+      store.notify("unref-text");
+      return draw();
+    }
     case "prioritize": {
       const n = get(nodeId);
       const i = Number(idx);
@@ -6270,6 +6403,27 @@ document.addEventListener("change", async (e) => {
       target.value = "";
       return;
     }
+    case "ref-text": {
+      const n = get(nodeId);
+      const file = target.files?.[0];
+      target.value = "";
+      if (!n || !file) return;
+      if (file.size > 60000) return toast("文本素材请小于 60 KB");
+      const text = await file.text();
+      if (get(nodeId) !== n) return;
+      snapshot();
+      n.textFiles = [...(n.textFiles || []).filter((f) => f.name !== file.name), { name: file.name, text }].slice(-6);
+      store.notify("ref-text");
+      draw();
+      return toast("已加入已有素材 · " + file.name);
+    }
+    case "shot-mode":
+    case "shot-status": {
+      const n = get(nodeId);
+      if (!n) return;
+      patchShot(n, target.dataset.idx, { [change === "shot-mode" ? "mode" : "status"]: target.value });
+      return;
+    }
     case "trim-clip": {
       snapshot();
       const n = get(nodeId);
@@ -6378,8 +6532,25 @@ document.addEventListener("input", (e) => {
       const n = get(nodeId);
       if (n) {
         n[prop] = target.value;
+        // Editing the raw Markdown refreshes the shot table without a redraw,
+        // so the textarea keeps focus while the table follows along.
+        if (prop === "md") {
+          const body = el(n)?.querySelector(".shotTable tbody");
+          if (body) body.innerHTML = shotRowsHtml(n);
+        }
         save();
       }
+      return;
+    }
+    case "shot-field": {
+      const n = get(nodeId);
+      if (n) patchShot(n, target.dataset.idx, { [prop]: target.value });
+      return;
+    }
+    case "shot-ref": {
+      const n = get(nodeId);
+      const refKind = target.dataset.kind;
+      if (n) patchShot(n, target.dataset.idx, { refs: { [refKind]: refInputValue(refKind, target.value) } });
       return;
     }
     case "ref-note": {
