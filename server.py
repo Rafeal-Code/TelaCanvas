@@ -51,6 +51,7 @@ STATIC_ROOT_FILES = frozenset(
         "/nodes.css",
         "/skins.css",
         "/setup-ui.css",
+        "/shell-ui.css",
         "/icons.js",
     }
 )

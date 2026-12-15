@@ -13,6 +13,7 @@ from zipfile import ZipFile
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
 from scripts import portable
+from server import STATIC_ROOT_FILES
 
 
 class PortableTests(unittest.TestCase):
@@ -48,6 +49,17 @@ class PortableTests(unittest.TestCase):
             if name.endswith(".json"):
                 self.assertEqual(name, "seed.json")
         self.assertEqual(files["index.html"], portable.git("show", self.commit + ":index.html"))
+
+    def test_entry_assets_are_in_package_and_served(self):
+        files = portable.sources(self.commit)
+        assets = re.findall(rb"""(?:href|src)=["']([^"']+\.(?:css|js))["']""", files["index.html"])
+        self.assertIn(b"style.css", assets)
+        self.assertIn(b"js/app.js", assets)
+        for asset in assets:
+            name = asset.decode()
+            self.assertIn(name, files, "请同步更新 scripts/portable.py 的 RUNTIME")
+            if not name.startswith("js/"):
+                self.assertIn("/" + name, STATIC_ROOT_FILES, "请同步更新 server.py 的静态文件清单")
 
     def test_rollback_uses_historical_allowlist(self):
         self.assertEqual(portable.runtime_at(self.commit), portable.RUNTIME)

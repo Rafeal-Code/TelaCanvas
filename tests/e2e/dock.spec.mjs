@@ -4,7 +4,7 @@ import { artifactPath } from "./artifacts.mjs";
 
 const sizes = [
   [1536, 864], [1280, 720], [1024, 660], [768, 580],
-  [420, 740], [360, 640], [320, 550],
+  [601, 540], [420, 740], [381, 600], [360, 640], [320, 550],
 ];
 
 // A toolbar's own rect can fit while the last buttons spill out, or the zoom
@@ -42,6 +42,19 @@ function blockedControls(menu) {
     if (inspect(footer, "button") !== 4) issues.push("缩放按钮缺失");
     const a = nav.getBoundingClientRect();
     const b = footer.getBoundingClientRect();
+    const bar = document.querySelector("header").getBoundingClientRect();
+    if (!(bar.top > 0 && bar.left > 0 && bar.right < innerWidth)) issues.push("顶部栏没有浮动留白");
+    if (nav.dataset.side === "bottom" && innerWidth >= 900 &&
+        Math.abs(a.left + a.width / 2 - innerWidth / 2) > 1) issues.push("底部工具栏未居中");
+    for (const item of document.querySelectorAll("aside:not([hidden]), header")) {
+      const panel = item.getBoundingClientRect();
+      for (const box of [a, b]) {
+        if (Math.min(panel.right, box.right) - Math.max(panel.left, box.left) > 0.5 &&
+            Math.min(panel.bottom, box.bottom) - Math.max(panel.top, box.top) > 0.5) {
+          issues.push((item.id || item.className || item.tagName) + " 与浮动控件重叠");
+        }
+      }
+    }
     if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 &&
         Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) issues.push("工具栏与缩放条相交");
   }
@@ -98,13 +111,30 @@ export async function runDockSuite({ base, chromePath }) {
           await page.locator("aside.editor [data-action=close-panel]").click();
           await page.locator("aside.editor").waitFor({ state: "hidden" });
         }
-        if (width >= 1024 || side === "bottom") {
-          await page.locator("header [data-action=open-lib]").click();
-          await page.locator("#vault").waitFor();
-          if (width === 1024 || width === 420) await shot(label + "-library");
-          eq(await page.evaluate(blockedControls, false), [], label + " 素材库未遮挡工具");
-          await page.locator("#vault [data-action=close-vault]").click();
+        await page.locator("header [data-action=open-lib]").click();
+        await page.locator("#vault").waitFor();
+        if (width === 1024 || width === 420) await shot(label + "-library");
+        eq(await page.evaluate(blockedControls, false), [], label + " 素材库未遮挡工具");
+        if (width === 320 || width === 768) {
+          eq(await page.evaluate(() => {
+            const notice = document.querySelector("#backendHint");
+            const text = notice.querySelector("#backendHintText");
+            const original = [notice.hidden, text.textContent];
+            notice.hidden = false;
+            text.textContent = "Tela Studio 未连接 · 仍可编辑画布";
+            const box = notice.getBoundingClientRect();
+            const clear = box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+              box.bottom <= document.querySelector("#vault").getBoundingClientRect().top &&
+              [...notice.querySelectorAll("button")].every(button => {
+                const b = button.getBoundingClientRect();
+                return button.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+              });
+            [notice.hidden, text.textContent] = original;
+            return clear;
+          }), true, label + " 离线提示与素材库不相交，提示操作均可达");
         }
+        await page.locator("#vault [data-action=close-vault]").click();
+        eq(await page.locator("nav").getAttribute("data-side"), side, label + " 关闭素材库保留换边偏好");
       }
       eq(errors, [], "无页面异常");
       counts.cases++;

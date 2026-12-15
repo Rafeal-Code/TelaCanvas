@@ -109,6 +109,20 @@ export async function runShellUiSuite({ base, chromePath }) {
           });
         }
       }
+      eq(await page.evaluate(() => {
+        // The final viewport is 320px wide. Preserve the warning and its recovery action.
+        const saved = document.querySelector("#saved");
+        saved.dataset.state = "blocked";
+        saved.textContent = "保护模式 · 未写入";
+        const header = document.querySelector("header");
+        const buttons = [...header.querySelectorAll("button")];
+        return header.scrollWidth <= header.clientWidth && saved.scrollHeight <= saved.clientHeight &&
+          buttons.every(button => {
+            const box = button.getBoundingClientRect();
+            return box.width > 0 && box.left >= 0 && box.right <= innerWidth &&
+              button.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2));
+          });
+      }), true, "最窄视口中的未保存警告和全部入口均可操作");
       eq(await page.evaluate(() => devicePixelRatio), scale, "Chrome 像素比");
       eq(errors, [], "页面无异常");
       counts.cases++;

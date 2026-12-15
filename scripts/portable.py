@@ -17,7 +17,7 @@ RUNTIME = frozenset("""
 launch.py server.py host_identity.py process_supervisor.py setup_manager.py system_probe.py
 canvas_backups.py job_receipts.py engine_adapters.py media_cli.py media_workspace.py
 media_production.py render_planner.py assets/scene_build.py seed.json 托管工作手册.md
-index.html style.css skins.css nodes.css setup-ui.css icons.js LUCIDE-LICENSE.txt
+index.html style.css skins.css nodes.css setup-ui.css shell-ui.css icons.js LUCIDE-LICENSE.txt
 js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js js/board-writer.js
 js/card-renderer.js js/consistency.js js/director-batch.js js/director.js js/engines.js
 js/export-check.js js/history.js js/job-feedback.js js/job-tracker.js js/media-import.js

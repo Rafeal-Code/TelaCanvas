@@ -1,0 +1,298 @@
+/* Floating chrome. Keep canvas coordinates independent from the dock. */
+:root[data-theme][data-palette] body {
+  --shell-gap: var(--space-5);
+  --dock-gap: var(--space-6);
+  --dock-button: var(--space-10);
+  --dock-pad: var(--space-2);
+  --dock-icon: calc(var(--space-4) + var(--space-1) / 2);
+  --tools-offset: var(--space-24);
+  --notice-top: var(--shell-offset);
+  --panel-top: var(--notice-top);
+  --notice-height: var(--space-12);
+  --utility-width: max(400px, 23em);
+  --dock-reserve: calc(var(--space-16) + var(--space-2));
+  --shell-hover: color-mix(in srgb, var(--key) 9%, var(--toolbar));
+
+  &:has(> .canvasTools > nav[data-side="top"]) {
+    --notice-top: calc(var(--shell-offset) + var(--dock-reserve));
+  }
+
+  & > header, & .canvasTools :is(nav, footer), & #positions {
+    border: thin solid var(--surface-edge);
+    background: var(--surface-glass);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: var(--surface-shadow), var(--surface-inset);
+  }
+  & > header {
+    position: fixed;
+    inset: var(--space-4) var(--shell-gap) auto;
+    padding-inline: var(--shell-gap);
+    border-radius: var(--radius-panel);
+    gap: var(--space-2);
+    overflow: visible;
+  }
+  & header .logo {
+    font-family: inherit;
+    font-weight: 650;
+    letter-spacing: -.04em;
+    padding: 0;
+  }
+  & header .logo svg {
+    width: calc(var(--space-6) + var(--space-1));
+    height: auto;
+  }
+  & header .sep { margin-inline: var(--space-2); }
+  & header button {
+    border-radius: var(--radius-ctrl);
+    min-width: var(--space-9);
+    padding: 0 var(--space-2);
+    font-weight: 500;
+  }
+  & header #boards {
+    font-size: var(--text-md);
+    min-width: var(--space-12);
+    gap: var(--space-2);
+  }
+  & header #saved { padding-inline: var(--space-1); }
+  & header #stats { background: transparent; }
+  & header #health .version { font-size: var(--text-xs); }
+  & header #stats b:not(.bad) { color: var(--muted); }
+
+  & .canvasTools :is(nav, footer) {
+    position: fixed;
+    border-radius: var(--radius-full);
+    width: max-content;
+    height: auto;
+  }
+  & .canvasTools nav {
+    padding: var(--dock-pad);
+    gap: var(--space-1);
+  }
+  & .canvasTools nav:is([data-side="bottom"], [data-side="top"]) {
+    left: 50%;
+    transform: translateX(-50%);
+    margin: 0;
+  }
+  & .canvasTools nav[data-side="bottom"] { bottom: var(--dock-gap); }
+  & .canvasTools nav[data-side="top"] { top: var(--shell-offset); }
+  & .canvasTools nav:is([data-side="left"], [data-side="right"]) {
+    top: calc((100dvh + var(--shell-offset) - var(--tools-offset)) / 2);
+  }
+  & .canvasTools nav[data-side="left"] { left: var(--dock-left, var(--shell-gap)); }
+  & .canvasTools nav[data-side="right"] { right: var(--shell-gap); }
+  & .canvasTools footer {
+    inset: auto var(--dock-gap) calc(var(--dock-gap) + var(--space-1)) auto;
+    padding: var(--space-1);
+  }
+  & .canvasTools :is(nav, footer) > button {
+    padding: 0 var(--space-2);
+    border-radius: var(--radius-full);
+    color: var(--ink);
+    font-weight: 500;
+  }
+  & .canvasTools nav > button {
+    min-width: var(--dock-button);
+    height: var(--dock-button);
+  }
+  & .canvasTools nav > button > svg.lucide {
+    width: var(--dock-icon);
+    height: var(--dock-icon);
+  }
+  & .canvasTools nav .dockLabel { display: none; }
+  & .canvasTools nav > button:disabled { opacity: .45; }
+  & .canvasTools nav hr { flex: none; }
+  & #positions {
+    background-color: var(--toolbar);
+    padding: var(--space-2);
+    border-radius: var(--radius-xl);
+  }
+  & #positions button {
+    min-height: var(--space-9);
+    border-radius: var(--radius-ctrl);
+    padding: 0 var(--space-3);
+  }
+  & header button:is(:hover, :focus-visible), & header :is(#stats, #health, #boards):hover,
+  & .canvasTools :is(nav, footer) button:is(:hover, :focus-visible, [aria-expanded="true"]):enabled {
+    color: var(--key-text);
+    background: var(--shell-hover);
+  }
+  & .canvasTools nav > button.dark {
+    border: 0;
+    background: var(--action);
+    color: var(--actionText);
+    font-weight: 600;
+    box-shadow: var(--surface-inset);
+  }
+  & .canvasTools nav > button.dark:is(:hover, :focus-visible, :active) {
+    background: var(--action-hover);
+    color: var(--actionText);
+  }
+  & .canvasTools #hint {
+    position: fixed;
+    inset: auto auto var(--dock-gap) var(--dock-gap);
+    padding: var(--space-2) 0;
+    line-height: 1.75;
+    color: var(--muted);
+    background: transparent;
+    opacity: 0;
+    transition: opacity var(--duration-fast) var(--ease-standard);
+  }
+  & .canvasTools nav:is(:hover, :focus-within) ~ #hint { opacity: 1; }
+  & #hint span { display: block; }
+
+  & > aside:not(.editor), & > aside.expanded, & #vault:not([hidden]) {
+    top: var(--panel-top);
+    bottom: var(--tools-offset);
+  }
+  & > aside.boards, & > aside.editor:not(.expanded) {
+    top: var(--panel-top);
+    bottom: auto;
+    max-height: calc(100dvh - var(--panel-top) - var(--tools-offset));
+  }
+  & #canvasNotices:has(> #importIssues:not([hidden])), & #backendHint {
+    top: var(--notice-top);
+    right: var(--shell-gap);
+  }
+  & #backendHint {
+    max-width: calc(100vw - 2 * var(--shell-gap));
+    border-radius: var(--radius-ctrl);
+  }
+  & #backendHint button { flex: none; }
+
+  /* Keep transient notices in the canvas lane beside vertical controls. */
+  &:has(> .canvasTools > nav[data-side="right"]) :is(#canvasNotices:has(> #importIssues:not([hidden])), #backendHint) {
+    right: calc(var(--shell-gap) + var(--dock-reserve));
+  }
+  &:has(> .canvasTools > nav:is([data-side="left"], [data-side="right"])) {
+    & #canvasNotices:has(> #importIssues:not([hidden])), & #backendHint {
+      left: auto;
+      max-width: calc(100vw - 2 * var(--shell-gap) - var(--dock-reserve));
+    }
+  }
+  & .canvasTools:has(#positions:not([hidden])) { z-index: calc(var(--z-header) + 2); }
+
+  /* Keep pending imports and connectivity actions reachable above an open panel. */
+  &:has(> aside:not([hidden])):has(> #canvasNotices > :not([hidden])) {
+    --panel-top: calc(var(--notice-top) + var(--notice-height) + var(--space-2));
+    --dock-reflow: horizontal;
+    &:has(> #canvasNotices > #importIssues:not([hidden])) { --notice-height: var(--space-28); }
+    & #canvasNotices:has(> #importIssues:not([hidden])) {
+      max-height: var(--notice-height);
+      overflow: auto;
+    }
+    & #canvasNotices > #backendHint { max-height: var(--notice-height); overflow: auto; }
+  }
+  @media (max-width: 850px) {
+    --notice-height: var(--space-24);
+    & #backendHintText { flex-basis: 100%; text-align: center; }
+    & #backendHint button { padding: var(--space-1) var(--space-2); }
+  }
+  @media (min-width: 761px) {
+    &:has(> aside.editor:not(.expanded, [hidden])) .canvasTools nav[data-side="right"] {
+      right: calc(var(--editor-width, 480px) + 2 * var(--space-5));
+    }
+    &:has(> aside:not(.editor, .library, .matrix, .boards, [hidden])) .canvasTools nav[data-side="right"] {
+      right: calc(var(--utility-width) + 2 * var(--space-5));
+    }
+  }
+  @media (min-width: 901px) {
+    & .canvasTools nav:is([data-side="bottom"], [data-side="top"]) > button.dark {
+      padding-inline: var(--space-4);
+    }
+    & .canvasTools nav:is([data-side="bottom"], [data-side="top"]) .dark .dockLabel {
+      display: inline;
+    }
+  }
+  @media (max-width: 1120px) {
+    & > header {
+      gap: var(--space-1);
+      padding-inline: var(--space-3);
+    }
+    & header .sep { margin-inline: var(--space-1); }
+  }
+  @media (max-width: 900px) {
+    --dock-gap: var(--space-4);
+    --shell-gap: var(--space-3);
+    --dock-pad: var(--space-1);
+    --dock-button: var(--space-9);
+    & header .commandText { display: none; }
+  }
+  @media (max-width: 768px) {
+    & > header {
+      top: var(--space-3);
+      height: var(--space-12);
+      padding-inline: var(--space-2);
+      border-radius: var(--radius-xl);
+    }
+  }
+  @media (max-width: 740px) and (min-width: 601px) {
+    & .canvasTools nav[data-side="bottom"] {
+      left: var(--dock-gap);
+      transform: none;
+    }
+  }
+  @media (max-width: 600px) {
+    --dock-gap: var(--space-3);
+    --shell-gap: var(--space-2);
+    --tools-offset: calc(2 * var(--space-16));
+    & header button {
+      padding-inline: var(--space-1);
+      gap: var(--space-1);
+    }
+    & .canvasTools:has(> nav[data-side="bottom"]) footer {
+      bottom: var(--space-16);
+    }
+  }
+  @media (max-width: 440px) {
+    & > header { gap: 0; padding-inline: var(--space-1); }
+    & header button { min-width: var(--space-8); }
+    & header .logo { display: none; }
+    & header #boards { min-width: var(--space-9); }
+    & header #saved { line-height: 1.25; }
+  }
+  @media (max-width: 380px) {
+    & header #saved:not([data-state="saved"]) {
+      max-width: var(--space-14);
+      padding: 0;
+      text-wrap: balance;
+    }
+    & header #saved:not([data-state="saved"])::before { content: none; }
+    & header #boards { padding-inline: 0; }
+    & header #stats, & header #health { padding-inline: 0; }
+  }
+  @media (max-width: 380px), (max-height: 560px) {
+    --dock-button: var(--space-8);
+    --dock-pad: var(--space-1);
+    & .canvasTools nav { gap: 0; }
+    & .canvasTools nav > button { padding-inline: var(--space-1); }
+    & .canvasTools nav hr { margin: var(--space-1); }
+  }
+  /* Keep the selected side when the panel closes. */
+  @media (max-width: 760px) {
+    &:has(> aside:not([hidden])) { --dock-reflow: horizontal; }
+  }
+  @media (max-height: 460px) {
+    --dock-reflow: horizontal;
+  }
+  &:has(> aside:is(.expanded, .matrix):not([hidden])),
+  &:has(> aside:not([hidden]) ~ #vault:not([hidden])) {
+    --dock-reflow: horizontal;
+  }
+  @container style(--dock-reflow: horizontal) {
+    & .canvasTools nav:is([data-side="left"], [data-side="right"]) {
+      flex-direction: row;
+      inset: auto auto var(--dock-gap) 50%;
+      transform: translateX(-50%);
+
+      & hr { width: calc(var(--space-1) / 4); height: var(--space-5); margin-block: 0; }
+      & #positions { inset: auto 0 calc(100% + var(--space-2)) auto; }
+      @media (min-width: 601px) and (max-width: 740px) {
+        left: var(--dock-gap);
+        transform: none;
+      }
+      @media (max-width: 600px) {
+        & ~ footer { bottom: var(--space-16); }
+      }
+    }
+  }
+}
