@@ -21,6 +21,34 @@ NOT_RUN
 
 BLOCKED、NOT_RUN 不计为通过。
 
+## 本地开发版预检
+
+正式发布状态为 **BLOCKED**。本节记录本地验证，A–H 保留供正式候选逐项验收，I 章是早期审计。执行版本、运行日期、证据位置与未通过项见 [当前进度](PROGRESS.md)。本地执行人是 Codex，正式发行责任人由项目所有者指定。
+
+用干净的 Git 工作区、安装了锁定依赖的 Python 3.13、Node.js、Chrome、FFmpeg 和 FFprobe 运行下列命令。末尾的参数是用于回滚的旧开发包提交，必须是本地 Git 祖先且运行文件确有变化。示例使用首次引入开发包工具的提交。
+
+```powershell
+npm ci
+.\.venv\Scripts\python.exe -X utf8 scripts/preflight.py 7d9a955
+```
+
+工具运行通用门禁、模拟生成到导出、真实 FFmpeg 读回和临时目录升级回滚。日志写入 `output/playwright/preflight-*`。核对四份日志和 `inventory.json` 里的版本、提交、ZIP 摘要、运行文件与 Python 分发信息。没有清单或任一日志缺失都不能放行。校验只证明开发包与本地提交一致，不提供发行者签名。
+
+| 范围 | 已核对的来源 | 仍需核对 |
+| --- | --- | --- |
+| 随包代码 | [Lucide 与 Feather 许可文本](../LUCIDE-LICENSE.txt)、[H3 放大节点许可文本](../mie-template/custom_nodes/MieTela-H3Upscale/LICENSE)。节点 [来源注释](../mie-template/custom_nodes/MieTela-H3Upscale/__init__.py) 标注 MiniMax 和 Comfy-Org | 项目根许可未定。请所有者核实可发布范围与需要随附的文件 |
+| 画布环境 | [Windows 安装脚本](../bootstrap.ps1) 校验 uv 0.10.4 下载，使用 Python 3.13。[锁文件](../requirements-win.lock) 记录 11 个分发的版本与哈希。预检读取本机版本及许可文件摘要，实际安装由 uv 核验下载哈希 | Python 补丁版本随来源变化。确认不同来源、干净系统及第三方文本随附要求 |
+| 外部组件 | [安装器](../setup_manager.py) 列出 Tela 0.5.20、Studio 0.4.15、ComfyUI 0.43.0 和 ComfyUI-Mie-Tela 的固定提交、来源与归档校验值 | 未核验外部归档的原始许可、安装后保留情况和全部传递依赖。模型、CUDA、FFmpeg、SeedVR2、Blender 按实际分发内容另查 |
+| 开发工具 | [Node 锁文件](../package-lock.json) 记录 Biome、TypeScript、Playwright Core 和可选平台工具。开发 ZIP 不含 node_modules 或 Electron | 若引入新的桌面外壳，需重新核对运行时组件、签名、安装成本和更新机制 |
+
+### 发布前数据核查
+
+以下是代码里的数据去向，供核查使用。隐私政策待所有者确认。
+
+- 浏览器保留工作副本、主题和自定义颜色。本地目录中保留备份、任务回执、素材目录、场景、回收区及日志。按 [恢复说明](../README.md) 在隔离副本中核对迁移和卸载，不能把清空浏览器数据当作完整卸载。
+- 画布备份可能包含剧本、提示词和文件路径。工作台可配置云端模型，模型请求和下载会访问所选提供方。需要核实真实接口的发送内容、保留期限、凭据存储及用户提示。
+- 反馈问题时记录构建号、环境、最短复现、预期和实际结果。先移除密钥、个人路径、创作内容和可识别素材。未经检查不上传原始日志和备份。按影响程度分级，涉及数据损失、误提交或工作流中断时暂停放行，保留现场和可回退的旧版，修复后补回归用例并复跑。
+
 ## A. 代码与工程质量
 
 [ ] Git 工作区与发布版本一致。
