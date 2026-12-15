@@ -1,12 +1,23 @@
 const { chromium } = require("playwright-core"),
   assert = require("node:assert/strict");
 (async () => {
-  const b = await chromium.launch({ channel: "chrome" });
+  const b = await chromium.launch(
+    process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : { channel: "chrome" },
+  );
+  let host;
   try {
     const p = await b.newPage({ viewport: { width: 1700, height: 1150 } });
     const errors = [];
     p.on("pageerror", (e) => errors.push(e.message));
-    await p.goto("http://127.0.0.1:17888");
+    let base = "http://127.0.0.1:17888";
+    if (process.argv.includes("--mock")) {
+      const { createMockHost } = await import("./tests/e2e/mock-host.mjs");
+      host = createMockHost();
+      const server = await host.listen(0);
+      base = "http://127.0.0.1:" + server.address().port;
+    }
+    await p.goto(base);
+    await p.waitForFunction(() => Boolean(window.telaCanvas));
     await p.waitForSelector(".pressure summary");
     for (const kind of await p.evaluate(() => Object.keys(window.telaCanvas.names))) {
       await p.evaluate((k) => {
@@ -24,6 +35,14 @@ const { chromium } = require("playwright-core"),
         box = p.locator("article");
       const a = await box.boundingBox(),
         g = await handle.boundingBox();
+      if (kind === "story") {
+        const columns = await box.locator(".prepGrid").evaluate(
+          (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length,
+        );
+        assert.equal(columns, 2, "AI 创作节点默认应并排显示参考区和剧本区");
+        if (host) await box.screenshot({ path: "tests/e2e/artifacts/screenshots/story.png" });
+      }
+      assert(g.y + g.height < p.viewportSize().height, kind + " 调整手柄超出视口");
       await p.mouse.move(g.x + 8, g.y + 8);
       await p.mouse.down();
       await p.mouse.move(g.x + 112, g.y + 84, { steps: 4 });
@@ -41,6 +60,7 @@ const { chromium } = require("playwright-core"),
     }
     assert.deepEqual(errors, []);
   } finally {
+    if (host) await host.close();
     await b.close();
   }
 })().catch((e) => {

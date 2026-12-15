@@ -1767,7 +1767,7 @@ aside.matrix {
   display: block;
 }
 .workNode {
-  width: 460px;
+  --node-default-width: 460px;
 }
 .workNode textarea {
   display: block;
@@ -2230,7 +2230,7 @@ aside.historyView > .title {
   );
 }
 .workNode.story {
-  width: max(878px, 49em);
+  --node-default-width: max(880px, 49em);
   padding: 22px 24px 16px;
 }
 .story > .title {

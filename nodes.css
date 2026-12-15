@@ -69,7 +69,7 @@
   color: var(--muted);
 }
 #cards article .longPlan input {
-  width: 5.5em;
+  width: var(--minutes-width, 7em);
 }
 #cards article .longPlanNote {
   display: block;
@@ -250,7 +250,7 @@
 /* ---------- Apple Blue node cards ---------- */
 #cards article {
   --ntype: var(--key);
-  width: 324px;
+  width: var(--node-default-width, 324px);
   min-height: 0;
   padding: 12px 13px 13px;
   border: 1px solid var(--line);
