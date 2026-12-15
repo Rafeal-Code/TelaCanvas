@@ -298,6 +298,33 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         moves = await r_moves.json()
         self.assertIn(str(img), moves)
 
+    async def test_thumbnail_revalidates_same_path_without_repeat_decoding(self) -> None:
+        image = self.lib_dir / "color.bmp"
+        Image.new("RGB", (8, 8), "red").save(image)
+        ws = self.canvas_host.workspace
+        ws.add_root(self.lib_dir)
+        search = await self.main_client.get("/lib/search", params={"root": str(self.lib_dir)})
+        url = (await search.json())["items"][0]["url"] + "?thumb=1"
+        first = await self.main_client.get(url)
+        original = await first.read()
+        self.assertEqual(first.status, 200)
+        self.assertIn("no-cache", first.headers["Cache-Control"])
+        headers = {"If-None-Match": first.headers["ETag"]}
+        with mock.patch.object(ws, "thumbnail", wraps=ws.thumbnail) as decode:
+            unchanged = await self.main_client.get(url, headers=headers)
+            self.assertEqual(unchanged.status, 304)
+            self.assertEqual(await unchanged.read(), b"")
+            self.assertEqual(unchanged.headers["ETag"], first.headers["ETag"])
+            decode.assert_not_called()
+
+        stat = image.stat()
+        Image.new("RGB", (8, 8), "blue").save(image)
+        os.utime(image, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        updated = await self.main_client.get(url, headers=headers)
+        self.assertEqual(updated.status, 200)
+        self.assertNotEqual(updated.headers["ETag"], first.headers["ETag"])
+        self.assertNotEqual(await updated.read(), original)
+
     async def test_studio_status_sanitized_and_mie_graph_uses_http(self) -> None:
         r_st = await self.main_client.get("/t/api/status")
         self.assertEqual(r_st.status, 200)
@@ -435,6 +462,15 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
             "/prod/frame", json={"path": str(vid)}, headers=self._post_headers()
         )
         self.assertEqual((await r_again.json())["path"], body["path"])
+
+        # Replacing a source must keep existing frame references intact.
+        vid.write_bytes(b"new")
+        changed = await self.main_client.post(
+            "/prod/frame", json={"path": str(vid)}, headers=self._post_headers()
+        )
+        self.assertEqual(changed.status, 200)
+        self.assertNotEqual((await changed.json())["path"], body["path"])
+        self.assertTrue(frame.is_file())
 
         # A different ratio gets its own frame.
         r_at = await self.main_client.post(

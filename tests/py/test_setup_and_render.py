@@ -543,6 +543,58 @@ class SegmentRenderTests(unittest.TestCase):
         self.assertTrue(Path(res["path"]).is_file())
         self.assertEqual(self._sessions(), [])
 
+    def test_resume_rebuilds_only_batches_using_replaced_media(self) -> None:
+        # Even an in-place replacement with identical size and mtime must invalidate.
+        clips = self._clips(40)
+        other = self.vids / "other.mp4"
+        other.write_bytes(b"2")
+        clips[14]["path"] = str(other)
+        with self.assertRaisesRegex(ValueError, "ffmpeg failed"):
+            self._planner(BatchRenderFakeCLI(fail_on_call=4)).render(clips)
+        stat = other.stat()
+        other.write_bytes(b"3")
+        os.utime(other, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        retry = BatchRenderFakeCLI()
+        self._planner(retry).render(clips)
+        self.assertEqual([Path(cmd[-1]).name for cmd in retry.calls[:-1]], [".seg_01.mp4"])
+        self.assertIn("concat", retry.calls[-1])
+
+    def test_resume_rejects_unversioned_cache_and_missing_source(self) -> None:
+        clips = self._clips(40)
+        with self.assertRaisesRegex(ValueError, "ffmpeg failed"):
+            self._planner(BatchRenderFakeCLI(fail_on_call=4)).render(clips)
+        manifest_path = self._sessions()[0] / "manifest.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf8"))
+        manifest["version"] = 1
+        manifest_path.write_text(json.dumps(manifest), encoding="utf8")
+        retry = BatchRenderFakeCLI()
+        self._planner(retry).render(clips)
+        self.assertEqual(len(retry.calls), 4)
+
+        other = self.vids / "deleted.mp4"
+        other.write_bytes(b"2")
+        clips[-1]["path"] = str(other)
+        with self.assertRaisesRegex(ValueError, "ffmpeg failed"):
+            self._planner(BatchRenderFakeCLI(fail_on_call=4)).render(clips)
+        other.unlink()
+        with self.assertRaisesRegex(ValueError, "文件不存在"):
+            self._planner(BatchRenderFakeCLI()).render(clips)
+
+    def test_source_change_during_encode_does_not_poison_resume(self) -> None:
+        def replace_during_encode(path: Path):
+            if path.name == ".seg_00.mp4":
+                self.src.write_bytes(b"changed")
+
+        cli = BatchRenderFakeCLI(probe_override=replace_during_encode)
+        with self.assertRaisesRegex(ValueError, "渲染期间素材已变化"):
+            self._planner(cli).render(self._clips(40))
+        self.assertFalse((self._sessions()[0] / "seg_00.mp4").exists())
+        retry = BatchRenderFakeCLI()
+        with mock.patch("render_planner.media_digest", return_value="1" * 64) as digest:
+            self._planner(retry).render(self._clips(40))
+            digest.assert_called_once_with(self.src)
+        self.assertEqual(len(retry.calls), 4)
+
     def test_render_rejects_batch_with_mismatched_params(self) -> None:
         def override(path: Path):
             if "seg_01" in path.name:

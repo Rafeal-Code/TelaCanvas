@@ -31,6 +31,7 @@ from media_workspace import (
     MediaWorkspace,
     PathSecurityError,
     ResourceNotFoundError,
+    media_digest,
 )
 from process_supervisor import ProcessSupervisor
 from render_planner import RenderPlanner
@@ -392,13 +393,17 @@ class CanvasHost:
                 )
                 if "thumb" in request.query and item["kind"] == "image":
                     try:
+                        tag = "thumb-v1-" + await asyncio.to_thread(media_digest, file_path)
+                        headers = {"Cache-Control": "private, no-cache", "ETag": f'W/"{tag}"'}
+                        if any(item.value == tag for item in request.if_none_match or ()):
+                            return web.Response(status=304, headers=headers)
                         thumb = await asyncio.to_thread(self.workspace.thumbnail, file_path)
                     except (UnidentifiedImageError, OSError):
                         raise web.HTTPBadRequest(text="图片文件损坏或无法生成缩略图")
                     return web.Response(
                         body=thumb,
                         content_type="image/jpeg",
-                        headers={"Cache-Control": "private, max-age=300"},
+                        headers=headers,
                     )
                 return web.FileResponse(file_path)
         except PathSecurityError:
@@ -622,7 +627,7 @@ class CanvasHost:
                         at = float(raw_at)
                     except (TypeError, ValueError):
                         raise ValueError("抽帧位置无效")
-                dst = self.workspace.frame_dest(src, at, payload.get("name"))
+                dst = await asyncio.to_thread(self.workspace.frame_dest, src, at, payload.get("name"))
                 if not dst.is_file():
                     await asyncio.to_thread(self.cli.export_frame, src, at, dst)
                 return web.json_response(

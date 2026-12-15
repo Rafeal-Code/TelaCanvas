@@ -10,10 +10,10 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import Callable, Iterable, Sequence
 
 from media_cli import MediaCLI, VideoInfo
-from media_workspace import MediaWorkspace
+from media_workspace import MediaWorkspace, media_digest
 
 MIN_FREE_BYTES = 1024**3
 FRAME_RATE = 24
@@ -26,6 +26,7 @@ BATCH_BYTES_PER_SEGMENT = 200 * 1024**2
 INTERMEDIATE_CRF = "16"
 ASSUMED_SECONDS_PER_CLIP = 8.0
 SEGMENT_DIR = ".segments"
+MANIFEST_VERSION = 2
 # -- cost budget model (round-7; constants measured on ffmpeg 7.1.5 / 5 vCPU) ----
 BUDGET_MODEL_VERSION = 1
 BPP_TABLE = {16: 0.057, 18: 0.042, 23: 0.019, 28: 0.010}
@@ -723,7 +724,7 @@ class RenderPlanner:
             data = json.loads(path.read_text(encoding="utf8"))
         except (OSError, ValueError):
             return {}
-        if isinstance(data, dict) and data.get("version") == 1 and data.get("key") == key:
+        if isinstance(data, dict) and data.get("version") == MANIFEST_VERSION and data.get("key") == key:
             return data
         return {}
 
@@ -749,28 +750,57 @@ class RenderPlanner:
         batches = plan_render_batches(clips, batch_size=batch_size)
         manifest_path = session / "manifest.json"
         previous = self._load_manifest(manifest_path, key)
+        # The session identifies the edit. Each batch additionally depends on
+        # its own source bytes, so replacing one clip keeps unrelated work.
+        if previous.get("params") != params:
+            previous = {}
+        previous_batches = previous.get("batches")
         old = {
-            entry.get("index"): entry
-            for entry in (previous.get("batches") or [])
-            if isinstance(entry, dict)
+            entry["index"]: entry
+            for entry in (previous_batches if isinstance(previous_batches, list) else [])
+            if isinstance(entry, dict) and isinstance(entry.get("index"), int)
         }
+        sources = {
+            raw: self._resolve_source(raw)
+            for raw in dict.fromkeys(str(clip["path"]) for clip in clips)
+        }
+
+        def stamp(path: Path) -> tuple[int, int, int]:
+            stat = path.stat()
+            return stat.st_ino, stat.st_size, stat.st_mtime_ns
+
+        # Hash each distinct source once. Stat checks below catch an edit
+        # during a long encode before committing a segment under the old hash.
+        stamps = {path: stamp(path) for path in sources.values()}
+        versions = {path: media_digest(path) for path in stamps}
+
+        def check_sources(paths: Iterable[Path]) -> None:
+            for path in paths:
+                if stamp(path) != stamps[path]:
+                    raise ValueError(f"渲染期间素材已变化，请重新导出：{path.name}")
+
         entries: list[dict[str, object]] = []
         offset = 0
         for i, batch in enumerate(batches):
+            hashes = (versions[sources[str(clip["path"])]] for clip in batch)
+            source_hash = hashlib.sha256("".join(hashes).encode("ascii")).hexdigest()
             done = old.get(i) or {}
+            if done.get("source_hash") != source_hash:
+                done = {}
             entries.append(
                 {
                     "index": i,
                     "clips": [[offset, offset + len(batch)]],
                     "file": f"seg_{i:02d}.mp4",
+                    "source_hash": source_hash,
                     "signature": done.get("signature"),
                     "duration": done.get("duration"),
-                    "done": bool(done.get("done")),
+                    "done": done.get("done") is True,
                 }
             )
             offset += len(batch)
         manifest: dict[str, object] = {
-            "version": 1,
+            "version": MANIFEST_VERSION,
             "key": key,
             "created_at": previous.get("created_at") or datetime.now().astimezone().isoformat(timespec="seconds"),
             "params": params,
@@ -778,6 +808,10 @@ class RenderPlanner:
             "batches": entries,
         }
 
+        # Clear stale claims before replacing files. A crash between replace()
+        # and the next manifest save must not pair a new file with an old hash.
+        if old and previous_batches != entries:
+            self._save_manifest(manifest_path, manifest)
         segments: list[Path] = []
         for i, batch in enumerate(batches):
             name = entries[i]["file"]
@@ -831,6 +865,7 @@ class RenderPlanner:
                         if got != want
                     )
                     raise ValueError(f"第 {i + 1} 批参数不一致（{diff}）")
+                check_sources({sources[str(clip["path"])] for clip in batch})
                 tmp.replace(target)
             finally:
                 tmp.unlink(missing_ok=True)
@@ -843,6 +878,7 @@ class RenderPlanner:
             )
             self._save_manifest(manifest_path, manifest)
             segments.append(target)
+        check_sources(stamps)
         return segments
 
     def _assemble(self, segments: Sequence[Path], dest: Path) -> None:

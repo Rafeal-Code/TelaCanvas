@@ -98,6 +98,12 @@ def path_key(path: Path | str) -> str:
     return hashlib.sha256(str(path).encode("utf8")).hexdigest()[:24]
 
 
+def media_digest(path: Path) -> str:
+    """A re-export can preserve both size and timestamps, so hash the actual bytes."""
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
 def _default_choose_folder() -> str:
     script = (
         "import tkinter as t;from tkinter import filedialog;"
@@ -589,8 +595,7 @@ class MediaWorkspace:
         ):
             dest = src
         else:
-            with src.open("rb") as f:
-                digest = hashlib.file_digest(f, "sha256").hexdigest()
+            digest = media_digest(src)
             dest = self.outputs_dir / "uploads" / ("canvas_" + digest[:32] + src.suffix.lower())
             if not dest.exists() or dest.stat().st_size != src.stat().st_size:
                 dest.parent.mkdir(parents=True, exist_ok=True)
@@ -675,7 +680,7 @@ class MediaWorkspace:
         if name:
             clean = self._frame_name(name)
         else:
-            digest = hashlib.sha1(f"{src}|{at:.6f}".encode("utf8")).hexdigest()[:12]
+            digest = path_key(f"{src}|{at:.6f}|{media_digest(src)}")[:12]
             clean = f"frame_{digest}.png"
         return self.frames_dir / clean
 
