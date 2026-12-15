@@ -76,6 +76,7 @@ import {
   parseCast,
   parseScenes,
 } from "./consistency.js";
+import { describeBudget, exportClips } from "./export-check.js";
 import { planLongVideo, SHOT_SECONDS, storyboardBriefing } from "./story-plan.js";
 import {
   clipListWithTakes,
@@ -1569,7 +1570,13 @@ function prepWorkspaceHtml(n, b, area) {
 
 // A number field commits on blur, between pointerdown and click or during Tab.
 // Keep its row mounted so the browser can deliver the gesture to the next control.
+const inspectedClips = new WeakMap();
 function syncClipTrims(card, cut) {
+  const report = card.querySelector(".exportCheck");
+  if (inspectedClips.has(report) && inspectedClips.get(report) !== JSON.stringify(clipListWithTakes(cut, get))) {
+    report.textContent = "";
+    inspectedClips.delete(report);
+  }
   const buttons = card.querySelectorAll(".timeline button");
   const rows = card.querySelectorAll(".clipList .shotRow");
   for (const [i, clip] of clipList(cut).entries()) {
@@ -1636,7 +1643,7 @@ function workCardHtml(n, band, grip) {
       `<canvas width="400" height="232"></canvas><input aria-label="旋转视角" type="range" min="0" max="360" value="${n.angle ?? 35}" data-input="scene-angle" data-node="${id}"><div class="workBtns">${b("layout", "AI 布景", "box")}${b("blend", "保存 .blend", "download")}</div>`;
   } else {
     const clips = clipList(n);
-    body = `<div class="port in"></div>${mediaHtml(n.url) || "<small>将已生成的视频连入左侧端口</small>"}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
+    body = `<div class="port in"></div>${mediaHtml(n.url) || (clips.length ? `<small>已连接 ${clips.length} 段 · 点击编号预览</small>` : "<small>将已生成的视频连入左侧端口</small>")}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${actionBtn("check-export", "导出检查", "list-checks", { node: id })}${b("render", "导出 MP4", "download")}</div><small class="exportCheck" role="status"></small>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
   return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
@@ -4557,17 +4564,31 @@ async function askDirector(instruction, text, path, story, split = false, signal
   return answer.text;
 }
 
+async function checkExport(cut, button) {
+  const report = el(cut).querySelector(".exportCheck");
+  const before = JSON.stringify(clipListWithTakes(cut, get));
+  inspectedClips.set(report, before);
+  report.textContent = "正在检查片段和可用空间…";
+  button.disabled = true;
+  try {
+    const budget = await prod("budget", { clips: exportClips(cut, get) });
+    if (report.isConnected && inspectedClips.get(report) === before) report.textContent = describeBudget(budget);
+  } catch (error) {
+    if (inspectedClips.get(report) === before) report.textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function renderCut(n, check) {
-  const clips = clipListWithTakes(n, get).map((c) => ({
-    id: c.id,
-    start: c.start,
-    end: c.end,
-    path: c.path,
-  }));
-  if (!clips.length || clips.some((c) => !c.path)) throw Error("请连接已完成的视频");
+  const clips = exportClips(n, get);
+  const original = JSON.stringify(clipListWithTakes(n, get));
   setNodeNote(n, "正在合成…");
   const result = await prod("render", { clips });
   check();
+  if (original !== JSON.stringify(clipListWithTakes(n, get))) {
+    throw Error("时间线已变更，原剪辑已另存至 " + result.path + "，请按当前剪辑重新导出");
+  }
   Object.assign(n, result);
   setNodeNote(n, "已导出 · 24 fps · MP4");
   draw();
@@ -4949,6 +4970,7 @@ document.addEventListener("click", (e) => {
       prod("book").then((r) => show("托管工作手册", `<pre>${esc(r.text)}</pre>`));
       return;
     case "jump": return jump(get(nodeId));
+    case "check-export": return checkExport(get(nodeId), btn);
     case "work": return director.execute(nodeId, workAct, arg);
     case "voice-measure": {
       const n = get(nodeId);

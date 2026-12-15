@@ -89,6 +89,67 @@ export async function runCreationSuite({ base, chromePath }) {
     await create.close();
     counts.cases++;
     console.log("PASS 离线提示 / 创作配置入口 / 恢复后重新预检");
+    const edit = await open([{
+      title: "出发 · 剪辑", x: 16, y: 8, z: 1,
+      nodes: [
+        { id: "v", k: "video", x: -900, y: 0, links: [], p: {}, take: 0,
+          takes: [{ path: "first.mp4" }, { path: "second.mp4" }] },
+        { id: "c", k: "cut", x: 0, y: 0, width: 354, links: ["v"], p: {}, takeRefs: { v: 1 } },
+      ],
+    }], 400, 840, "dark");
+    let budget, render, release;
+    const wait = new Promise(resolve => { release = resolve; });
+    let hold = false;
+    await edit.route(base + "/prod/budget", async route => {
+      budget = route.request().postDataJSON().clips;
+      if (hold) await wait;
+      await route.fulfill({ json: { duration: 4, clips: 1, required_bytes: 2 ** 30, disk_free_bytes: 2 ** 34 } });
+    });
+    await edit.route(base + "/prod/render", route => {
+      render = route.request().postDataJSON().clips;
+      return route.fulfill({ json: { path: "result.mp4" } });
+    });
+    await edit.goto(base);
+    const check = edit.locator('[data-action="check-export"]');
+    const report = edit.locator(".exportCheck");
+    await check.click();
+    await edit.getByText(/预计时长 4 秒/).waitFor();
+    eq(budget[0].path, "second.mp4", "检查应用指定版本");
+    eq(render, undefined, "检查不触发导出");
+    eq(await report.evaluate(el => el.scrollWidth <= el.clientWidth), true, "窄屏检查结果可读");
+    await edit.screenshot({ path: artifactPath("screenshots/export-check-dark.png") });
+    hold = true;
+    await check.click();
+    await edit.getByText(/正在检查片段/).waitFor();
+    await edit.locator('[data-change="trim-clip"][data-prop="start"]').fill("1");
+    await edit.keyboard.press("Tab");
+    release();
+    await edit.waitForFunction(() => !document.querySelector('[data-action="check-export"]').disabled);
+    eq(await report.textContent(), "", "剪辑已改，忽略过期估算");
+    hold = false;
+    await check.click();
+    await edit.getByText(/预计时长 4 秒/).waitFor();
+    await edit.locator('[data-work="render"]').click();
+    await edit.getByText(/已导出 · 24 fps/).waitFor();
+    eq(render, budget, "导出与最新检查使用相同版本和裁切");
+    eq(render[0].start, 1, "使用修改后的入点");
+    let finish;
+    const result = new Promise(resolve => { finish = resolve; });
+    await edit.route(base + "/prod/render", async route => {
+      await result;
+      await route.fulfill({ json: { path: "old-timeline.mp4" } });
+    });
+    const pending = edit.waitForRequest(base + "/prod/render");
+    await edit.locator('[data-work="render"]').click();
+    await pending;
+    await edit.locator('[data-change="trim-clip"][data-prop="start"]').fill("2");
+    await edit.keyboard.press("Tab");
+    finish();
+    await edit.locator(".workNote").filter({ hasText: "old-timeline.mp4" }).waitFor();
+    eq(await edit.evaluate(() => window.telaCanvas.getNode("c").path), "result.mp4", "过期成片不覆盖记录");
+    await edit.close();
+    counts.cases++;
+    console.log("PASS 导出检查 / 忽略过期结果 / 指定版本和裁切");
     eq(errors, [], "浏览器无未处理异常");
     return counts;
   } finally {

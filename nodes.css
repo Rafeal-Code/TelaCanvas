@@ -182,6 +182,16 @@
   margin-top: var(--space-2);
   user-select: text;
 }
+.exportCheck:empty { display: none; }
+.exportCheck:not(:empty) {
+  display: block;
+  background: var(--accent-soft);
+  border-radius: var(--radius-sm);
+  padding: var(--space-2);
+  margin-block: var(--space-2);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+}
 .modelHint {
   display: flex;
   align-items: center;
