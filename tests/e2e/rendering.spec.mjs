@@ -1,0 +1,156 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright-core";
+
+const board = (title, text, seconds) => ({
+  title, x: 40, y: 40, z: 1,
+  nodes: [
+    { id: "script", k: "text", x: 0, y: 40, links: [], p: {}, text },
+    { id: "movie", k: "video", x: 420, y: 40, links: ["script"], p: { seconds, aspect: "16:9", mp: "0.5" } },
+  ],
+});
+
+export async function runRenderingSuite({ base, chromePath }) {
+  const browser = await chromium.launch(chromePath ? { executablePath: chromePath } : { channel: "chrome" });
+  const counts = { cases: 0, assertions: 0 };
+  const eq = (actual, expected, message) => {
+    counts.assertions++;
+    assert.deepEqual(actual, expected, message);
+  };
+  const pass = (label) => {
+    counts.cases++;
+    console.log("PASS " + label);
+  };
+
+  try {
+    const page = await browser.newPage({ viewport: { width: 1366, height: 900 } });
+    const errors = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route((url) => url.origin !== base, (route) => route.abort());
+    await page.addInitScript((boards) => {
+      localStorage.setItem("telaBoards", JSON.stringify({ index: 0, boards }));
+    }, [board("夜景", "夜色中的站台", 5), board("黎明", "晨雾中的山路", 6)]);
+    await page.goto(base);
+    await page.locator("#movie .pressure summary").waitFor();
+    const prompt = page.locator("#script textarea");
+    const seconds = page.locator('#movie input[data-field-key="seconds"]');
+    await page.evaluate(() => {
+      window.originalPrompt = new WeakRef(document.querySelector("#script textarea"));
+    });
+    // If the model returns to the last rendered value, a cached HTML string
+    // alone cannot detect an input whose live value has changed meanwhile.
+    await seconds.fill("8");
+    await seconds.blur();
+    eq(Number(await page.evaluate(() => window.telaCanvas.getNode("movie").p.seconds)), 8, "用户输入写回模型");
+    await page.evaluate(() => {
+      window.telaCanvas.setVal("movie", "seconds", 5);
+      window.telaCanvas.draw();
+    });
+    eq(await seconds.inputValue(), "5", "恢复原值时不得复用过期的输入值");
+    const pixels = page.locator("#movie .pixelNote");
+    const initial = await pixels.textContent();
+    await seconds.fill("8");
+    await seconds.blur();
+    await page.locator('#movie select[data-field-key="aspect"]').selectOption("9:16");
+    eq(await page.evaluate(() => {
+      const { seconds, aspect } = window.telaCanvas.getNode("movie").p;
+      return [Number(seconds), aspect, window.originalPrompt.deref() === document.querySelector("#script textarea")];
+    }), [8, "9:16", true], "时长和画幅写回，无关文本框不重建");
+    eq((await pixels.textContent()) !== initial, true, "画幅改变后刷新像素说明");
+    pass("修改视频参数只更新相关区域");
+
+    // Count actual Chrome listeners on shared event targets, not addEventListener calls.
+    const cdp = await page.context().newCDPSession(page);
+    const listeners = async () => {
+      const { result } = await cdp.send("Runtime.evaluate", {
+        expression: '[window, document, document.querySelector("#view"), document.querySelector("#cards"),' +
+          ' ...document.querySelectorAll("#cards article, #cards article *")]' +
+          '.flatMap(target => Object.values(getEventListeners(target)).flat().map(listener => listener.type)).sort()',
+        includeCommandLineAPI: true,
+        returnByValue: true,
+      });
+      eq(Array.isArray(result.value), true, "已读到 Chrome 监听器数量");
+      return result.value;
+    };
+    const before = await listeners();
+    await page.evaluate(() => {
+      window.oldCards = [];
+      for (let i = 0; i < 10; i++) {
+        for (const card of document.querySelectorAll("#cards article")) window.oldCards.push(new WeakRef(card));
+        window.telaCanvas.draw();
+      }
+    });
+    eq(await listeners(), before, "连续重绘不重复绑定监听器");
+    // Both boards deliberately reuse the same node IDs.
+    for (const index of [1, 0, 1, 0]) {
+      await page.evaluate(() => {
+        for (const el of document.querySelectorAll("#cards article")) window.oldCards.push(new WeakRef(el));
+      });
+      await page.locator("#boards").click();
+      await page.locator('[data-action="change-board"][data-arg="' + index + '"]').click();
+      eq(await prompt.inputValue(), index ? "晨雾中的山路" : "夜色中的站台", "同 ID 节点不串画布");
+      eq(await seconds.inputValue(), index ? "6" : "8", "切换后参数隔离");
+    }
+    await page.locator("#movie .pressure summary").waitFor();
+    await cdp.send("HeapProfiler.collectGarbage");
+    const retained = await page.evaluate(() => window.oldCards.filter((ref) => ref.deref()?.isConnected === false).length);
+    eq(retained, 0, "切换后不保留已脱离 DOM 的旧节点");
+    eq(await listeners(), before, "反复重绘与切换后全局监听器数稳定");
+    pass("跨画布同名节点隔离，旧节点和监听器不累积");
+
+    const draft = "窗外的霓虹灯从玻璃上闪过。\n".repeat(80);
+    await prompt.fill(draft);
+    const state = await page.evaluate(() => {
+      const input = document.querySelector("#script textarea");
+      input.focus();
+      input.setSelectionRange(41, 52, "backward");
+      input.scrollTop = 119;
+      const scroll = input.scrollTop;
+      const app = window.telaCanvas;
+      app.setVal("movie", "seconds", 9);
+      app.draw();
+      const current = document.querySelector("#script textarea");
+      return {
+        same: input === current,
+        focused: document.activeElement === current,
+        selection: [current.selectionStart, current.selectionEnd, current.selectionDirection],
+        scroll, after: current.scrollTop,
+      };
+    });
+    eq(state.same, true, "无关节点刷新不替换正在编辑的文本框");
+    eq(state.focused, true, "焦点留在提示词");
+    eq(state.selection, [41, 52, "backward"], "保留反向选区与光标");
+    eq(state.scroll > 0 && state.after === state.scroll, true, "保留真实滚动位置");
+    eq(await prompt.inputValue(), draft, "草稿保留");
+    eq(await seconds.inputValue(), "9", "同时展示另一节点的新参数");
+    await page.keyboard.insertText("路灯");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("script").text),
+      draft.slice(0, 41) + "路灯" + draft.slice(52), "继续输入只替换选中内容");
+    eq(errors, [], "浏览器无未捕获异常");
+    pass("重绘保留提示词编辑、反向选区和滚动");
+    await page.evaluate(() => {
+      const app = window.telaCanvas;
+      const story = app.createNode("story", 0, 0);
+      app.getBoard().nodes.push(story);
+      app.draw();
+    });
+    const manuscript = page.locator('#cards .story textarea[data-prop="script"]');
+    await manuscript.fill(draft);
+    await manuscript.evaluate((input) => {
+      input.focus();
+      input.setSelectionRange(29, 31);
+      input.scrollTop = 120;
+      window.telaCanvas.setVal("movie", "seconds", 7);
+      window.telaCanvas.draw();
+    });
+    eq(await manuscript.evaluate((input) => [
+      document.activeElement === input, input.selectionStart, input.selectionEnd, input.scrollTop,
+    ]), [true, 29, 31, 120], "刷新后剧本仍可原位编辑");
+    await page.keyboard.insertText("夜幕");
+    eq(await manuscript.inputValue(), draft.slice(0, 29) + "夜幕" + draft.slice(31), "剧本从原有选区继续输入");
+    eq(errors, [], "剧本编辑无异常");
+    pass("保留 AI 创作剧本框的焦点和滚动");
+    return counts;
+  } finally {
+    await browser.close();
+  }
+}
