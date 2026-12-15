@@ -90,7 +90,7 @@ node --test tests/js/*.test.mjs
 
 完整门禁使用 Node.js 22.14 及以上版本、Chrome 和已安装 requirements.txt 的 Python 环境。在仓库根目录执行 `npm ci` 和 `npm run check`。默认使用本地 .venv，也可用 TELA_PYTHON 指定解释器。门禁检查 lint、JS 存量类型问题、单测与覆盖率、Python 编译、真实宿主隔离恢复、模拟生成和节点缩放。浏览器记录按次保存在 tests/e2e/artifacts/。历史对照需要 Git 对象 5d43e7f，浅克隆可以设置 TELA_E2E_BASELINE_ROOT 指向该版本。
 
-性能和媒体专项在独立浏览器或临时目录执行。先将 M1 版本检出到独立目录，以下用 `$base` 表示该目录。画布测量分开串行运行，保留两份原始数据。媒体专项需要本机 FFmpeg 和 FFprobe。
+性能和媒体专项在独立浏览器或临时目录执行。可用 `node tests/e2e/creation-chain.mjs` 检查从 Mie 预览到高清重建、SeedVR2、刷新、剪辑与导出。该检查使用模拟服务和 FFmpeg 测试视频，不调用模型。测量画布性能时先将 M1 版本检出到独立目录，以下用 `$base` 表示该目录。画布测量分开串行运行，保留两份原始数据。媒体专项需要本机 FFmpeg 和 FFprobe。
 
 ```powershell
 node scripts/bench-canvas.mjs $base
