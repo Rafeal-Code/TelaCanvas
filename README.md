@@ -88,6 +88,7 @@ node --test tests/js/*.test.mjs
 node scripts/bench-canvas.mjs $base
 node scripts/bench-canvas.mjs
 node scripts/bench-navigation.mjs $base
+node scripts/bench-memory.mjs
 node scripts/bench-jobs.mjs 1b4aa67
 .\.venv\Scripts\python.exe -X utf8 tests/perf/media_cache.py
 .\.venv\Scripts\python.exe -X utf8 tests/e2e/media_smoke.py
