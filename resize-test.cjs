@@ -40,7 +40,12 @@ const { chromium } = require("playwright-core"),
           (grid) => getComputedStyle(grid).gridTemplateColumns.split(" ").length,
         );
         assert.equal(columns, 2, "AI 创作节点默认应并排显示参考区和剧本区");
-        if (host) await box.screenshot({ path: "tests/e2e/artifacts/screenshots/story.png" });
+        if (host) {
+          const { artifactPath } = await import("./tests/e2e/artifacts.mjs");
+          const path = artifactPath("screenshots/story.png");
+          await box.screenshot({ path });
+          console.log(path);
+        }
       }
       assert(g.y + g.height < p.viewportSize().height, kind + " 调整手柄超出视口");
       await p.mouse.move(g.x + 8, g.y + 8);

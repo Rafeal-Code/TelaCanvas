@@ -1,18 +1,19 @@
 // Shared artifact helpers for the M1-001 storage-recovery E2E run.
 // Screenshots, evidence logs and index.md all live under tests/e2e/artifacts/.
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const ARTIFACT_ROOT = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
   "artifacts",
+  new Date().toISOString().replaceAll(":", "-") + "-" + process.pid,
 );
 
 export const artifactPath = (rel) => path.join(ARTIFACT_ROOT, rel);
 
 export async function resetArtifacts() {
-  await rm(ARTIFACT_ROOT, { recursive: true, force: true });
+  console.log(`E2E 证据目录 ${ARTIFACT_ROOT}`);
   await mkdir(artifactPath("screenshots"), { recursive: true });
   await mkdir(artifactPath("logs"), { recursive: true });
   await mkdir(artifactPath("exports"), { recursive: true });
@@ -41,16 +42,16 @@ function table(headers, rows) {
 }
 
 // Compose artifacts/index.md from the actual results of this run.
-export async function writeIndex({ base, baselineBase, existing, storage, visual, startedAt, chromePath }) {
+export async function writeIndex({ base, baselineBase, existing, storage, visual, startedAt }) {
   const coverage = storage?.evidence || [];
   const failures = [...(storage?.failures || []), ...(visual?.failures || [])];
   const lines = [
-    "# M1-001 存储恢复 · E2E 与视觉验证（Agent F）",
+    "# 画布 E2E 与视觉验证",
     "",
     `- 运行时间：${startedAt || new Date().toISOString()}`,
-    `- 基线：\`5d43e7f62a8a28ac77d6ac5360cf7e29110503b6\`（分支 \`test/m1-001-e2e\`，补丁 C/D/A/E 已应用）`,
+    "- S01 对照基线 `5d43e7f62a8a28ac77d6ac5360cf7e29110503b6`",
     `- 应用地址：${base}`,
-    `- 修复前基线地址：${baselineBase || "未提供（S01 跳过）"}`,
+    `- 修复前基线地址：${baselineBase || "未提供（S01 失败）"}`,
     `- 浏览器：${visual?.browserVersion || "Google Chrome (真实 headless)"}`,
     "",
     "## 用例汇总",
@@ -93,28 +94,14 @@ export async function writeIndex({ base, baselineBase, existing, storage, visual
       ? failures.map((f) => `- **${f.id}**：${f.message}`).join("\n")
       : "- 无",
     "",
-    ...(failures.some((f) => f.id === "E03")
-      ? [
-          "### D1 · 恢复层遮挡画布指针（待 Agent D 修复）",
-          "",
-          "- 现象：`#tela-recovery` 宿主 `<section>` 未声明 `pointer-events`，`position:fixed; inset:0; z-index:30` 使其覆盖整个视口；面板折叠成横幅/重开入口后仍拦截画布指针，临时画布无法点击、平移、缩放。",
-          "- 证据：`elementFromPoint(视口中心)` 命中 `SECTION#tela-recovery`；E03 中 board.x/y/z 在真实鼠标手势后不变。",
-          "- 反证：仅运行时给 `#tela-recovery` 加 `pointer-events:none`（不改产品文件）后，平移 236.88→296.88、缩放 1.12→1.232、点击节点可选中，且原存储 `setItem` 仍为 0 次。",
-          "- 建议修复（D）：`.tela-recovery-host { pointer-events: none; }`（面板/横幅/chip 已有 `pointer-events: auto`）。",
-          "- 说明：E03 的存储不变、写入次数、刷新语义断言全部通过，失败只在交互可达性。",
-          "",
-        ]
-      : []),
     "## 复现命令",
     "",
-    "```bash",
-    "npm install --no-save --no-package-lock playwright-core   # 仅临时安装，不改 package.json",
-    `CHROME_PATH=${chromePath || "/path/to/chrome"} \\`,
-    "TELA_E2E_BASELINE_ROOT=<5d43e7f-worktree> \\",
-    "node tests/e2e/run.mjs",
+    "```",
+    "npm ci",
+    "npm run test:e2e",
     "```",
     "",
-    "> S01 需要未打补丁的 `5d43e7f` 工作树（`TELA_E2E_BASELINE_ROOT` 指向其根目录）；其余截图与用例都跑在已应用 C/D/A/E 补丁的工作树上。",
+    "> S01 从 Git 读取 5d43e7f 的静态文件。浅克隆可设置 `TELA_E2E_BASELINE_ROOT` 指向该版本目录。",
     "",
   ];
   return save("index.md", lines.join("\n"));

@@ -582,9 +582,11 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
 
         # Upstream error / non-HTML on /native preserves status & does NOT inject <script>
         err_up = web.Application()
-        err_up.router.add_get(
-            "/", lambda req: web.json_response({"err": "boom"}, status=502)
-        )
+
+        async def fail(_request):
+            return web.json_response({"err": "boom"}, status=502)
+
+        err_up.router.add_get("/", fail)
         err_server = TestServer(err_up)
         await err_server.start_server()
         orig_url = self.canvas_host.studio.studio_url
@@ -702,7 +704,11 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # Empty choices / None content from LLM returns clean 400 instead of KeyError/AttributeError
         bad_llm = web.Application()
         responses = iter([{"choices": []}, {"choices": [{"message": {"content": None}}]}])
-        bad_llm.router.add_post("/v1/chat/completions", lambda req: web.json_response(next(responses)))
+
+        async def reply(_request):
+            return web.json_response(next(responses))
+
+        bad_llm.router.add_post("/v1/chat/completions", reply)
         llm_srv = TestServer(bad_llm)
         await llm_srv.start_server()
         try:

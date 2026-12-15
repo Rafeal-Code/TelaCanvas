@@ -2,6 +2,7 @@
 // fakes every backend endpoint used by the canvas; no models, no inference.
 
 import http from "node:http";
+import { execFileSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,8 +19,19 @@ const MIME = {
   ".png": "image/png",
 };
 
-export function createMockHost({ root: rootOption = "" } = {}) {
+// Keep the pre-recovery UI in memory. Only tracked frontend files are read,
+// never arbitrary request data, user storage, or model files.
+function baselineFiles() {
+  const revision = "5d43e7f62a8a28ac77d6ac5360cf7e29110503b6";
+  const git = (...args) => execFileSync("git", args, { cwd: defaultRoot });
+  const names = git("ls-tree", "-r", "--name-only", revision)
+    .toString().split(/\r?\n/).filter((name) => /^(?:index\.html|[^/]+\.css|icons\.js|js\/.+\.js)$/.test(name));
+  return new Map(names.map((name) => ["/" + name, git("show", revision + ":" + name)]));
+}
+
+export function createMockHost({ root: rootOption = "", baseline = false } = {}) {
   const root = rootOption ? path.resolve(rootOption) : defaultRoot;
+  const snapshot = baseline && !rootOption ? baselineFiles() : null;
   const state = {
     polls: 0,
     generateCalls: 0,
@@ -137,10 +149,12 @@ export function createMockHost({ root: rootOption = "" } = {}) {
       return json(res, { tasks: [{ id: "job-new" }] });
     }
 
-    const file = path.join(root, p === "/" ? "index.html" : p);
+    const name = p === "/" ? "/index.html" : p;
+    const file = path.join(root, name);
     if (!file.startsWith(root)) return text(res, "forbidden", 403);
     try {
-      const body = await readFile(file);
+      const body = snapshot ? snapshot.get(name) : await readFile(file);
+      if (!body) return text(res, "not found");
       res.writeHead(200, {
         "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
       });
@@ -152,7 +166,7 @@ export function createMockHost({ root: rootOption = "" } = {}) {
 
   return {
     state,
-    listen(port = Number(process.env.TELA_E2E_PORT || 18777)) {
+    listen(port = Number(process.env.TELA_E2E_PORT || 0)) {
       return new Promise((resolve, reject) => {
         server.once("error", reject);
         server.listen(port, "127.0.0.1", () => resolve(server));

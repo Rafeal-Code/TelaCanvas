@@ -1,9 +1,9 @@
 // One-command browser regression run against the mock host.
-//   npm install --no-save --no-package-lock playwright-core
+//   npm ci
 //   CHROME_PATH=/path/to/chrome node tests/e2e/run.mjs
 // Optional:
-//   TELA_E2E_PORT=18777              mock host port
-//   TELA_E2E_BASELINE_ROOT=<dir>     unpatched 5d43e7f worktree, enables S01
+//   TELA_E2E_PORT=18777              mock host port (default random)
+//   TELA_E2E_BASELINE_ROOT=<dir>     optional 5d43e7f tree for shallow clones
 //   TELA_E2E_BASELINE_PORT=18778     baseline mock host port
 
 import { createMockHost } from "./mock-host.mjs";
@@ -25,16 +25,10 @@ console.log(`mock host ${base}`);
 
 await resetArtifacts();
 
-let baselineHost = null;
-let baselineBase = "";
-if (process.env.TELA_E2E_BASELINE_ROOT) {
-  baselineHost = createMockHost({ root: process.env.TELA_E2E_BASELINE_ROOT });
-  const baselineServer = await baselineHost.listen(
-    Number(process.env.TELA_E2E_BASELINE_PORT || 18778),
-  );
-  baselineBase = `http://127.0.0.1:${baselineServer.address().port}`;
-  console.log(`baseline host ${baselineBase}`);
-}
+const baselineHost = createMockHost({ root: process.env.TELA_E2E_BASELINE_ROOT, baseline: true });
+const baselineServer = await baselineHost.listen(Number(process.env.TELA_E2E_BASELINE_PORT || 0));
+const baselineBase = `http://127.0.0.1:${baselineServer.address().port}`;
+console.log(`baseline host ${baselineBase}`);
 
 let existing;
 let storage;
@@ -52,7 +46,7 @@ try {
   visual = await runVisualSuite({ base, baselineBase, chromePath });
 } finally {
   await host.close();
-  if (baselineHost) await baselineHost.close();
+  await baselineHost.close();
 }
 
 const failures = [...storage.failures, ...visual.failures];
