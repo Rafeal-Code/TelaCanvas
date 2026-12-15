@@ -292,10 +292,11 @@ class SetupManager:
         return subprocess.check_output(
             [str(py), "-c", probe_cmd],
             cwd=folder,
-            env=clean_child_env(),
+            env={**clean_child_env(), "PYTHONUTF8": "1"},
             creationflags=HIDDEN_FLAGS,
             timeout=70,
-            text=True,
+            encoding="utf-8",
+            errors="replace",
         )
 
     def stage_package(
