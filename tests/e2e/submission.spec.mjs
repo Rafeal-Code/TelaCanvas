@@ -19,15 +19,17 @@ export async function runSubmissionSuite({ base, chromePath }) {
     const context = await browser.newContext({ viewport: { width: 1366, height: 862 } });
     try {
       await context.addInitScript((items) => {
+        if (location.protocol !== "http:") return;
         if (!localStorage.telaBoards) {
           localStorage.telaBoards = JSON.stringify({
             index: 0, boards: [{ title: "测试画布", x: 80, y: 0, z: 1, nodes: items }],
           });
         }
       }, seed);
-      await context.route("http://127.0.0.1:17860/**", (route) => route.abort());
+      await context.route((url) => url.origin !== base, (route) => route.abort());
       const page = await context.newPage();
       const errors = [];
+      context.on("page", (other) => other.on("pageerror", (error) => errors.push(String(error))));
       page.on("pageerror", (error) => errors.push(String(error)));
       await run(page);
       eq(errors, [], "no page errors");
@@ -117,6 +119,75 @@ export async function runSubmissionSuite({ base, chromePath }) {
       await page.waitForFunction(() => window.telaCanvas.getNode("render")?.msg?.includes("未提交"));
       eq(calls, 0, "zero generation POSTs");
       eq(await page.evaluate(() => window.telaCanvas.getNode("render").submissionId), undefined, "no orphan token");
+    });
+
+    const seedJob = "11111111-2222-3333-4444-555555555555";
+    const taskNodes = (kind) => {
+      const seed = nodes();
+      seed[1].k = kind;
+      if (kind === "seedvr") {
+        seed[0] = { id: "prompt", k: "file", x: 80, y: 110, links: [], path: "/tmp/test.mp4", p: {} };
+        seed[1].job = seedJob;
+        seed[1].p = { resolution: 1088, batch_size: 5, temporal_overlap: 1, seed: 42 };
+      }
+      return seed;
+    };
+    for (const kind of ["seedvr", "mie"]) {
+      const title = kind === "seedvr" ? "副页不能取消 SeedVR2" : "副页不能创建 Mie 会话";
+      await scenario(title, taskNodes(kind), async (page) => {
+        await page.goto(base);
+        await page.waitForFunction(() => window.telaCanvas);
+        const other = await page.context().newPage();
+        const writes = [];
+        other.on("request", (req) => {
+          if (req.method() !== "GET" && /\/(seed|m)\//.test(req.url())) writes.push(req.url());
+        });
+        await other.route("**/m/api/health", (route) => route.fulfill({ json: { ok: true } }));
+        await other.goto(base);
+        await other.locator("#archiveDialog[open]").waitFor();
+        await other.keyboard.press("Escape");
+        eq(await other.evaluate(() => window.telaCanvas.storage.status().paused), "occupied", "second tab");
+        await other.locator("#render .run").click();
+        await other.waitForFunction(() => document.querySelector("#toast").textContent.includes("原标签页"));
+        eq(writes, [], "no session creation or cancellation");
+      });
+    }
+
+    await scenario("Mie 预检期间存档变化，不能创建会话", taskNodes("mie"), async (page) => {
+      let sessions = 0;
+      await page.route("**/m/api/sessions", (route) => {
+        sessions++;
+        return route.fulfill({ json: { id: "s1" } });
+      });
+      await page.goto(base);
+      await page.route("**/m/api/health", async (route) => {
+        await page.evaluate(() => localStorage.setItem("telaBoards", "{broken"));
+        await route.fulfill({ json: { ok: true } });
+      });
+      await page.locator("#render .run").click();
+      await page.waitForFunction(() => window.telaCanvas.storage.status().paused === "stale");
+      await page.waitForFunction(() => !window.telaCanvas.getNode("render").busy);
+      eq(sessions, 0, "no orphan session");
+      eq(await page.evaluate(() => localStorage.telaBoards), "{broken", "external data preserved");
+    });
+
+    await scenario("取消请求断线，提示并保留追踪", taskNodes("seedvr"), async (page) => {
+      let attempts = 0;
+      await page.route("**/seed/" + seedJob, (route) => {
+        if (route.request().method() === "POST") {
+          attempts++;
+          return route.abort("connectionrefused");
+        }
+        return route.fulfill({ json: { status: "running", pct: 19 } });
+      });
+      await page.goto(base);
+      await page.waitForFunction(() => window.telaCanvas.getNode("render").pct === 19);
+      await page.locator("#render .run").click();
+      await page.waitForFunction(() => document.querySelector("#toast").textContent.includes("仍在追踪"));
+      eq(attempts, 1, "no automatic cancellation retry");
+      eq(await page.evaluate(() => window.telaCanvas.getNode("render").job), seedJob, "still tracking");
+      eq(await page.evaluate(() => JSON.parse(localStorage.telaBoards).boards[0].nodes[1].job), seedJob, "stored");
+      await page.screenshot({ path: artifactPath("screenshots/cancel-offline.png") });
     });
 
     const chain = nodes();

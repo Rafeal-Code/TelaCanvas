@@ -72,6 +72,7 @@ test("all generation adapters register only irreversible requests, never preflig
     const job = { id: "job" };
     const result = await getAdapter(k).submit({ k, links: ["source"] }, {}, {
       prepareMedia: async () => {},
+      ensureSessionWrite: () => assert.equal(k, "mie"),
       getNode: () => ({ result: { attempt_id: "a", session_id: "s" } }),
       api: async () => ({ ok: true, id: "s", vram_plan: {} }),
       submitJob: async (url) => {

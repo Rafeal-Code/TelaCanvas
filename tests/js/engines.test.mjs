@@ -190,8 +190,8 @@ test("mieAdapter.poll handles missing record, studioAdapter.cancel guards missin
   // studioAdapter.cancel must not throw when queue or queue.pending is absent
   const vidNode = createNode("video", 0, 0);
   vidNode.job = "t1";
-  await studioAdapter.cancel(vidNode, { api: async () => ({}) });
-  await studioAdapter.cancel(vidNode, { api: async () => ({ queue: {} }) });
+  await studioAdapter.cancel(vidNode, { canCancel: () => true, api: async () => ({}) });
+  await studioAdapter.cancel(vidNode, { canCancel: () => true, api: async () => ({ queue: {} }) });
 
   // EngineStatusStore.setStatuses clears stale Studio/Mie state when offline
   const st = new EngineStatusStore(async () => ({}));
@@ -201,4 +201,40 @@ test("mieAdapter.poll handles missing record, studioAdapter.cancel guards missin
   st.setStatuses({ studio: {}, health: {} });
   assert.equal(st.studio.version, undefined);
   assert.equal(st.health.ok, undefined);
+});
+
+test("Studio never cancels a replacement job or acts after the writer changes", async () => {
+  for (const state of ["cleared", "replaced", "paused"]) {
+    const node = { job: "before" };
+    const calls = [];
+    await studioAdapter.cancel(node, {
+      canCancel: () => state !== "paused",
+      api: async (url) => {
+        calls.push(url);
+        if (state === "cleared") delete node.job;
+        if (state === "replaced") node.job = "after";
+        return { queue: { active: node.job ? { id: node.job } : null } };
+      },
+    });
+    assert.deepEqual(calls, ["/t/api/task"], state);
+  }
+});
+
+test("Studio still cancels the matching active or queued job", async () => {
+  for (const active of [true, false]) {
+    const job = { id: "wanted" };
+    const queue = active ? { active: job } : { pending: [job] };
+    const calls = [];
+    await studioAdapter.cancel({ job: job.id }, {
+      canCancel: () => true,
+      api: async (url, data, method) => {
+        calls.push([url, method]);
+        return { queue };
+      },
+    });
+    assert.deepEqual(calls, [
+      ["/t/api/task", undefined],
+      active ? ["/t/api/task/cancel", undefined] : ["/t/api/queue/wanted", "DELETE"],
+    ]);
+  }
 });

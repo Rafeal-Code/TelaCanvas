@@ -269,6 +269,8 @@ export const mieAdapter = {
     }
     let job;
     if (node.k === "mie") {
+      // Session creation writes project files before the preview is submitted.
+      ctx.ensureSessionWrite();
       const session = await ctx.api("/m/api/sessions", payload);
       job = (await ctx.submitJob(`/m/api/sessions/${session.id}/preview`, {})).jobs[0];
     } else {
@@ -471,11 +473,15 @@ export const studioAdapter = {
   },
 
   async cancel(node, ctx) {
+    const job = node.job;
+    if (!job) return;
     const q = (await ctx.api("/t/api/task"))?.queue;
-    if (!q) return;
-    if (q.active?.id === node.job) return ctx.api("/t/api/task/cancel", {});
-    if (Array.isArray(q.pending) && q.pending.some((a) => a.id === node.job)) {
-      return ctx.api("/t/api/queue/" + node.job, undefined, "DELETE");
+    // Studio cancels the current worker, not a specific id. Guard against a
+    // completed or replaced job while awaiting the queue snapshot.
+    if (!q || node.job !== job || !ctx.canCancel()) return;
+    if (q.active?.id === job) return ctx.api("/t/api/task/cancel", {});
+    if (Array.isArray(q.pending) && q.pending.some((a) => a.id === job)) {
+      return ctx.api("/t/api/queue/" + job, undefined, "DELETE");
     }
   },
 

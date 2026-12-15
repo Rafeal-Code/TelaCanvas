@@ -2404,6 +2404,11 @@ async function runNode(id, owner = store.current, chainKey = "") {
   try {
     const res = await adapter.submit(n, payload, {
       api,
+      ensureSessionWrite: () => {
+        if (!isBoardWriter() || !store.db.boards.includes(owner) || findNode(id) !== n || !persistBoard()) {
+          throw Error("当前画布无法保存，未创建 Mie 会话");
+        }
+      },
       submitJob: (url, data) => {
         if (!store.db.boards.includes(owner) || findNode(id) !== n) throw Error("画布已更改，未提交");
         if (chainKey && (readPref(chainKey) || !writePref(chainKey, "1"))) {
@@ -2442,7 +2447,13 @@ async function runNode(id, owner = store.current, chainKey = "") {
 }
 
 async function cancelNode(n) {
-  return getAdapter(n.k).cancel(n, { api, statusStore });
+  const job = n.job;
+  const canCancel = () => isBoardWriter() && get(n.id) === n && n.job === job;
+  try {
+    await getAdapter(n.k).cancel(n, { api, canCancel });
+  } catch {
+    if (canCancel()) toast("未能确认任务已停止，画布仍在追踪。请检查服务连接后重试");
+  }
 }
 
 function stopTracking(n) {
