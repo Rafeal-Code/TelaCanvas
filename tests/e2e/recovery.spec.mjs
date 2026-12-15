@@ -125,11 +125,13 @@ export async function runRecoverySuite({ base, chromePath }) {
     return { context, page, errors };
   }
 
-  const readBoard = (page) =>
-    page.evaluate(() => ({
+  const readBoard = async (page) => {
+    await page.waitForFunction(() => Boolean(window.telaCanvas));
+    return page.evaluate(() => ({
       board: window.telaCanvas.getBoard(),
       stored: JSON.parse(localStorage.telaBoards || "null"),
     }));
+  };
 
   const waitStatus = (page, text, timeout = 15000) =>
     page.waitForFunction(
