@@ -21,6 +21,7 @@ from engine_adapters import (
     has_unsafe_path_tokens,
 )
 from canvas_backups import CanvasBackups
+from host_identity import STATUS_PATH, running_identity
 from job_receipts import JobReceipts
 from media_cli import MediaCLI
 from media_production import MediaProduction
@@ -90,6 +91,7 @@ class CanvasHost:
         native_host: str | None = "127.0.0.1:17891",
     ) -> None:
         self.here = Path(here).resolve()
+        self._identity = running_identity(self.here)
         self.root = Path(root).resolve() if root else self.here.parent
         self.probe = probe or SystemProbe(self.here)
         self.cli = cli or MediaCLI()
@@ -587,6 +589,12 @@ class CanvasHost:
                 {"detail": str(exc) or "服务超时或格式错误"}, status=400
             )
 
+    def _identify(self, app: web.Application, role: str) -> None:
+        async def identify(request: web.Request) -> web.Response:
+            return web.json_response({**self._identity, "role": role}, headers={"Cache-Control": "no-store"})
+
+        app.router.add_get(STATUS_PATH, identify)
+
     # ---------- App Factories ----------
 
     def create_main_app(self) -> web.Application:
@@ -598,6 +606,7 @@ class CanvasHost:
         app = web.Application(
             middlewares=[local_guard], client_max_size=512 * 1024**2
         )
+        self._identify(app, "canvas")
         app[HOST_KEY] = self
         receipts = JobReceipts(self.here / ".job-receipts.sqlite3")
         app.middlewares.append(receipts.capture)
@@ -684,6 +693,7 @@ class CanvasHost:
             except (ClientError, ConnectionError, asyncio.TimeoutError, OSError):
                 return web.Response(status=503, text="Studio 连接已关闭")
 
+        self._identify(app, "native")
         app.router.add_route("*", "/{path:.*}", handle_native)
         return app
 
@@ -706,8 +716,9 @@ async def run_host(
         main_ready = True
         await native_runner.setup()
         native_ready = True
-        await web.TCPSite(main_runner, host, main_port).start()
+        # Publish the main page only once the companion origin is listening.
         await web.TCPSite(native_runner, host, native_port).start()
+        await web.TCPSite(main_runner, host, main_port).start()
         await asyncio.Event().wait()
     finally:
         if native_ready:

@@ -7,6 +7,7 @@ import sys
 import webbrowser
 from pathlib import Path
 
+from host_identity import APP_VERSION, identity, verify_host
 from process_supervisor import ProcessSupervisor
 
 HERE = Path(__file__).resolve().parent
@@ -14,23 +15,39 @@ HERE = Path(__file__).resolve().parent
 
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
+    if args == ["--version"]:
+        print(f"TelaCanvas {APP_VERSION} · {identity(HERE)['build'][:12]}")
+        return
+    if args == ["--check"]:
+        try:
+            running = verify_host(HERE)
+        except (OSError, RuntimeError) as error:
+            print(error, file=sys.stderr)
+            raise SystemExit(1) from error
+        print(f"TelaCanvas {APP_VERSION} · {running['build'][:12]} · 17888 / 17891 已就绪")
+        return
     os.chdir(HERE)
     os.environ.update(PYTHONUTF8="1", TELA_NO_BROWSER="1")
 
     supervisor = ProcessSupervisor(HERE)
     backend_only = "--backend" in args
     target = args[-1] if backend_only else "all"
-    supervisor.boot_backend(target)
+    if backend_only:
+        supervisor.boot_backend(target)
+        return
 
-    if not backend_only:
+    try:
         supervisor.boot_canvas_host()
         if not supervisor.wait_for_port(17888, attempts=50, interval=0.2):
-            print(
-                "画布服务未能在 17888 端口就绪，请检查 17888.log 以及 17888 / 17891 端口占用。",
-                file=sys.stderr,
-            )
-            raise SystemExit(1)
-        webbrowser.open("http://127.0.0.1:17888")
+            raise RuntimeError("画布主服务未就绪。")
+        verify_host(HERE)
+    except (OSError, RuntimeError) as error:
+        print(f"{error} 请检查 17888.log 以及 17888 / 17891 端口占用。", file=sys.stderr)
+        raise SystemExit(1) from error
+    supervisor.boot_backend(target)
+    url = "http://127.0.0.1:17888"
+    if not webbrowser.open(url):
+        print(f"画布已启动，请在浏览器中打开 {url}")
 
 
 if __name__ == "__main__":
