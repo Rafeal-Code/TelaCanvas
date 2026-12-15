@@ -23,3 +23,4 @@ studio_config.json
 .packages/
 .job-receipts.sqlite3*
 .canvas-backups/
+output/playwright/
