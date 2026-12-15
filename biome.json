@@ -1,0 +1,18 @@
+{
+  "linter": {
+    "rules": {
+      "preset": "none",
+      "correctness": {
+        "noUnreachable": "error", "noUnsafeFinally": "error", "noUnusedImports": "error", "noInvalidUseBeforeDeclaration": "error",
+        "noConstAssign": "error", "noUndeclaredVariables": "error",
+        "noInvalidConstructorSuper": "error", "noInvalidBuiltinInstantiation": "error",
+        "noUnreachableSuper": "error", "noSelfAssign": "error"
+      },
+      "suspicious": {
+        "noDuplicateObjectKeys": "error", "noDuplicateParameters": "error",
+        "noDuplicateCase": "error", "noDuplicateClassMembers": "error",
+        "noAsyncPromiseExecutor": "error", "noFallthroughSwitchClause": "error"
+      }
+    }
+  }
+}
