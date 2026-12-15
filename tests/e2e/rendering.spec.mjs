@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { artifactPath } from "./artifacts.mjs";
 import { chromium } from "playwright-core";
 
 const board = (title, text, seconds) => ({
@@ -494,6 +495,85 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(errors, [], "宽度测量无未捕获异常");
     await sizing.close();
     pass("宽度足够时只读测量，首次拖动与指定窄宽度仍执行约束");
+    // Pointer positions are viewport-relative. The board is translated inside #view.
+    const pointerPage = await browser.newPage({ viewport: { width: 1366, height: 900 }, deviceScaleFactor: 1.25 });
+    pointerPage.setDefaultTimeout(5000);
+    pointerPage.on("pageerror", error => errors.push(error.message));
+    await pointerPage.route(url => url.origin !== base, route => route.abort());
+    await pointerPage.addInitScript(() => {
+      localStorage.telaBoards = JSON.stringify({ index: 0, boards: [{
+        title: "落点", x: 50, y: 90, z: 0.75,
+        nodes: [{ id: "source", k: "text", x: 40, y: 80, links: [], text: "远山" }],
+      }] });
+    });
+    await pointerPage.goto(base);
+    await pointerPage.locator("#source").waitFor();
+    const origin = await pointerPage.locator("#view").boundingBox();
+    const anchor = () => pointerPage.evaluate(() => {
+      const { x, y, z } = window.telaCanvas.getBoard();
+      const rect = document.querySelector("#view").getBoundingClientRect();
+      return [(680 - rect.left - x) / z, (310 - rect.top - y) / z];
+    });
+    const original = await anchor();
+    await pointerPage.mouse.move(680, 310);
+    await pointerPage.mouse.wheel(0, -120);
+    await pointerPage.waitForFunction(() => window.telaCanvas.getBoard().z > 0.75);
+    const after = await anchor();
+    eq(after.every((v, k) => Math.abs(v - original[k]) < 0.001), true, "滚轮缩放保持鼠标下的画布坐标");
+    const port = await pointerPage.locator("#source .port.out").boundingBox();
+    await pointerPage.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+    await pointerPage.mouse.down();
+    await pointerPage.mouse.move(640, 345, { steps: 4 });
+    const wire = pointerPage.locator("#lines path.wireBase").last();
+    await wire.waitFor({ state: "attached" });
+    await pointerPage.evaluate(() => new Promise(resolve => requestAnimationFrame(() => resolve())));
+    eq(await wire.evaluate(path => {
+      const end = path.getPointAtLength(path.getTotalLength()).matrixTransform(path.getScreenCTM());
+      return [Math.round(end.x), Math.round(end.y)];
+    }), [640, 345], "临时连线尾端跟随光标");
+    await pointerPage.screenshot({ path: artifactPath("screenshots/pointer-wire.png") });
+    await pointerPage.mouse.up();
+    await pointerPage.keyboard.press("Escape");
+    await pointerPage.mouse.click(525, 260, { button: "right" });
+    await pointerPage.locator('[data-action="place-node"][data-arg="text"]').click();
+    const newest = (dx, dy) => pointerPage.evaluate(([dx, dy]) => {
+      const b = window.telaCanvas.getBoard();
+      const rect = document.getElementById(b.nodes.at(-1).id).getBoundingClientRect();
+      return [Math.round(rect.left + dx * b.z), Math.round(rect.top + dy * b.z)];
+    }, [dx, dy]);
+    eq(await newest(0, 40), [525, 260], "右键菜单按标题锚点放置新节点");
+    await pointerPage.route("http://127.0.0.1:17860/upload.png", r => r.fulfill({
+      contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="20" height="10" fill="#b895ac"/></svg>',
+    }));
+    await pointerPage.route(base + "/t/api/upload", r => r.fulfill({ json: { path: "upload.png", url: "/upload.png" } }));
+    await pointerPage.evaluate(() => {
+      const dataTransfer = new DataTransfer();
+      dataTransfer.items.add(new File(["fixture"], "upload.png", { type: "image/png" }));
+      document.querySelector("#view").dispatchEvent(new DragEvent("drop", {
+        dataTransfer, bubbles: true, clientX: 930, clientY: 216,
+      }));
+    });
+    await pointerPage.waitForFunction(() => window.telaCanvas.getBoard().nodes.at(-1).path === "upload.png");
+    eq(await newest(0, 0), [930, 216], "文件拖入空白区不偏移");
+    await pointerPage.route(base + "/lib/roots", r => r.fulfill({ json: ["mock"] }));
+    await pointerPage.route(base + "/lib/search?*", r => r.fulfill({ json: {} }));
+    await pointerPage.route(base + "/vault/tree?*", r => r.fulfill({ json: [] }));
+    await pointerPage.route(base + "/vault/browse?*", r => r.fulfill({ json: {
+      total: 1, items: [{ path: "mock/lake.png", rel: "lake.png", kind: "image", name: "lake.png", url: "/lake.png" }],
+    } }));
+    await pointerPage.route(base + "/lake.png*", r => r.fulfill({
+      contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 10"><rect width="20" height="10" fill="#68779e"/></svg>',
+    }));
+    await pointerPage.locator('[data-action="open-lib"]').click();
+    await pointerPage.locator("#assets .asset").dragTo(pointerPage.locator("#view"), {
+      targetPosition: { x: 860 - origin.x, y: 620 - origin.y },
+    });
+    await pointerPage.waitForFunction(() => window.telaCanvas.getBoard().nodes.at(-1).path === "mock/lake.png");
+    eq(await newest(140, 70), [860, 620], "素材库拖放保留卡片原有锚点");
+    eq(errors, [], "落点交互没有脚本异常");
+    await pointerPage.screenshot({ path: artifactPath("screenshots/pointer-import.png") });
+    await pointerPage.close();
+    pass("非原点画布的滚轮、连线、菜单和两种素材拖入位置准确");
     return counts;
   } finally {
     await browser.close();

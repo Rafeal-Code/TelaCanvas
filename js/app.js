@@ -2178,6 +2178,16 @@ function startResizeNode(e, grip) {
   grip.addEventListener("lostpointercapture", onLost);
 }
 
+// Pointer events use viewport coordinates. Canvas transforms start inside #view.
+function viewPoint(e, bounds = view.getBoundingClientRect()) {
+  return { x: e.clientX - bounds.left, y: e.clientY - bounds.top };
+}
+
+function boardPoint({ x, y }) {
+  const board = store.current;
+  return { x: (x - board.x) / board.z, y: (y - board.y) / board.z };
+}
+
 view.addEventListener("wheel", (e) => {
   if (drag || temp) {
     e.preventDefault();
@@ -2185,7 +2195,8 @@ view.addEventListener("wheel", (e) => {
   }
   if (e.target.closest("textarea,select,.workNode details,.clipList,.timeline,.prepRefs")) return;
   e.preventDefault();
-  zoom(e.deltaY > 0 ? 0.91 : 1.1, e.clientX, e.clientY - 64);
+  const { x, y } = viewPoint(e);
+  zoom(e.deltaY > 0 ? 0.91 : 1.1, x, y);
 });
 
 function dismissChoices() {
@@ -2194,13 +2205,12 @@ function dismissChoices() {
 }
 
 function nodeMenu(e, source = null, reverse = false) {
-  const B = store.current;
   const x = e.clientX;
   const y = e.clientY;
   const keys = Object.keys(names).filter(
     (k) => !source || (reverse ? isAllowedConnection({ k }, source.k) : isAllowedConnection(source, k)),
   );
-  pendingMenu = { x: (x - B.x) / B.z, y: (y - 64 - B.y) / B.z, source, reverse };
+  pendingMenu = { ...boardPoint(viewPoint(e)), source, reverse };
   choices.innerHTML =
     `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>` +
     keys.map((k) => actionBtn("place-node", names[k], glyph[k] || "box", { arg: k })).join("");
@@ -2360,7 +2370,7 @@ view.addEventListener("pointerdown", (e) => {
   const handle = e.target.closest(readPref("grabMode") === "title" ? ".title" : ".dragBand");
   if (port) {
     selectNodes([n.id]);
-    temp = { n, reverse: !!e.target.closest(".in") };
+    temp = { n, reverse: !!e.target.closest(".in"), bounds: view.getBoundingClientRect() };
   } else if (ctrl && n && !handle) {
     e.preventDefault();
     const ids = new Set(marked);
@@ -2417,8 +2427,7 @@ function moveCanvas(e) {
   if (e.pointerId !== gestureId) return;
   const B = store.current;
   if (temp) {
-    temp.x = (e.clientX - B.x) / B.z;
-    temp.y = (e.clientY - 64 - B.y) / B.z;
+    Object.assign(temp, boardPoint(viewPoint(e, temp.bounds)));
     lines();
   }
   if (!drag) return;
@@ -2566,8 +2575,10 @@ function importFiles(anchor, files, e) {
   const { x: left, y: top, z } = store.current;
   const previous = get(selected);
   return mediaImports.start(anchor, files, {
-    x: e ? (e.clientX - left) / z : previous ? previous.x + 470 : 100 - left / z,
-    y: e ? (e.clientY - 64 - top) / z : previous?.y ?? 115 - top / z,
+    ...(e ? boardPoint(viewPoint(e)) : {
+      x: previous ? previous.x + 470 : 100 - left / z,
+      y: previous?.y ?? 115 - top / z,
+    }),
     toolbar: !anchor && !e,
     previousId: previous?.id,
   });
@@ -4007,16 +4018,11 @@ function putAsset(i, e) {
   const B = store.current;
   snapshot();
   const dest = e && get(e.target.closest("article")?.id);
+  const point = boardPoint(e ? viewPoint(e) : { x: view.clientWidth * 0.65, y: view.clientHeight * 0.45 });
   const n =
     dest?.k === "file" && (!dest.path || el(dest)?.querySelector(".fileUnavailable:not([hidden])"))
       ? dest
-      : createNode(
-          "file",
-          ((e?.clientX ?? view.clientWidth * 0.65) - B.x) / B.z - 140,
-          ((e?.clientY ?? view.clientHeight * 0.45) - 64 - B.y) / B.z - 70,
-          [],
-          uid,
-        );
+      : createNode("file", point.x - 140, point.y - 70, [], uid);
   if (n !== dest) {
     if (!e) {
       while (B.nodes.some((o) => Math.abs(o.x - n.x) < 300 && Math.abs(o.y - n.y) < 200)) n.y += 250;
