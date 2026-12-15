@@ -299,6 +299,15 @@ class MediaProduction:
         return text or "0"
 
     @staticmethod
+    def _pad_to(length: str) -> str:
+        """有界补静音：无界 apad 在 amix + loudnorm 之后可能空转不结束。
+
+        ffmpeg 7.1.5 实测：`apad,atrim=0:D` 偶发 100% CPU 空转且不响应 SIGTERM，
+        `apad=whole_dur=D` 补到成片时长即 EOF，输出长度仍由 atrim 归一。
+        """
+        return f"apad=whole_dur={length},"
+
+    @staticmethod
     def _mix_gain(raw: object, default: float) -> float:
         if raw is None:
             return default
@@ -448,13 +457,14 @@ class MediaProduction:
                 graphs.append(
                     "".join(labels)
                     + f"amix=inputs={len(labels)}:duration=longest:normalize=0,"
-                    f"apad,atrim=0:{length},asetpts=PTS-STARTPTS{voice}"
+                    f"{self._pad_to(length)}atrim=0:{length},asetpts=PTS-STARTPTS{voice}"
                 )
             else:
                 args += ["-i", str(narration["path"])]
                 graphs.append(
                     f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
-                    f"volume={gain},apad,atrim=0:{length},asetpts=PTS-STARTPTS{voice}"
+                    f"volume={gain},{self._pad_to(length)}atrim=0:{length},"
+                    f"asetpts=PTS-STARTPTS{voice}"
                 )
                 index += 1
         if bgm:
@@ -463,7 +473,7 @@ class MediaProduction:
             args += ["-i", str(bgm["path"])]
             graphs.append(
                 f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
-                f"volume={self._number(bgm['gain'])},apad,atrim=0:{length},"
+                f"volume={self._number(bgm['gain'])},{self._pad_to(length)}atrim=0:{length},"
                 f"asetpts=PTS-STARTPTS[bgm]"
             )
             index += 1
