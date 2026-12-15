@@ -1884,15 +1884,22 @@ aside.matrix {
   accent-color: var(--accent);
 }
 .workNode details {
-  border-block: 1px solid var(--edge);
-  padding: 10px 0;
-  margin: 12px 0;
+  border-top: thin solid var(--line);
+  padding-block: var(--space-1);
+  margin-block: var(--space-1);
   max-height: 254px;
   overflow: auto;
 }
 .workNode summary {
+  margin: 0;
+  padding: var(--space-2) var(--space-1);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   font-weight: 600;
+}
+.workNode summary:hover {
+  background: var(--hover);
 }
 .workNode .workNote,
 .workNode small {
@@ -2264,8 +2271,8 @@ body:has(#batchStatus) #hint {
   body
   :is(
     .dark,
-    .prepManuscript .workBtns button:nth-child(2),
-    .prepFlow button:first-child
+    .prepManuscript button[data-work="draft"],
+    .prepFlow button[data-work="board"]
   ) {
   background: var(--ink);
   color: var(--canvas);
@@ -2275,8 +2282,8 @@ body:has(#batchStatus) #hint {
   body
   :is(
     .dark,
-    .prepManuscript .workBtns button:nth-child(2),
-    .prepFlow button:first-child
+    .prepManuscript button[data-work="draft"],
+    .prepFlow button[data-work="board"]
   ):hover {
   background: color-mix(in srgb, var(--canvas) 12%, var(--ink));
   color: var(--canvas);
@@ -2388,38 +2395,63 @@ aside.historyView > .title {
 }
 .workNode.story {
   --node-default-width: max(880px, 49em);
-  padding: 22px 24px 16px;
-}
-.story > .title {
-  margin-bottom: 18px;
 }
 .prepGrid {
+  container: prep / inline-size;
   display: grid;
-  grid-template-columns: 34% minmax(0, 1fr);
-  gap: 24px;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  gap: var(--space-5);
 }
 .prepGrid > div {
   min-width: 0;
 }
-.story strong,
-.prepTabs {
-  font-size: 0.92em;
+.story strong {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--space-8);
+  font-size: var(--text-sm);
+}
+.prepGrid > :first-child > strong {
+  min-height: var(--space-10);
 }
 .prepHeading,
 .prepTabs {
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: var(--space-1);
 }
 .prepHeading {
-  min-height: 32px;
+  min-height: var(--space-8);
 }
 .prepHeading button,
 .prepTabs button {
-  padding: 6px 9px;
-  gap: 4px;
-  font-size: 0.94em;
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-2);
+  gap: var(--space-1);
+  font-size: var(--text-xs);
   white-space: nowrap;
+}
+.prepTabs {
+  display: grid;
+  grid-template-columns: repeat(6, auto);
+  border-radius: var(--radius-md);
+  background: var(--input);
+  padding: var(--space-1);
+}
+@container prep (width < 56em) {
+  .prepGrid > div {
+    grid-column: 1 / -1;
+  }
+}
+@container prep (width < 34em) {
+  .prepTabs {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@container prep (width < 20em) {
+  .prepTabs {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 .prepHeading label {
   display: flex;
@@ -2437,11 +2469,11 @@ aside.historyView > .title {
 }
 .prepRefs .refEmpty {
   width: 100%;
-  min-height: 150px;
-  border: 1px dashed var(--border);
+  min-height: calc(var(--space-12) * 2);
+  border: thin dashed var(--line-strong);
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--space-2);
 }
 .prepRef {
   display: grid;
@@ -2485,21 +2517,35 @@ aside.historyView > .title {
   color: var(--ink);
 }
 .prepManuscript [data-prep] textarea {
-  height: 246px;
   line-height: 1.75;
-  padding: 12px 14px;
+  padding: var(--space-3);
 }
 .prepManuscript textarea,
 .prepGrid textarea {
-  font-size: 0.93em;
+  margin-block: var(--space-2);
+  font-size: var(--text-md);
 }
 .prepManuscript > .workBtns {
-  margin-bottom: 0;
+  margin: 0;
+  gap: var(--space-1);
+}
+.story .loadMD {
+  position: relative;
+  overflow: hidden;
+}
+.story .loadMD input {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.story .loadMD:focus-within {
+  outline: medium solid var(--focus);
 }
 .prepFlow {
-  border-top: 1px solid var(--edge);
-  padding: 14px 0 5px;
-  margin-top: 18px;
+  border-top: thin solid var(--line);
+  padding-block: var(--space-3) var(--space-1);
+  margin-top: var(--space-3);
 }
 .prepFlow select {
   width: 9em;
@@ -2519,9 +2565,6 @@ aside.historyView > .title {
 }
 .story .shotRow button:first-child {
   flex: 1;
-}
-.castPanel {
-  margin: 8px 0 12px;
 }
 .castPanel summary,
 .auditPanel summary {
@@ -2793,8 +2836,8 @@ aside.historyView > .title {
   #cards
   :is(
     .dark,
-    .prepManuscript .workBtns button:nth-child(2),
-    .prepFlow button:first-child
+    .prepManuscript button[data-work="draft"],
+    .prepFlow button[data-work="board"]
   ):hover {
   background: color-mix(in srgb, var(--canvas) 14%, var(--ink));
   color: var(--canvas);
@@ -3175,15 +3218,17 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   #cards
   .story
   :is(
-    .prepManuscript .workBtns button:nth-child(2),
-    .prepFlow button:first-child
+    .prepManuscript button[data-work="draft"],
+    .prepFlow button[data-work="board"]
   ):hover {
   color: var(--actionText);
   background: color-mix(in srgb, var(--actionText) 10%, var(--action));
 }
-:root body .prepTabs button[aria-pressed="true"] {
-  background-color: var(--selected);
-  color: var(--key);
+:root body #cards .prepTabs button[aria-pressed="true"] {
+  background-color: var(--sheet);
+  color: var(--key-text);
+  border: thin solid var(--line-strong);
+  font-weight: 600;
 }
 #view .story textarea {
   cursor: text;

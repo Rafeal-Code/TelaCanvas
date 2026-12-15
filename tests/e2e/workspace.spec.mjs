@@ -62,6 +62,38 @@ export async function runWorkspaceSuite({ base, chromePath }) {
       eq(errors, [], "无浏览器异常");
       counts.cases++;
       console.log("PASS 剪辑台可调整版本和片段顺序 · " + (narrow ? "窄卡深色 2x" : "标准浅色"));
+
+      await page.evaluate(compact => {
+        const app = window.telaCanvas;
+        const node = app.createNode("story", 0, 0);
+        if (compact) node.width = 324;
+        app.setNodes([node]);
+        app.draw();
+      }, narrow);
+      const layout = await page.locator(".prepGrid").evaluate(grid => {
+        const [left, right] = grid.children;
+        const tabs = right.querySelector(".prepTabs");
+        return {
+          width: grid.closest("article").offsetWidth,
+          sideBySide: left.offsetTop === right.offsetTop,
+          overflow: [grid, left, right, tabs].some(el => el.scrollWidth > el.clientWidth),
+          tabs: [...tabs.children].every(button => button.scrollWidth <= button.clientWidth),
+        };
+      });
+      eq(layout, { width: narrow ? 324 : 880, sideBySide: !narrow, overflow: false, tabs: true },
+        "默认创作节点保持双栏，旧宽度单栏无溢出");
+      await page.locator('.prepTabs [data-tab="md"]').press("Enter");
+      eq(await page.locator('.prepTabs [aria-pressed="true"]').getAttribute("data-tab"), "md", "键盘进入分镜");
+      const script = page.locator('[data-prep="md"] textarea');
+      await script.fill("镜头 1：站台上的钟。");
+      await page.locator('.prepTabs [data-tab="script"]').press("Enter");
+      await page.locator('.prepTabs [data-tab="md"]').press("Enter");
+      eq(await script.inputValue(), "镜头 1：站台上的钟。", "切换工作区保留输入");
+      await page.locator(".loadMD input").focus();
+      eq(await page.locator(".loadMD").evaluate(el => el.matches(":focus-within")), true, "键盘可聚焦读入 MD");
+      eq(errors, [], "创作区无浏览器异常");
+      counts.cases++;
+      console.log("PASS 创作区布局与键盘操作 · " + (narrow ? "旧宽度深色 2x" : "默认浅色"));
       await page.close();
     }
     return counts;

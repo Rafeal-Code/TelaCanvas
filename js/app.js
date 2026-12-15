@@ -1521,7 +1521,7 @@ function prepWorkspaceHtml(n, b, area) {
   };
   return `<div class="port in"></div><div class="port out" style="pointer-events:none"></div><div class="prepGrid">
     <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${castPanelHtml(n, id)}${voicePanelHtml(n, id)}${longPlanHtml(n, id)}${referencePanelHtml(n)}</div>
-    <div class="prepManuscript"><div class="prepTabs">${Object.entries(PREP_TABS)
+    <div class="prepManuscript"><div class="prepTabs" role="group" aria-label="创作内容">${Object.entries(PREP_TABS)
       .map(
         ([k, t]) =>
           `<button data-tab="${k}" aria-pressed="${tab === k}" data-action="tab-prep" data-node="${id}" data-arg="${k}">${t}</button>`,
@@ -1538,7 +1538,7 @@ function prepWorkspaceHtml(n, b, area) {
     </div></div>
     <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
-    <label class="loadMD">读入 MD<input hidden type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
+    <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
 }
 
@@ -1569,7 +1569,7 @@ function workCardHtml(n, band, grip) {
   const b = (fn, t, i = "chevron-right", arg) =>
     actionBtn("work", t, i, { node: id, work: fn, arg });
   const area = (k, h, rows) =>
-    `<textarea rows="${rows}" placeholder="${h}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`;
+    `<textarea rows="${rows}" aria-label="${k === "idea" ? "创作方向" : "修改意见"}" placeholder="${h}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`;
   const check = (k, t, def = false) =>
     `<label><input type="checkbox" ${(n[k] ?? def) ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="${k}"> ${t}</label>`;
 
@@ -1598,7 +1598,7 @@ function workCardHtml(n, band, grip) {
     const clips = clipList(n);
     body = `<div class="port in"></div>${mediaHtml(n.url) || "<small>将已生成的视频连入左侧端口</small>"}<div class="timeline">${clips.map((c, i) => `<button style="flex:${Math.max(0.5, (c.end || 5) - c.start)}" data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
-  return `<article id="${id}" class="workNode ${n.k}">${band}<div class="title">${icon(glyph[n.k])}${names[n.k]}<div class="sp"></div><button data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button></div>${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
+  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
 
 function kindLabel(n) {
