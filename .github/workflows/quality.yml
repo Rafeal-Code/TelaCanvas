@@ -22,7 +22,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: python -m pip install -r requirements.txt
+      - if: runner.os == 'Windows'
+        run: python -m pip install --require-hashes --only-binary=:all: -r requirements-win.lock
+      - if: runner.os != 'Windows'
+        run: python -m pip install -r requirements.txt
       - run: npm ci
       - run: npm run check
       - uses: actions/upload-artifact@v4

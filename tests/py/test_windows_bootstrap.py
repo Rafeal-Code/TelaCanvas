@@ -28,7 +28,7 @@ if os.name == "nt":
             self.root = Path(tmp.name)
             self.env_dir = self.root / ".venv"
             self.log = self.root / "bootstrap.log"
-            for name in (ENTRY, "bootstrap.ps1", "requirements.txt"):
+            for name in (ENTRY, "bootstrap.ps1", "requirements.txt", "requirements-win.lock"):
                 shutil.copyfile(ROOT / name, self.root / name)
             (self.root / "launch.py").write_text(
                 'import sys, pathlib, aiohttp, psutil, PIL, tkinter\n'
@@ -55,6 +55,12 @@ if os.name == "nt":
                 self.assertTrue(self.log.exists(), output)
                 self.assertIn(b"bootstrap.log", output)
                 return self.log.read_text(encoding="utf-8-sig")
+
+        def test_incomplete_package_stops_before_downloading(self):
+            (self.root / "requirements-win.lock").rename(self.root / "unavailable")
+            self.assertIn("找不到 requirements-win.lock", self.launch(1))
+            self.assertFalse(self.env_dir.exists())
+            self.assertFalse((self.root / ".packages").exists())
 
         def test_missing_python_can_cancel_without_network_or_partial_environment(self):
             self.assertIn("已取消安装", self.launch(1))

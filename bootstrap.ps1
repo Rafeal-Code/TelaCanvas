@@ -56,8 +56,8 @@ try {
         Write-Host "画布环境已就绪。"
         exit 0
     }
-    if (!(Test-Path -LiteralPath ".\requirements.txt" -PathType Leaf)) {
-        throw "找不到 requirements.txt，请完整解压画布安装包。"
+    if (!(Test-Path -LiteralPath ".\requirements-win.lock" -PathType Leaf)) {
+        throw "找不到 requirements-win.lock，请完整解压画布安装包。"
     }
     if ($Source -eq "ask") {
         Write-Host "未找到画布环境。将准备独立的 Python 3.13 并安装画布依赖。"
@@ -108,7 +108,7 @@ try {
     Invoke-SetupStep $uv @("venv", "--python", "3.13", "--relocatable", $candidate) "无法创建环境。请切换渠道或安装 Python 3.13 后重试。"
     Write-Host "正在安装画布依赖…"
     $py = Join-Path $candidate "Scripts\python.exe"
-    Invoke-SetupStep $uv @("pip", "install", "--python", $py, "-r", "requirements.txt", "--index-url", $index, "--quiet") "画布依赖安装失败，请切换下载渠道重试。"
+    Invoke-SetupStep $uv @("pip", "install", "--python", $py, "--require-hashes", "--only-binary", ":all:", "-r", "requirements-win.lock", "--index-url", $index, "--quiet") "画布依赖安装失败，请切换下载渠道重试。"
     Assert-CanvasEnvironment $candidate
     [IO.Directory]::Move($candidate, $venv)
     Write-Host "画布环境已就绪。"
