@@ -3440,6 +3440,11 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
 }
+/* Avoid sampling a moving 200-card canvas beneath the floating controls. */
+:root[data-theme][data-palette] body #view.navigating ~ .canvasTools :is(nav, footer) {
+  backdrop-filter: none;
+  background-color: var(--toolbar);
+}
 :root body .canvasTools :is(footer, nav[data-side="top"], nav[data-side="bottom"]) {
   height: var(--space-12);
 }
