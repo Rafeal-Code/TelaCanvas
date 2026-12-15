@@ -60,7 +60,7 @@ export const MEDIA_FIELDS = Object.freeze([
     "ref_mask",
   ]);
 
-function mediaPaths(boards) {
+export function mediaPaths(boards) {
   const paths = new Set();
   const pending = [...boards];
   const seen = new Set();
