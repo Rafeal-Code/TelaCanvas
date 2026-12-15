@@ -27,7 +27,7 @@ test("Studio only accepts explicit history misses and keeps ambiguous responses"
   }
   const route = await studioAdapter.poll(node, { api: async () => { throw notFound(false); } });
   assert.equal(route.status, "unknown");
-  assert.match(route.reason, /路由不可用/);
+  assert.match(route.reason, /暂时无法查询 Studio 历史，任务可能仍在运行/);
   for (const body of [null, {}, { task: null }, { task: { id: "other", status: "failed" } }]) {
     assert.equal((await poll(body, 200)).status, "unknown");
   }
@@ -140,7 +140,7 @@ test("SeedVR2 404 means route unavailable, not a missing render", async () => {
     },
   });
   assert.equal(route.status, "unknown");
-  assert.match(route.reason, /路由不可用/);
+  assert.match(route.reason, /暂时无法查询 SeedVR2，任务可能仍在运行/);
   assert.equal(node.job, "11111111-2222-3333-4444-555555555555");
 
   const empty = await seedvrAdapter.poll(node, { api: async () => null });

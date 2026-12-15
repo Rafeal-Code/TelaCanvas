@@ -4,8 +4,6 @@
 
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { chromium } from "playwright-core";
 
 const seedBoard = (nodes) => ({
@@ -94,6 +92,9 @@ export async function runRecoverySuite({ base, chromePath }) {
       acceptDownloads: true,
       viewport: { width: 1400, height: 900 },
     });
+    // Generated media URLs target the native engine ports in production.
+    // An isolated test must never contact those services.
+    await context.route((url) => url.origin !== base, (route) => route.abort());
     await context.addInitScript(
       ({ seed, failSave, forcedHidden }) => {
         if (!localStorage.getItem("telaSeeded")) {
@@ -181,8 +182,7 @@ export async function runRecoverySuite({ base, chromePath }) {
       const downloadPromise = page.waitForEvent("download");
       await page.getByRole("button", { name: /导出画布 JSON/ }).click();
       const download = await downloadPromise;
-      const backupPath = path.join(os.tmpdir(), "tela-e2e-backup.json");
-      await download.saveAs(backupPath);
+      const backupPath = await download.path();
       const backup = JSON.parse(await readFile(backupPath, "utf8"));
       eq(backup.kind, "tela-canvas-backup", "backup kind");
       ok(backup.note.includes("不包含图片、视频、音频"), "backup excludes media");
@@ -322,9 +322,76 @@ export async function runRecoverySuite({ base, chromePath }) {
       await waitStatus(page, "状态未知", 8000);
       const node = (await readBoard(page)).board.nodes[0];
       eq(node.job, "11111111-2222-3333-4444-555555555555", "SeedVR2 job retained");
-      ok(node.msg.includes("路由不可用"), "route unavailable explained");
+      ok(node.msg.includes("暂时无法查询 SeedVR2，任务可能仍在运行"), "route unavailable explained");
       ok(!node.msg.includes("失败"), "route 404 is not reported as failure");
       eq(await page.locator(".syncActions button").count(), 2, "no history entry for SeedVR2");
+      eq(errors.length, 0, "no page errors");
+      await context.close();
+    });
+
+    await scenario("Studio 通用 JSON 404：刷新仍保留追踪，恢复后只启动一次下游", async () => {
+      await reset();
+      const { context, page, errors } = await makeContext({ nodes: parentWithAutoChild() });
+      await page.route("**/t/api/history/**", (route) =>
+        route.fulfill({ status: 404, json: { detail: "Not Found" } }));
+      await page.goto(base);
+      await waitStatus(page, "状态未知");
+      eq((await readBoard(page)).stored.boards[0].nodes[0].job, "job-e2e", "retained on disk");
+      await page.reload();
+      await waitStatus(page, "状态未知");
+      eq((await readBoard(page)).board.nodes[0].job, "job-e2e", "still tracked on reload");
+      eq((await state()).seedRuns, 0, "no downstream submit while unknown");
+      await page.unroute("**/t/api/history/**");
+      await waitStatus(page, "已完成");
+      await page.waitForFunction(() => window.telaCanvas.getBoard().nodes[1].job);
+      eq((await state()).seedRuns, 1, "only start downstream on confirmed completion");
+      eq((await state()).generateCalls, 0, "no parent resubmission");
+      eq(errors.length, 0, "no page errors");
+      await context.close();
+    });
+
+    await scenario("SeedVR2 队列与历史空档：保留任务，输出就绪后恢复", async () => {
+      await reset();
+      const seed = seedvrNode();
+      const { context, page, errors } = await makeContext({ nodes: [seed] });
+      let completed = false;
+      await page.route("**/seed/" + seed.job, (route) => route.fulfill({
+        json: completed
+          ? { status: "done", path: "/tmp/out.mp4", url: "/seed/output/out.mp4" }
+          : { status: "unknown", reason: "SeedVR2 队列与历史中暂未查到此任务" },
+      }));
+      await page.goto(base);
+      await waitStatus(page, "队列与历史中暂未查到");
+      eq((await readBoard(page)).board.nodes[0].job, seed.job, "SeedVR2 id retained");
+      eq(await page.locator("article .run").textContent(), "停止追踪", "no resubmit");
+      completed = true;
+      await waitStatus(page, "已完成");
+      const node = (await readBoard(page)).board.nodes[0];
+      eq(node.job, undefined, "job cleared only with output");
+      eq(node.path, "/tmp/out.mp4", "output recovered");
+      eq((await state()).seedRuns, 0, "no duplicate SeedVR2 submit");
+      eq(errors.length, 0, "no page errors");
+      await context.close();
+    });
+
+    await scenario("Mie 重启后任务列表为空：从匹配的会话找回预览", async () => {
+      await reset("mode=mie-empty");
+      const preview = mieNode();
+      preview.current = { id: preview.job, session_id: "s1", attempt_id: "a1", status: "queued" };
+      const { context, page, errors } = await makeContext({ nodes: [preview] });
+      await page.route("**/m/api/sessions/s1", (route) => route.fulfill({
+        json: { id: "s1", attempts: [
+          { id: "a2", status: "done", video_url: "/media/s1/other.mp4" },
+          { id: "a1", status: "done", video_url: "/media/s1/preview.mp4" },
+        ] },
+      }));
+      await page.goto(base);
+      await waitStatus(page, "已完成");
+      const node = (await readBoard(page)).board.nodes[0];
+      eq(node.job, undefined, "completed job cleared");
+      eq(node.path, "/tmp/tela-projects/s1/preview.mp4", "matched original attempt");
+      eq(node.result.attempt_id, "a1", "attempt retained for HD");
+      eq(node.result.status, "done", "saved submission promoted to completed result");
       eq(errors.length, 0, "no page errors");
       await context.close();
     });

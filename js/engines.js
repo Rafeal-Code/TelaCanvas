@@ -197,7 +197,7 @@ export const seedvrAdapter = {
     } catch (error) {
       // A 404 here means the seed route/proxy is unavailable, not that the render is gone.
       if (error?.status === 404) {
-        return { status: "unknown", reason: "SeedVR2 路由不可用，任务可能仍在运行" };
+        return { status: "unknown", reason: "暂时无法查询 SeedVR2，任务可能仍在运行" };
       }
       throw error;
     }
@@ -482,9 +482,10 @@ export const studioAdapter = {
       if (error?.status === 404) {
         // FastAPI also returns JSON for unregistered routes. Require Studio's
         // explicit history response before permanently dropping a job id.
-        return error.json && ["找不到指定任务记录", "任务不存在"].includes(error.detail)
-          ? { status: "missing", confirmed: true }
-          : { status: "unknown", reason: "Studio 历史路由不可用，无法确认任务" };
+        if (error.json && ["找不到指定任务记录", "任务不存在"].includes(error.detail)) {
+          return { status: "missing", confirmed: true };
+        }
+        return { status: "unknown", reason: "暂时无法查询 Studio 历史，任务可能仍在运行" };
       }
       throw error;
     }
