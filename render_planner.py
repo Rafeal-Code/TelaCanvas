@@ -505,10 +505,15 @@ class RenderPlanner:
             batched=len(clips) > MAX_SEGMENTS_PER_PASS,
         )
         try:
-            disk_free = int(self._get_free_bytes(self.workspace.exports_dir))
+            # A first export has no edits folder yet. Keep the budget read-only.
+            folder = self.workspace.exports_dir
+            while not folder.exists() and folder.parent != folder:
+                folder = folder.parent
+            disk_free = int(self._get_free_bytes(folder))
         except (OSError, ValueError):
             disk_free = None
-        budget["unreadable_clips"] = [i for i, c in enumerate(measured, 1) if "bytes" not in c]
+        budget["unreadable_clips"] = [i for i, c in enumerate(measured, 1) if "error" in c]
+        budget["unreadable_reasons"] = [c["error"] for c in measured if "error" in c]
         budget["required_bytes"] = max(MIN_FREE_BYTES, self._space_for_budget(budget))
         budget["disk_free_bytes"] = disk_free
         budget["degraded"] = degraded
@@ -543,9 +548,16 @@ class RenderPlanner:
                     }
                 )
             except (OSError, ValueError) as error:
+                reason = str(error) if isinstance(error, ValueError) else "无法读取文件"
+                if reason.startswith("处理失败"):
+                    reason = "视频无法解码，请检查文件格式或重新生成"
                 if strict:
-                    reason = str(error) if isinstance(error, ValueError) else "无法读取文件"
                     raise ValueError(f"第 {len(measured) + 1} 段 · {reason}") from error
+                item["error"] = reason
+                # An unknown source end cannot be compared with the user's in-point.
+                # Keep a complete trim, otherwise estimate one default-length segment.
+                if item["end"] in (None, ""):
+                    item["start"] = 0
                 degraded = True
             measured.append(item)
         return measured, degraded

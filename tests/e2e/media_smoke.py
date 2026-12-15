@@ -20,13 +20,18 @@ async def run():
         here.mkdir()
         cli = MediaCLI()
         ws = MediaWorkspace(here, root, tela_dir=root / "Tela", cli=cli)
-        ws.exports_dir.mkdir(parents=True)
+        videos = ws.outputs_dir / "videos"
+        videos.mkdir(parents=True)
         uploads = ws.outputs_dir / "uploads"
         uploads.mkdir(exist_ok=True)
-        video = ws.exports_dir / "input.mp4"
+        video = videos / "input.mp4"
         cli.exec_tool([
             "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
             "color=blue:s=96x64:r=24:d=2", str(video),
+        ])
+        still = videos / "still.png"
+        cli.exec_tool([
+            "ffmpeg", "-v", "error", "-i", str(video), "-frames:v", "1", str(still),
         ])
         voice = uploads / "voice.wav"
         music = uploads / "music.wav"
@@ -47,7 +52,24 @@ async def run():
             clips = [{"path": str(video), "start": s, "end": s + 0.5} for s in (0, 1)]
             budget = await post("budget", {"clips": clips})
             assert not budget["unreadable_clips"] and budget["duration"] == 1, budget
-            assert budget["required_bytes"] > 0
+            assert budget["required_bytes"] > 0 and budget["disk_free_bytes"] > 0, budget
+            invalid = [
+                {"path": str(still)},
+                {"path": str(videos / "missing.mp4"), "start": 9},
+                {"path": str(root / "outside.mp4")},
+            ]
+            trouble = await post("budget", {"clips": invalid})
+            assert trouble["unreadable_clips"] == [1, 2, 3], trouble
+            assert all(expected in reason for expected, reason in zip(
+                ["时长", "文件不存在", "生成目录"], trouble["unreadable_reasons"], strict=True
+            )), trouble
+            assert not ws.exports_dir.exists(), "budget should be read-only"
+            print("PASS first export storage and bad inputs", trouble["unreadable_reasons"])
+            failure = await client.post("/prod/render", json={"clips": [invalid[0]]},
+                                        headers={"Origin": str(client.make_url("/")).rstrip("/")})
+            message = (await failure.json())["detail"]
+            assert failure.status == 400 and "第 1 段" in message and "时长" in message, message
+            print("PASS rejected still frame before encoding", message)
             movie = await post("render", {"clips": clips})
             count = await post("check", {"path": movie["path"], "checks": ["frames"]})
             assert count["frames"] == 24, count

@@ -321,8 +321,12 @@ class MediaCLI:
         if video is None:
             raise ValueError("未检测到视频流")
         audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
+        # FFprobe also describes still images as video streams with no duration.
+        duration = _num((info.get("format") or {}).get("duration"))
+        if duration <= 0:
+            raise ValueError("无法读取视频时长，请确认选择的是可播放的视频")
         return VideoInfo(
-            duration=float(info["format"]["duration"]),
+            duration=duration,
             has_audio=audio is not None,
             width=int(video["width"]),
             height=int(video["height"]),

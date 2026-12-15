@@ -247,6 +247,35 @@ class DiskGateTests(unittest.TestCase):
             planner.render(clips)
         self.assertFalse(cli.calls)
 
+    def test_first_budget_checks_parent_storage_without_creating_exports(self) -> None:
+        src = self._sparse("a.mp4", 1_000_000)
+        checked = []
+
+        def free(folder):
+            checked.append(folder)
+            if not folder.is_dir():
+                raise FileNotFoundError
+            return 17 * GIB
+
+        planner = RenderPlanner(self.ws, CountingCLI(), free_bytes_fn=free)
+        budget = planner.estimate_budget({"clips": [{"path": str(src)}]})
+        self.assertEqual(budget["disk_free_bytes"], 17 * GIB)
+        self.assertEqual(checked[-1], self.ws.outputs_dir)
+        self.assertFalse(self.ws.exports_dir.exists())
+
+    def test_still_frame_is_not_a_movie_even_with_a_video_stream(self) -> None:
+        src = self._sparse("still.png", 100)
+        cli = MediaCLI()
+        info = b'{"streams":[{"codec_type":"video","width":64,"height":64}],"format":{}}'
+        planner = RenderPlanner(self.ws, cli)
+        with mock.patch.object(cli, "exec_tool", return_value=info):
+            clips = [{"path": str(src)}]
+            budget = planner.estimate_budget({"clips": clips})
+            self.assertEqual(budget["unreadable_clips"], [1])
+            self.assertIn("时长", budget["unreadable_reasons"][0])
+            with self.assertRaisesRegex(ValueError, "第 1 段.*时长"):
+                planner.render(clips)
+
     def test_gate_reuses_probe_cache_during_render(self) -> None:
         src = self._sparse("a.mp4", 1_000_000)
         clips = [{"path": str(src), "start": 0, "end": 2} for _ in range(6)]
@@ -377,6 +406,22 @@ class BudgetRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(body["clips"], 1)
         self.assertEqual(body["content_bpp"], None)
         self.assertGreater(body["final_bytes"], 0)
+
+    async def test_missing_long_clip_reports_file_error_before_assumed_duration(self) -> None:
+        clips = [
+            {"path": str(self.src)},
+            {"path": str(self.vids / "missing.mp4"), "start": 9},
+            {"path": str(self.root / "other.mp4")},
+        ]
+        resp = await self.client.post("/prod/budget", json={"clips": clips}, headers=self._headers())
+        body = await resp.json()
+        self.assertEqual(resp.status, 200, body)
+        self.assertTrue(body["degraded"])
+        self.assertEqual(body["unreadable_clips"], [2, 3])
+        self.assertIn("文件不存在", body["unreadable_reasons"][0])
+        self.assertIn("生成目录", body["unreadable_reasons"][1])
+        self.assertEqual(len(self.cli.probes), 1)
+        self.assertFalse(self.cli.calls)
 
     async def test_capabilities_contract_unchanged(self) -> None:
         resp = await self.client.get("/prod/capabilities")
