@@ -878,7 +878,11 @@ async function importBackup(file) {
   const boards = parsed.boards.map((board) => {
     const copy = structuredClone(board);
     copy.title = (copy.title || "画布") + " · 导入";
-    for (const n of copy.nodes) delete n.busy;
+    delete copy.temp;
+    for (const n of copy.nodes) {
+      delete n.busy;
+      if (n.job || n.submissionId) n.gate = true;
+    }
     repairLegacyBoard(copy);
     return copy;
   });
@@ -2358,6 +2362,7 @@ async function prepareMedia(p) {
 
 // Only a direct user click may cancel an existing job.
 function toggleNode(id) {
+  if (!isBoardWriter()) return toast("本页无法保存，请在原标签页管理任务");
   const n = get(id);
   if (!n || n.busy) return;
   if (n.submissionId) return recheckJob(id);
@@ -2369,7 +2374,7 @@ async function runNode(id, owner = store.current, chainKey = "") {
   const findNode = (x) => owner.nodes.find((o) => o.id === x);
   const n = findNode(id);
   if (!n || n.job || n.submissionId || n.busy) return;
-  if (owner.temp || archive.protected) return toast("请先在可保存的画布中生成");
+  if (owner.temp || !isBoardWriter()) return toast("请先在可保存的画布中生成");
   if (!director.lock?.n?.batch) delete n.managed;
   if (!n.managed && director.lock?.n?.batch) {
     return toast("托管运行中，请等待审核点或结束托管");
@@ -2436,6 +2441,7 @@ async function cancelNode(n) {
 }
 
 function stopTracking(n) {
+  if (!isBoardWriter()) return toast("请在可保存的画布中管理任务");
   if ((!n?.job && !n?.submissionId) || n.busy) return;
   if (
     !confirm(
@@ -2456,6 +2462,7 @@ function stopTracking(n) {
 }
 
 async function recheckJob(id) {
+  if (!isBoardWriter()) return toast("请在可保存的画布中管理任务");
   const n = get(id);
   if (!n?.job && !n?.submissionId) return toast("任务标记已清除，可重新开始生成");
   const board = store.current;
