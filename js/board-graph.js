@@ -172,7 +172,7 @@ export function createNode(k, x, y, links = [], idGen = defaultUid) {
 export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
   if (k === "blank") return { title: "未命名项目", nodes: [], z: 1, x: 0, y: 0 };
   const a = createNode("text", 0, 0, [], idGen);
-  const b = createNode("file", 0, 236, [], idGen);
+  const b = createNode("file", 0, 256, [], idGen);
   const c = createNode(k, 455, 0, [a.id, b.id], idGen);
   return {
     title: names[k] || k,

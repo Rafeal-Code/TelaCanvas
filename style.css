@@ -1848,7 +1848,7 @@ body.canvasGesture * {
   top: 0;
   left: 8px;
   right: 8px;
-  height: 19px;
+  height: var(--space-4);
   cursor: grab;
   touch-action: none;
   z-index: 1;
@@ -1857,16 +1857,14 @@ body.canvasGesture * {
 }
 .dragBand:after {
   content: "";
-  border-radius: 8px;
+  border-radius: var(--radius-full);
   background: currentColor;
-  width: 36px;
-  height: 4px;
-  opacity: 0.2;
+  width: var(--space-9);
+  height: var(--space-1);
+  opacity: 0;
 }
-.dragBand:hover:after {
-  opacity: 0.65;
-  width: 64px;
-}
+article:is(:hover, :focus-within) .dragBand:after { opacity: .18; }
+article .dragBand:hover:after { opacity: .55; }
 .dragBand + .title {
   cursor: default;
   margin-top: 0;
@@ -2214,7 +2212,7 @@ body:has(> #batchStatus) #hint {
     0 12px 32px -12px light-dark(#273b5e2a, #0007);
   --surface-inset: inset 0 1px 0 light-dark(#ffffffcf, #ffffff16);
   --control-shadow: 0 1px 2px light-dark(#172d4e1c, #0004);
-  --control-fill: color-mix(in srgb, var(--ink) 4%, var(--input));
+  --control-fill: color-mix(in srgb, var(--key) 4%, color-mix(in srgb, var(--ink) 3%, var(--sheet)));
   --tone-prompt: light-dark(#7353be, #c9adff);
   --tone-reference: light-dark(#0c796b, #74ddc1);
   --tone-upscale: light-dark(#0b7fa8, #5ac8fa);
@@ -3024,11 +3022,11 @@ aside.historyView > .title {
   outline: 1.5px solid var(--focus);
 }
 :root body #view #cards article .port {
-  border-color: var(--port);
-  background: var(--node);
+  border-color: var(--node);
+  background: var(--port);
 }
 :root body #view #cards article .port:hover {
-  background: var(--port);
+  background: var(--focus);
 }
 :root
   body
@@ -3405,7 +3403,7 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   color: var(--key);
 }
 :root body #view #cards article .title > svg {
-  color: var(--key);
+  color: var(--ntype);
 }
 :root body #cards .workNode .prepHeading label {
   color: var(--muted);

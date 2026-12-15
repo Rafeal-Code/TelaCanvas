@@ -1255,6 +1255,7 @@ function fileNumberHtml(n) {
   if (consumers.length !== 1) return consumers.length ? "<small>编号见各生成节点</small>" : "";
   const target = consumers[0];
   const pics = imagesForNode(store.current, target);
+  if (pics.length < 2) return "";
   const idx = pics.indexOf(n);
   return `<select class="fileNumber" title="调整图像编号" data-change="order-pic" data-node="${target.id}" data-from="${idx}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), idx)}</select>`;
 }
@@ -1262,6 +1263,10 @@ function fileNumberHtml(n) {
 function pictureStripHtml(n) {
   const pics = imagesForNode(store.current, n);
   if (!pics.length || !["video", "image", "mie", "swap"].includes(n.k)) return "";
+  if (pics.length === 1) {
+    const ref = pics[0];
+    return `<div class="pictures oneRef"><div><img data-ref="${esc(ref.id)}" src="${esc(ref.url)}" alt=""><button data-action="jump" data-node="${esc(ref.id)}" aria-label="定位参考素材 picture1" title="定位参考素材 · ${esc(ref.path)}">picture1</button></div></div>`;
+  }
   return (
     '<div class="pictures">' +
     pics
@@ -1747,7 +1752,7 @@ function kindLabel(n) {
 }
 
 function nodeTitle(text, type, id, menu) {
-  return `<div class="title">${icon(glyph[menu] || "box")}<div class="titles"><b>${esc(text)}</b><span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${
+  return `<div class="title">${icon(glyph[menu] || "box")}<div class="titles" title="${esc(text)} · ${esc(type)}"><b>${esc(text)}</b><span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${
     menu === "gen"
       ? actionBtn("details", "细节", "sliders-horizontal", { node: id })
       : `<button title="节点操作" data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button>`
@@ -1776,11 +1781,11 @@ function cardHtml(n, band) {
   }</div>`;
   const versions = g ? takeCount(n) : 0;
   const foot = g
-    ? `<div class="status"></div><div class="pressure"></div><div class="nodeActions">${
+    ? `<div class="status"></div><div class="nodeActions">${
         n.url
           ? `<div class="resultActions">${actionBtn("open-result", "查看结果", "external-link", { node: id })}</div>`
           : ""
-      }${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"></button></div>`
+      }${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}">${icon("sparkles")}<span></span></button></div>`
     : "";
   const body =
     k === "text"
@@ -1799,12 +1804,12 @@ function cardHtml(n, band) {
                 : k === "hd"
                   ? f("target_mp", "目标 MP") + f("denoise", "降噪强度")
                   : ""
-          }</div>${pixelNote(
+          }</div><div class="nodeMeta">${pixelNote(
             n,
             ["hd", "image", "video", "mie", "seedvr"].includes(k)
               ? { hd: "target_mp", image: "megapixels", seedvr: "resolution" }[k] || "mp"
               : "",
-          )}${pictureStripHtml(n)}${chainHtml(n)}${foot}`;
+          )}${pictureStripHtml(n)}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
 
   const titleText = n.shot || names[k];
   return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k)}${body}${
@@ -1880,11 +1885,12 @@ function status(n, deferIcons = false) {
     syncBox?.remove();
   }
   if (n.submissionId && !n.busy) {
-    runBtn.textContent = "核对提交结果";
+    runBtn.lastElementChild.textContent = "核对提交结果";
+    runBtn.classList.add("tracking");
     runBtn.title = "仅查询上次提交，不会重复生成";
     return;
   }
-  runBtn.textContent = n.busy
+  const label = n.busy
     ? "正在检查…"
     : n.job
       ? n.syncUnknown
@@ -1899,6 +1905,9 @@ function status(n, deferIcons = false) {
           : n.k === "mie"
             ? "生成预览"
             : "开始生成";
+  const caption = runBtn.lastElementChild;
+  if (caption.textContent !== label) caption.textContent = label;
+  runBtn.classList.toggle("tracking", Boolean(n.busy || n.job));
   runBtn.title = n.busy
     ? "正在检查任务状态，完成前不能重复提交"
     : n.job
@@ -2254,10 +2263,13 @@ countMark.hidden = true;
 document.body.append(countMark);
 
 function reflectSelection() {
+  let generators = 0;
   for (const a of document.querySelectorAll("#cards article")) {
+    if (a.classList.contains("gen")) generators++;
     a.classList.toggle("focus", marked.has(a.id) || a.id === selected);
     a.classList.toggle("current", a.id === selected);
   }
+  $("#cards").classList.toggle("solo", generators === 1 && !selected && !marked.size);
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
 }

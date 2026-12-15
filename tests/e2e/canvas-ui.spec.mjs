@@ -46,7 +46,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.addInitScript(
       ({ nodes, theme }) => {
-        if (!localStorage.telaBoards) localStorage.setItem(
+        if (nodes && !localStorage.telaBoards) localStorage.setItem(
           "telaBoards",
           JSON.stringify({ index: 0, boards: [{ title: "咖啡馆 · 镜头 01", x: 30, y: 40, z: 0.86, nodes }] }),
         );
@@ -124,6 +124,57 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(v.wire, "rgb(124, 138, 156)", "light wire deepened");
     eq(v.port, "rgb(111, 125, 144)", "light port deepened");
   }, { theme: "light" });
+
+  await caseRun("新画布留出节点间距，旧项目不移动", async page => {
+    await page.locator("#cards .gen .pressure summary").first().waitFor({ timeout: 5000 });
+    const measure = () => page.evaluate(() => {
+      const text = document.querySelector(".promptNode");
+      const file = document.querySelector(".fileNode");
+      const card = document.querySelector("article.gen");
+      const controls = [...card.querySelectorAll(":scope > .row > div")];
+      return {
+        gap: file.offsetTop - text.offsetTop - text.offsetHeight,
+        y: window.telaCanvas.getNode(file.id).y,
+        columns: controls.length,
+        rows: new Set(controls.map(field => field.offsetTop)).size,
+        filled: getComputedStyle(card.querySelector(".run")).backgroundColor,
+      };
+    });
+    const first = await measure();
+    ok(first.gap >= 24, "模板的提示词和素材有留白");
+    eq(first.columns, 3, "视频生成三项快捷参数");
+    eq(first.rows, 1, "快捷参数在同一行");
+    eq(first.filled, "rgb(10, 132, 255)", "默认唯一生成操作高亮");
+    await page.evaluate(() => {
+      const api = window.telaCanvas;
+      api.getNode(document.querySelector(".fileNode").id).y = 236;
+      api.draw();
+    });
+    const old = await measure();
+    eq(old.y, 236, "既有坐标保持不变");
+    ok(old.gap >= 8, "旧默认布局的卡片也不重叠");
+  }, {width: 1366, height: 768, nodes: null});
+
+  await caseRun("单图缩略图可定位，连接多图后可以重新排序", async page => {
+    const strip = page.locator("#v1 .pictures");
+    eq(await strip.locator("select").count(), 0, "只有一个编号时不显示下拉框");
+    eq(await page.locator("#f1 .fileNumber").count(), 0, "素材端也收起单一选项");
+    const thumb = await strip.locator("img").boundingBox();
+    ok(thumb?.width > 0, "显示单图预览");
+    await page.mouse.click(thumb.x + thumb.width / 2, thumb.y + thumb.height / 2);
+    eq(await page.locator("#cards article.current").getAttribute("id", { timeout: 2000 }), "f1", "点击缩略图定位原素材");
+    await page.evaluate(() => {
+      const api = window.telaCanvas;
+      const ref = { ...api.getNode("f1"), id: "f2", path: "next.png", y: 760 };
+      api.getNode("v1").links.push(ref.id);
+      api.setNodes([...api.getBoard().nodes, ref]);
+      api.draw();
+    });
+    eq(await strip.locator("select").count(), 2, "两张参考图各有编号");
+    eq(await page.locator("#f1 .fileNumber").count(), 1, "素材端同步恢复编号");
+    await strip.locator("select").first().selectOption("1");
+    eq(await strip.locator("img").first().getAttribute("data-ref"), "f2", "调整编号同步到预览顺序");
+  });
 
   await caseRun("节点按用途命名并带类型行", async (page) => {
     const titles = await page.$$eval("#cards article .titles", (list) =>
