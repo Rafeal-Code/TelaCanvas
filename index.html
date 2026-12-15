@@ -64,15 +64,17 @@
       <div id="cards"></div>
     </div>
   </main>
-  <div id="backendHint" hidden>
-    <span id="backendHintText">Tela Studio 未连接 · 仍可编辑画布</span>
-    <button data-action="guide-setup">去配置</button>
-    <button data-action="retry-backend">重试</button>
-    <button class="closeHint" data-action="dismiss-backend" aria-label="关闭提示">
-      <i data-lucide="x"></i>
-    </button>
+  <div id="canvasNotices">
+    <div id="backendHint" hidden>
+      <span id="backendHintText">Tela Studio 未连接 · 仍可编辑画布</span>
+      <button data-action="guide-setup">去配置</button>
+      <button data-action="retry-backend">重试</button>
+      <button class="closeHint" data-action="dismiss-backend" aria-label="关闭提示">
+        <i data-lucide="x"></i>
+      </button>
+    </div>
+    <section id="importIssues" aria-label="导入未完成" hidden></section>
   </div>
-  <section id="importIssues" aria-label="导入未完成" hidden></section>
   <div class="canvasTools">
   <nav aria-label="画布工具栏">
     <button class="dark" title="添加节点" data-action="menu">

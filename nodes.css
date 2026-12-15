@@ -391,12 +391,26 @@
 }
 
 /* reference card */
-#importIssues:not([hidden]) {
+#canvasNotices:has(#importIssues:not([hidden])) {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
   position: absolute;
   z-index: var(--z-header);
   top: calc(var(--space-14) + var(--space-2));
   right: var(--space-4);
   width: min(28em, calc(100vw - var(--space-8)));
+}
+#canvasNotices:has(#importIssues:not([hidden])) #backendHint {
+  position: static;
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+#canvasNotices:has(#importIssues:not([hidden])) #backendHintText {
+  flex: 1;
+  min-width: var(--space-14);
+}
+#importIssues:not([hidden]) {
   max-height: 30dvh;
   overflow: auto;
   background: var(--glass);
@@ -405,10 +419,7 @@
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow);
 }
-#backendHint:not([hidden]) + #importIssues {
-  margin-top: var(--space-14);
-}
-body:has(nav[data-side="top"]) #importIssues:not([hidden]) {
+body:has(nav[data-side="top"]) #canvasNotices:has(#importIssues:not([hidden])) {
   top: calc(var(--space-14) + var(--space-12) + var(--space-6));
 }
 .importIssue {
@@ -432,6 +443,7 @@ body:has(nav[data-side="top"]) #importIssues:not([hidden]) {
   white-space: nowrap;
   color: var(--warning);
 }
+.importIssue strong[aria-busy="true"] { color: var(--ink); }
 .importIssue span {
   display: block;
   font-size: var(--text-xs);
@@ -445,7 +457,7 @@ body:has(nav[data-side="top"]) #importIssues:not([hidden]) {
   border-radius: var(--radius-md);
 }
 .importIssue [data-action="retry-import"] {
-  background: var(--selected);
+  background: var(--accent-soft);
   color: var(--key-text);
 }
 #cards article.fileNode > :is(.media, .drop) {
@@ -461,6 +473,41 @@ body:has(nav[data-side="top"]) #importIssues:not([hidden]) {
 #cards article.fileNode > .drop {
   aspect-ratio: auto;
   min-height: 96px;
+}
+#cards :is(.fileNode > .media, .pictures img, .prepThumb :is(video, img))[hidden] {
+  display: none;
+}
+#cards .fileUnavailable:not([hidden]), #cards .missingThumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--media);
+  color: var(--warning);
+  font-size: var(--text-sm);
+  aspect-ratio: 16 / 9;
+  width: 100%;
+}
+#cards .fileUnavailable small {
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+#cards .fileUnavailable button, #cards .fileUnavailable:not([hidden]) + .fileFoot button {
+  padding: var(--space-1) var(--space-2);
+  min-height: var(--space-8);
+  font-size: var(--text-sm);
+  color: var(--key-text);
+  background: var(--accent-soft);
+}
+:root body #cards .fileUnavailable button:hover,
+:root body #cards .fileUnavailable:not([hidden]) + .fileFoot button:hover,
+:root body .importIssue [data-action="retry-import"]:hover {
+  outline: thin solid var(--key-text);
 }
 .fileFoot {
   display: flex;

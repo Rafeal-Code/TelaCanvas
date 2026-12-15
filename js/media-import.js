@@ -36,7 +36,7 @@ export function createMediaImports({ store, upload, commit, refresh, notify }) {
   async function run(batch) {
     if (!batch || batch.busy || batch.index !== store.db.index) return;
     batch.busy = true;
-    if (batch.problem) refresh();
+    refresh();
     const results = [];
     const failed = [];
     let problem = "";
@@ -90,7 +90,6 @@ export function createMediaImports({ store, upload, commit, refresh, notify }) {
       if (!files.length) return;
       const { db } = store;
       supersede(anchor);
-      notify("正在导入…");
       const batch = {
         id: ++nextId, db, index: db.index, placement,
         anchorId: anchor?.id, kind: anchor?.k, path: anchor?.path, url: anchor?.url,
@@ -105,6 +104,6 @@ export function createMediaImports({ store, upload, commit, refresh, notify }) {
       batches.clear();
       refresh();
     },
-    issues: () => Array.from(batches.values()).filter(b => b.problem && b.index === store.db.index),
+    issues: () => Array.from(batches.values()).filter(b => b.index === store.db.index),
   };
 }

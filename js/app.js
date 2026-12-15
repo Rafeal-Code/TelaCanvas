@@ -169,6 +169,7 @@ function optionsHtml(obj, val) {
 let toastTimer;
 function toast(msg) {
   const elToast = $("#toast");
+  delete elToast.dataset.importNotice;
   elToast.textContent = msg;
   elToast.hidden = false;
   clearTimeout(toastTimer);
@@ -1164,6 +1165,59 @@ function mediaHtml(u) {
   return `<${tag} class="media" controls src="${esc(u)}"></${tag}>`;
 }
 
+function fileMediaHtml(n) {
+  if (!n.path && !n.url) {
+    return `<button class="drop" data-action="pick" data-node="${n.id}">${icon("upload")}点击或拖入素材<small>图片 · 视频 · 音频</small></button>`;
+  }
+  const name = String(n.path || n.url).split(/[\\/]/).pop();
+  return `${mediaHtml(n.url)}
+    <div class="fileUnavailable" ${n.url ? "hidden" : ""}>
+      ${icon("file-question")}<strong>素材预览不可用</strong>
+      <small>检查服务连接或文件位置，<br>也可拖入素材库文件重新关联。</small>
+      ${n.url ? actionBtn("reload-file", "刷新预览", "refresh-cw", { node: n.id }) : ""}
+    </div>
+    <div class="fileFoot"><span title="${esc(n.path)}">${esc(name)}</span><button data-action="pick" data-node="${n.id}">${n.url ? "替换" : "重新关联"}</button></div>`;
+}
+
+// A decode error can mean a temporary outage. Preserve the saved reference.
+function showFileError(media, failed) {
+  const card = media.closest(".fileNode");
+  if (!card) return;
+  media.hidden = failed;
+  card.querySelector(".fileUnavailable").hidden = !failed;
+  card.querySelector(".fileFoot button").textContent = failed ? "重新关联" : "替换";
+}
+
+$("#cards").addEventListener("error", e => {
+  const media = e.target;
+  if (media.hidden) return;
+  if (media.matches(".fileNode > .media")) showFileError(media, true);
+  else if (media.matches(".pictures img, .prepThumb img, .prepThumb video")) {
+    media.hidden = true;
+    const opener = media.closest(".prepThumb");
+    if (opener) opener.append("无法预览");
+    else media.insertAdjacentHTML("afterend", `<button class="missingThumb" data-action="jump" data-node="${esc(media.dataset.ref)}">无法预览<br>定位素材</button>`);
+  }
+}, true);
+
+function reloadFile(id) {
+  const node = get(id);
+  if (node?.k !== "file" || !node.url) return;
+  const media = el(node)?.querySelector(".media");
+  if (!(media instanceof HTMLImageElement || media instanceof HTMLMediaElement)) return;
+  showFileError(media, false);
+  media.src = node.url;
+  for (const thumb of document.querySelectorAll("#cards .pictures img[hidden], #cards .prepThumb :is(img,video)[hidden]")) {
+    if (!(thumb instanceof HTMLImageElement || thumb instanceof HTMLVideoElement)) continue;
+    const opener = thumb.closest(".prepThumb");
+    if ((thumb.dataset.ref || opener?.getAttribute("data-node")) !== id) continue;
+    if (opener) opener.replaceChildren(thumb);
+    else thumb.parentElement.querySelector(".missingThumb")?.remove();
+    thumb.hidden = false;
+    thumb.src = node.url;
+  }
+}
+
 function fieldHtml(n, k, label, values) {
   const v = n.p[k] ?? statusStore.schema[n.k]?.[k]?.default ?? "";
   const attrs = `data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
@@ -1196,7 +1250,7 @@ function pictureStripHtml(n) {
     pics
       .map(
         (a, i) =>
-          `<div title="${esc(a.path)}"><img src="${esc(a.url)}"><select title="调整引用顺序" data-change="order-pic" data-node="${n.id}" data-from="${i}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), i)}</select></div>`,
+          `<div title="${esc(a.path)}"><img data-ref="${esc(a.id)}" src="${esc(a.url)}"><select title="调整引用顺序" data-change="order-pic" data-node="${n.id}" data-from="${i}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), i)}</select></div>`,
       )
       .join("") +
     "</div>"
@@ -1712,11 +1766,7 @@ function cardHtml(n, band) {
     k === "text"
       ? `<textarea placeholder="描述主体、动作、场景和镜头…" data-input="node-prop" data-node="${id}" data-prop="text"></textarea>${writerButtonsHtml(n)}`
       : k === "file"
-        ? `${mediaHtml(n.url) || `<button class="drop" data-action="pick" data-node="${id}">${icon("upload")}点击或拖入素材<small>图片 · 视频 · 音频</small></button>`}${
-            n.url
-              ? `<div class="fileFoot"><span>${esc(String(n.path || "").split(/[\\/]/).pop())}</span><button data-action="pick" data-node="${id}">替换</button></div>`
-              : ""
-          }`
+        ? fileMediaHtml(n)
         : `${mediaHtml(n.url) || emptyMedia}<div class="row">${
             ["image", "video", "mie"].includes(k)
               ? f("aspect", "画幅", ["16:9", "9:16", "1:1", "4:3", "3:4"]) +
@@ -2431,7 +2481,10 @@ function pick(id) {
 }
 
 const mediaImports = createMediaImports({
-  store, commit: commitFiles, refresh: renderImportIssues, notify: toast,
+  store, commit: commitFiles, refresh: renderImportIssues, notify(message) {
+    toast(message);
+    $("#toast").dataset.importNotice = "1";
+  },
   upload: async file => {
     const form = new FormData();
     form.append("file", file);
@@ -2444,15 +2497,16 @@ function renderImportIssues() {
   const box = $("#importIssues");
   const issues = mediaImports.issues();
   box.hidden = !issues.length;
+  if (issues.length && $("#toast").dataset.importNotice) $("#toast").hidden = true;
   box.innerHTML = issues.map(batch => {
     const count = batch.items.length;
     const names = batch.items.map(item => item.file.name).join("、");
     const title = count === 1 ? names : count + " 项素材";
     return `<div class="importIssue">
-      <div role="status"><strong title="${esc(names)}">${esc(title)}${batch.busy ? " · 正在导入" : " 未导入"}</strong>
-        <span>${batch.busy ? "仅重试未导入的素材" : esc(batch.problem)}</span></div>
-      <button data-action="retry-import" data-idx="${batch.id}" ${batch.busy ? "disabled" : ""}>重试导入</button>
-      <button aria-label="放弃重试" title="放弃重试" data-action="dismiss-import" data-idx="${batch.id}" ${batch.busy ? "disabled" : ""}>${icon("x")}</button>
+      <div role="status"><strong aria-busy="${batch.busy}" title="${esc(names)}">${batch.busy ? "正在导入" : "未导入"} · ${esc(title)}</strong>
+        <span>${batch.busy ? "" : esc(batch.problem)}</span></div>
+      ${batch.problem ? `<button data-action="retry-import" data-idx="${batch.id}" ${batch.busy ? "disabled" : ""}>重试导入</button>
+      <button aria-label="放弃重试" title="放弃重试" data-action="dismiss-import" data-idx="${batch.id}" ${batch.busy ? "disabled" : ""}>${icon("x")}</button>` : ""}
     </div>`;
   }).join("");
   if (issues.length) icons();
@@ -3889,7 +3943,7 @@ function putAsset(i, e) {
   snapshot();
   const dest = e && get(e.target.closest("article")?.id);
   const n =
-    dest?.k === "file" && !dest.path
+    dest?.k === "file" && (!dest.path || el(dest)?.querySelector(".fileUnavailable:not([hidden])"))
       ? dest
       : createNode(
           "file",
@@ -3910,6 +3964,7 @@ function putAsset(i, e) {
     }
     B.nodes.push(n);
   }
+  if (n === dest) mediaImports.supersede(dest);
   Object.assign(n, { url: a.url, path: a.path });
   selected = n.id;
   store.notify("put-asset");
@@ -4934,6 +4989,7 @@ document.addEventListener("click", (e) => {
     case "dismiss-backend": backendHintDismissed = true; return renderCanvasHints();
     case "place-node": return placeNode(arg);
     case "pick": return pick(nodeId);
+    case "reload-file": return reloadFile(nodeId);
     case "pick-from-menu": dismissChoices(); return pick(nodeId);
     case "run": return toggleNode(nodeId);
     case "recheck-job": return recheckJob(nodeId);
