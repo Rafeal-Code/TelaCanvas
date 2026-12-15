@@ -11,10 +11,10 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
   dialog.innerHTML = '<div class="title"><strong id="takeTitle"></strong>' +
     '<span class="takeSummary" aria-live="polite"></span><div class="sp"></div>' +
     '<button aria-label="关闭" title="关闭 (Esc)" data-action="close-dialog">×</button></div>' +
-    '<div class="takePanes"></div>' +
+    '<div class="takePanes"></div><small role="status"></small>' +
     '<div class="takeHeading"><strong>生成参数</strong>' +
     '<button aria-pressed="false">仅看差异</button></div>' +
-    '<table aria-label="版本参数"></table><small role="status"></small>';
+    '<table aria-label="版本参数"></table>';
   dialog.querySelector("strong").textContent = list.length > 1 ? "比较版本" : "生成版本";
   const heading = dialog.querySelector(".takeHeading");
   const filter = heading.querySelector("button");
@@ -22,7 +22,7 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
   filter.onclick = () => filter.setAttribute("aria-pressed", String(filter.getAttribute("aria-pressed") !== "true"));
   const status = dialog.querySelector("small");
   status.textContent = blocked() ? "任务进行中，结束后可切换版本或复用参数。" :
-    "切换版本不影响剪辑台已选片段。复用参数后，需要手动开始生成。";
+    "剪辑台未指定版本的片段会跟随切换，已指定的保持原版。复用参数不会启动生成。";
   function commit(index, reuse) {
     if (blocked() || takeList(node).length !== list.length) {
       status.textContent = "任务或版本已变化，请稍后重新打开。";
@@ -37,17 +37,19 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
     const keys = new Set(params.flatMap(p => Object.keys(p)));
     const value = (key, v) => {
       if (v === undefined) return "未记录";
+      if (v === "") return "空值";
       if (key === "seed" && v === -1) return "随机";
       if (typeof v === "boolean") return v ? "是" : "否";
       if (Array.isArray(v)) return v.map(x => x.file + " × " + x.strength + " · " + x.mode).join("、") || "无";
-      return v;
+      return String(v);
     };
     let differences = 0;
     const rows = [...keys].map(k => {
-      const different = params.length > 1 && JSON.stringify(params[0][k]) !== JSON.stringify(params[1][k]);
+      const cells = params.map(p => value(k, p[k]));
+      const different = cells.length > 1 && cells[0] !== cells[1];
       if (different) differences++;
       return '<tr' + (different ? ' class="changed"' : "") + '><th scope="row">' +
-        esc(labels[k] || k) + "</th>" + params.map(p => "<td>" + esc(value(k, p[k])) + "</td>").join("") + "</tr>";
+        esc(labels[k] || k) + "</th>" + cells.map(text => "<td>" + esc(text) + "</td>").join("") + "</tr>";
     });
     const table = dialog.querySelector("table");
     table.hidden = !rows.length;

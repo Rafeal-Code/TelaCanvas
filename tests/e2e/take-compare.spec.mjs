@@ -4,7 +4,8 @@ import { artifactPath } from "./artifacts.mjs";
 
 const takes = [0, 1, 2].map(i => ({
   path: "frame" + i + ".png", url: "/frames/" + i + ".png",
-  params: { seed: i + 13, steps: 6 + i, aspect: "16:9", megapixels: "4mp", token: "secret" },
+  params: { seed: i + 13, steps: i === 1 ? "8" : 6 + i, aspect: "16:9", megapixels: "4mp", token: "secret",
+    ...(i === 1 ? { checkpoint: "", cfg: 0 } : {}) },
   verdict: ["构图完整", "山脊偏暗", "保留远景"][i],
 }));
 const frame = i => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360">' +
@@ -55,6 +56,17 @@ export async function runTakeCompareSuite({ base, chromePath }) {
       eq(await pair.count(), 2, "只加载所选两版");
       const b = right.locator("select");
       eq(await b.evaluate(el => el === document.activeElement), true, "打开后聚焦对照版本");
+      eq(await dialog.locator("tr.changed th").allTextContents(), ["随机种子", "模型", "引导强度"],
+        "数字与等值的数字文本不重复标为差异");
+      eq(await dialog.locator("tr.changed td").allTextContents(), ["15", "14", "未记录", "空值", "未记录", "0"],
+        "未记录、空值和零彼此区分");
+      eq(await dialog.locator(".takeSummary").textContent(), "3 项参数不同", "计数与显示结果一致");
+      eq(await dialog.getByRole("status").textContent(),
+        "剪辑台未指定版本的片段会跟随切换，已指定的保持原版。复用参数不会启动生成。",
+        "说明未指定版本时切换的影响");
+      eq(await dialog.evaluate(d => d.querySelector('[role="status"]').getBoundingClientRect().bottom <=
+        d.getBoundingClientRect().bottom), true, "长参数表前能看到切换影响");
+      await shot("mixed-values");
       await page.keyboard.press("Space");
       await page.keyboard.press("Home");
       await page.keyboard.press("Enter");
