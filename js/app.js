@@ -112,7 +112,7 @@ import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } 
 import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, mediaPaths, parseBackup, saveLabel } from "./persistence.js";
 import { createWireRenderer } from "./wires.js";
 import { createMediaImports, linkImportedFile, replaceFileMedia } from "./media-import.js";
-import { activeHistoryJobs, historyDate as dateOf, loadHistory } from "./history.js";
+import { activeHistoryJobs, createHistoryActions, historyDate as dateOf, historyPath, loadHistory } from "./history.js";
 import { jobFeedback } from "./job-feedback.js";
 import { visiblePoll } from "./visible-poll.js";
 import { createCardRenderer, createIconRenderer } from "./card-renderer.js";
@@ -4380,6 +4380,7 @@ function paintHistory(limit = 24, recycle = false) {
     html += `<div class="historyNotice ${historyIssues.length ? "incomplete" : ""}"><span role="status">${message}</span>` +
       actionBtn("reload-history", historyIssues.length ? "重试" : "刷新", "refresh-cw") + "</div>";
   }
+  html += '<div class="historyActivity" role="status"></div>';
   let prev = "";
   if (recycle) {
     html +=
@@ -4402,7 +4403,7 @@ function paintHistory(limit = 24, recycle = false) {
         html += `${prev ? "</div>" : ""}<h3>${key}</h3><div class="historyItems">`;
         prev = key;
       }
-      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}" ${!r.path || deletedItems === null ? "disabled" : ""}>${icon("trash-2")}</button></div></div>`;
+      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
     });
     if (prev) html += "</div>";
     if (records.length > limit) {
@@ -4413,11 +4414,32 @@ function paintHistory(limit = 24, recycle = false) {
   panel.classList.add("historyView");
   panel.querySelector(recycle ? ".histBack button" : ".histBar select").focus({ preventScroll: true });
   panel.classList.toggle("matrix", grid && !recycle);
+  syncHistoryActions();
   updateHistoryJobs();
   if (limit > 24) panel.scrollTop = oldScroll;
 }
 
-async function restoreTake(i) {
+const historyActions = createHistoryActions(syncHistoryActions);
+
+function syncHistoryActions() {
+  const activity = panel.querySelector(".historyActivity");
+  if (!activity || panel.hidden) return;
+  activity.textContent = historyActions.messages().join(" · ");
+  const tools = panel.querySelectorAll('[data-action="drop-asset"], [data-action="reuse-record"], [data-action="restore-asset"], [data-action="restore-take"]');
+  for (const button of tools) {
+    if (!(button instanceof HTMLButtonElement)) continue;
+    const { action, idx } = button.dataset;
+    const file = (action === "restore-asset" ? deletedItems : records)[idx];
+    button.disabled = historyActions.busy(file) ||
+      (action === "drop-asset" && (!file.path || deletedItems === null));
+  }
+}
+
+function restoreTake(i) {
+  return historyActions.run(records[i], "正在复原画布…", () => restoreTakeBoard(i));
+}
+
+async function restoreTakeBoard(i) {
   const r = records[i];
   let task;
   try {
@@ -4479,6 +4501,7 @@ async function restoreTake(i) {
 
 function reuseRecord(i, asText = false) {
   const r = records[i];
+  if (!asText && historyActions.busy(r)) return;
   const B = store.current;
   snapshot();
   const n = createNode(asText ? "text" : "file", Math.max(0, ...B.nodes.map((x) => x.x)) + 480, 0, [], uid);
@@ -4496,31 +4519,29 @@ async function dropAsset(i) {
   const path = r?.path;
   if (!isBoardWriter() || saveFailed) return toast("请在已保存最新修改的画布页中管理文件");
   if (!path || typeof path !== "string") return toast("未找到原文件");
-  const norm = (p) => p?.replaceAll("\\", "/").toLowerCase();
-  if (mediaPaths(store.db.boards).some(p => norm(p) === norm(path))) {
+  if (deletedItems === null || historyActions.busy(r)) return;
+  if (mediaPaths(store.db.boards).some(p => historyPath(p) === historyPath(path))) {
     return toast("画布仍在使用此文件，请先移除对应节点或结果");
   }
   if (!confirm(`将真实文件移入 Canvas 回收区？原生历史记录仍会保留，外部引用暂时失效。\n${path}`)) {
     return;
   }
-  return moveHistoryAsset({ path });
+  return historyActions.run(r, "正在移入回收区…", () => moveHistoryAsset({ path }));
 }
 
 function restoreAsset(i) {
   if (!isBoardWriter()) return toast("请在可保存的画布页中恢复文件");
-  return moveHistoryAsset({ restore: deletedItems[i].id });
+  const file = deletedItems[i];
+  return historyActions.run(file, "正在恢复原文件…", () => moveHistoryAsset({ restore: file.id }));
 }
 
 async function moveHistoryAsset(payload) {
-  const list = deletedItems;
-  const buttons = panel.querySelectorAll('[data-action="drop-asset"],[data-action="restore-asset"]');
-  for (const btn of buttons) btn.setAttribute("disabled", "");
   try {
     await prod("trash", payload);
   } catch {
     toast("暂时无法确认回收操作，请核对文件");
   }
-  if (panel.hidden || !panel.classList.contains("historyView") || deletedItems !== list || historyRequest) return;
+  if (panel.hidden || !panel.classList.contains("historyView")) return;
   return historyPanel(historyLimit, !!panel.querySelector(".histBack"));
 }
 

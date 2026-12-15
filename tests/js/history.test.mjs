@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activeHistoryJobs, loadHistory } from "../../js/history.js";
+import { activeHistoryJobs, createHistoryActions, loadHistory } from "../../js/history.js";
 import { mediaPaths } from "../../js/persistence.js";
 
 const studio = "/t/api/history?limit=500";
@@ -55,4 +55,20 @@ test("activity across boards distinguishes pending, queued and unknown jobs, and
   assert.deepEqual(activeHistoryJobs(boards, {}).map(j => [j.index, j.id, j.status]),
     [[0, "v", "排队中"], [1, "v", "提交待确认"], [1, "w", "状态未知"], [1, "d", "生成中 35%"]]);
   assert.deepEqual(mediaPaths(boards).sort(), ["D:/movie.mp4", "D:/old.mp4", "D:/second.mp4"]);
+});
+
+test("history moves block only the same file until settled, including after a rejected operation", async () => {
+  const actions = createHistoryActions(() => {});
+  const file = { path: "D:/A.mp4" };
+  const otherView = { path: "d:\\a.mp4" };
+  const hold = Promise.withResolvers();
+  const moving = actions.run(file, "moving", () => hold.promise);
+  assert.equal(actions.busy(otherView), true);
+  assert.deepEqual(actions.messages(), ["moving"]);
+  await actions.run(otherView, "duplicate", () => assert.fail("same path"));
+  assert.equal(await actions.run({ path: "D:/B.mp4" }, "independent", () => 7), 7);
+  hold.reject(Error("offline"));
+  await assert.rejects(moving, /offline/);
+  assert.equal(actions.busy(file), false);
+  assert.equal(await actions.run(otherView, "retry", () => 9), 9);
 });

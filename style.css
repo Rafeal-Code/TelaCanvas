@@ -2466,6 +2466,20 @@ body:has(aside.historyView:not([hidden])) #backendHint {
   white-space: nowrap;
   color: var(--key-text);
 }
+.historyActivity:not(:empty) {
+  margin-block: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  color: var(--ink);
+  background: var(--accent-soft);
+}
+:root body .historyView button:disabled {
+  cursor: not-allowed;
+  color: var(--muted);
+  background: transparent;
+  opacity: 0.55;
+}
 .historyUnavailable {
   display: grid;
   place-items: center;

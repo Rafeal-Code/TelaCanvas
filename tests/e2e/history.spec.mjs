@@ -28,8 +28,8 @@ export async function runHistorySuite({ base, chromePath }) {
     return p;
   };
   const shot = (p, name) => p.screenshot({ path: artifactPath("screenshots/history-" + name + ".png") });
-  const output = name => ({ items: [{ id: name, result_url: "/movie.png", title: name,
-    result: { path: "D:/renders/" + name + ".png" }, prompt: "prompt-" + name }] });
+  const output = name => ({ items: [{ id: name, kind: "video", result_url: "/movie.mp4", title: name,
+    result: { path: "D:/renders/" + name + ".mp4" }, prompt: "prompt-" + name }] });
   const studio = u => u.origin === base && u.pathname === "/t/api/history";
   const btn = 'header [data-action="history-panel"]';
   const reload = '[data-action="reload-history"]';
@@ -39,6 +39,8 @@ export async function runHistorySuite({ base, chromePath }) {
     const p = await open(390, 730, "dark");
     let mode = "offline";
     const trash = [];
+    const leave = Promise.withResolvers();
+    const restore = Promise.withResolvers();
     const moves = [];
     await p.route(base + "/t/api/status", r => r.fulfill(offline));
     await p.route(studio, r => r.fulfill(mode === "offline" ? offline :
@@ -48,9 +50,10 @@ export async function runHistorySuite({ base, chromePath }) {
     }));
     await p.route(base + "/m/api/sessions/lost", r => r.fulfill({ status: 500, json: {} }));
     await p.route(base + "/prod/catalog", r => r.fulfill(mode === "catalog" ? offline : { json: { items: [], trash } }));
-    await p.route(base + "/prod/trash", r => {
+    await p.route(base + "/prod/trash", async r => {
       const data = r.request().postDataJSON();
       moves.push(data);
+      await (data.restore ? restore : leave).promise;
       if (data.restore) trash.pop();
       else trash.push({ id: "A", path: data.path });
       return r.fulfill({ json: {} });
@@ -83,13 +86,38 @@ export async function runHistorySuite({ base, chromePath }) {
     eq(await p.locator("aside.historyView").evaluate(el => el.scrollWidth <= el.clientWidth), true, "矩阵窄屏无横向滚动");
     await p.locator(".historyUnavailable").waitFor();
     await shot(p, "grid");
-    p.once("dialog", d => d.accept());
-    await p.locator('[data-action="drop-asset"]').click();
+    p.on("dialog", d => d.accept());
+    const drop = p.locator('[data-action="drop-asset"]');
+    const reuse = p.locator('[data-action="reuse-record"]');
+    const moving = p.waitForRequest(base + "/prod/trash");
+    await drop.click();
+    await moving;
+    await p.locator('[data-change="history-mode"]').selectOption("flow");
+    eq(await drop.isDisabled(), true, "切换布局不能重复回收");
+    eq(await reuse.isDisabled(), true, "回收中禁止复用文件");
+    eq(await p.locator('[data-action="restore-take"]').isDisabled(), true, "回收中禁止复原为新画布");
+    eq(await p.locator(".historyActivity").innerText(), "正在移入回收区…", "提示未完成的回收操作");
+    eq(await p.locator('[data-action="reuse-prompt"]').isEnabled(), true, "仍可使用文字提示词");
+    await p.locator(reload).click();
+    eq(await drop.isDisabled(), true, "刷新记录仍按路径识别回收中的文件");
+    await drop.dispatchEvent("click");
+    await reuse.dispatchEvent("click");
+    eq(await p.evaluate(() => window.telaCanvas.getBoard().nodes.length), 1, "待回收文件未写入画布");
+    await shot(p, "moving");
+    leave.resolve();
     await p.getByRole("button", { name: "回收区 1" }).click();
-    eq(await p.locator("aside.historyView p").innerText(), "雾中列车.png", "回收的是所选文件");
-    await p.locator('[data-action="restore-asset"]').click();
+    eq(await p.locator("aside.historyView p").innerText(), "雾中列车.mp4", "回收的是所选文件");
+    const undo = p.locator('[data-action="restore-asset"]');
+    const restoring = p.waitForRequest(base + "/prod/trash");
+    await undo.click();
+    await restoring;
+    await p.getByRole("button", { name: "返回", exact: true }).click();
+    await p.getByRole("button", { name: "回收区 1" }).click();
+    eq(await undo.isDisabled(), true, "重新进入回收区不重复恢复");
+    await undo.dispatchEvent("click");
+    restore.resolve();
     await p.getByText("回收区为空").waitFor();
-    eq(moves, [{ path: "D:/renders/雾中列车.png" }, { restore: "A" }], "仅发生模拟移动与恢复");
+    eq(moves, [{ path: "D:/renders/雾中列车.mp4" }, { restore: "A" }], "仅发生模拟移动与恢复");
     await p.getByRole("button", { name: "返回", exact: true }).click();
     eq(await p.locator(".take").count(), 1, "恢复后重新可见");
     await p.keyboard.press("Escape");
@@ -121,7 +149,7 @@ export async function runHistorySuite({ base, chromePath }) {
     eq(await race.evaluate(() => window.telaCanvas.getBoard().nodes.at(-1).text), "prompt-新", "索引与屏幕一致");
     eq(await race.locator(".take small").getAttribute("title"), "新", "旧响应不能重绘");
     await race.evaluate(() => {
-      window.telaCanvas.getBoard().nodes[0].workflowTakes = { image: { takes: [{ path: "d:/RENDERS/新.png" }] } };
+      window.telaCanvas.getBoard().nodes[0].workflowTakes = { image: { takes: [{ path: "d:/RENDERS/新.mp4" }] } };
     });
     let confirmations = 0;
     race.on("dialog", d => { confirmations++; return d.dismiss(); });

@@ -84,13 +84,12 @@ export async function loadHistory(request, projects = "", signal = undefined) {
     issues.push(`Mie 有 ${mie.value.missing} 个会话读取失败`);
   }
   const trash = catalog.status === "fulfilled" ? catalog.value.trash : null;
-  const norm = path => typeof path === "string" ? path.replaceAll("\\", "/").toLowerCase() : "";
-  const removed = new Set((trash || []).map(item => norm(item.path)).filter(Boolean));
+  const removed = new Set((trash || []).map(item => historyPath(item.path)).filter(Boolean));
   const records = [
     ...(studio.status === "fulfilled" ? studio.value : []),
     ...(mie.status === "fulfilled" ? mie.value.records : []),
     ...(catalog.status === "fulfilled" ? catalog.value.items : []),
-  ].filter(record => !removed.has(norm(record.path))).sort((a, b) => historyDate(b) - historyDate(a));
+  ].filter(record => !removed.has(historyPath(record.path))).sort((a, b) => historyDate(b) - historyDate(a));
   return { records, trash, issues };
 }
 
@@ -106,4 +105,31 @@ export function activeHistoryJobs(boards, names) {
         status: title + percent,
       };
     }));
+}
+
+
+export function historyPath(path) {
+  return typeof path === "string" ? path.replaceAll("\\", "/").toLowerCase() : "";
+}
+
+// Records are replaced on refresh. Their paths remain stable across layout changes.
+export function createHistoryActions(sync) {
+  const pending = new Map();
+  const key = file => historyPath(file.path) || file.url;
+  return {
+    busy: file => pending.has(key(file)),
+    messages: () => [...new Set(pending.values())],
+    async run(file, message, action) {
+      const path = key(file);
+      if (pending.has(path)) return;
+      pending.set(path, message);
+      try {
+        sync();
+        return await action();
+      } finally {
+        pending.delete(path);
+        sync();
+      }
+    },
+  };
 }
