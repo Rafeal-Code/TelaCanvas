@@ -1545,6 +1545,21 @@ function prepWorkspaceHtml(n, b, area) {
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
 }
 
+// A number field commits on blur, between pointerdown and click or during Tab.
+// Keep its row mounted so the browser can deliver the gesture to the next control.
+function syncClipTrims(card, cut) {
+  const buttons = card.querySelectorAll(".timeline button");
+  const rows = card.querySelectorAll(".clipList .shotRow");
+  for (const [i, clip] of clipList(cut).entries()) {
+    const width = String(Math.max(0.5, (clip.end || 5) - clip.start));
+    if (buttons[i].style.flexGrow !== width) buttons[i].style.flex = width;
+    for (const field of rows[i].querySelectorAll('input[data-change="trim-clip"]')) {
+      const value = String(clip[field.dataset.prop] ?? "");
+      if (field !== document.activeElement && field.value !== value) field.value = value;
+    }
+  }
+}
+
 function clipRowHtml(cut, clip, i) {
   const src = get(clip.id);
   const takes = takeList(src);
@@ -1559,7 +1574,7 @@ function clipRowHtml(cut, clip, i) {
     <button title="预览${label}" aria-label="预览${label}" data-action="preview-clip" ${attrs}>${icon("play")}${i + 1}</button>
     ${["start", "end"].map(k => {
       const field = k === "start" ? "入点" : "出点";
-      return `<input type="number" min="0" step=".1" placeholder="片尾" title="${field}（秒）" aria-label="${label}${field}（秒）" value="${clip[k] ?? ""}" data-change="trim-clip" ${attrs} data-prop="${k}">`;
+      return `<input type="number" min="0" step=".1" placeholder="片尾" title="${field}（秒）" aria-label="${label}${field}（秒）" data-change="trim-clip" ${attrs} data-prop="${k}">`;
     }).join("")}
     <div class="clipVersion">${pick}${verdict ? `<small class="takeVerdict" title="${esc(verdict)}">${esc(verdict)}</small>` : ""}</div>
     <button title="上移${label}" aria-label="上移${label}" data-action="move-clip" ${attrs} ${i ? "" : "disabled"}>${icon("arrow-up")}</button>
@@ -1599,7 +1614,7 @@ function workCardHtml(n, band, grip) {
       `<canvas width="400" height="232"></canvas><input aria-label="旋转视角" type="range" min="0" max="360" value="${n.angle ?? 35}" data-input="scene-angle" data-node="${id}"><div class="workBtns">${b("layout", "AI 布景", "box")}${b("blend", "保存 .blend", "download")}</div>`;
   } else {
     const clips = clipList(n);
-    body = `<div class="port in"></div>${mediaHtml(n.url) || "<small>将已生成的视频连入左侧端口</small>"}<div class="timeline">${clips.map((c, i) => `<button style="flex:${Math.max(0.5, (c.end || 5) - c.start)}" data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
+    body = `<div class="port in"></div>${mediaHtml(n.url) || "<small>将已生成的视频连入左侧端口</small>"}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${b("render", "导出 MP4", "download")}</div>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
   return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
@@ -1799,6 +1814,7 @@ function draw() {
   for (const node of B.nodes) {
     if (node.k !== "text" && !isSpecial(node.k)) continue;
     const card = el(node);
+    if (node.k === "cut") syncClipTrims(card, node);
     for (const field of card.querySelectorAll('textarea[data-input="node-prop"]')) {
       if (!(field instanceof HTMLTextAreaElement)) continue;
       const value = node[field.dataset.prop] ?? "";
@@ -5092,7 +5108,7 @@ document.addEventListener("change", async (e) => {
       n.trims[a] ??= {};
       n.trims[a][prop] = target.value === "" ? null : Number(target.value);
       store.notify("trim-clip");
-      return draw();
+      return syncClipTrims(el(n), n);
     }
     case "take-ref": {
       const n = get(nodeId);
