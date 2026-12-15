@@ -31,6 +31,87 @@ export const NODE_GLYPHS = {
   upscale: "expand",
 };
 
+// Official Studio and Mie workflow names. The parameter value is what the
+// backend receives; the title and accepts text are what the canvas shows.
+export const WORKFLOW_GROUPS = [
+  {
+    id: "video",
+    kind: "video",
+    label: "Tela 视频",
+    param: "video_submode",
+    defaultValue: "standard",
+    workflows: [
+      { id: "standard", kind: "video", value: "standard", label: "文生 / 单图", title: "Tela 视频（文生 / 单图）", accepts: "可接 1 图 · 0 视频 · 0 音频参考" },
+      { id: "multiref", kind: "video", value: "multiref", label: "多参合拍", title: "Tela 视频（多参合拍）", accepts: "可接 9 图 · 16 视频 · 16 音频参考" },
+      { id: "fl2va", kind: "video", value: "fl2va", label: "首尾帧", title: "Tela 视频（首尾帧）", accepts: "可接 2 图（首/尾帧）· 0 视频 · 0 音频参考" },
+      { id: "inpaint", kind: "video", value: "inpaint", label: "局部重绘", title: "Tela 视频（局部重绘）", accepts: "可接 6 图 · 1 视频 · 1 音频参考" },
+      { id: "shots", kind: "video", value: "shots", label: "故事板", title: "Tela 视频（故事板）", accepts: "可接 9 图 · 16 视频 · 16 音频参考" },
+      { id: "extend", kind: "video", value: "extend", label: "视频续写", title: "Tela 视频（视频续写）", accepts: "可接 0 图 · 1 视频 · 0 音频参考" },
+      { id: "dub", kind: "video", value: "dub", label: "无损配音", title: "Tela 视频（无损配音）", accepts: "可接 0 图 · 1 视频 · 0 音频参考" },
+    ],
+  },
+  {
+    id: "image",
+    kind: "image",
+    label: "Tela 图片",
+    param: "image_submode",
+    defaultValue: "standard",
+    workflows: [
+      { id: "standard", kind: "image", value: "standard", label: "文生 / 多图参考", title: "Tela 图片（文生 / 多图参考）", accepts: "可接 9 图 · 0 视频 · 0 音频参考" },
+      { id: "inpaint", kind: "image", value: "inpaint", label: "局部重绘 / FaceFix", title: "Tela 图片（局部重绘 / FaceFix）", accepts: "可接 9 图（1 原图 / 2 遮罩）· 0 视频 · 0 音频参考" },
+    ],
+  },
+  {
+    id: "mie",
+    label: "Mie 二阶段",
+    param: null,
+    workflows: [
+      { id: "preview", kind: "mie", label: "低清预览抽卡", title: "Mie 预览抽卡（低清预览）", accepts: "可接 9 图 · 0 视频 · 0 音频参考" },
+      { id: "refine", kind: "hd", label: "高清重建（二采）", title: "Mie 高清重建（二采）", accepts: "可接 0 图 · 1 条 Mie 预览 · 0 音频参考" },
+    ],
+  },
+];
+
+const WORKFLOW_BY_GROUP = new Map(WORKFLOW_GROUPS.map((group) => [group.id, group]));
+const WORKFLOW_GROUP_BY_KIND = new Map();
+for (const group of WORKFLOW_GROUPS) {
+  if (group.kind) WORKFLOW_GROUP_BY_KIND.set(group.kind, group);
+  for (const workflow of group.workflows) {
+    if (!group.kind) WORKFLOW_GROUP_BY_KIND.set(workflow.kind, group);
+  }
+}
+
+export function workflowGroup(id) {
+  return WORKFLOW_BY_GROUP.get(String(id)) || null;
+}
+
+export function workflowForKind(kind) {
+  return WORKFLOW_GROUP_BY_KIND.get(kind) || null;
+}
+
+export function workflowForNode(node) {
+  const group = workflowForKind(node?.k);
+  if (!group) return null;
+  if (!group.param) {
+    return group.workflows.find((workflow) => workflow.kind === node.k) || group.workflows[0] || null;
+  }
+  const value = node.p?.[group.param] ?? group.defaultValue;
+  return (
+    group.workflows.find((workflow) => workflow.value === value) ||
+    group.workflows.find((workflow) => workflow.value === group.defaultValue) ||
+    group.workflows[0] ||
+    null
+  );
+}
+
+export function workflowTitle(node) {
+  return workflowForNode(node)?.title || "";
+}
+
+export function workflowHint(node) {
+  return workflowForNode(node)?.accepts || "";
+}
+
 export const DEFAULT_VIDEO_SIZE_KEYS = ["0.38", "0.5", "0.98", "1.5", "2.0"];
 
 export const BASE_SCENE_BOXES = [

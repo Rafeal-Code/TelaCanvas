@@ -117,7 +117,11 @@ export async function runHistorySuite({ base, chromePath }) {
     await undo.dispatchEvent("click");
     restore.resolve();
     await p.getByText("回收区为空").waitFor();
-    eq(moves, [{ path: "D:/renders/雾中列车.mp4" }, { restore: "A" }], "仅发生模拟移动与恢复");
+    eq(
+      moves,
+      [{ path: "D:/renders/雾中列车.mp4", taskId: "雾中列车", source: "studio" }, { restore: "A" }],
+      "仅发生模拟移动与恢复",
+    );
     await p.getByRole("button", { name: "返回", exact: true }).click();
     eq(await p.locator(".take").count(), 1, "恢复后重新可见");
     let task = { id: "另一个任务", params: { prompt: "其他内容" } };
@@ -190,6 +194,82 @@ export async function runHistorySuite({ base, chromePath }) {
     await q.close();
     eq(errors, [], "没有未处理异常");
     pass("跨画布队列进度与跳转");
+
+    const bulk = await open(1366, 768, "light");
+    const bulkTrash = [];
+    const bulkPurged = [];
+    const records = ["甲", "乙"].map((name) => ({
+      id: "task-" + name,
+      kind: "video",
+      result_url: "/" + name + ".mp4",
+      title: name,
+      created_at: "2026-12-15T10:00:00",
+      result: { path: "D:/renders/" + name + ".mp4" },
+    }));
+    const bulkMoves = [];
+    await bulk.route((u) => u.origin === base && u.pathname === "/t/api/history", (r) =>
+      r.fulfill({ json: { items: records } }),
+    );
+    await bulk.route("**/t/api/history/*", (r) =>
+      r.fulfill({ json: { ok: true } }),
+    );
+    await bulk.route(base + "/m/api/sessions", (r) => r.fulfill({ json: [] }));
+    await bulk.route(base + "/prod/catalog", (r) =>
+      r.fulfill({ json: { items: [], trash: bulkTrash, purged: bulkPurged } }),
+    );
+    await bulk.route(base + "/prod/trash", async (r) => {
+      const data = r.request().postDataJSON();
+      bulkMoves.push(data);
+      if (Array.isArray(data.items)) {
+        const moved = data.items.map((item, i) => ({
+          id: "bulk-" + bulkTrash.length + "-" + i,
+          path: item.path,
+          name: item.path.split("/").pop(),
+          taskId: item.taskId,
+          source: item.source,
+        }));
+        bulkTrash.push(...moved);
+        return r.fulfill({ json: { moved, missing: [], errors: [] } });
+      }
+      if (Array.isArray(data.restore)) {
+        const restored = bulkTrash.filter((item) => data.restore.includes(item.id));
+        for (const item of restored) bulkTrash.splice(bulkTrash.indexOf(item), 1);
+        return r.fulfill({ json: { restored, errors: [] } });
+      }
+      if (Array.isArray(data.purge)) {
+        const purged = bulkTrash.filter((item) => data.purge.includes(item.id));
+        for (const item of purged) {
+          bulkTrash.splice(bulkTrash.indexOf(item), 1);
+          if (item.path) bulkPurged.push(item.path);
+        }
+        return r.fulfill({ json: { purged, errors: [] } });
+      }
+      return r.fulfill({ json: {} });
+    });
+    await bulk.goto(base);
+    await bulk.locator(btn).click();
+    await bulk.locator('.take input[data-change="history-pick"]').nth(0).check();
+    await bulk.locator('.take input[data-change="history-pick"]').nth(1).check();
+    eq(await bulk.locator(".histBulk").isVisible(), true, "多选后出现批量操作栏");
+    eq(await bulk.locator(".histBulk span").innerText(), "已选 2 项", "显示已选数量");
+    await bulk.locator('[data-action="trash-selected"]').click();
+    await bulk.waitForFunction(() => document.querySelectorAll("aside.historyView .take").length === 0);
+    eq(bulkMoves[0]?.items?.length, 2, "一次请求移入全部所选");
+    await bulk.getByRole("button", { name: "回收区 2" }).click();
+    eq(await bulk.locator(".trashItem").count(), 2, "回收区列出两项");
+    await bulk.locator('.trashItem input[data-change="trash-pick"]').first().check();
+    await bulk.locator('[data-action="restore-selected"]').click();
+    await bulk.waitForFunction(() => document.querySelectorAll("aside.historyView .trashItem").length === 1);
+    eq(bulkMoves[1]?.restore?.length, 1, "批量恢复只提交所选");
+    await bulk.locator('.trashItem input[data-change="trash-pick"]').first().check();
+    await bulk.locator('[data-action="purge-selected"]').click();
+    await bulk.getByText("回收区为空").waitFor();
+    eq(bulkMoves[2]?.purge?.length, 1, "批量永久删除只提交所选");
+    eq(bulkPurged.length, 1, "永久删除后记录路径进入已清理集合");
+    await bulk.getByRole("button", { name: "返回", exact: true }).click();
+    await bulk.waitForFunction(() => document.querySelectorAll("aside.historyView .take").length === 1);
+    await bulk.close();
+    pass("历史多选移入回收区，回收区多选恢复与永久删除");
     return counts;
   } finally {
     await browser.close();

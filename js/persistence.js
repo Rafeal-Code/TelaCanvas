@@ -58,6 +58,8 @@ export const MEDIA_FIELDS = Object.freeze([
     "mask_path",
     "input_path",
     "ref_mask",
+    "dub_video",
+    "extend_clip",
   ]);
 
 export function mediaPaths(boards) {

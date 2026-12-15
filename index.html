@@ -90,6 +90,9 @@
     ><button title="添加提示词" aria-label="添加提示词" data-action="add" data-arg="text">
       <i data-lucide="type"></i><span class="dockLabel">提示词</span>
     </button>
+    <button id="deleteSelected" title="删除所选节点" aria-label="删除所选节点" data-action="remove-selected" hidden>
+      <i data-lucide="trash-2"></i><span class="dockLabel">删除所选</span>
+    </button>
     <hr />
     <button title="撤销 (Ctrl+Z)" aria-label="撤销" data-action="undo"><i data-lucide="undo-2"></i><span class="dockLabel">撤销</span></button
     ><button title="重做 (Ctrl+Y)" aria-label="重做" data-action="redo"><i data-lucide="redo-2"></i><span class="dockLabel">重做</span></button
@@ -137,6 +140,7 @@
   <dialog id="native"></dialog>
   <dialog id="writer"></dialog>
   <dialog id="memory"></dialog>
+  <dialog id="storyInfo"></dialog>
   <div id="choices" hidden></div>
   <div id="toast" role="status" hidden></div>
   <input

@@ -26,9 +26,13 @@ PACKAGES: dict[str, tuple[str, str]] = {
         "sfumato-ai/tela/releases/download/v0.5.20/tela-windows-x86_64.zip",
         "5d75428e4c04ff92f2f535a30825bc18baa607284d01f0b460bff7813f8e86f9",
     ),
+    "engine_studio": (
+        "sfumato-ai/tela/releases/download/v0.5.21/tela-windows-x86_64.zip",
+        "5070637e50f69696ae19f60f13c9c3c858047b8c7a573b9738405f701bc98f30",
+    ),
     "studio": (
-        "panxxpan/Tela-H3-Studio/archive/refs/tags/v0.4.15.zip",
-        "5eb02bac6e66012e8cee9de523b0b52b3ea0c6e6968d466ccaf8a756f801095b",
+        "panxxpan/Tela-H3-Studio/archive/refs/tags/v0.5.0.zip",
+        "e2f6be03da4a097044d50b2d4ba6e294ae8a2eebae7335c80e6d8a1e58791643",
     ),
     "comfy": (
         "Comfy-Org/ComfyUI/archive/refs/tags/v0.43.0.zip",
@@ -361,7 +365,10 @@ class SetupManager:
                 )
                 (dest / "extra_model_paths.yaml").write_text(cfg, encoding="utf8")
 
-            safe_unpack_zip(self.fetcher.fetch("engine", source, self._progress), runtime)
+            safe_unpack_zip(
+                self.fetcher.fetch("engine_studio" if kind == "studio" else "engine", source, self._progress),
+                runtime,
+            )
             if not (runtime / "bin/tela.exe").is_file():
                 raise RuntimeError("引擎目录结构不匹配")
             (dest / ".canvas-installing").write_text(kind, encoding="utf8")

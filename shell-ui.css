@@ -135,6 +135,15 @@
     background: var(--action-hover);
     color: var(--actionText);
   }
+  & .canvasTools nav > button#deleteSelected {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 10%, transparent);
+  }
+  & .canvasTools nav > button#deleteSelected:is(:hover, :focus-visible, :active) {
+    color: var(--danger);
+    background: color-mix(in srgb, var(--danger) 18%, transparent);
+  }
+  & .canvasTools nav > button#deleteSelected[hidden] { display: none; }
   & .canvasTools #hint {
     position: fixed;
     inset: auto auto var(--dock-gap) var(--dock-gap);
@@ -211,6 +220,9 @@
       padding-inline: var(--space-4);
     }
     & .canvasTools nav:is([data-side="bottom"], [data-side="top"]) .dark .dockLabel {
+      display: inline;
+    }
+    & .canvasTools nav:is([data-side="bottom"], [data-side="top"]) #deleteSelected .dockLabel {
       display: inline;
     }
   }

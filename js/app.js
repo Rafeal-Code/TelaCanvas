@@ -22,6 +22,7 @@ import {
   MOTION_OPTIONS,
   NODE_GLYPHS,
   NODE_NAMES,
+  WORKFLOW_GROUPS,
   PAINT_DEFAULTS,
   PAINT_GROUPS,
   PAINT_KEYS,
@@ -52,6 +53,11 @@ import {
   repairLegacyBoard,
   toggleConnection,
   validateClipEdits,
+  workflowForKind,
+  workflowForNode,
+  workflowGroup,
+  workflowHint,
+  workflowTitle,
 } from "./board-graph.js";
 import {
   DirectorEngine,
@@ -762,6 +768,15 @@ function pixelsText(n, k, v) {
 }
 
 function pixelOption(n, k, x) {
+  const workflowLabel = (() => {
+    for (const group of WORKFLOW_GROUPS) {
+      if (group.param !== k) continue;
+      const workflow = group.workflows.find((item) => item.value === x);
+      if (workflow) return workflow.label;
+    }
+    return "";
+  })();
+  if (workflowLabel) return esc(workflowLabel);
   const [value, extra] = String(pixelsText(n, k, x)).split("（");
   return esc(value) + (extra ? `<span>（${esc(extra)}</span>` : "");
 }
@@ -888,6 +903,8 @@ function modalStart(id, title, html) {
 
 const nodePicker = $("#nodePicker");
 const addButton = toolbar.querySelector('[data-action="menu"]');
+const deleteSelected = toolbar.querySelector("#deleteSelected");
+let pickerGroup = null;
 
 function positionPicker() {
   const dock = toolbar.getBoundingClientRect();
@@ -905,17 +922,72 @@ function positionPicker() {
   nodePicker.style.top = Math.max(gap, Math.min(top, innerHeight - nodePicker.offsetHeight - gap)) + "px";
 }
 
+function pickerEntries() {
+  const anchors = new Map();
+  const covered = new Set();
+  for (const group of WORKFLOW_GROUPS) {
+    const anchor = group.kind || group.workflows[0]?.kind;
+    if (anchor) anchors.set(anchor, group);
+    for (const workflow of group.workflows) covered.add(workflow.kind);
+  }
+  const entries = [];
+  for (const kind of Object.keys(names)) {
+    const group = anchors.get(kind);
+    if (group) {
+      entries.push({ group: group.id });
+    } else if (!covered.has(kind)) {
+      entries.push({ kind });
+    }
+  }
+  return entries;
+}
+
+function renderNodePicker(groupId = null, focus = true) {
+  const group = groupId ? workflowGroup(groupId) : null;
+  if (group) {
+    pickerGroup = group.id;
+    nodePicker.innerHTML =
+      `<button class="pickerBack" data-action="picker-back" title="返回节点列表" aria-label="返回节点列表">${icon("arrow-left")}返回</button>` +
+      `<small class="pickerTitle">${esc(group.label)} · 选择工作流</small>` +
+      group.workflows
+        .map((workflow) =>
+          actionBtn("insert-node", workflow.title, glyph[workflow.kind] || "box", {
+            arg: workflow.kind,
+            workflow: `${group.id}/${workflow.id}`,
+          }),
+        )
+        .join("");
+  } else {
+    pickerGroup = null;
+    nodePicker.innerHTML = pickerEntries()
+      .map((entry) => {
+        if (entry.group) {
+          const item = workflowGroup(entry.group);
+          const anchor = item.kind || item.workflows[0]?.kind;
+          return actionBtn("picker-group", `${item.label} ›`, glyph[anchor] || "box", { arg: item.id });
+        }
+        return actionBtn("insert-node", names[entry.kind], glyph[entry.kind] || "box", { arg: entry.kind });
+      })
+      .join("");
+  }
+  icons();
+  if (focus) {
+    const first = nodePicker.querySelector("button");
+    if (first instanceof HTMLButtonElement) {
+      first.autofocus = true;
+      first.focus({ preventScroll: true });
+    }
+  }
+  requestAnimationFrame(() => {
+    if (nodePicker.matches(":popover-open")) positionPicker();
+  });
+}
+
 nodePicker.addEventListener("beforetoggle", event => {
   if (event.newState !== "open") return;
   dismissChoices();
   togglePositions(false);
-  nodePicker.innerHTML = Object.keys(names)
-    .map(k => actionBtn("insert-node", names[k], glyph[k] || "box", { arg: k })).join("");
-  icons();
-  nodePicker.firstElementChild.autofocus = true;
-  requestAnimationFrame(() => {
-    if (nodePicker.matches(":popover-open")) positionPicker();
-  });
+  renderNodePicker();
 });
 nodePicker.addEventListener("focusout", e => {
   if (e.relatedTarget && !nodePicker.contains(e.relatedTarget)) nodePicker.hidePopover();
@@ -925,7 +997,7 @@ nodePicker.addEventListener("keydown", e => {
   const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -2, ArrowDown: 2 }[e.key];
   if (!step) return;
   e.preventDefault();
-  const buttons = Array.from(nodePicker.children);
+  const buttons = Array.from(nodePicker.querySelectorAll("button"));
   buttons.at((buttons.indexOf(e.target) + step) % buttons.length)?.focus();
 });
 
@@ -1115,7 +1187,7 @@ function placeNearControl(n, pointer, source) {
   persistAndCheck();
 }
 
-function addNode(k, pointer) {
+function addNode(k, pointer, workflow = "") {
   if (k === "file") return pick();
   const B = store.current;
   snapshot();
@@ -1127,6 +1199,9 @@ function addNode(k, pointer) {
     a && (isGen({ k }) || k === "cut" || k === "story") && isAllowedConnection(a, k) ? [a.id] : [],
     uid,
   );
+  const group = workflow ? workflowGroup(String(workflow).split("/")[0]) : null;
+  const picked = group?.workflows.find((item) => item.id === String(workflow).slice(group.id.length + 1));
+  if (group?.param && picked) n.p[group.param] = picked.value;
   while (B.nodes.some((m) => Math.abs(m.x - n.x) < 340 && Math.abs(m.y - n.y) < 215)) {
     n.y += 260;
   }
@@ -1138,20 +1213,27 @@ function addNode(k, pointer) {
   else fit();
 }
 
-function removeNode(id) {
-  const target = get(id);
-  if (!target) return;
-  if (target.batch) return toast("请先结束托管");
-  if (target.submissionId) return toast("请先核对任务提交结果");
-  if (target.job || target.busy) return toast("请先取消任务");
+function removeNodes(ids) {
+  const targets = [...new Set(ids)].map(get).filter(Boolean);
+  if (!targets.length) return;
+  if (targets.some((n) => n.batch)) return toast("请先结束托管");
+  if (targets.some((n) => n.submissionId)) return toast("请先核对任务提交结果");
+  if (targets.some((n) => n.job || n.busy)) return toast("请先取消任务");
   snapshot();
-  store.current.nodes = store.current.nodes.filter((n) => n.id !== id);
+  const gone = new Set(targets.map((n) => n.id));
+  store.current.nodes = store.current.nodes.filter((n) => !gone.has(n.id));
   store.current.nodes.forEach((n) => {
-    n.links = n.links.filter((x) => x !== id);
+    n.links = n.links.filter((x) => !gone.has(x));
   });
-  if (panel.dataset.node === id && panel.classList.contains("editor")) panel.hidden = true;
+  if (gone.has(panel.dataset.node) && panel.classList.contains("editor")) panel.hidden = true;
+  if (selected && gone.has(selected)) selected = undefined;
+  for (const id of gone) marked.delete(id);
   store.notify("remove");
   draw();
+}
+
+function removeNode(id) {
+  removeNodes([id]);
 }
 
 function duplicateNode(id) {
@@ -1729,7 +1811,7 @@ function prepWorkspaceHtml(n, b, area) {
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
-    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}<div class="sp"></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${b("auto", "启动托管", "play")}${n.batch ? b("continue", "批准并继续", "check") + b("end", "结束托管", "square") : ""}${b("scene", "搭建场景", "box")}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
     <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
@@ -1786,26 +1868,13 @@ function workCardHtml(n, band, grip) {
     actionBtn("work", t, i, { node: id, work: fn, arg });
   const area = (k, h, rows) =>
     `<textarea rows="${rows}" aria-label="${k === "idea" ? "创作方向" : "修改意见"}" placeholder="${h}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`;
-  const check = (k, t, def = false) =>
-    `<label><input type="checkbox" ${(n[k] ?? def) ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="${k}"> ${t}</label>`;
 
+  const storyShots = n.k === "story" ? childrenOf(n, get) : [];
   let body = "";
   if (n.k === "story") {
-    const shots = childrenOf(n, get);
     body =
       prepWorkspaceHtml(n, b, area) +
-      `<details class="skillInfo"><summary>导演技能 · 剧本拆解　已启用</summary><pre>${esc(Object.values(STORY_SKILL).join("\n\n"))}</pre></details>` +
-      `${n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""}
-      <details ${shots.length || n.batch ? "open" : ""}><summary>托管与审核 · ${shots.length} 镜</summary>
-      <div class="workBtns">${check("scriptGate", "剧本确认", true)}${check("shotGate", "逐镜确认", true)}${check("reviewAI", "AI 抽帧审片")}${check("hd", "SeedVR2 超分")}${check("cutGate", "导出前确认", true)}</div>
-      <div class="chainMode">${check("chainMode", "接镜模式")}<small>会锁死镜头运动，且与角色表多参考互斥</small></div>
-      ${shots
-        .map(
-          (a, i) =>
-            `<div class="shotRow"><input type="checkbox" ${a.skip ? "" : "checked"} ${n.batch && !n.batch.selecting ? "disabled" : ""} data-change="shot-skip" data-node="${id}" data-shot="${a.id}">${actionBtn("jump", a.shot, "focus", { node: a.video })}${actionBtn("prioritize", "前移", "arrow-up", { node: id, idx: i })}${b("single", "单镜", "play", a.id)}</div>`,
-        )
-        .join("")}
-      </details><div class="workBtns">${b("auto", "启动托管", "play")}${n.batch ? b("continue", "批准并继续", "check") + b("end", "结束托管", "square") : ""}${b("scene", "搭建场景", "box")}</div>`;
+      (n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : "");
   } else if (n.k === "scene") {
     body =
       area("idea", "场景描述，例如一条街道两侧是高低不同的楼房", 3) +
@@ -1814,7 +1883,41 @@ function workCardHtml(n, band, grip) {
     const clips = clipList(n);
     body = `<div class="port in"></div>${mediaHtml(n.url) || (clips.length ? `<small>已连接 ${clips.length} 段 · 点击编号预览</small>` : "<small>将已生成的视频连入左侧端口</small>")}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${actionBtn("check-export", "导出检查", "list-checks", { node: id })}${b("render", "导出 MP4", "download")}</div><small class="exportCheck" role="status"></small>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
   }
-  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
+  const titleExtra = n.k === "story"
+    ? actionBtn("story-skill-info", "导演技能", "book-open", { node: id }) +
+      actionBtn("story-review-info", `托管审核 · ${storyShots.length}`, "list-checks", { node: id })
+    : "";
+  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
+}
+
+function storySkillInfo() {
+  modalStart(
+    "storyInfo",
+    "导演技能 · 剧本拆解",
+    `<p class="storyInfoLead">已启用。拆镜时按以下规则补全剧本与镜头。</p><pre class="storySkillText">${esc(Object.values(STORY_SKILL).join("\n\n"))}</pre>`,
+  );
+}
+
+function storyReviewInfo(id) {
+  const n = get(id);
+  if (!n || n.k !== "story") return;
+  const shots = childrenOf(n, get);
+  const check = (k, t, def = false) =>
+    `<label><input type="checkbox" ${(n[k] ?? def) ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="${k}"> ${t}</label>`;
+  const b = (fn, t, i = "chevron-right", arg) =>
+    actionBtn("work", t, i, { node: id, work: fn, arg });
+  modalStart(
+    "storyInfo",
+    `托管与审核 · ${shots.length} 镜`,
+    `<div class="workBtns">${check("scriptGate", "剧本确认", true)}${check("shotGate", "逐镜确认", true)}${check("reviewAI", "AI 抽帧审片")}${check("hd", "SeedVR2 超分")}${check("cutGate", "导出前确认", true)}</div>
+    <div class="chainMode">${check("chainMode", "接镜模式")}<small>会锁死镜头运动，且与角色表多参考互斥</small></div>
+    ${shots
+      .map(
+        (a, i) =>
+          `<div class="shotRow"><input type="checkbox" ${a.skip ? "" : "checked"} ${n.batch && !n.batch.selecting ? "disabled" : ""} data-change="shot-skip" data-node="${id}" data-shot="${a.id}">${actionBtn("jump", a.shot, "focus", { node: a.video })}${actionBtn("prioritize", "前移", "arrow-up", { node: id, idx: i })}${b("single", "单镜", "play", a.id)}</div>`,
+      )
+      .join("") || "<p>还没有镜头。</p>"}`,
+  );
 }
 
 function kindLabel(n) {
@@ -1836,8 +1939,8 @@ function kindLabel(n) {
   return String(n.k || "").toUpperCase();
 }
 
-function nodeTitle(text, type, id, menu, kind = menu) {
-  return `<div class="title">${icon(glyph[kind] || "box")}<div class="titles" title="${esc(text)} · ${esc(type)}"><b>${esc(text)}</b><span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${
+function nodeTitle(text, type, id, menu, kind = menu, hint = "", extra = "") {
+  return `<div class="title">${icon(glyph[kind] || "box")}<div class="titles" title="${esc(text)} · ${esc(type)}"><b>${esc(text)}</b>${hint ? `<span class="nodeRefs">${esc(hint)}</span>` : ""}<span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${extra}${
     menu === "gen"
       ? actionBtn("details", "细节", "sliders-horizontal", { node: id })
       : `<button title="节点操作" data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button>`
@@ -1898,8 +2001,8 @@ function cardHtml(n, band, pictures) {
               : "",
           )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
 
-  const titleText = n.shot || names[k];
-  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k)}${body}${
+  const titleText = n.shot || workflowTitle(n) || names[k];
+  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k, workflowHint(n))}${body}${
     k === "file" ? fileNumberHtml(n, pictures) : ""
   }${
     g
@@ -2386,6 +2489,10 @@ function reflectSelection() {
   else if (!primary) runGlyph.remove();
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
+  deleteSelected.hidden = marked.size < 2;
+  deleteSelected.title =
+    marked.size > 1 ? `删除所选的 ${marked.size} 个节点` : "删除所选节点";
+  deleteSelected.setAttribute("aria-label", deleteSelected.title);
 
   // Copy, import and node creation can change the selection directly before draw().
   if (!editorOpen()) return;
@@ -2616,7 +2723,7 @@ window.addEventListener("keydown", (e) => {
   if (e.key === "Delete" && e.target instanceof Element && e.target.closest("nav,header,footer,#choices")) return;
   if (panel.contains(e.target) && (!editorOpen() || e.key === "Delete")) return;
   if (e.key === "Delete" && marked.size > 1) {
-    return toast("已选多项，按 Esc 退出多选后可单独删除");
+    return toast("已选多项，请用工具栏的「删除所选」一次删除");
   }
   if (e.key === "Delete" && get(selected)) removeNode(selected);
   if ((e.ctrlKey || e.metaKey) && !e.altKey && !drag && !temp) {
@@ -3326,7 +3433,7 @@ function preferences() {
     </div>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
-    <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.4.15。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
+    <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.5.0。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
   );
   preferencesDialog.setAttribute("aria-label", "全局设置");
   const tabs = preferencesDialog.querySelectorAll('[role="tab"]');
@@ -4317,6 +4424,13 @@ const PARAM_LABELS = {
   first_frame_mode: "首帧模式",
   denoise: "降噪",
   video_submode: "视频模式",
+  image_submode: "图片模式",
+  dub_video: "待配音原视频",
+  extend_clip: "前续视频片段",
+  extend_frames: "锚定帧数",
+  extend_at: "续写位置（帧）",
+  extend_no_audio: "跳过原声",
+  extend_soft: "软引导续写",
   audio_mode: "音频模式",
   text_encoder: "文本编码器",
   gpu_limit: "显存限制",
@@ -4331,7 +4445,7 @@ function groupOf(k) {
   if (/^(aspect|seconds|steps|mp|frames|seed|cfg|sampler|denoise|video_submode|megapixels|resolution|batch_size|target_mp|prompt_neg|temporal_overlap|color_correction)$/.test(k)) return 0;
   if (/lora|checkpoint|encoder|adapter|image_vae/.test(k)) return 1;
   if (/audio/.test(k)) return 4;
-  if (/ref|frame|mask|canvas|shot|role|guide/.test(k)) return 3;
+  if (/ref|frame|mask|canvas|shot|role|guide|dub|extend/.test(k)) return 3;
   if (/gpu|quant|spark|cache|cuda|vram|attention|window/.test(k)) return 5;
   if (/out|upscal|crf|pix_fmt|batch|resolution/.test(k)) return 6;
   if (/shift|knots|noise|denoise|sampl/.test(k)) return 2;
@@ -4397,7 +4511,8 @@ function controlHtml(n, k, d) {
               "custom",
             ]
           : null,
-      video_submode: ["standard", "multiref", "fl2va", "inpaint", "shots"],
+      video_submode: ["standard", "multiref", "fl2va", "inpaint", "shots", "extend", "dub"],
+      image_submode: ["standard", "inpaint"],
       audio_mode: ["generate", "forced", "custom_file", "none"],
       first_frame_mode: ["none", "ref", "first"],
       aspect: ["16:9", "9:16", "1:1", "4:3", "3:4"],
@@ -4640,6 +4755,73 @@ function closePanel() {
   }
 }
 
+function nodeWorkflowToken(n) {
+  const group = workflowForKind(n?.k);
+  if (!group) return `node/${n?.k || ""}`;
+  const workflow = workflowForNode(n);
+  return workflow ? `${group.id}/${workflow.id}` : "";
+}
+
+function workflowSelectHtml(n) {
+  const current = nodeWorkflowToken(n);
+  const covered = new Set();
+  for (const group of WORKFLOW_GROUPS) {
+    for (const workflow of group.workflows) covered.add(workflow.kind);
+  }
+  const groups = WORKFLOW_GROUPS.map((group) => {
+    const options = group.workflows
+      .map((workflow) => {
+        const value = `${group.id}/${workflow.id}`;
+        return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(workflow.title)}</option>`;
+      })
+      .join("");
+    return `<optgroup label="${esc(group.label)}">${options}</optgroup>`;
+  }).join("");
+  const leaves = Object.entries(names)
+    .slice(2)
+    .filter(([kind]) => !isSpecial(kind) && !covered.has(kind))
+    .map(([kind, label]) => {
+      const value = `node/${kind}`;
+      return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(label)}</option>`;
+    })
+    .join("");
+  return `${groups}${leaves ? `<optgroup label="其他节点">${leaves}</optgroup>` : ""}`;
+}
+
+function switchWorkflow(id, token) {
+  const raw = String(token || "");
+  const slash = raw.indexOf("/");
+  if (slash < 0) return;
+  const scope = raw.slice(0, slash);
+  const rest = raw.slice(slash + 1);
+  if (scope === "node") return switchKind(id, rest);
+  const group = workflowGroup(scope);
+  const workflow = group?.workflows.find((item) => item.id === rest);
+  if (!group || !workflow) return;
+  const kind = workflow.kind || group.kind;
+  const current = get(id);
+  if (!current) return;
+  if (current.k !== kind) {
+    switchKind(id, kind);
+    const next = get(id);
+    if (!next) return;
+    if (group.param) {
+      next.p[group.param] = workflow.value;
+      store.notify("switch-kind");
+      draw();
+    }
+    if (panel.dataset.node === id) details(id);
+    return;
+  }
+  if (group.param && current.p[group.param] !== workflow.value) {
+    snapshot();
+    current.p[group.param] = workflow.value;
+    store.notify("switch-kind");
+    draw();
+  }
+  if (panel.dataset.node === id) details(id);
+}
+
 function details(id) {
   const n = get(id);
   if (!n) return;
@@ -4648,10 +4830,7 @@ function details(id) {
   show(
     isGen(n) ? "生成属性" : `${names[k]} · 细节`,
     (isGen(n)
-      ? `<label class="workflow">工作流<select data-change="switch-kind" data-node="${id}">${optionsHtml(
-          Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
-          k,
-        )}</select></label>`
+      ? `<label class="workflow">工作流<select data-change="switch-kind" data-node="${id}">${workflowSelectHtml(n)}</select></label>`
       : "") +
       (isGen(n) ? editUIHtml(n) +
         '<section class="takeTray" aria-label="生成版本"></section>' +
@@ -4715,6 +4894,11 @@ async function inspectNode(id) {
 let records = [];
 let deletedItems = [];
 let historyIssues = [];
+let historyPicked = new Set();
+let trashPicked = new Set();
+let historyRecycle = false;
+let historyBulkBusy = false;
+let historyBulkMessage = "";
 let historyOpener = $('header [data-action="history-panel"]');
 
 function showHistory(html) {
@@ -4790,6 +4974,8 @@ async function historyPanel(limit = 24, recycle = false) {
     records = data.records;
     deletedItems = data.trash;
     historyIssues = data.issues;
+    historyPicked.clear();
+    trashPicked.clear();
     paintHistory(limit, recycle && deletedItems !== null);
   } catch (error) {
     if (signal.aborted || panel.hidden) return;
@@ -4803,13 +4989,17 @@ async function historyPanel(limit = 24, recycle = false) {
 
 function paintHistory(limit = 24, recycle = false) {
   historyLimit = limit;
+  historyRecycle = recycle;
   const oldScroll = panel.scrollTop;
   const grid = readPref("historyMode") === "grid";
   const group = readPref("historyGroup") || "day";
   const toggle = deletedItems === null ? '<button disabled>回收区不可用</button>' :
     actionBtn("toggle-recycle", recycle ? "返回" : `回收区 ${deletedItems.length}`, "archive", { recycle: recycle ? "" : "1" });
-  let html = recycle ? '<div class="histBack">' + toggle + '</div>' :
-    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${toggle}</div>`;
+  const bulk = `<div class="histBulk" hidden><span role="status"></span>${recycle
+    ? actionBtn("restore-selected", "恢复所选", "undo") + actionBtn("purge-selected", "永久删除", "trash-2")
+    : actionBtn("trash-selected", "移入回收区", "trash-2")}${actionBtn("clear-pick", "取消选择", "x")}</div>`;
+  let html = recycle ? '<div class="histBack">' + toggle + '</div>' + bulk :
+    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${toggle}</div>` + bulk;
   if (!recycle) {
     html += '<div class="historyJobs"></div>';
     const message = historyIssues.length ? historyIssues.map(esc).join(" · ") :
@@ -4820,13 +5010,13 @@ function paintHistory(limit = 24, recycle = false) {
   html += '<div class="historyActivity" role="status"></div>';
   let prev = "";
   if (recycle) {
-    html +=
-      deletedItems
-        .map(
-          (r, i) =>
-            `<p>${esc(r.path.split(/[\\/]/).pop())}</p>${actionBtn("restore-asset", "恢复原文件", "undo", { idx: i })}`,
-        )
-        .join("") || "<p>回收区为空</p>";
+    html += deletedItems.map((r, i) => {
+      const name = r.name || String(r.path || "").split(/[\\/]/).pop();
+      const preview = r.url
+        ? mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')
+        : "";
+      return `<div class="trashItem take"><label class="historyPick" title="选择"><input type="checkbox" data-change="trash-pick" data-idx="${i}" ${trashPicked.has(r.id) ? "checked" : ""} aria-label="选择 ${esc(name)}"></label>${preview}<p>${esc(name)}</p><small title="${esc(r.path)}">${esc(r.path)}</small><div class="takeTools">${actionBtn("restore-asset", "恢复原文件", "undo", { idx: i })}<button title="永久删除" aria-label="永久删除" data-action="purge-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+    }).join("") || "<p>回收区为空</p>";
   } else {
     records.slice(0, limit).forEach((r, i) => {
       const d = new Date(dateOf(r));
@@ -4840,7 +5030,9 @@ function paintHistory(limit = 24, recycle = false) {
         html += `${prev ? "</div>" : ""}<h3>${key}</h3><div class="historyItems">`;
         prev = key;
       }
-      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+      const pickable = typeof r.path === "string" && r.path && deletedItems !== null;
+      const picked = historyPicked.has(historyPath(r.path) || r.url || "");
+      html += `<div class="take"><label class="historyPick" title="${pickable ? "选择" : "此记录没有可回收的原文件"}"><input type="checkbox" data-change="history-pick" data-idx="${i}" ${picked ? "checked" : ""} ${pickable ? "" : "disabled"} aria-label="选择 ${esc(r.label)}"></label>${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
     });
     if (prev) html += "</div>";
     if (records.length > limit) {
@@ -4851,22 +5043,46 @@ function paintHistory(limit = 24, recycle = false) {
   panel.querySelector(recycle ? ".histBack button" : ".histBar select").focus({ preventScroll: true });
   panel.classList.toggle("matrix", grid && !recycle);
   syncHistoryActions();
+  updateHistoryBulk();
   updateHistoryJobs();
   if (limit > 24) panel.scrollTop = oldScroll;
 }
 
 const historyActions = createHistoryActions(syncHistoryActions);
 
+function historyKeyOf(r) {
+  return historyPath(r?.path) || r?.url || "";
+}
+
+function updateHistoryBulk() {
+  const bar = panel.querySelector(".histBulk");
+  if (!bar) return;
+  if (historyRecycle) {
+    const valid = new Set(deletedItems.map(item => item.id));
+    for (const id of [...trashPicked]) if (!valid.has(id)) trashPicked.delete(id);
+  } else {
+    const valid = new Set(records.map(historyKeyOf).filter(Boolean));
+    for (const key of [...historyPicked]) if (!valid.has(key)) historyPicked.delete(key);
+  }
+  const count = historyRecycle ? trashPicked.size : historyPicked.size;
+  bar.hidden = count === 0;
+  const label = bar.querySelector("span");
+  if (label) label.textContent = `已选 ${count} 项`;
+  for (const button of bar.querySelectorAll("button")) {
+    if (button instanceof HTMLButtonElement) button.disabled = historyBulkBusy;
+  }
+}
+
 function syncHistoryActions() {
   const activity = panel.querySelector(".historyActivity");
   if (!activity || panel.hidden) return;
-  activity.textContent = historyActions.messages().join(" · ");
-  const tools = panel.querySelectorAll('[data-action="drop-asset"], [data-action="reuse-record"], [data-action="restore-asset"], [data-action="restore-take"]');
+  activity.textContent = historyBulkBusy ? historyBulkMessage : historyActions.messages().join(" · ");
+  const tools = panel.querySelectorAll('[data-action="drop-asset"], [data-action="reuse-record"], [data-action="restore-asset"], [data-action="purge-asset"], [data-action="restore-take"]');
   for (const button of tools) {
     if (!(button instanceof HTMLButtonElement)) continue;
     const { action, idx } = button.dataset;
-    const file = (action === "restore-asset" ? deletedItems : records)[idx];
-    button.disabled = historyActions.busy(file) ||
+    const file = (action === "restore-asset" || action === "purge-asset" ? deletedItems : records)[idx];
+    button.disabled = historyBulkBusy || !file || historyActions.busy(file) ||
       (action === "drop-asset" && (!file.path || deletedItems === null));
   }
 }
@@ -4891,22 +5107,31 @@ async function restoreTakeBoard(i) {
       (p.prompt != null && typeof p.prompt !== "string")) {
     return toast("任务参数不完整，未创建画布");
   }
-  if (!["fl2va", "multiref", "standard"].includes(p.video_submode || "standard")) {
+  const submode = p.video_submode || "standard";
+  if (!["fl2va", "multiref", "standard", "dub", "extend"].includes(submode)) {
     return toast("这类任务请在原版 Studio 中复用");
   }
   const b = createBoard("video", uid, names);
   const [txt, file, v] = b.nodes;
   txt.text = p.prompt || r.text || "";
   const refs = (
-    p.video_submode === "fl2va" ? [p.first_frame, p.last_frame] : p.ref_items || []
+    submode === "fl2va"
+      ? [p.first_frame, p.last_frame]
+      : submode === "dub"
+        ? [p.dub_video]
+        : submode === "extend"
+          ? [p.extend_clip]
+          : submode === "standard"
+            ? [p.ref_image]
+            : p.ref_items || []
   ).filter(Boolean);
   if (refs.some((x) => typeof x !== "string" || !x.replaceAll("\\", "/").includes("/outputs/"))) {
     return toast("包含外部参考，请在原版 Studio 中复用");
   }
-  if (p.video_submode === "fl2va" && p.last_frame && !p.first_frame) {
+  if (submode === "fl2va" && p.last_frame && !p.first_frame) {
     return toast("仅尾帧任务请在 Studio 中复用");
   }
-  for (const k of ["first_frame", "last_frame", "ref_items", "prompt", "out_name", "batch_count"]) {
+  for (const k of ["first_frame", "last_frame", "ref_items", "ref_image", "dub_video", "extend_clip", "prompt", "out_name", "batch_count"]) {
     delete p[k];
   }
   v.p = p;
@@ -4966,24 +5191,132 @@ async function dropAsset(i) {
   if (mediaPaths(store.db.boards).some(p => historyPath(p) === historyPath(path))) {
     return toast("画布仍在使用此文件，请先移除对应节点或结果");
   }
-  if (!confirm(`将真实文件移入 Canvas 回收区？原生历史记录仍会保留，外部引用暂时失效。\n${path}`)) {
-    return;
-  }
-  return historyActions.run(r, "正在移入回收区…", () => moveHistoryAsset({ path }));
+  return historyActions.run(r, "正在移入回收区…", () =>
+    moveHistoryAsset({ path, taskId: r.taskId || "", source: r.source || "" }),
+  );
 }
 
 function restoreAsset(i) {
   if (!isBoardWriter()) return toast("请在可保存的画布页中恢复文件");
   const file = deletedItems[i];
+  if (!file) return;
   return historyActions.run(file, "正在恢复原文件…", () => moveHistoryAsset({ restore: file.id }));
 }
 
-async function moveHistoryAsset(payload) {
+async function trashSelected() {
+  if (!isBoardWriter() || saveFailed) return toast("请在已保存最新修改的画布页中管理文件");
+  if (deletedItems === null || historyBulkBusy) return;
+  const picked = records.filter(r => historyPicked.has(historyKeyOf(r)));
+  if (!picked.length) return;
+  if (picked.some(r => typeof r.path !== "string" || !r.path)) {
+    return toast("所选包含没有原文件的记录");
+  }
+  if (picked.some(r => mediaPaths(store.db.boards).some(p => historyPath(p) === historyPath(r.path)))) {
+    return toast("所选文件仍被画布使用，请先移除对应节点或结果");
+  }
+  historyBulkBusy = true;
+  historyBulkMessage = "正在移入回收区…";
+  updateHistoryBulk();
+  syncHistoryActions();
   try {
-    await prod("trash", payload);
+    const res = await prod("trash", {
+      items: picked.map(r => ({ path: r.path, taskId: r.taskId || "", source: r.source || "" })),
+    });
+    const missing = Array.isArray(res?.missing) ? res.missing : [];
+    for (const item of missing) {
+      if (item?.source === "studio" && item.taskId) {
+        await api("/t/api/history/" + encodeURIComponent(item.taskId), undefined, "DELETE").catch(() => {});
+      }
+    }
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能移入回收区`);
+    historyPicked.clear();
+    trashPicked.clear();
+    historyBulkBusy = false;
+    await historyPanel(historyLimit, false);
+  } catch (error) {
+    toast("暂时无法确认回收操作，请核对文件");
+    console.error(error);
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+}
+
+async function restoreSelected() {
+  if (historyBulkBusy) return;
+  const picked = deletedItems.filter(item => trashPicked.has(item.id));
+  if (!picked.length) return;
+  historyBulkBusy = true;
+  historyBulkMessage = "正在恢复所选…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", { restore: picked.map(item => item.id) });
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能恢复`);
+    trashPicked.clear();
+    historyBulkBusy = false;
+    await historyPanel(historyLimit, true);
+  } catch {
+    toast("暂时无法确认恢复操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+}
+
+async function purgeAssets(items) {
+  if (historyBulkBusy) return;
+  const picked = items.filter(Boolean);
+  if (!picked.length) return;
+  historyBulkBusy = true;
+  historyBulkMessage = "正在永久删除…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", { purge: picked.map(item => item.id) });
+    const purged = Array.isArray(res?.purged) ? res.purged : [];
+    for (const item of purged) {
+      if (item?.source === "studio" && item.taskId) {
+        await api("/t/api/history/" + encodeURIComponent(item.taskId), undefined, "DELETE").catch(() => {});
+      }
+    }
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能永久删除`);
+    for (const item of picked) trashPicked.delete(item.id);
+    historyBulkBusy = false;
+    await historyPanel(historyLimit, true);
+  } catch {
+    toast("暂时无法确认删除操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+}
+
+function purgeAsset(i) {
+  return purgeAssets([deletedItems[i]]);
+}
+
+function purgeSelected() {
+  return purgeAssets(deletedItems.filter(item => trashPicked.has(item.id)));
+}
+
+async function moveHistoryAsset(payload) {
+  let res;
+  try {
+    res = await prod("trash", payload);
   } catch {
     toast("暂时无法确认回收操作，请核对文件");
   }
+  const missing = Array.isArray(res?.missing) ? res.missing : [];
+  for (const item of missing) {
+    if (item?.source === "studio" && item.taskId) {
+      await api("/t/api/history/" + encodeURIComponent(item.taskId), undefined, "DELETE").catch(() => {});
+    }
+  }
+  if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能移动`);
   if (panel.hidden || !panel.classList.contains("historyView")) return;
   return historyPanel(historyLimit, !!panel.querySelector(".histBack"));
 }
@@ -4995,7 +5328,9 @@ const refreshAll = visiblePoll(async () => {
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
   queuePressure(source !== pressureSource);
   pressureSource = source;
-  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
+  const online = Boolean(studio.version && health.ok);
+  $("#health").classList.toggle("online", online);
+  $("#health").innerHTML = `<span class="dot ${online ? "online" : ""}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
   renderCanvasHints();
   return !health.ok || !studio.version;
 }, 15000);
@@ -5026,11 +5361,24 @@ function paintServices() {
   const { studio, health } = statusStore;
   const describe = info => info?.ok === false ? "未连接" :
     info?.version || (info?.ok ? "已连接" : "未连接");
+  const mark = (id, connected) => {
+    const row = document.getElementById(id)?.closest("dl > div");
+    if (!row) return;
+    row.classList.toggle("svc-online", connected);
+    row.classList.toggle("svc-offline", connected === false);
+  };
   $("#studioState").textContent = describe(studio);
   $("#mieState").textContent = describe(health.engine);
   $("#comfyState").textContent = describe(health.comfy);
+  mark("studioState", studio?.ok !== false && Boolean(studio?.version));
+  mark("mieState", health.engine?.ok === true);
+  mark("comfyState", health.comfy?.ok === true);
   const warnings = $("#serviceWarnings");
-  warnings.textContent = health.warnings?.join("\n") || "";
+  const missingModels = health.warnings || [];
+  const connected = health.comfy?.ok && health.engine?.ok;
+  warnings.textContent = missingModels.length
+    ? `${connected ? "服务已连接 · 模型缺失（影响 Mie 高清重建）：" : "Mie 未就绪："}\n${missingModels.join("\n")}`
+    : "";
   warnings.hidden = !warnings.textContent;
 }
 
@@ -5038,7 +5386,7 @@ statusStore.subscribe(paintServices);
 
 function servicesPanel() {
   const service = (label, id, href) =>
-    `<div><dt><a target="_blank" rel="noopener" href="${href}">${label} ↗</a></dt><dd id="${id}"></dd></div>`;
+    `<div><dt><span class="svcDot" aria-hidden="true"></span><a target="_blank" rel="noopener" href="${href}">${label} ↗</a></dt><dd id="${id}"></dd></div>`;
   show(
     "本地服务",
     `<section class="serviceCheck">
@@ -5048,7 +5396,7 @@ function servicesPanel() {
         ${service("Tela Studio", "studioState", STUDIO_ORIGIN)}
         ${service("Mie 二阶段", "mieState", MIE_ORIGIN)}
         ${service("ComfyUI", "comfyState", "http://127.0.0.1:8191")}
-        <div><dt>导演与剪辑</dt><dd id="directorState">检查中</dd></div>
+        <div><dt><span class="svcDot" aria-hidden="true"></span>导演与剪辑</dt><dd id="directorState">检查中</dd></div>
       </dl>
       <p id="serviceWarnings" hidden></p>
       ${actionBtn("sync-services", "重新检查并同步模型", "refresh-cw")}
@@ -5060,8 +5408,13 @@ function servicesPanel() {
   const version = $("#canvasVersion");
   const note = $("#hostCheck");
   const state = $("#directorState");
-  prod("book").then(() => { state.textContent = "已连接"; })
-    .catch(() => { state.textContent = "无法读取工作手册"; });
+  prod("book").then(() => {
+    state.textContent = "已连接";
+    state.closest("dl > div")?.classList.add("svc-online");
+  }).catch(() => {
+    state.textContent = "无法读取工作手册";
+    state.closest("dl > div")?.classList.add("svc-offline");
+  });
   api("/canvas/identity?check=1").then(info => {
     if (info.app !== "TelaCanvas" || info.role !== "canvas" || !info.version) throw Error();
     version.textContent = info.version;
@@ -5465,7 +5818,7 @@ function previewClip(id, i) {
 document.addEventListener("click", (e) => {
   const btn = e.target.closest("[data-action]");
   if (!btn) return;
-  const { action, arg, node: nodeId, ref, idx, work: workAct, method, skip, recycle, prop, expand } =
+  const { action, arg, node: nodeId, ref, idx, work: workAct, method, skip, recycle, prop, expand, workflow } =
     btn.dataset;
 
   switch (action) {
@@ -5489,10 +5842,17 @@ document.addEventListener("click", (e) => {
       }
       if (!panel.hidden && !editorOpen()) closePanel();
       return addNode(arg, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
-        docked: action === "insert-node" || toolbar.contains(btn) });
+        docked: action === "insert-node" || toolbar.contains(btn) }, workflow);
     }
+    case "picker-group": return renderNodePicker(String(arg));
+    case "picker-back": return renderNodePicker();
     case "undo": return undo();
     case "redo": return redo();
+    case "remove-selected": {
+      const ids = new Set(marked);
+      if (selected) ids.add(selected);
+      return removeNodes([...ids]);
+    }
     case "actual-size": return zoomTo(1);
     case "layout": return layout();
     case "zoom": return zoom(Number(arg));
@@ -5649,13 +6009,18 @@ document.addEventListener("click", (e) => {
     }
     case "jump-job": return jumpToJob(Number(arg), nodeId);
     case "reload-history": return historyPanel(historyLimit);
-    case "toggle-recycle": return paintHistory(24, Boolean(recycle));
+    case "toggle-recycle": historyPicked.clear(); trashPicked.clear(); return paintHistory(24, Boolean(recycle));
     case "more-history": return paintHistory(historyLimit + 24);
     case "reuse-record": return reuseRecord(Number(idx), false);
     case "reuse-prompt": return reuseRecord(Number(idx), true);
     case "restore-take": return restoreTake(Number(idx));
     case "drop-asset": return dropAsset(Number(idx));
     case "restore-asset": return restoreAsset(Number(idx));
+    case "purge-asset": return purgeAsset(Number(idx));
+    case "trash-selected": return trashSelected();
+    case "restore-selected": return restoreSelected();
+    case "purge-selected": return purgeSelected();
+    case "clear-pick": historyPicked.clear(); trashPicked.clear(); return paintHistory(historyLimit, historyRecycle);
     case "new-work": return newWork(arg);
     case "existing-videos": return existingVideos();
     case "read-book":
@@ -5709,6 +6074,8 @@ document.addEventListener("click", (e) => {
       else openAudits.add(n.id);
       return draw();
     }
+    case "story-skill-info": return storySkillInfo();
+    case "story-review-info": return storyReviewInfo(nodeId);
     case "tab-prep": {
       const n = get(nodeId);
       if (!n) return;
@@ -5782,7 +6149,7 @@ document.addEventListener("change", async (e) => {
 
   switch (change) {
     case "set-val": return setVal(nodeId, fieldKey, target.value);
-    case "switch-kind": return switchKind(nodeId, target.value);
+    case "switch-kind": return switchWorkflow(nodeId, target.value);
     case "order-pic": {
       snapshot();
       if (reorderPicture(store.current, nodeId, Number(from), Number(target.value))) {
@@ -5931,6 +6298,20 @@ document.addEventListener("change", async (e) => {
     case "lib-kind": return listAssets();
     case "history-mode": writePref("historyMode", target.value); return paintHistory(historyLimit);
     case "history-group": writePref("historyGroup", target.value); return paintHistory(historyLimit);
+    case "history-pick": {
+      const r = records[Number(idx)];
+      if (!r) return;
+      if (target.checked) historyPicked.add(historyKeyOf(r));
+      else historyPicked.delete(historyKeyOf(r));
+      return updateHistoryBulk();
+    }
+    case "trash-pick": {
+      const item = deletedItems[Number(idx)];
+      if (!item) return;
+      if (target.checked) trashPicked.add(item.id);
+      else trashPicked.delete(item.id);
+      return updateHistoryBulk();
+    }
   }
 });
 

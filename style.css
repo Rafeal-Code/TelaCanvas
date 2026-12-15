@@ -1944,6 +1944,36 @@ aside.matrix {
   height: auto;
   display: block;
 }
+.take { position: relative; }
+.historyPick {
+  position: absolute;
+  z-index: 2;
+  top: var(--space-2);
+  left: var(--space-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--sheet) 82%, transparent);
+}
+.historyPick input { width: 16px; height: 16px; margin: 0; accent-color: var(--focus); }
+.histBulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  font-size: var(--text-sm);
+}
+.histBulk[hidden] { display: none; }
+.histBulk span { margin-inline-end: auto; color: var(--muted); }
+.histBulk button { width: auto; white-space: nowrap; }
+.trashItem { position: relative; display: grid; gap: var(--space-1); padding-bottom: var(--space-2); }
+.trashItem p { margin: var(--space-1) 0 0; word-break: break-all; }
+.trashItem small { padding: 0; color: var(--muted); }
 .workNode {
   --node-default-width: 460px;
 }
@@ -3553,10 +3583,12 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   height: 6px;
   background: var(--faint);
 }
-:root body #health .dot.ok {
-  background: var(--action);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+:root body #health .dot.online {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
 }
+:root body header #health.online,
+:root body header #health.online .version { color: var(--success); }
 :root body header #stats:hover {
   background: var(--hover);
 }
@@ -3875,6 +3907,25 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 }
 .serviceCheck dl > div + div { border-top: thin solid var(--line); }
 .serviceCheck dt { flex-shrink: 0; }
+.serviceCheck dt { display: flex; align-items: center; }
+.serviceCheck .svcDot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: var(--space-2);
+  border-radius: 50%;
+  background: var(--faint);
+}
+.serviceCheck dl > div.svc-online .svcDot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
+}
+.serviceCheck dl > div.svc-offline .svcDot { background: var(--danger); }
+:root body .serviceCheck dl > div.svc-online dt,
+:root body .serviceCheck dl > div.svc-online dt a { color: var(--success); }
+:root body .serviceCheck dl > div.svc-offline dt,
+:root body .serviceCheck dl > div.svc-offline dt a { color: var(--danger); }
 :root body .serviceCheck dt a { color: var(--key-text); padding: var(--space-1) 0; }
 .serviceCheck dd {
   margin: 0;
@@ -4010,3 +4061,11 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   #vault #tree:has(#branches:empty) ~ #breadcrumb:not(:has([data-action="browse-up"])) { display: none; }
   #vault #kind { flex-basis: calc(var(--space-16) + var(--space-4)); }
 }
+
+#nodePicker .pickerBack,
+#nodePicker .pickerTitle { grid-column: 1 / -1; }
+#nodePicker .pickerBack { justify-self: start; }
+#nodePicker .pickerTitle { padding: var(--space-1) var(--space-2); color: var(--muted); font-size: var(--text-sm); }
+#storyInfo { width: min(680px, 94vw); }
+#storyInfo .storyInfoLead { margin: 0 0 var(--space-2); font-size: var(--text-sm); }
+#storyInfo .storySkillText { white-space: pre-wrap; overflow-wrap: anywhere; }

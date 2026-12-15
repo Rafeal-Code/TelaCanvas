@@ -390,6 +390,7 @@ export const studioAdapter = {
     const prompt = normalizePromptTags(up.map((m) => m.text).filter(Boolean).join("\n"));
     const refs = up.map((m) => m.path).filter(Boolean);
     const images = refs.filter((x) => IMAGE_EXT_RE.test(x));
+    const videos = refs.filter((x) => VIDEO_EXT_RE.test(x));
     const p = { ...node.p };
 
     if (node.k === "video") {
@@ -408,13 +409,25 @@ export const studioAdapter = {
           } else if (p.video_submode === "inpaint") {
             p.canvas_path = refs[0];
             if (refs[1]) p.mask_path = refs[1];
+          } else if (p.video_submode === "standard") {
+            if (images[0]) p.ref_image = images[0];
+          } else if (p.video_submode === "extend") {
+            if (videos[0]) p.extend_clip = videos[0];
+          } else if (p.video_submode === "dub") {
+            if (videos[0]) p.dub_video = videos[0];
           } else {
             p.ref_items = refs;
             p.video_submode = "multiref";
           }
           break;
         case "image":
-          p.ref_images = images;
+          if (p.image_submode === "inpaint") {
+            if (images[0]) p.canvas_path = images[0];
+            if (images[1]) p.mask_path = images[1];
+            if (images.length > 2) p.ref_images = images.slice(2);
+          } else {
+            p.ref_images = images;
+          }
           break;
         case "swap":
           p.role_image = images[0];
@@ -440,6 +453,19 @@ export const studioAdapter = {
       if (refCount > 2) {
         return "FL2VA 只接受首尾两帧，多张参考图请使用 Pika 4+2";
       }
+    }
+    if (node.k === "video" && payload.video_submode === "standard") {
+      const images = linkedNodes(node, getNode).filter((a) => a.path && IMAGE_EXT_RE.test(a.path));
+      if (images.length > 1) return "文生 / 单图只接受 1 张参考图，多图请用多参合拍";
+    }
+    if (node.k === "video" && payload.video_submode === "extend" && !payload.extend_clip) {
+      return "视频续写需要接入 1 段已有视频";
+    }
+    if (node.k === "video" && payload.video_submode === "dub" && !payload.dub_video) {
+      return "无损配音需要接入 1 段待配音视频";
+    }
+    if (node.k === "image" && payload.image_submode === "inpaint" && !payload.canvas_path) {
+      return "局部重绘需要先接入待修改的原图";
     }
     return null;
   },

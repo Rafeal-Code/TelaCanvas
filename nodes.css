@@ -319,6 +319,24 @@
   white-space: nowrap;
   max-width: 13em;
 }
+#cards article > .title .nodeRefs {
+  display: block;
+  max-width: 24em;
+  overflow: hidden;
+  font-size: var(--text-xs);
+  line-height: 1.35;
+  color: var(--muted);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#cards article.workNode > .title > button[data-action="story-skill-info"],
+#cards article.workNode > .title > button[data-action="story-review-info"] {
+  width: auto;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
 /* Technical type is still available in the title tooltip and to screen readers. */
 #cards article > .title .nodeType {
   position: absolute;

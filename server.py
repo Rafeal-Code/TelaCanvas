@@ -512,6 +512,11 @@ class CanvasHost:
                     self.workspace.resolve_frame_file, sub[len("/frame/") :]
                 )
                 return web.FileResponse(frame)
+            if sub.startswith("/trashfile/"):
+                trashed = await asyncio.to_thread(
+                    self.workspace.resolve_trash_file, sub[len("/trashfile/") :]
+                )
+                return web.FileResponse(trashed)
             if sub.startswith("/audio/"):
                 audio = await asyncio.to_thread(
                     self.workspace.resolve_audio_file, sub[len("/audio/") :]

@@ -14,6 +14,8 @@ function list(items) {
 function studioRecords(data) {
   return list(data.items).filter(item => item.result_url).map(item => ({
     task: item.kind === "video" ? item.id : null,
+    taskId: item.id,
+    source: "studio",
     url: STUDIO_ORIGIN + item.result_url,
     path: item.result?.path,
     text: item.prompt,
@@ -35,6 +37,9 @@ async function sessionRecords(session, request, projects) {
     text: data.prompt,
     label: `Mie · ${session.title} ${item.id}`,
     time: item.created,
+    source: "mie",
+    sessionId: session.id,
+    recordId: item.id,
     result: attempts.includes(item) && item.id ? { session_id: session.id, attempt_id: item.id } : null,
   }));
 }
@@ -59,10 +64,11 @@ async function mieRecords(request, projects, signal) {
 function catalogRecords(data) {
   const items = list(data.items);
   const trash = list(data.trash);
+  const purged = Array.isArray(data.purged) ? data.purged : [];
   if (items.some(item => !item?.url) || trash.some(item => typeof item?.path !== "string" || !item.id)) {
     throw Error("本机历史格式不正确");
   }
-  return { items, trash };
+  return { items: items.map(item => ({ ...item, source: item.source || "catalog" })), trash, purged };
 }
 
 // Each request owns its snapshot. Never publish records while the visible tools still
@@ -85,11 +91,19 @@ export async function loadHistory(request, projects = "", signal = undefined) {
   }
   const trash = catalog.status === "fulfilled" ? catalog.value.trash : null;
   const removed = new Set((trash || []).map(item => historyPath(item.path)).filter(Boolean));
+  const purged = new Set(
+    (catalog.status === "fulfilled" ? catalog.value.purged : [])
+      .map(item => historyPath(item))
+      .filter(Boolean),
+  );
   const records = [
     ...(studio.status === "fulfilled" ? studio.value : []),
     ...(mie.status === "fulfilled" ? mie.value.records : []),
     ...(catalog.status === "fulfilled" ? catalog.value.items : []),
-  ].filter(record => !removed.has(historyPath(record.path))).sort((a, b) => historyDate(b) - historyDate(a));
+  ].filter(record => {
+    const path = historyPath(record.path);
+    return !path || (!removed.has(path) && !purged.has(path));
+  }).sort((a, b) => historyDate(b) - historyDate(a));
   return { records, trash, issues };
 }
 

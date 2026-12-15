@@ -284,15 +284,85 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
   await caseRun("节点按用途命名并带类型行", async (page) => {
     const titles = await page.$$eval("#cards article .titles", (list) =>
-      list.map((x) => [x.querySelector("b").textContent.trim(), x.querySelector(".nodeType").textContent.trim()]),
+      list.map((x) => ({
+        name: x.querySelector("b").textContent.trim(),
+        type: x.querySelector(".nodeType").textContent.trim(),
+        hint: x.querySelector(".nodeRefs")?.textContent.trim() || "",
+      })),
     );
-    const byName = Object.fromEntries(titles);
+    const byName = Object.fromEntries(titles.map((x) => [x.name, x.type]));
+    const byHint = Object.fromEntries(titles.map((x) => [x.name, x.hint]));
     ok(byName["提示词"]?.includes("PROMPT"), "提示词类型行");
     ok(byName["参考素材"]?.includes("REFERENCE"), "参考素材类型行");
-    ok(byName["Tela 视频"]?.includes("GENERATE"), "Tela 视频类型行");
+    ok(byName["Tela 视频（文生 / 单图）"]?.includes("GENERATE"), "Tela 视频类型行");
+    ok(byHint["Tela 视频（文生 / 单图）"]?.includes("可接"), "Tela 视频参考容量小字");
     ok(byName["SeedVR2 · 视频超分"]?.includes("UPSCALE"), "SeedVR2 类型行");
-    ok(byName["Mie · 预览抽卡"]?.includes("GENERATE"), "Mie 预览类型行");
-    ok(byName["Mie · 高清重建"]?.includes("UPSCALE"), "Mie 高清类型行");
+    ok(byName["Mie 预览抽卡（低清预览）"]?.includes("GENERATE"), "Mie 预览类型行");
+    ok(byName["Mie 高清重建（二采）"]?.includes("UPSCALE"), "Mie 高清类型行");
+    ok(byHint["Mie 预览抽卡（低清预览）"]?.includes("9 图"), "Mie 参考容量小字");
+  });
+
+  await caseRun("工作流按官方名称展开并写入节点标题", async (page) => {
+    await page.locator('nav [data-action="menu"]').click();
+    eq(await page.locator("#nodePicker > button").count(), 11, "节点类型入口");
+    await page.locator('#nodePicker [data-arg="video"]').click();
+    const labels = await page.locator("#nodePicker [data-workflow]").allInnerTexts();
+    ok(
+      labels.length === 7 &&
+        labels.some((x) => x.includes("文生 / 单图")) &&
+        labels.some((x) => x.includes("视频续写")) &&
+        labels.some((x) => x.includes("无损配音")),
+      "视频工作流使用官方名称",
+    );
+    await page.locator('#nodePicker [data-workflow="video/extend"]').click();
+    await page.waitForTimeout(150);
+    const made = await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      const node = board.nodes.at(-1);
+      const card = document.getElementById(node.id);
+      return {
+        kind: node.k,
+        submode: node.p.video_submode,
+        title: card.querySelector(".titles b").textContent,
+        hint: card.querySelector(".nodeRefs")?.textContent || "",
+      };
+    });
+    eq(made.kind, "video", "创建的是 Tela 视频节点");
+    eq(made.submode, "extend", "写入视频续写模式");
+    ok(made.title.includes("视频续写"), "节点标题带工作流名称");
+    ok(made.hint.includes("1 视频"), "节点标题带参考容量小字");
+    await page.locator("#cards article.video").last().locator('[data-action="details"]').click();
+    const groups = await page.locator("aside.editor .workflow select optgroup").evaluateAll((list) =>
+      list.map((item) => item.label),
+    );
+    ok(groups.includes("Tela 视频") && groups.includes("Mie 二阶段"), "工作流下拉按类别分级");
+    const options = await page.locator("aside.editor .workflow select option").allInnerTexts();
+    ok(
+      options.some((x) => x.includes("无损配音")) && options.some((x) => x.includes("低清预览")),
+      "Mie 工作流也在工作流下拉中",
+    );
+  });
+
+  await caseRun("导演技能与托管审核从标题弹窗查看", async (page) => {
+    const flow = await page.locator("#story .prepFlow button").allInnerTexts();
+    ok(flow.includes("一致性检查 · 0"), "一致性检查在操作行");
+    ok(flow.includes("启动托管") && flow.includes("搭建场景"), "启动托管与搭建场景同排");
+    eq(await page.locator("#story details.skillInfo").count(), 0, "旧的导演技能折叠区移出卡片");
+    await page.locator('#story [data-action="story-skill-info"]').click();
+    eq(await page.locator("#storyInfo").evaluate((dialog) => dialog.open), true, "导演技能弹窗打开");
+    ok((await page.locator("#storyInfo .storySkillText").innerText()).includes("导演技能"), "弹窗含详细规则");
+    await page.locator('#storyInfo [data-action="close-dialog"]').click();
+    await page.locator('#story [data-action="story-review-info"]').click();
+    eq(await page.locator("#storyInfo").evaluate((dialog) => dialog.open), true, "托管审核弹窗打开");
+    ok((await page.locator("#storyInfo input[type=checkbox]").count()) >= 6, "弹窗含审核开关");
+    await page.locator('#storyInfo [data-action="close-dialog"]').click();
+    eq(await page.locator("#storyInfo").evaluate((dialog) => dialog.open), false, "弹窗可关闭");
+  }, {
+    nodes: [
+      { id: "story", k: "story", x: 20, y: 80, links: [], p: {}, shots: ["shot"], shotGate: true, cutGate: true },
+      { id: "shot", k: "text", x: 1250, y: 80, links: ["story"], shot: "镜头 1", video: "v1", text: "", p: {} },
+      { id: "v1", k: "video", x: 1250, y: 420, links: ["shot"], p: {} },
+    ],
   });
 
   await caseRun("选中节点只有一个亮蓝主操作", async (page) => {
@@ -503,14 +573,14 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const v = await page.evaluate(() => {
       const nav = document.querySelector("nav");
       const box = nav.getBoundingClientRect();
-      const labels = [...nav.querySelectorAll(":scope > button")].map((b) => b.getBoundingClientRect().width);
+      const labels = [...nav.querySelectorAll(":scope > button:not([hidden])")].map((b) => b.getBoundingClientRect().width);
       return {
         side: nav.dataset.side,
         right: box.right,
         top: box.top,
         bottom: box.bottom,
         minW: Math.min(...labels),
-        count: nav.querySelectorAll(":scope > button").length,
+        count: nav.querySelectorAll(":scope > button:not([hidden])").length,
       };
     });
     eq(v.side, "right", "切到右侧");
@@ -559,6 +629,37 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(v.current, 0, "多选时没有单一当前节点");
     eq(v.filled, 0, "多选时没有填充蓝主按钮");
     ok(v.selectedText.includes("已选"), "多选提示可见");
+  });
+
+  await caseRun("多选后用工具栏一次删除所选节点", async (page) => {
+    await page.keyboard.down("Control");
+    await page.mouse.move(10, 90);
+    await page.mouse.down();
+    await page.mouse.move(420, 420, { steps: 8 });
+    await page.mouse.move(1010, 660, { steps: 8 });
+    await page.mouse.up();
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(300);
+    const before = await page.evaluate(() => ({
+      total: window.telaCanvas.getBoard().nodes.length,
+      selected: document.querySelectorAll("#cards article.focus").length,
+    }));
+    ok(before.selected >= 2, `框选到多个节点 (${before.selected})`);
+    ok(await page.locator("#deleteSelected").isVisible(), "多选后删除按钮出现");
+    await page.locator("#deleteSelected").click();
+    await page.waitForTimeout(250);
+    const after = await page.evaluate(() => ({
+      total: window.telaCanvas.getBoard().nodes.length,
+      selected: document.querySelectorAll("#cards article.focus").length,
+      infoHidden: document.querySelector("#selectionInfo").hidden,
+    }));
+    eq(after.total, before.total - before.selected, "所选节点全部删除，未选节点保留");
+    eq(after.selected, 0, "删除后清空选择");
+    ok(!(await page.locator("#deleteSelected").isVisible()), "单选或未选时隐藏删除按钮");
+    eq(after.infoHidden, true, "删除后隐藏多选提示");
+    await page.keyboard.press("Control+z");
+    await page.waitForTimeout(250);
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), before.total, "一次撤销恢复全部节点");
   });
 
   const batchNodes = () => [

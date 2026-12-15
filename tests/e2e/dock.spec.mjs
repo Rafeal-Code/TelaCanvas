@@ -38,7 +38,7 @@ function blockedControls(menu) {
   if (menu) {
     if (inspect(positions, "button[data-side]") !== 4) issues.push("换边菜单缺少方向");
   } else {
-    if (inspect(nav, ":scope > button") !== 8) issues.push("工具栏按钮缺失");
+    if (inspect(nav, ":scope > button:not([hidden])") !== 8) issues.push("工具栏按钮缺失");
     if (inspect(footer, "button") !== 4) issues.push("缩放按钮缺失");
     const a = nav.getBoundingClientRect();
     const b = footer.getBoundingClientRect();
@@ -110,7 +110,7 @@ export async function runDockSuite({ base, chromePath }) {
             Math.max(b.left - box.right, box.left - b.right,
               b.top - box.bottom, box.top - b.bottom) <= 32;
         }), true, label + " 添加菜单紧邻入口且不溢出");
-        eq(await picker.locator("button").count(), 12, label + " 全部节点可用");
+        eq(await picker.locator("button").count(), 11, label + " 全部节点可用");
         if (width === 320 || width === 1280) await shot(label + "-picker");
         await page.keyboard.press("ArrowDown");
         eq(await page.evaluate(() => document.activeElement.dataset.arg), "video", label + " 按列导航");
@@ -193,6 +193,7 @@ export async function runDockSuite({ base, chromePath }) {
     }), true, "新提示词在工具栏旁");
     await page.locator('nav [data-action="menu"]').click();
     await page.locator('#nodePicker [data-arg="video"]').click();
+    await page.locator('#nodePicker [data-workflow="video/standard"]').click();
     await page.locator("#cards article.video").waitFor();
     eq(await page.evaluate(() => {
       const board = window.telaCanvas.getBoard();

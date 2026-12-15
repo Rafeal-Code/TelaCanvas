@@ -32,6 +32,43 @@ test("offline, malformed data and unavailable trash are distinct from empty list
   const empty = await loadHistory(async url => url === sessions ? [] : { items: [], trash: [] });
   assert.deepEqual(empty, { records: [], trash: [], issues: [] });
 });
+test("permanently deleted paths stay out of history and records keep their source identity", async () => {
+  const result = await loadHistory(async (url) => {
+    if (url === studio) {
+      return {
+        items: [{
+          id: "task-1",
+          kind: "video",
+          result_url: "/old.mp4",
+          title: "已永久删除",
+          created_at: 1730000000,
+          result: { path: "D:/renders/purged.mp4" },
+        }],
+      };
+    }
+    if (url === sessions) return [];
+    return { items: [], trash: [], purged: ["d:\\renders\\PURGED.mp4"] };
+  }, "");
+  assert.deepEqual(result.records, []);
+  const kept = await loadHistory(async (url) => {
+    if (url === studio) {
+      return {
+        items: [{
+          id: "task-1",
+          kind: "video",
+          result_url: "/old.mp4",
+          title: "保留",
+          created_at: 1730000000,
+          result: { path: "D:/renders/kept.mp4" },
+        }],
+      };
+    }
+    if (url === sessions) return [];
+    return { items: [], trash: [] };
+  }, "");
+  assert.equal(kept.records[0].taskId, "task-1");
+  assert.equal(kept.records[0].source, "studio");
+});
 test("aborted history stops dispatching Mie batches and never publishes partial results", async () => {
   const ctrl = new AbortController();
   let dispatched = 0;
