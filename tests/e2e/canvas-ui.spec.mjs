@@ -176,6 +176,54 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await strip.locator("img").first().getAttribute("data-ref"), "f2", "调整编号同步到预览顺序");
   });
 
+  await caseRun("完成节点的参数摘要、焦点切换和连线保持稳定", async page => {
+    const media = page.locator("#cards article.gen > img.media");
+    eq(await media.count(), 2, "图片与视频卡均显示模拟输出");
+    await media.evaluateAll(images => Promise.all(images.map(img => img.decode())));
+    await page.mouse.move(0, 0);
+    const layout = () => page.evaluate(() => JSON.stringify({
+      cards: [...document.querySelectorAll("#cards article.gen")].map(c => c.getBoundingClientRect().toJSON()),
+      paths: [...document.querySelectorAll("#lines .wireBase")].map(p => p.getAttribute("d")),
+    }));
+    eq(await page.locator("#lines .wireBase").count(), 2, "两个生成节点均有输入连线");
+    const initial = await layout();
+    const title = id => page.locator("#" + id + " .title").first().click({ position: { x: 55, y: 14 } });
+    const check = async (id, collapsed, count) => {
+      const row = page.locator("#" + id + " > .row");
+      eq(await row.locator(".quickSummary:visible").count(), collapsed ? count : 0, id + " 摘要数量");
+      eq(await row.locator("[data-field-key]").evaluateAll(fields => fields.map(f =>
+        getComputedStyle(f).opacity).join("")), (collapsed ? "0" : "1").repeat(count), id + " 快捷参数可见性");
+      eq(await layout(), initial, id + " 切换状态不移动卡片和连线");
+    };
+    await check("v1", true, 3);
+    await check("imageDone", true, 2);
+    await check("blank", false, 2);
+    await title("v1");
+    await check("v1", false, 3);
+    await title("imageDone");
+    await check("v1", true, 3);
+    await check("imageDone", false, 2);
+    const aspect = page.locator('#v1 > .row [data-field-key="aspect"]');
+    await aspect.focus();
+    await check("v1", false, 3);
+    await page.keyboard.press("ArrowDown");
+    await page.keyboard.press("Enter");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("v1").p.aspect), "9:16", "键盘修改画幅写回节点");
+    await page.keyboard.press("Tab");
+    eq(await page.evaluate(() => document.activeElement.dataset.fieldKey), "mp", "Tab 到下一项参数");
+    await title("p1");
+    await check("v1", true, 3);
+    eq(await page.locator("#v1 .quickSummary").first().innerText(), "9:16", "编辑后摘要同步");
+    await page.locator('#imageDone > .row [data-field-key="megapixels"]').selectOption("8mp");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("imageDone").p.megapixels), "8mp", "图片分辨率写回");
+  }, { nodes: [
+    baseNodes()[0],
+    { ...baseNodes()[2], links: ["p1"] },
+    { id: "imageDone", k: "image", x: 918, y: 82, links: ["p1"], p: { aspect: "16:9", megapixels: "4mp" },
+      completed: true, path: "still.png", url: TINY },
+    { id: "blank", k: "image", x: 1380, y: 82, links: [], p: { aspect: "16:9", megapixels: "4mp" } },
+  ] });
+
   await caseRun("属性栏临时适配小画布，收起还原，手动变焦优先", async page => {
     const view = () => page.evaluate(() => {
       const { x, y, z } = window.telaCanvas.getBoard();
