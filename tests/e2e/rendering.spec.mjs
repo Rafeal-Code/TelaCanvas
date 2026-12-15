@@ -151,6 +151,26 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(await listeners(), before, "反复重绘与切换后全局监听器数稳定");
     pass("跨画布同名节点隔离，旧节点和监听器不累积");
 
+    await page.evaluate(() => {
+      const api = window.telaCanvas;
+      const movie = document.querySelector("#movie");
+      if (!movie.querySelector(".run svg")) throw Error("未加载主操作图标");
+      window.oldGenerator = new WeakRef(movie);
+      window.previousNodes = api.getBoard().nodes;
+      api.setNodes([api.getNode("script")]);
+      api.draw();
+    });
+    await page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    await cdp.send("HeapProfiler.collectGarbage");
+    eq(await page.evaluate(() => !window.oldGenerator.deref()), true, "纯文本画布不保留上一张生成卡片及其媒体");
+    await page.evaluate(() => {
+      window.telaCanvas.setNodes(window.previousNodes);
+      delete window.previousNodes;
+      window.telaCanvas.draw();
+    });
+    eq(await page.locator("#movie .run svg").count(), 1, "返回生成画布后主按钮图标恢复");
+    pass("从单个生成节点切换到纯文本画布后释放生成卡片");
+
     const draft = "窗外的霓虹灯从玻璃上闪过。\n".repeat(80);
     await prompt.fill(draft);
     const state = await page.evaluate(() => {

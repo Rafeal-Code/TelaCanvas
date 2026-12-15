@@ -2304,7 +2304,7 @@ function reflectSelection() {
   $("#cards").classList.toggle("solo", solo);
   const primary = solo || selected ? generator?.querySelector(".run") : null;
   if (primary && runGlyph.parentNode !== primary) primary.prepend(runGlyph);
-  else if (!primary && runGlyph.isConnected) runGlyph.remove();
+  else if (!primary) runGlyph.remove();
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
 
