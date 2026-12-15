@@ -97,6 +97,10 @@ export async function runShellUiSuite({ base, chromePath }) {
           }
           return faults;
         });
+        if (width === 1280) {
+          eq(await page.locator("#saved").isVisible(), true, "1280 宽度保留保存状态");
+          eq(await page.locator("#stats b").textContent(), "显存暂不可用", "监控离线时不显示缺少单位的占位");
+        }
         eq(overlap, [], width + " 宽度 × " + scale + " 工具区无重叠");
         if ([1536, 1024].includes(width)) {
           await page.screenshot({

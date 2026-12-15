@@ -3505,15 +3505,16 @@ const pollMetrics = visiblePoll(async () => {
   const txt = `CPU ${d.cpu ?? "—"}%　${d.ct ?? "—"}°C`;
   const gpu = `GPU ${d.gpu ?? "—"}%　${d.temp ?? "—"}°C`;
   const ram = `内存 ${d.ram ?? "—"}%`;
-  const vram =
-    "显存 " +
-    (d.total ? `${(d.used / 1024).toFixed(1)} / ${Math.round(d.total / 1024)} GB` : "—");
+  const hasMemory = Number.isFinite(d.total) && d.total > 0 && Number.isFinite(d.used);
+  const vram = hasMemory
+    ? `显存 ${(d.used / 1024).toFixed(1)} / ${Math.round(d.total / 1024)} GB`
+    : "显存暂不可用";
   $("#stats").innerHTML = `<b class="${hot ? "bad" : ""}">${vram}</b><span class="extra">${txt}　 ${gpu}　 ${ram}</span><i class="chev">›</i>`;
   $("#stats").title = `${txt}\n${gpu}\n${vram}\n${ram}\n点击查看设备监控`;
   metricSeries.push({
     ...d,
     time: Date.now(),
-    vram: d.total ? Math.round((d.used / d.total) * 100) : null,
+    vram: hasMemory ? Math.round((d.used / d.total) * 100) : null,
   });
   while (metricSeries[0]?.time < Date.now() - 120000) metricSeries.shift();
   plotAll();
@@ -4667,6 +4668,14 @@ async function reviewOne(id) {
   }
 }
 
+function focusClip(cut, index, selector) {
+  const root = el(cut);
+  const rows = root.querySelectorAll(".clipList .shotRow");
+  const row = rows[Math.min(index, rows.length - 1)];
+  const control = row?.querySelector(selector) || row?.querySelector("input") || root.querySelector("textarea");
+  if (control instanceof HTMLElement) control.focus({ preventScroll: true });
+}
+
 function previewClip(id, i) {
   const n = get(id);
   const c = clipListWithTakes(n, get)[i];
@@ -4925,13 +4934,16 @@ document.addEventListener("click", (e) => {
       const n = get(nodeId);
       n.links.splice(i - 1, 0, ...n.links.splice(i, 1));
       store.notify("move-clip");
-      return draw();
+      draw();
+      return focusClip(n, i - 1, '[data-action="move-clip"]:enabled');
     }
     case "remove-clip": {
       snapshot();
-      get(nodeId)?.links.splice(Number(idx), 1);
+      const n = get(nodeId);
+      n.links.splice(Number(idx), 1);
       store.notify("remove-clip");
-      return draw();
+      draw();
+      return focusClip(n, Number(idx), '[data-action="preview-clip"]');
     }
   }
 });
@@ -5047,7 +5059,8 @@ document.addEventListener("change", async (e) => {
       n.takeRefs ??= {};
       n.takeRefs[ref] = Number(target.value);
       store.notify("take-ref");
-      return draw();
+      draw();
+      return focusClip(n, n.links.indexOf(ref), ".takePick");
     }
     case "sub-cue": {
       snapshot();

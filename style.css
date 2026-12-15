@@ -881,7 +881,6 @@ aside.library {
   outline: 1px solid #8e8e8e;
 }
 @media (max-width: 1330px) {
-  #saved[data-state="saved"],
   .extra {
     display: none;
   }
@@ -1135,7 +1134,10 @@ aside.boards {
 body:has(#vault:not([hidden])) {
   --dock-left: calc(clamp(370px, 28vw, 540px) + 26px);
 }
-body:has(#vault:not([hidden])) .canvasTools { left: var(--dock-left); }
+#vault:not([hidden]) { bottom: var(--tools-offset); }
+body:has(nav[data-side="top"]) #vault:not([hidden]) {
+  top: calc(var(--space-14) + var(--space-12) + var(--space-8));
+}
 body:has(aside:not(.library, .boards, [hidden])) nav[data-side="right"] {
   right: 505px;
 }
@@ -1145,14 +1147,6 @@ body:has(aside:not([hidden])) #hint {
 @media (max-width: 1100px) {
   body:has(#vault:not([hidden])) {
     --dock-left: calc(min(390px, 45vw) + 25px);
-  }
-}
-@media (max-width: 760px) {
-  #vault:not([hidden]) {
-    bottom: 76px;
-  }
-  body:has(#vault:not([hidden])) .canvasTools {
-    left: var(--space-2);
   }
 }
 .writeButtons,
@@ -3379,7 +3373,9 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   :root body #health .version { display: none; }
 }
 @media (max-width: 850px) {
-  :root body #stats { display: none; }
+  :root body #stats .chev, :root body #stats b { display: none; }
+  :root body header #stats { display: flex; }
+  :root body #stats::before { content: "设备"; font-size: var(--text-xs); }
   :root body header button { padding-inline: var(--space-1); }
   :root body header .logo { font-size: 0; gap: 0; }
 }
@@ -3436,7 +3432,6 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   flex-shrink: 0;
 }
 :root[data-theme][data-palette] body .canvasTools :is(nav, footer) {
-  height: var(--space-12);
   padding: var(--space-1);
   gap: var(--space-1);
   background-color: var(--glass);
@@ -3444,6 +3439,9 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
   box-shadow: var(--shadow);
   border: 1px solid var(--line);
   border-radius: var(--radius-lg);
+}
+:root body .canvasTools :is(footer, nav[data-side="top"], nav[data-side="bottom"]) {
+  height: var(--space-12);
 }
 :root body .canvasTools nav[data-side="bottom"] {
   position: relative;
@@ -3458,7 +3456,16 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 }
 :root body .canvasTools nav:is([data-side="left"], [data-side="right"]) {
   height: auto;
-  top: 50%;
+  top: calc((100dvh + var(--space-14) - var(--space-8)) / 2);
+}
+:root body:has(nav[data-side="top"]) aside.editor:not(.expanded) {
+  top: calc(var(--space-14) + var(--tools-offset));
+  max-height: calc(100dvh - var(--space-14) - 2 * var(--tools-offset));
+}
+@media (max-height: 560px) {
+  :root body .canvasTools nav:is([data-side="left"],[data-side="right"]) > button {
+    height: var(--space-8);
+  }
 }
 :root body .canvasTools nav[data-side="left"] {
   left: var(--dock-left, var(--space-4));
@@ -3468,6 +3475,19 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 }
 :root body:has(aside.editor:not([hidden])) .canvasTools nav[data-side="right"] {
   right: min(52vw, calc(480px + var(--space-8)));
+}
+@media (max-width: 760px) {
+  :root body:has(aside.editor:not([hidden])) .canvasTools nav[data-side="right"] { right: var(--space-2); }
+}
+@media (max-width: 600px) {
+  :root body:has(nav:not([data-side="bottom"])) { --tools-offset: calc(var(--space-12) + var(--space-8)); }
+  :root body:has(nav[data-side="top"]) aside.editor:not(.expanded) {
+    top: calc(var(--space-14) + var(--space-12) + var(--space-8));
+    max-height: calc(100dvh - var(--space-14) - var(--space-12) - var(--space-8) - var(--tools-offset));
+  }
+  :root body .canvasTools nav[data-side="top"] { max-width: calc(100vw - var(--space-4)); }
+  :root body .canvasTools nav[data-side="right"] { right: var(--space-2); }
+  :root body .canvasTools nav[data-side="left"] { left: var(--space-2); }
 }
 :root body .canvasTools footer {
   position: static;

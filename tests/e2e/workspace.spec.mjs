@@ -55,8 +55,10 @@ export async function runWorkspaceSuite({ base, chromePath }) {
         const id = clip.links[0];
         return [id, clip.trims[id].start, clip.takeRefs[id]];
       }), ["source1", 1.5, 1], "键盘上移时保留入点与版本");
+      eq(await page.evaluate(()=>document.activeElement.getAttribute("aria-label")), "片段 1入点（秒）", "移至顶部后聚焦当前片段入点");
       await page.getByRole("button", { name: "移除片段 1" }).press("Enter");
       eq(await rows.count(), 3, "键盘移除仅作用于当前片段");
+      eq(await page.evaluate(()=>document.activeElement.getAttribute("aria-label")), "预览片段 1", "移除后焦点留在相邻片段");
       await page.evaluate(() => window.telaCanvas.undo());
       eq(await rows.count(), 4, "可撤销移除");
       eq(errors, [], "无浏览器异常");
