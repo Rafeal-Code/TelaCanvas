@@ -2201,6 +2201,24 @@ body:has(> #batchStatus) #hint {
   --space-10: 40px;
   --space-12: 48px;
   --space-14: 56px;
+  --space-16: 64px;
+  --space-24: 96px;
+  --space-28: 112px;
+  --shell-offset: calc(var(--space-16) + var(--space-6));
+  --radius-panel: 20px;
+  --radius-ctrl: 10px;
+  --surface-edge: color-mix(in srgb, var(--ink) 11%, transparent);
+  --surface-glass: color-mix(in srgb, var(--toolbar) 86%, transparent);
+  --surface-shadow:
+    0 1px 3px light-dark(#2439520b, #0003),
+    0 12px 32px -12px light-dark(#273b5e2a, #0007);
+  --surface-inset: inset 0 1px 0 light-dark(#ffffffcf, #ffffff16);
+  --control-shadow: 0 1px 2px light-dark(#172d4e1c, #0004);
+  --control-fill: color-mix(in srgb, var(--ink) 4%, var(--input));
+  --tone-prompt: light-dark(#7353be, #c9adff);
+  --tone-reference: light-dark(#0c796b, #74ddc1);
+  --tone-upscale: light-dark(#0b7fa8, #5ac8fa);
+  --text-title: 15px;
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
@@ -2247,6 +2265,9 @@ body:has(> #batchStatus) #hint {
   color-scheme: dark;
   --sheet: #16181d;
   --shadow: 0 20px 50px -34px rgba(0, 0, 0, 0.9), 0 1px 2px rgba(0, 0, 0, 0.3);
+}
+@media (max-width: 768px) {
+  :root { --shell-offset: calc(var(--space-16) + var(--space-2)); }
 }
 /* Share the actual palette colors with their previews, independent of the active skin. */
 :root,
@@ -3415,8 +3436,8 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
    wires and ports so 85% zoom still reads. Tokens live in the shared blocks above. */
 :root body {
   font-family:
-    "Noto Sans SC", "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui,
-    sans-serif;
+    "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
+    "Microsoft YaHei", system-ui, sans-serif;
   font-size: 13px;
   -webkit-font-smoothing: antialiased;
 }
