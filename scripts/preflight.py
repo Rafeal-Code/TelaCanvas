@@ -74,9 +74,11 @@ def compare_versions(previous, files):
 
 def check(command, log):
     print("运行", *command, flush=True)
+    env = {k: v for k, v in os.environ.items() if k.lower() not in {"node_options", "npm_config_node_options"}}
+    env.update(PYTHONUTF8="1", PYTHONOPTIMIZE="0", TELA_PYTHON=sys.executable)
     with log.open("xb") as stream:
         result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT,
-                                env={**os.environ, "PYTHONUTF8": "1", "PYTHONOPTIMIZE": "0", "TELA_PYTHON": sys.executable})
+                                env=env)
     if result.returncode or not log.read_bytes().strip():
         raise RuntimeError(f"检查失败或没有输出，退出码 {result.returncode}。请查看 {log}")
     print("通过", log, flush=True)

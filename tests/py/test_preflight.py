@@ -49,6 +49,16 @@ class PreflightTests(TestCase):
             with self.assertRaises(RuntimeError):
                 preflight.check([sys.executable, "-c", "assert 23 == 24; print('PASS')"], Path(tmp) / "test.log")
 
+    def test_inherited_node_filters_cannot_hide_failure(self):
+        flag = "--test-name-pattern=other"
+        with TemporaryDirectory() as tmp, patch.dict(os.environ, NODE_OPTIONS=flag, npm_config_node_options=flag):
+            fixture = Path(tmp) / "fail.test.mjs"
+            fixture.write_text("import test from 'node:test'; test('required', () => { throw Error('must run'); });")
+            log = Path(tmp) / "test.log"
+            with self.assertRaises(RuntimeError):
+                preflight.check(["node", "--test", str(fixture)], log)
+            self.assertIn(b"must run", log.read_bytes())
+
     def test_no_silent_pass_and_no_overwrite(self):
         with TemporaryDirectory() as tmp:
             for i, code in enumerate(("pass", "print('error'); raise SystemExit(1)")):
