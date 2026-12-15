@@ -73,7 +73,7 @@ PowerShell 7 直接把 `powershell` 换成 `pwsh` 即可。
 | --- | --- | --- |
 | JS `node --test tests/js/*.test.mjs` | 200 / 200 通过，0 skipped | 本地 Linux 复核实测 `# tests 200 / # pass 200 / # fail 0`（node v22.23.4）；需求基线旧的 177 已作废 |
 | Python `unittest discover -s tests/py -v` | Linux 198；Windows 预期 205 | 本地 Linux 干净 venv 实测 `Ran 198 tests ... OK`（Python 3.13.5）。Windows 多出的 7 例来自 `tests/py/test_windows_bootstrap.py` 的 `WindowsBootstrapTests`，该类整体位于 `if os.name == "nt":` 内，Linux 上不收集；198 + 7 = 205 **是推导值，本次未在 Windows 上实测** |
-| Chrome E2E | 以当前 `tests/e2e` 为准：29 个文件、20 个 `.spec.mjs`，`run.mjs` 依次跑 18 个功能套件 + `storage-recovery`（E01–E12）+ `visual`（S01–S10），共 20 个套件 | 仓库实测文件计数；需求基线旧的"28 套件"数字已过时。断言总数随版本增长，脚本只记录不设阈值 |
+| Chrome E2E | 以当前 `tests/e2e` 为准：30 个文件、21 个 `.spec.mjs`，`run.mjs` 依次跑 19 个功能套件 + `storage-recovery`（E01–E12）+ `visual`（S01–S10），共 21 个套件 | 仓库实测文件计数（day3 已合入并纳入 `run.mjs`）；需求基线旧的"28 套件"数字已过时。断言总数随版本增长，脚本只记录不设阈值 |
 | preferences 对话框高度 | Linux 44 CSS px / Windows 54 CSS px | 需求基线；**属字体差异，Windows 上必须复核**：若 Windows 仍为 44，说明字体或样式回归 |
 | `npm run build` | 无此脚本 | `package.json` scripts 只有 `check/lint/typecheck/test:js/test:e2e`，`ef348d7` 仍没有构建产物概念。缺 build 记为 `SKIP` 并在警告中说明；如后续引入 build 脚本，脚本自动改为执行并纳入判定 |
 | `scripts/host_smoke.py` | 不存在 | `ef348d7` 的真实位置仍是 `tests/e2e/host_smoke.py`，脚本自动回落到该路径并在警告中记录，日志里写清实际执行路径 |
