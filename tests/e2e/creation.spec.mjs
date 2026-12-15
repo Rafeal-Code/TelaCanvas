@@ -54,6 +54,41 @@ export async function runCreationSuite({ base, chromePath }) {
     await page.close();
     counts.cases++;
     console.log("PASS 项目入口 / 最近画布 / 原顺序 / 键盘操作");
+    const create = await open([{
+      title: "站台 · 预演", x: 16, y: 58, z: 0.79,
+      nodes: [
+        { id: "s", k: "story", x: 0, y: 0, links: [], p: {}, idea: "初夏，站台。少女第一次独自出城。" },
+        ...["v", "w"].map((id, i) => ({ id, k: "video", x: 925, y: i * 400, links: [], p: {} })),
+      ],
+    }]);
+    let down = true;
+    let writes = 0;
+    await create.route(base + "/t/api/status", r => down ?
+      r.fulfill({ status: 502, json: { detail: "离线" } }) : r.continue());
+    await create.route(base + "/tools/config", r => r.fulfill({ json: {} }));
+    await create.route(base + "/tools/write", r => { writes++; return r.abort(); });
+    await create.route(base + "/t/api/preview-cmd", r => r.fulfill({ json: {
+      vram_plan: { level: "ok" }, readiness: { ready: false, reasons: ["缺少视频模型"] },
+    } }));
+    await create.goto(base);
+    await create.getByText("尚未配置提示词模型").waitFor();
+    await create.locator("#backendHint").waitFor();
+    await create.waitForTimeout(800);
+    eq(await create.locator(".pressure[data-level=error]").count(), 0, "未连接不误称参数错误");
+    eq(await create.locator(".pressure").allTextContents(), ["", ""], "仅保留全局离线提示");
+    await create.screenshot({ path: artifactPath("screenshots/creation-offline.png") });
+    await create.locator(".modelHint button").click();
+    await create.locator("#sourceType").waitFor();
+    eq(await create.locator("#provider").isVisible(), true, "创作区直接进入模型设置");
+    await create.keyboard.press("Escape");
+    down = false;
+    await create.locator('[data-action="retry-backend"]').click();
+    await create.locator("#v .pressure[data-level=error]").waitFor();
+    eq(await create.locator("#v .pressure p").textContent(), "缺少视频模型", "恢复后展示真实错误");
+    eq(writes, 0, "配置检查不调用推理");
+    await create.close();
+    counts.cases++;
+    console.log("PASS 离线提示 / 创作配置入口 / 恢复后重新预检");
     eq(errors, [], "浏览器无未处理异常");
     return counts;
   } finally {

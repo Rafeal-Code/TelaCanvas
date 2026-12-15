@@ -440,7 +440,8 @@ export const studioAdapter = {
     if (!ctx.statusStore?.studio?.version) {
       return {
         failed: true,
-        level: "error",
+        offline: true,
+        level: "unknown",
         summary: "暂无法预检 · Tela Studio 未连接",
         messages: [],
         fixes: [],

@@ -3,7 +3,9 @@
 // All pure graph math, engine adapters, and director batch logic live in deep modules.
 
 import {
+  DEEPSEEK_BASE,
   MIE_ORIGIN,
+  modelIssue,
   NATIVE_ORIGIN,
   STUDIO_ORIGIN,
   api,
@@ -626,6 +628,12 @@ function allowPressure(n, report) {
 function showPressure(n, report) {
   const box = el(n)?.querySelector(".pressure");
   if (!box) return;
+  if (report.offline) {
+    // The workspace banner already explains how to reconnect.
+    box.replaceChildren();
+    box.removeAttribute("data-level");
+    return;
+  }
   const adapter = getAdapter(n.k);
   const key = JSON.stringify(adapter.buildInput(n, get));
   const title =
@@ -1550,6 +1558,7 @@ function prepWorkspaceHtml(n, b, area) {
       )
       .join("")}
     ${area("feedback", "回答问题，或输入修改意见…", 2)}
+    <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
     <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "拆为镜头", "split")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}<div class="sp"></div>
@@ -1829,6 +1838,12 @@ function draw() {
     if (node.k !== "text" && !isSpecial(node.k)) continue;
     const card = el(node);
     if (node.k === "cut") syncClipTrims(card, node);
+    if (node.k === "story") {
+      const note = card.querySelector(".modelHint span");
+      const label = modelLabel || "读取模型设置中…";
+      if (note.textContent !== label) note.textContent = label;
+      if (!modelRead) checkModel();
+    }
     for (const field of card.querySelectorAll('textarea[data-input="node-prop"]')) {
       if (!(field instanceof HTMLTextAreaElement)) continue;
       const value = node[field.dataset.prop] ?? "";
@@ -3132,7 +3147,24 @@ function prefTab(i) {
   if (i === 3) setupView.inspectSystem();
 }
 
-const DEEPSEEK_BASE = "https://api.deepseek.com";
+let modelLabel = "";
+let modelRead = 0;
+
+function displayModel(config) {
+  modelRead++;
+  modelLabel = config ? modelIssue(config) ||
+    (isLocalUrl(config.base) ? "本地 · " : "云端 · ") + config.model : "无法读取模型设置";
+  for (const note of document.querySelectorAll(".modelHint span, #writerInfo")) {
+    note.textContent = modelLabel;
+  }
+}
+
+async function checkModel() {
+  const turn = ++modelRead;
+  const config = await callTool("config").catch(() => null);
+  if (modelRead === turn) displayModel(config);
+}
+
 const DEEPSEEK_MODELS = {
   "deepseek-flash": "DeepSeek · Flash",
   "deepseek-v4-pro": "DeepSeek · V4 Pro",
@@ -3167,6 +3199,7 @@ async function loadProvider() {
     const config = await callTool("config");
     if (!box.isConnected) return;
     configNow = config;
+    displayModel(config);
   } catch (error) {
     box.innerHTML = `<div class="prefError"><b>无法读取模型设置</b><p role="alert">${esc(error.message)}</p><button>重试</button></div>`;
     box.querySelector("button").addEventListener("click", loadProvider);
@@ -3262,6 +3295,7 @@ async function saveProvider(test = false) {
       key: secret.value.trim(),
       clear: local,
     });
+    displayModel(saved);
     // The dialog may have reopened with an entirely different draft.
     if (secret.isConnected) {
       configNow = saved;
@@ -3375,10 +3409,8 @@ function writePrompt(id, method) {
   }
   target.addEventListener("change", init);
   init();
-  const info = $("#writerInfo");
-  callTool("config").then((c) => {
-    info.textContent = `${isLocalUrl(c.base) ? "本地" : "云端"} · ${c.model || "请先配置模型"}`;
-  });
+  $("#writerInfo").textContent = "读取模型设置中…";
+  checkModel();
   apply.addEventListener("click", () => {
     if (!draft.value.trim()) return;
     snapshot();
@@ -3398,6 +3430,8 @@ function writePrompt(id, method) {
     go.disabled = apply.disabled = target.disabled = true;
     try {
       const c = await callTool("config");
+      const issue = modelIssue(c);
+      if (issue) throw Error(issue + "，请打开模型设置");
       const cloud = !isLocalUrl(c.base);
       const polish = t?.k === "swap" || !pics.length;
       if (
@@ -4345,6 +4379,7 @@ async function restoreAsset(i) {
 
 const refreshAll = visiblePoll(async () => {
   const { studio, health } = await statusStore.refreshAll();
+  if (modelLabel && $(".modelHint") && !savingProvider) checkModel();
   store.current.nodes.forEach(syncPixels);
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
   queuePressure(source !== pressureSource);
@@ -4488,13 +4523,8 @@ async function askDirector(instruction, text, path, story, split = false, signal
   }
   const cfg = await callTool("config");
   const cloud = !isLocalUrl(cfg.base);
-  if (
-    !cfg.base ||
-    !cfg.model ||
-    (cfg.base.replace(/\/+$/, "") === DEEPSEEK_BASE && !cfg.hasKey)
-  ) {
-    throw Error("请先在「全局设置 → 提示词模型」选择 DeepSeek 或其他模型，保存并测试");
-  }
+  const issue = modelIssue(cfg);
+  if (issue) throw Error(issue + "，请打开模型设置");
   if (
     (cloud || split) &&
     !confirm(

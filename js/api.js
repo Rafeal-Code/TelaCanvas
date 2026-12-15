@@ -66,6 +66,16 @@ export const vaultApi = (path, data, method) => api("/vault/" + path, data, meth
 export const callTool = (path, data = {}) => api("/tools/" + path, data, "POST");
 export const libApi = (path, data, method) => api("/lib/" + path, data, method);
 
+export const DEEPSEEK_BASE = "https://api.deepseek.com";
+
+export function modelIssue(config) {
+  const base = typeof config?.base === "string" ? config.base.trim() : "";
+  if (!base || typeof config?.model !== "string" || !config.model.trim()) return "尚未配置提示词模型";
+  if (!URL.canParse(base) || !["http:", "https:"].includes(new URL(base).protocol)) return "模型地址无效";
+  if (base.replace(/\/+$/, "") === DEEPSEEK_BASE && !config.hasKey) return "尚未填写 DeepSeek 密钥";
+  return "";
+}
+
 export function isLocalUrl(base) {
   try {
     return ["localhost", "127.0.0.1", "[::1]"].includes(new URL(base).hostname);
