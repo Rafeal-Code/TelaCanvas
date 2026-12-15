@@ -2312,6 +2312,10 @@ window.addEventListener("pointerup", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+    if (!panel.hidden && panel.classList.contains("editor") && panel.contains(e.target)) {
+      if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
+      return closePanel();
+    }
     dismissChoices();
     stopGesture();
     selectNodes([]);
@@ -3875,12 +3879,12 @@ function controlHtml(n, k, d) {
     if (isMie(n) && ["extra_lora", "lora"].includes(k)) defaults = ["none"];
     opts = [...defaults, ...list.map((x) => x.filename)];
   }
-  const attrs = `data-key="${esc(k)}" data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
-  return `<div data-find="${esc(k + " " + (PARAM_LABELS[k] || ""))}" class="${list.length || k.includes("prompt") ? "wide" : ""}"><label title="${esc(k)}">${esc(PARAM_LABELS[k] || k)}</label>${pixelNote(n, k)}${
+  const attrs = `aria-label="${esc(PARAM_LABELS[k] || k)}" data-key="${esc(k)}" data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
+  return `<div data-find="${esc(k + " " + (PARAM_LABELS[k] || ""))}" class="${list.length || k.includes("prompt") ? "wide" : ""}"><label title="${esc(k)}">${esc(PARAM_LABELS[k] || k)}</label>${
     opts
-      ? `<select ${attrs}>${optionsHtml(Object.fromEntries([...new Set([v, ...opts])].map((x) => [x, pixelsText(n, k, x)])), v)}</select>`
+      ? `<select ${attrs}>${["mp", "megapixels"].includes(k) ? "<button><selectedcontent></selectedcontent></button>" : ""}${[...new Set([v, ...opts])].map(x => `<option value="${esc(x)}" ${x == v ? "selected" : ""}>${pixelOption(n, k, x)}</option>`).join("")}</select>`
       : `<input ${attrs} type="${["integer", "number"].includes(type) ? "number" : "text"}" step="any" list="list-${k}" value="${esc(typeof v === "object" ? JSON.stringify(v) : v)}"><datalist id="list-${k}">${list.map((x) => `<option value="${esc(x.filename)}">`).join("")}</datalist>`
-  }</div>`;
+  }${pixelNote(n, k)}</div>`;
 }
 
 function editUIHtml(n) {
@@ -3891,15 +3895,20 @@ function editUIHtml(n) {
     label,
     items: data.filter(([k]) => groupOf(k) === i),
   })).filter((g) => g.items.length);
-  return `<div class="parambar"><input placeholder="查找参数 · 中文或英文" data-input="filter-fields"><button title="在画布展开参数组" data-action="expand-params">${icon("panels-top-left")}画布展开</button></div>
-    <div class="tabs">${groups.map((g, i) => `<button data-action="select-group" data-idx="${i}">${g.label}</button>`).join("")}</div>
+  return `<div class="parambar"><input type="search" aria-label="查找参数" placeholder="查找参数 · 中文或英文" data-input="filter-fields"><button title="在画布展开参数组" data-action="expand-params">${icon("panels-top-left")}画布展开</button></div>
+    <div class="tabs" role="group" aria-label="参数分类">${groups.map((g, i) => `<button data-action="select-group" data-idx="${i}">${g.label}</button>`).join("")}</div>
+    <p id="noFields" role="status" hidden>没有匹配的参数，请换个关键词。</p>
     <div id="fields">${groups.map((g) => `<section><h3>${g.label}</h3><div class="params">${g.items.map(([k, d]) => controlHtml(n, k, d)).join("")}</div></section>`).join("")}</div>`;
 }
 
 function selectGroup(i) {
   const inp = $(".parambar input");
   if (inp) inp.value = "";
-  document.querySelectorAll(".tabs button").forEach((x, j) => x.classList.toggle("active", i === j));
+  $("#noFields").hidden = true;
+  panel.querySelectorAll(".tabs button").forEach((x, j) => {
+    x.classList.toggle("active", i === j);
+    x.setAttribute("aria-pressed", String(i === j));
+  });
   document.querySelectorAll("#fields section").forEach((x, j) => {
     x.hidden = !panel.classList.contains("expanded") && i !== j;
     x.querySelectorAll("[data-find]").forEach((f) => (f.hidden = false));
@@ -3908,13 +3917,20 @@ function selectGroup(i) {
 }
 
 function filterFields(v) {
-  if (!v) return selectGroup(0);
+  const query = v.trim().toLowerCase();
+  if (!query) return selectGroup(0);
+  panel.querySelectorAll(".tabs button").forEach(x => {
+    x.classList.remove("active");
+    x.setAttribute("aria-pressed", "false");
+  });
   document.querySelectorAll("#fields section").forEach((s) => {
     s.querySelectorAll("[data-find]").forEach((f) => {
-      f.hidden = !f.dataset.find.toLowerCase().includes(v.toLowerCase());
+      f.hidden = !f.dataset.find.toLowerCase().includes(query);
     });
     s.hidden = !s.querySelector("[data-find]:not([hidden])");
   });
+  $("#noFields").hidden = !!panel.querySelector("#fields section:not([hidden])");
+  $("#fields").scrollTop = 0;
 }
 
 function expandParams() {
@@ -3943,6 +3959,15 @@ function expandParams() {
   icons();
 }
 
+function closePanel() {
+  panel.hidden = true;
+  if (panel.classList.contains("editor")) {
+    const node = get(panel.dataset.node);
+    const opener = el(node)?.querySelector('[data-action="details"]');
+    if (opener instanceof HTMLButtonElement) opener.focus({ preventScroll: true });
+  }
+}
+
 function details(id) {
   panel.dataset.node = id;
   const n = get(id);
@@ -3951,10 +3976,10 @@ function details(id) {
   show(
     `${names[k]} · 细节`,
     (isGen(n)
-      ? `<label>工作流</label><select data-change="switch-kind" data-node="${id}">${optionsHtml(
+      ? `<label class="workflow">工作流<select data-change="switch-kind" data-node="${id}">${optionsHtml(
           Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
           k,
-        )}</select>`
+        )}</select></label>`
       : "") +
       (isGen(n) ? editUIHtml(n) : "") +
       '<div class="actions">' +
@@ -4619,7 +4644,7 @@ document.addEventListener("click", (e) => {
     case "layout": return layout();
     case "zoom": return zoom(Number(arg));
     case "fit": return fit();
-    case "close-panel": panel.hidden = true; return;
+    case "close-panel": return closePanel();
     case "close-dialog": btn.closest("dialog")?.close(); return;
     case "close-vault": vault.hidden = true; return;
     case "change-board": return changeBoard(Number(arg));

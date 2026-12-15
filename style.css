@@ -641,7 +641,80 @@ aside.editor:not([hidden]) {
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  gap: 12px;
+  gap: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-xl);
+  padding: var(--space-4);
+}
+aside.editor:not(.expanded) {
+  top: calc(var(--space-14) + var(--space-4));
+  right: var(--space-4);
+  bottom: auto;
+  max-height: calc(100dvh - var(--space-14) - var(--space-4) - var(--tools-offset));
+}
+aside.editor .title { position: static; font-size: var(--text-lg); }
+aside.editor label.workflow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  margin: 0;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+aside.editor .workflow select { flex: 1; }
+aside.editor :is(input, select) {
+  min-height: var(--control-height);
+  font-size: var(--text-sm);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+}
+aside.editor .parambar, aside.editor .tabs { gap: var(--space-2); }
+aside.editor .parambar button, aside.editor .tabs button {
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+}
+:root body aside.editor :is(.parambar button, .tabs .active) {
+  color: var(--key-text);
+  background: var(--selected);
+}
+aside.editor .tabs:has(:only-child) { display: none; }
+aside.editor:not(.expanded) #fields { flex: 0 1 auto; }
+aside.editor:not(.expanded) #fields section { padding: var(--space-2) var(--space-1); }
+aside.editor:not(.expanded) #fields section:only-child h3,
+aside.editor:not(.expanded) .tabs:has(.active) ~ #fields h3,
+aside.editor selectedcontent span { display: none; }
+aside.editor .params { gap: var(--space-4); }
+aside.editor .params select > button { padding: 0; margin: 0; }
+aside.editor .params select { height: var(--control-height); }
+aside.editor .params selectedcontent { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+aside.editor .params .pixelNote { text-wrap: balance; }
+aside.editor .params label { font-size: var(--text-sm); margin-bottom: var(--space-1); }
+aside.editor .params [data-find] { min-width: 0; }
+aside.editor .params [data-find][hidden] { display: none; }
+aside.editor .pixelNote {
+  display: block;
+  white-space: normal;
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  margin-top: var(--space-1);
+}
+aside.editor .actions { gap: var(--space-1); padding-top: var(--space-2); }
+aside.editor .actions :is(a, button, summary) {
+  margin: 0;
+  padding: var(--space-2);
+  font-size: var(--text-sm);
+  border-radius: var(--radius-md);
+}
+:root body aside.editor .actions [data-action="remove"] { color: var(--danger); }
+@media (max-height: 640px) {
+  aside.editor:not(.expanded) { overflow: auto; }
+  aside.editor:not(.expanded) #fields { flex: none; }
+}
+@media (max-width: 600px) {
+  body aside.editor:not(.expanded) { inset-inline: var(--space-2); width: auto; }
+  aside.editor:not([hidden]) { padding: var(--space-3); gap: var(--space-2); }
+  aside.editor .parambar input { width: 50%; }
 }
 .editor .title,
 .library .title {
@@ -3375,6 +3448,8 @@ body:has(#selectionInfo:not([hidden])) #cards article.focus {
 }
 @media (max-width: 380px) {
   :root body .canvasTools nav { gap: 0; }
+  :root body .canvasTools nav > button { min-width: var(--space-8); padding-inline: var(--space-1); }
+  :root body header .logo { display: none; }
   :root body .canvasTools nav hr { margin: 0; }
 }
 :root body #backendHint {
