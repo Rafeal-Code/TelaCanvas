@@ -682,16 +682,14 @@ export class BoardStore {
       this.db = { index: 0, boards: [createBoard("video")] };
     }
     this.db.index = Math.max(0, Math.min(this.db.index || 0, this.db.boards.length - 1));
-    this.undoStack = new UndoStack(40);
+    // Copies and imports can have identical titles and node IDs.
+    // Only the live board object owns its in-memory history.
+    this._history = new WeakMap();
     this._listeners = new Set();
   }
 
   get current() {
     return this.db.boards[this.db.index];
-  }
-
-  set current(board) {
-    this.db.boards[this.db.index] = board;
   }
 
   getNode(id, board = this.current) {
@@ -703,24 +701,57 @@ export class BoardStore {
     return this.db.boards.some((b) => b.nodes.some((n) => n.busy || n.job || n.submissionId));
   }
 
+  clearHistory(board = this.current) {
+    this._history.delete(board);
+  }
+
+  canRecord() {
+    if (!this.current.nodes.some(n => n.job || n.busy || n.submissionId || n.batch)) return true;
+    // Never capture a live task ID that could reappear after it finishes.
+    this.clearHistory();
+    return false;
+  }
+
   snapshot() {
-    this.undoStack.push(this.current);
+    if (!this.canRecord()) return;
+    const board = this.current;
+    let history = this._history.get(board);
+    if (!history) {
+      history = { undo: new UndoStack(), redo: new UndoStack() };
+      this._history.set(board, history);
+    }
+    history.undo.push(board);
+    history.redo.clear();
+  }
+
+  discardSnapshot() {
+    this._history.get(this.current)?.undo.pop();
   }
 
   undo(workLocked = false) {
-    if (workLocked || !this.undoStack.length || this.current.nodes.some((n) => n.job || n.busy || n.submissionId)) {
-      return false;
-    }
-    const prev = this.undoStack.pop();
-    if (!prev) return false;
-    this.current = prev;
-    this.notify("undo");
+    return this._restore("undo", "redo", workLocked);
+  }
+
+  redo(workLocked = false) {
+    return this._restore("redo", "undo", workLocked);
+  }
+
+  _restore(from, to, workLocked) {
+    if (workLocked || !this.canRecord()) return false;
+    const board = this.current;
+    const history = this._history.get(board);
+    const restored = history?.[from].pop();
+    if (!restored) return false;
+    history[to].push(board);
+    this._history.delete(board);
+    this.db.boards[this.db.index] = restored;
+    this._history.set(restored, history);
+    this.notify(from);
     return true;
   }
 
   selectBoard(index) {
     this.db.index = index;
-    this.undoStack.clear();
     this.notify("board-change");
   }
 
@@ -730,6 +761,10 @@ export class BoardStore {
   }
 
   notify(reason = "change") {
+    // Direct edits such as typing and parameter controls branch history too.
+    if (reason !== "undo" && reason !== "redo" && reason !== "board-change") {
+      this._history.get(this.current)?.redo.clear();
+    }
     for (const listener of this._listeners) {
       listener(reason, this.db);
     }

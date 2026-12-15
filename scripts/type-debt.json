@@ -9,7 +9,7 @@
   "js/app.js | 2339 | bounds | Property 'bounds' does not exist on type '{ n: any; x: any; y: any; sx: any; sy: any; moved: boolean; selecting: any; toggle: boolean; before: Set<any>; members: any; }'.": 1,
   "js/app.js | 2339 | cards | Property 'cards' does not exist on type '{ n: any; x: any; y: any; sx: any; sy: any; moved: boolean; selecting: any; toggle: boolean; before: Set<any>; members: any; }'.": 1,
   "js/app.js | 2339 | blur | Property 'blur' does not exist on type 'Element'.": 1,
-  "js/app.js | 2339 | matches | Property 'matches' does not exist on type 'EventTarget'.": 3,
+  "js/app.js | 2339 | matches | Property 'matches' does not exist on type 'EventTarget'.": 2,
   "js/app.js | 2339 | hidden | Property 'hidden' does not exist on type 'Element'.": 7,
   "js/app.js | 2339 | open | Property 'open' does not exist on type 'ParentNode'.": 1,
   "js/app.js | 2556 | ...pt | A spread argument must either have a tuple type or be passed to a rest parameter.": 1,

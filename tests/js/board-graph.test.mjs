@@ -198,6 +198,79 @@ test("reorderPicture, normalizePromptTags, buildSixPartDraft, clip/scene validat
   assert.notEqual(store.current.title, "Modified");
 });
 
+test("undo and redo belong only to their own board, even for identical node IDs", () => {
+  const board = createBoard("video");
+  const store = new BoardStore({ index: 0, boards: [board, structuredClone(board)] });
+  const edit = (value) => {
+    store.snapshot();
+    store.current.nodes[0].text = value;
+    store.notify("edit");
+  };
+  edit("A1");
+  edit("A2");
+  assert.equal(store.undo(), true);
+  store.selectBoard(1);
+  assert.equal(store.redo(), false);
+  edit("B1");
+  store.selectBoard(0);
+  assert.equal(store.current.nodes[0].text, "A1");
+  assert.equal(store.redo(true), false);
+  assert.equal(store.redo(), true);
+  assert.equal(store.current.nodes[0].text, "A2");
+  store.selectBoard(1);
+  assert.equal(store.undo(), true);
+  assert.equal(store.redo(), true);
+  assert.equal(store.current.nodes[0].text, "B1");
+  store.db = structuredClone(store.db);
+  assert.equal(store.undo(), false, "a reloaded archive cannot borrow the replaced archive's history");
+});
+
+test("snapshot and direct edits both invalidate redo, including a new parameter value", () => {
+  const store = new BoardStore();
+  store.snapshot();
+  store.current.title = "first";
+  assert.equal(store.undo(), true);
+  store.current.nodes[2].p.seconds = 17;
+  store.notify("set-val");
+  assert.equal(store.redo(), false);
+  assert.equal(store.current.nodes[2].p.seconds, 17);
+  store.snapshot();
+  store.current.title = "second";
+  assert.equal(store.undo(), true);
+  store.snapshot();
+  store.current.title = "third";
+  assert.equal(store.redo(), false);
+  assert.equal(store.current.title, "third");
+});
+
+test("background task transitions cannot restore a live job or clear another board's history", () => {
+  for (const key of ["job", "busy", "submissionId", "batch"]) {
+    const store = new BoardStore();
+    store.snapshot();
+    store.current.title = "prior";
+    store.undo();
+    const owner = store.current;
+    const node = owner.nodes[2];
+    node[key] = key;
+    store.snapshot();
+    assert.equal(store.undo(), false, key);
+    assert.equal(store.redo(), false, key);
+    store.selectBoard(1);
+    store.snapshot();
+    store.current.title = "other";
+    store.undo();
+    store.clearHistory(owner);
+    delete node[key];
+    node.path = "complete.mp4";
+    assert.equal(store.redo(), true);
+    assert.equal(store.current.title, "other");
+    store.selectBoard(0);
+    assert.equal(store.undo(), false);
+    assert.equal(store.redo(), false);
+    assert.equal(store.current.nodes[2].path, "complete.mp4");
+  }
+});
+
 test("paint cleaning and WCAG contrast check", () => {
   const cleaned = cleanPaint({
     ink: "#112233",

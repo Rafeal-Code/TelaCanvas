@@ -228,6 +228,7 @@ let loadResult = archive.result;
 let loadStatus = archive.status;
 const initialDb = loadStatus === LOAD_STATUS.VALID ? archive.db : null;
 const store = new BoardStore(initialDb);
+const needsInitialFit = new WeakSet(initialDb ? [] : store.db.boards);
 const get = (id) => store.getNode(id);
 const el = (n) => (n ? document.getElementById(n.id) : null);
 
@@ -359,11 +360,15 @@ function retrySave() {
   return toast("仍未能保存 · 可在画板菜单导出 JSON 备份");
 }
 
-function save() {
+function persistAndCheck() {
   persistBoard();
   queuePressure();
 }
-store.onChange(() => save());
+store.onChange(persistAndCheck);
+
+function save() {
+  store.notify("edit");
+}
 
 // ---------- Recovery panel (js/board-recovery-ui.js) ----------
 
@@ -490,13 +495,12 @@ function swapBoardDb(db) {
   const fresh = new BoardStore(db);
   for (const b of fresh.db.boards) repairLegacyBoard(b);
   store.db = fresh.db;
-  store.undoStack.clear();
   selected = null;
   marked.clear();
   drag = temp = null;
   panel.hidden = true;
   draw();
-  if (!store.current.x) fit();
+  if (!db?.boards?.length) fit();
   reloading = false;
   lines();
 }
@@ -524,12 +528,22 @@ function snapshot() {
   store.snapshot();
 }
 
-function undo() {
-  if (!store.undo(director.isBusy)) {
-    return toast("暂无可撤销操作，或任务正在运行");
+function restoreEdit(direction) {
+  if (!store[direction](director.isBusy)) {
+    return toast(direction === "undo" ? "暂无可撤销操作，或任务正在运行" : "暂无可重做操作，或任务正在运行");
   }
+  selected = null;
+  marked.clear();
   if (panel.classList.contains("editor")) panel.hidden = true;
   draw();
+}
+
+function undo() {
+  restoreEdit("undo");
+}
+
+function redo() {
+  restoreEdit("redo");
 }
 
 // ---------- Card Sizing & Width Measurement ----------
@@ -848,7 +862,8 @@ function toggleBoardsMenu() {
 
 function renameBoard() {
   const t = prompt("画布名称", store.current.title);
-  if (t) {
+  if (t && t !== store.current.title) {
+    snapshot();
     store.current.title = t;
     store.notify("rename");
     draw();
@@ -916,7 +931,6 @@ function appendBackup(text) {
   const start = store.db.boards.length;
   store.db.boards.push(...boards);
   changeBoard(start + parsed.index);
-  fit();
   if (!isBoardWriter() || saveFailed) {
     return toast("已在本页打开备份，尚未保存。关闭前请导出画布。");
   }
@@ -938,7 +952,7 @@ function changeBoard(i) {
   store.selectBoard(i);
   panel.hidden = true;
   draw();
-  if (!store.current.x) fit();
+  if (needsInitialFit.delete(store.current)) fit();
 }
 
 function openNativeBoard(mode) {
@@ -1877,13 +1891,13 @@ function fitNodes(nodes) {
   B.x = (view.clientWidth + margin - end - w * B.z) / 2 - l * B.z;
   B.y = (view.clientHeight - h * B.z) / 2 - t * B.z;
   transform();
-  save();
+  persistAndCheck();
 }
 
 let zoomTimer = null;
 window.addEventListener("pagehide", () => {
   jobLoop.stop();
-  if (zoomTimer) save();
+  if (zoomTimer) persistBoard();
   paused = "stale";
   writer.release?.();
 });
@@ -1962,7 +1976,7 @@ function startResizeNode(e, grip) {
   const onLost = () => {
     grip.removeEventListener("pointermove", onMove);
     grip.removeEventListener("lostpointercapture", onLost);
-    save();
+    if (moved) save();
   };
   grip.addEventListener("pointermove", onMove);
   grip.addEventListener("lostpointercapture", onLost);
@@ -2257,7 +2271,7 @@ window.addEventListener("pointerup", (e) => {
         }
         store.notify("connect");
       } else {
-        store.undoStack.pop();
+        store.discardSnapshot();
         toast("节点不兼容或连接会形成回路");
       }
     }
@@ -2276,12 +2290,20 @@ window.addEventListener("keydown", (e) => {
     selectNodes([]);
   }
   if (document.querySelector("dialog[open]")) return;
-  if (e.target.matches("textarea,input,select")) return;
+  if (e.isComposing || e.defaultPrevented) return;
+  if (e.target instanceof Element && e.target.closest("textarea,input,select,[contenteditable]")) return;
   if (e.key === "Delete" && marked.size > 1) {
     return toast("已选多项，按 Esc 退出多选后可单独删除");
   }
   if (e.key === "Delete" && get(selected)) removeNode(selected);
-  if (e.ctrlKey && e.key === "z") undo();
+  if ((e.ctrlKey || e.metaKey) && !e.altKey && !drag && !temp) {
+    const key = e.key.toLowerCase();
+    if (key === "z" || key === "y") {
+      e.preventDefault();
+      if (key === "y" || e.shiftKey) redo();
+      else undo();
+    }
+  }
 });
 
 // ---------- File Upload & Drag-Drop ----------
@@ -2328,7 +2350,7 @@ async function uploadFile(n, file) {
   const r = await api("/t/api/upload", form);
   n.path = r.path;
   n.url = STUDIO_ORIGIN + r.url;
-  store.notify("upload");
+  persistAndCheck();
   draw();
   toast("已导入 " + file.name);
 }
@@ -2408,7 +2430,7 @@ async function runNode(id, owner = store.current, chainKey = "") {
           throw Error("自动任务已暂停 · 请核对生成记录");
         }
         return startSubmission(n, payload, persistBoard, (token) => {
-          store.undoStack.clear();
+          store.clearHistory(owner);
           return api(url, data, "POST", (path, init) =>
             fetch(path, { ...init, headers: { ...init.headers, "X-Tela-Submission": token } }),
           );
@@ -2435,7 +2457,7 @@ async function runNode(id, owner = store.current, chainKey = "") {
     delete n.busy;
     if (owner === store.current) status(n);
     lines();
-    save();
+    persistAndCheck();
   }
 }
 
@@ -2459,7 +2481,7 @@ function stopTracking(n) {
   ) {
     return;
   }
-  store.undoStack.clear();
+  store.clearHistory();
   delete n.submissionId;
   delete n.job;
   delete n.pct;
@@ -2481,9 +2503,10 @@ async function recheckJob(id) {
   } catch (error) {
     markSyncError(n, error);
   }
+  persistAndCheck();
+  if (board !== store.current || get(id) !== n) return;
   status(n);
   lines();
-  save();
   if (n.job || n.submissionId) toast(n.msg || "仍无法确认任务状态");
 }
 
@@ -2516,6 +2539,7 @@ document.addEventListener("visibilitychange", () => {
 });
 
 async function pollNode(n, board) {
+  store.clearHistory(board);
   if (!n.job && n.submissionId) return recoverSubmission(n, api);
   const original = n.job;
   if (!original) return;
@@ -2572,7 +2596,6 @@ async function pollNode(n, board) {
       n.path = res.path;
     }
     if (res.result) n.result = res.result;
-    store.undoStack.clear();
     delete n.job;
     delete n.pct;
     delete n.jobLost;
@@ -3384,6 +3407,7 @@ async function repairPaths() {
     for (const n of b.nodes) {
       const hit = map[n.path];
       if (n.k === "file" && hit) {
+        store.clearHistory(b);
         n.path = hit[0];
         n.url = hit[1];
         changed = true;
@@ -3391,8 +3415,7 @@ async function repairPaths() {
     }
   }
   if (changed) {
-    store.undoStack.clear();
-    store.notify("repair-paths");
+    persistAndCheck();
     draw();
   }
 }
@@ -4137,7 +4160,7 @@ function jump(n) {
     n.x * B.z;
   B.y = 84 - n.y * B.z;
   transform();
-  save();
+  persistAndCheck();
 }
 
 function monitorBatch() {
@@ -4760,7 +4783,7 @@ document.addEventListener("change", async (e) => {
         draw();
         toast("图像顺序已更新，提示词中的编号对应新顺序");
       } else {
-        store.undoStack.pop();
+        store.discardSnapshot();
       }
       return;
     }
@@ -5014,6 +5037,7 @@ window.telaCanvas = {
   fit,
   layout,
   undo,
+  redo,
   save,
   setVal,
   applyPalette,
@@ -5046,7 +5070,7 @@ window.telaCanvas = {
 };
 
 draw();
-if (!store.current.x) fit();
+if (needsInitialFit.delete(store.current)) fit();
 // 启动期默认适配不算用户改动，避免保护态误报「有改动尚未写入」。
 blockedWrites = 0;
 booted = true;
