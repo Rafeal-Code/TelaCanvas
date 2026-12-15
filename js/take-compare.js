@@ -8,13 +8,21 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
   const dialog = document.createElement("dialog");
   dialog.className = "takeCompare";
   dialog.setAttribute("aria-labelledby", "takeTitle");
-  dialog.innerHTML = '<div class="title"><strong id="takeTitle"></strong><div class="sp"></div>' +
-    '<button aria-label="关闭" data-action="close-dialog">关闭</button></div>' +
-    '<div class="takePanes"></div><table aria-label="版本参数"></table><small role="status"></small>';
+  dialog.innerHTML = '<div class="title"><strong id="takeTitle"></strong>' +
+    '<span class="takeSummary" aria-live="polite"></span><div class="sp"></div>' +
+    '<button aria-label="关闭" title="关闭 (Esc)" data-action="close-dialog">×</button></div>' +
+    '<div class="takePanes"></div>' +
+    '<div class="takeHeading"><strong>生成参数</strong>' +
+    '<button aria-pressed="false">仅看差异</button></div>' +
+    '<table aria-label="版本参数"></table><small role="status"></small>';
   dialog.querySelector("strong").textContent = list.length > 1 ? "比较版本" : "生成版本";
+  const heading = dialog.querySelector(".takeHeading");
+  const filter = heading.querySelector("button");
+  const summary = dialog.querySelector(".takeSummary");
+  filter.onclick = () => filter.setAttribute("aria-pressed", String(filter.getAttribute("aria-pressed") !== "true"));
   const status = dialog.querySelector("small");
   status.textContent = blocked() ? "任务进行中，结束后可切换版本或复用参数。" :
-    "切换版本不会改动剪辑台指定的版本。复用只更新已记录的参数，不启动生成。";
+    "切换版本不影响剪辑台已选片段。复用参数后，需要手动开始生成。";
   function commit(index, reuse) {
     if (blocked() || takeList(node).length !== list.length) {
       status.textContent = "任务或版本已变化，请稍后重新打开。";
@@ -34,22 +42,33 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
       if (Array.isArray(v)) return v.map(x => x.file + " × " + x.strength + " · " + x.mode).join("、") || "无";
       return v;
     };
+    let differences = 0;
     const rows = [...keys].map(k => {
       const different = params.length > 1 && JSON.stringify(params[0][k]) !== JSON.stringify(params[1][k]);
+      if (different) differences++;
       return '<tr' + (different ? ' class="changed"' : "") + '><th scope="row">' +
         esc(labels[k] || k) + "</th>" + params.map(p => "<td>" + esc(value(k, p[k])) + "</td>").join("") + "</tr>";
     });
     const table = dialog.querySelector("table");
     table.hidden = !rows.length;
+    heading.toggleAttribute("hidden", table.hidden);
+    filter.hidden = !differences || differences === rows.length;
+    if (filter.hidden) filter.setAttribute("aria-pressed", "false");
+    summary.textContent = list.length === 1 ? "" : selected[0] === selected[1] ? "已选择同一版" :
+      !rows.length ? "未记录参数" : differences ? differences + " 项参数不同" : "已记录的参数相同";
     table.innerHTML = "<thead><tr><th>参数</th>" +
-      selected.map(i => '<th scope="col">第 ' + (i + 1) + " 版</th>").join("") + "</tr></thead><tbody>" +
+      selected.map((i, side) => '<th scope="col">' + (side ? "B" : "A") + " · 第 " + (i + 1) + " 版</th>").join("") + "</tr></thead><tbody>" +
       rows.join("") + "</tbody>";
   }
   function pane(start) {
     const side = selected.length;
     const column = document.createElement("section");
     const selector = document.createElement("select");
-    selector.setAttribute("aria-label", "版本 " + (start === current ? "A" : "B"));
+    const label = document.createElement("label");
+    label.textContent = side === 0 ? "A" : "B";
+    selector.setAttribute("aria-label", "版本 " + label.textContent);
+    selector.autofocus = side === (list.length === 1 ? 0 : 1);
+    label.append(selector);
     list.forEach((_, i) => selector.add(new Option("第 " + (i + 1) + " 版" + (i === current ? " · 当前" : ""), String(i))));
     selector.value = String(start);
     const content = document.createElement("div");
@@ -63,24 +82,29 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
       const media = item.url && mediaHtml(item.url);
       const disconnected = node.k === "mie" && !item.source && !(index === current && node.result?.attempt_id);
       content.innerHTML = '<div class="takePreview">' + (media || "此版本未记录预览地址") + "</div>" +
-        '<div class="takeChoices"><button class="dark">' + (index === current ? "当前版本" : "使用此版") +
+        '<div class="takeChoices"><button>' + (index === current ? "当前版本" : "使用此版") +
         "</button><button>复用参数</button></div>" +
         (disconnected ? "<small>缺少原会话，无法接高清重建。</small>" : "") +
         (item.verdict ? "<p>" + esc(item.verdict) + "</p>" : "") +
         (hasSettings ? "" : "<small>此版本未记录参数。</small>");
       const preview = content.querySelector(".takePreview");
+      const image = preview.querySelector("img");
+      if (image) image.alt = "第 " + (index + 1) + " 版预览";
       preview.firstElementChild?.addEventListener("error", () => {
         preview.textContent = "暂时无法预览，请检查文件和服务";
       });
       const [select, reuse] = content.querySelectorAll("button");
       select.disabled = index === current || blocked();
+      const suffix = " · 第 " + (index + 1) + " 版";
+      select.setAttribute("aria-label", select.textContent + suffix);
+      reuse.setAttribute("aria-label", reuse.textContent + suffix);
       reuse.disabled = !hasSettings || blocked();
       select.onclick = () => commit(index, false);
       reuse.onclick = () => commit(index, true);
     }
     selector.onchange = paint;
     paint();
-    column.append(selector, content);
+    column.append(label, content);
     dialog.querySelector(".takePanes").append(column);
   }
   pane(current);

@@ -53,6 +53,12 @@ export async function runTakeCompareSuite({ base, chromePath }) {
       const pair = dialog.locator("section");
       const right = pair.nth(1);
       eq(await pair.count(), 2, "只加载所选两版");
+      const b = right.locator("select");
+      eq(await b.evaluate(el => el === document.activeElement), true, "打开后聚焦对照版本");
+      await page.keyboard.press("Space");
+      await page.keyboard.press("Home");
+      await page.keyboard.press("Enter");
+      eq(await b.inputValue(), "0", "键盘切换对照画面");
       await right.locator("select").selectOption("0");
       await dialog.locator("img").evaluateAll(images => Promise.all(images.map(i => i.decode())));
       eq(await dialog.locator("img").evaluateAll(images => images.map(img => img.getAttribute("src"))),
@@ -61,7 +67,26 @@ export async function runTakeCompareSuite({ base, chromePath }) {
       eq((await dialog.textContent()).includes("secret"), false, "不显示敏感字段");
       eq(await dialog.locator("tr.changed th").allTextContents(), ["随机种子", "步数"], "标出实际不同的参数");
       eq(await dialog.locator("tr.changed td").allTextContents(), ["15", "13", "8", "6"], "两列分别对应所选版本");
+      eq(await dialog.locator(".takeSummary").textContent(), "2 项参数不同", "差异有文本提示");
+      eq(await pair.evaluateAll(sections => sections.every(section =>
+        section.querySelector(".takePreview").clientWidth === section.querySelector(".takeChoices").clientWidth)),
+      true, "预览区与操作区左右对齐");
       await shot("compare");
+      await b.focus();
+      await page.keyboard.press("Tab");
+      eq(await right.getByText("使用此版").evaluate(el => el === document.activeElement), true, "版本后可直接选择当前对照");
+      await page.keyboard.press("Tab");
+      await page.keyboard.press("Tab");
+      const filter = dialog.getByRole("button", { name: "仅看差异" });
+      eq(await filter.evaluate(el => el === document.activeElement), true, "键盘可达差异筛选");
+      await page.keyboard.press("Space");
+      eq(await dialog.locator("tbody tr:visible th").allTextContents(), ["随机种子", "步数"], "筛选只显示差异");
+      await shot("differences");
+      await b.selectOption("2");
+      eq(await dialog.locator(".takeSummary").textContent(), "已选择同一版", "同版有提示");
+      eq(await filter.isVisible(), false, "同版不保留无效筛选");
+      eq(await dialog.locator("tbody tr:visible").count(), 4, "重置筛选后所有参数可见");
+      await b.selectOption("0");
       await right.getByText("复用参数").click();
       let n = await node();
       eq([n.take, n.p.seed, n.p.steps, n.p.ref_images, n.p.token], [2, 13, 6, ["keep"], undefined],
