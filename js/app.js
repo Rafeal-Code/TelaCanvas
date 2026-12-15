@@ -845,6 +845,7 @@ document.addEventListener("pointerdown", (e) => {
 });
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !positions.hidden) {
+    e.stopPropagation();
     togglePositions(false);
     $("#dock").focus({ preventScroll: true });
   }
@@ -917,6 +918,7 @@ nodePicker.addEventListener("keydown", e => {
 });
 
 function toggleBoardsMenu() {
+  closeLib(false);
   if (!panel.hidden && panel.classList.contains("boards")) {
     panel.hidden = true;
     return;
@@ -2581,19 +2583,20 @@ window.addEventListener("pointerup", (e) => {
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
+    if (!choices.hidden) return dismissChoices();
     if (!panel.hidden && (panel.classList.contains("boards") || panel.querySelector(".serviceCheck"))) return closePanel();
     if (!panel.hidden && panel.classList.contains("historyView")) return closePanel();
     if (!panel.hidden && panel.classList.contains("editor") && panel.contains(e.target)) {
       if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
       return closePanel();
     }
-    dismissChoices();
     stopGesture();
     selectNodes([]);
   }
   if (document.querySelector("dialog[open]")) return;
   if (e.isComposing || e.defaultPrevented) return;
   if (e.target instanceof Element && e.target.closest("textarea,input,select,[contenteditable]")) return;
+  if (e.key === "Delete" && e.target instanceof Element && e.target.closest("nav,header,footer,#choices")) return;
   if (panel.contains(e.target) && (!editorOpen() || e.key === "Delete")) return;
   if (e.key === "Delete" && marked.size > 1) {
     return toast("已选多项，按 Esc 退出多选后可单独删除");
@@ -3913,13 +3916,13 @@ async function repairPaths() {
   }
 }
 
-function closeLib() {
+function closeLib(restoreFocus = true) {
   rootsRun++;
   treeRun++;
   assetRev++;
   treeReady = false;
   vault.hidden = true;
-  $('header [data-action="open-lib"]').focus({ preventScroll: true });
+  if (restoreFocus) $('header [data-action="open-lib"]').focus({ preventScroll: true });
 }
 
 vault.addEventListener("keydown", e => {
@@ -3947,6 +3950,7 @@ function setTreeReady(ready) {
 }
 
 async function openLib(action, retry = false) {
+  if (!panel.hidden && (panel.classList.contains("boards") || panel.classList.contains("historyView"))) closePanel();
   if (!action && !vault.hidden && !retry) return focusLibrary();
   const seq = ++rootsRun;
   const title = tools => `<div class="title">${icon("folders")}素材库<div class="sp"></div>${tools}<button title="关闭素材库" data-action="close-vault">${icon("x")}</button></div>`;
@@ -4216,6 +4220,7 @@ function putAsset(i, e) {
   if (!a) return;
   const B = store.current;
   snapshot();
+  if (!e && !panel.hidden && !editorOpen()) closePanel();
   const dest = e && get(e.target.closest("article")?.id);
   const point = boardPoint(e ? viewPoint(e) : { x: view.clientWidth * 0.65, y: view.clientHeight * 0.45 });
   const n =
@@ -4754,6 +4759,7 @@ function jumpToJob(index, id) {
 }
 
 async function historyPanel(limit = 24, recycle = false) {
+  closeLib(false);
   showHistory('<div class="historyJobs"></div><p role="status">正在读取生成记录…</p>');
   updateHistoryJobs();
   const request = new AbortController();

@@ -308,7 +308,23 @@ async function librarySafety(browser, base, eq, pass) {
   await retry.press("Enter");
   await add.waitFor();
   eq(methods.slice(-2), ["GET", "GET"], "获取目录失败后只重试读取");
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await page.locator('nav [data-action="history-panel"]').click();
+  await page.locator("aside.historyView").waitFor();
+  eq(await vault.isVisible(), false, "生成历史不会与素材库叠放");
+  await open.click();
+  await add.waitFor();
+  eq(await page.locator("aside.historyView").isVisible(), false, "返回素材库时收起历史");
+  const scale = await page.evaluate(() => window.telaCanvas.getBoard().z);
   await add.click();
+  eq(await page.evaluate(() => {
+    const board = window.telaCanvas.getBoard();
+    const card = document.getElementById(board.nodes.at(-1).id);
+    const box = card.getBoundingClientRect();
+    return [board.z, box.left >= document.querySelector("#vault").getBoundingClientRect().right,
+      card.contains(document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2))];
+  }), [scale, true, true], "新增卡片没有藏在面板背后，保留缩放");
+  await shot("insert-visible");
   const ids = () => page.evaluate(() => window.telaCanvas.getBoard().nodes.map(n => n.id));
   const saved = await ids();
   eq(await focused(add), true, "添加后焦点仍在素材操作按钮");

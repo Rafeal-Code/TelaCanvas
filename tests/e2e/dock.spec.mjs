@@ -204,6 +204,16 @@ export async function runDockSuite({ base, chromePath }) {
     }), [true, true, true, 0.9], "自动接线只平移，不重叠也不缩小整图");
     await shot("insert-connected");
     await page.locator('nav [data-action="history-panel"]').click();
+    await dock.click();
+    await page.keyboard.press("Escape");
+    eq(await page.locator("aside.historyView").isVisible(), true, "Esc 只关闭换边菜单");
+    await page.keyboard.press("Delete");
+    eq(await page.locator("#cards article.video").count(), 1, "工具栏焦点不删除节点");
+    await page.locator("#cards article.video .title").click({ button: "right", position: { x: 64, y: 16 } });
+    await page.locator("#choices").waitFor();
+    await page.keyboard.press("Escape");
+    eq(await page.locator("#choices").isVisible(), false, "Esc 优先关闭节点右键菜单");
+    eq(await page.locator("aside.historyView").isVisible(), true, "右键菜单关闭时保留历史");
     const refresh = page.locator('aside.historyView [data-action="reload-history"]');
     await refresh.focus();
     await page.keyboard.press("Delete");
