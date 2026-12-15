@@ -94,6 +94,16 @@ import {
   takeVerdict,
 } from "./takes.js";
 import { compareTakes } from "./take-compare.js";
+import {
+  checkRows,
+  defectRows,
+  describeProbe,
+  expectedCuts,
+  locateTime,
+  reviewSummary,
+  seamSummary,
+  timecode,
+} from "./review.js";
 import { quickValue, insertionPoint, inspectorPan, overviewScale, takeTray } from "./inspector.js";
 import {
   applyVoiceDurations,
@@ -1638,6 +1648,209 @@ function subtitlePanelHtml(n, id) {
   </details>`;
 }
 
+// 审片结果只留在内存：报告与成片路径、时间线绑定，写入画布会随改动变成假结论。
+const reviews = new Map();
+
+function reviewSignature(n) {
+  const clips = clipListWithTakes(n, get).map(({ id, start, end }) => [id, start ?? "", end ?? ""]);
+  return JSON.stringify([n.path || "", clips]);
+}
+
+function reviewState(n) {
+  const found = reviews.get(n.id);
+  if (!found) return { phase: "idle" };
+  return found.signature && found.signature !== reviewSignature(n)
+    ? { ...found, stale: true }
+    : found;
+}
+
+function reviewHeadline(n, st) {
+  if (st.phase === "running") return "全片审片 · 检查中";
+  if (st.phase === "error") return "全片审片 · 检查失败";
+  if (st.report) {
+    const summary = reviewSummary(st.report);
+    const total = summary.errors + summary.notes;
+    return `全片审片 · ${summary.verdict}${total ? ` · ${total} 条` : ""}${st.stale ? "（旧）" : ""}`;
+  }
+  return "全片审片 · 未检查";
+}
+
+function reviewStatusText(n, st, cuts, clips) {
+  if (st.phase === "running") return "正在检查成片，长片可能需要数十秒；期间可以继续编辑，结果只读。";
+  if (st.phase === "error") return `检查失败 · ${st.error || "请稍后重试"}`;
+  if (st.stale) return "成片或时间线已变更，下面是上一次检查的结果，请重新检查。";
+  if (!n.path) return "先点「导出 MP4」，再检查成片。";
+  if (!clips.length) return "先把已生成的视频连入左侧端口。";
+  if (cuts.missing.length) {
+    const list = cuts.missing.map((i) => i + 1).join("、");
+    return `第 ${list} 段没有出点，服务端会按源片时长补足；本次不推算切点，接缝与帧数只报告不对账。`;
+  }
+  if (st.located) {
+    const where =
+      st.located.segment === null
+        ? timecode(st.located.t)
+        : `${timecode(st.located.t)} · 片段 ${st.located.segment + 1} · 片段内 ${st.located.offset.toFixed(2)} 秒`;
+    return `已定位 · ${where}`;
+  }
+  return "";
+}
+
+function reviewInnerHtml(n, id, st) {
+  const clips = clipListWithTakes(n, get);
+  const cuts = expectedCuts(clips);
+  const busy = st.phase === "running";
+  const canRun = Boolean(n.path) && clips.length && !busy;
+  const report = st.report;
+  const summary = report ? reviewSummary(report) : null;
+  const rows = report ? checkRows(report) : [];
+  const defects = report ? defectRows(report) : [];
+  const seam = report ? seamSummary(report) : null;
+  const status = reviewStatusText(n, st, cuts, clips);
+  const meta = report
+    ? [describeProbe(report), Number.isFinite(st.elapsed) ? `检查用时 ${st.elapsed} 秒` : ""]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const counts = summary
+    ? [
+        summary.checked ? `${summary.passed}/${summary.checked} 项通过` : "无可判定项",
+        summary.errors ? `硬缺陷 ${summary.errors}` : "",
+        summary.notes ? `提示 ${summary.notes}` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ")
+    : "";
+  const meter =
+    summary?.ratio === null || summary?.ratio === undefined
+      ? ""
+      : `<span class="reviewMeter" role="img" aria-label="${esc(counts)}"><i style="width:${Math.round(summary.ratio * 100)}%"></i></span>`;
+  const seamText = seam
+    ? seam.checked
+      ? `接缝 · 对账 ${seam.checked} 个切点 · 缺 ${seam.missing} / 多 ${seam.extra}`
+      : "接缝 · 本次未提交预期切点"
+    : "";
+  const checkList = rows.length
+    ? `<dl class="reviewChecks">${rows
+        .map(
+          (row) =>
+            `<div class="reviewRow ${row.state}"><dt>${esc(row.label)}</dt><dd><b>${esc(row.word)}</b><span>${esc(row.value)}</span>${row.note ? `<small>${esc(row.note)}</small>` : ""}</dd></div>`,
+        )
+        .join("")}</dl>`
+    : "";
+  const defectList = report
+    ? defects.length
+      ? `<ul class="reviewDefects">${defects
+          .map(
+            (row) =>
+              `<li class="reviewDefect ${row.severity}"><b>${esc(row.range)}</b><span>${esc(row.text)}</span>${
+                row.start === null
+                  ? ""
+                  : `<button title="在成片预览中定位 ${esc(row.range)}" aria-label="定位到 ${esc(row.range)}" data-action="review-locate" data-node="${id}" data-arg="${row.start}">${icon("crosshair")}定位</button>`
+              }</li>`,
+          )
+          .join("")}</ul>`
+      : `<p class="reviewHint">未发现黑场、冻帧、帧数或音画异常。</p>`
+    : "";
+  return `<div class="reviewHead"><button class="reviewRun" data-action="review-run" data-node="${id}" ${
+    canRun ? "" : "disabled"
+  }>${icon("scan-search")}${report ? "重新检查" : "检查成片"}</button>${
+    meta ? `<small>${esc(meta)}</small>` : ""
+  }</div><p class="reviewStatus" role="status">${esc(status)}</p>${
+    summary
+      ? `<div class="reviewCard ${summary.state}"><div class="reviewHero"><b>${esc(summary.verdict)}</b>${meter}<small>${esc(counts)}</small></div>${checkList}${seamText ? `<small class="reviewSeam">${esc(seamText)}</small>` : ""}</div>`
+      : ""
+  }${defectList}`;
+}
+
+function reviewPanelHtml(n, id) {
+  const st = reviewState(n);
+  return `<details class="reviewPanel" ${st.phase === "idle" ? "" : "open"}><summary>${esc(reviewHeadline(n, st))}</summary><div class="reviewBody" data-review="${id}" aria-busy="${st.phase === "running"}">${reviewInnerHtml(n, id, st)}</div></details>`;
+}
+
+// 局部重绘：不重建整张卡片，避免检查前后丢失焦点与展开状态。
+function paintReview(id, focus) {
+  const n = get(id);
+  const card = n && el(n);
+  const body = card?.querySelector(`[data-review="${id}"]`);
+  if (!body) return;
+  const st = reviewState(n);
+  body.innerHTML = reviewInnerHtml(n, id, st);
+  body.setAttribute("aria-busy", String(st.phase === "running"));
+  const details = body.closest("details");
+  const summary = details?.querySelector("summary");
+  if (summary) summary.textContent = reviewHeadline(n, st);
+  if (details && st.phase !== "idle") details.open = true;
+  icons();
+  const target = focus
+    ? focus === "summary"
+      ? summary
+      : body.querySelector(focus)
+    : null;
+  if (target instanceof HTMLElement) target.focus({ preventScroll: true });
+}
+
+async function runReview(id) {
+  const n = get(id);
+  if (!n) return;
+  if (!n.path) return toast("请先「导出 MP4」，再检查成片");
+  const clips = clipListWithTakes(n, get);
+  if (!clips.length) return toast("请先连接视频片段");
+  if (reviewState(n).phase === "running") return;
+  const expect = expectedCuts(clips);
+  const draft = {
+    phase: "running",
+    signature: reviewSignature(n),
+    startedAt: Date.now(),
+    report: null,
+    elapsed: null,
+    error: "",
+    located: null,
+  };
+  reviews.set(id, draft);
+  paintReview(id, "summary");
+  const payload = { path: n.path, expect: { fps: 24 } };
+  if (expect.cuts.length) {
+    payload.expect.cuts = expect.cuts;
+    payload.expect.duration = expect.total;
+  }
+  try {
+    const report = await prod("check", payload);
+    if (get(id) !== n) return;
+    reviews.set(id, {
+      ...draft,
+      phase: "done",
+      report,
+      elapsed: Number(report?.elapsed) || null,
+    });
+  } catch (error) {
+    if (get(id) !== n) return;
+    reviews.set(id, { ...draft, phase: "error", error: error?.message || "检查失败" });
+  }
+  paintReview(id, '[data-action="review-run"]');
+}
+
+function locateReview(id, seconds) {
+  const n = get(id);
+  if (!n) return;
+  if (!reviewState(n).report) return;
+  const at = Math.max(0, Number(seconds) || 0);
+  const found = locateTime(at, expectedCuts(clipListWithTakes(n, get)).cuts, null);
+  reviews.set(id, {
+    ...(reviews.get(id) || {}),
+    located: { t: at, segment: found ? found.index : null, offset: found ? found.offset : 0 },
+  });
+  paintReview(id, `[data-action="review-locate"][data-arg="${seconds}"]`);
+  const video = el(n)?.querySelector("video");
+  if (!(video instanceof HTMLVideoElement)) return toast("没有成片预览，请重新导出后再定位");
+  try {
+    video.currentTime = at;
+    const playing = video.play();
+    if (playing?.catch) playing.catch(() => {});
+  } catch {
+    toast("该成片暂不能定位，请检查文件是否可播放");
+  }
+}
+
 function subtitleCues(n) {
   const cues = cutCues(n).filter((cue) => String(cue.text ?? "").trim());
   cues.forEach((cue, i) => {
@@ -1832,7 +2045,7 @@ function workCardHtml(n, band, grip) {
       `<canvas width="400" height="232"></canvas><input aria-label="旋转视角" type="range" min="0" max="360" value="${n.angle ?? 35}" data-input="scene-angle" data-node="${id}"><div class="workBtns">${b("layout", "AI 布景", "box")}${b("blend", "保存 .blend", "download")}</div>`;
   } else {
     const clips = clipList(n);
-    body = `<div class="port in"></div>${mediaHtml(n.url) || (clips.length ? `<small>已连接 ${clips.length} 段 · 点击编号预览</small>` : "<small>将已生成的视频连入左侧端口</small>")}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${actionBtn("check-export", "导出检查", "list-checks", { node: id })}${b("render", "导出 MP4", "download")}</div><small class="exportCheck" role="status"></small>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${subtitlePanelHtml(n, id)}`;
+    body = `<div class="port in"></div>${mediaHtml(n.url) || (clips.length ? `<small>已连接 ${clips.length} 段 · 点击编号预览</small>` : "<small>将已生成的视频连入左侧端口</small>")}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${actionBtn("check-export", "导出检查", "list-checks", { node: id })}${b("render", "导出 MP4", "download")}</div><small class="exportCheck" role="status"></small>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${reviewPanelHtml(n, id)}${subtitlePanelHtml(n, id)}`;
   }
   return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
@@ -5683,6 +5896,8 @@ document.addEventListener("click", (e) => {
       return;
     case "jump": return jump(get(nodeId));
     case "check-export": return checkExport(get(nodeId), btn);
+    case "review-run": return runReview(nodeId);
+    case "review-locate": return locateReview(nodeId, Number(arg));
     case "work": return director.execute(nodeId, workAct, arg);
     case "voice-measure": {
       const n = get(nodeId);
