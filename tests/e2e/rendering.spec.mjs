@@ -206,11 +206,20 @@ export async function runRenderingSuite({ base, chromePath }) {
     const history = await browser.newPage({ viewport: { width: 1366, height: 900 } });
     history.on("pageerror", error => errors.push(error.message));
     await history.route(url => url.origin !== base, route => route.abort());
+    const background = board("同名画布", "C", 7);
+    background.nodes[1].job = "job-inactive";
+    let finished = false;
+    await history.route("**/t/api/history/job-inactive", route => route.fulfill({
+      json: { task: finished
+        ? { id: "job-inactive", status: "done", result_url: "/out.mp4", result: { path: "/tmp/finished.mp4" } }
+        : { id: "job-inactive", status: "running" } },
+    }));
     await history.addInitScript(boards => {
       localStorage.setItem("telaBoards", JSON.stringify({ index: 0, boards }));
     }, [
       { ...board("同名画布", "A", 5), x: 0, y: 30, z: 0.8 },
       { ...board("同名画布", "B", 6), x: 0, y: 90, z: 1 },
+      background,
     ]);
     await history.goto(base);
     await history.locator("#movie .pressure summary").waitFor();
@@ -237,12 +246,18 @@ export async function runRenderingSuite({ base, chromePath }) {
     eq(await nodeX(), 100, "缩放后的拖动位置");
     await history.keyboard.press("Control+z");
     eq(await nodeX(), 0, "撤销 A");
+    finished = true;
+    await history.waitForFunction(() => JSON.parse(localStorage.telaBoards).boards[2].nodes[1].completed);
     await switchBoard(1);
     eq(await viewport(), [0, 90, 1], "切换时保留横坐标为零的视口");
     await dragScript(60);
     await switchBoard(0);
     await history.keyboard.press("Control+Shift+z");
     eq(await nodeX(), 100, "切回 A 仍能重做");
+    eq(await history.evaluate(() => JSON.parse(localStorage.telaBoards).boards.map(b => [
+      b.nodes[0].text, b.nodes[1].job ?? null, b.nodes[1].path ?? null,
+    ])), [["A", null, null], ["B", null, null], ["C", null, "/tmp/finished.mp4"]],
+    "后台任务写回后重做不会串用同名节点、复活任务或覆盖产物");
     await switchBoard(1);
     await history.keyboard.press("Control+z");
     eq(await nodeX(), 0, "B 只撤销自己的拖动");
