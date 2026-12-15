@@ -30,7 +30,8 @@ export function markSyncOk(node) {
 
 // Unknown is a first-class state: keep the job id, never resubmit on our own.
 export function markSyncUnknown(node, reason) {
-  node.syncFail = (node.syncFail || 0) + 1;
+  // A valid response with no matching job ends the offline retry streak.
+  delete node.syncFail;
   node.syncUnknown = true;
   delete node.pct;
   node.msg = "状态未知 · " + (reason || "暂时无法确认任务状态");

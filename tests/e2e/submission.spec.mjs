@@ -190,6 +190,45 @@ export async function runSubmissionSuite({ base, chromePath }) {
       await page.screenshot({ path: artifactPath("screenshots/cancel-offline.png") });
     });
 
+    const countWrites = (page) => page.addInitScript(() => {
+      const original = Storage.prototype.setItem;
+      window.jobWrites = [];
+      Storage.prototype.setItem = function (key, value) {
+        original.call(this, key, value);
+        if (key !== "telaBoards") return;
+        const node = JSON.parse(value).boards[0].nodes[1];
+        window.jobWrites.push(node.completed ? "done" : node.syncUnknown ? "unknown" : node.pct);
+      };
+    });
+
+    const mie = taskNodes("mie");
+    mie[1].job = "job-mie";
+    await scenario("Mie 连续四次未查到任务只写一次，恢复时再写入进度", mie, async (page) => {
+      let polls = 0;
+      await countWrites(page);
+      await page.route("**/m/api/jobs", (route) => route.fulfill({
+        json: ++polls <= 4 ? [] : [{ id: "job-mie", status: "running", progress: 0.45 }],
+      }));
+      await page.goto(base);
+      await page.waitForFunction(() => window.jobWrites.includes(45));
+      eq(await page.evaluate(() => window.jobWrites), ["unknown", 45], "stable unknown result not rewritten");
+      eq(await page.evaluate(() => window.telaCanvas.getNode("render").job), "job-mie", "same job");
+    });
+
+    const plain = nodes();
+    plain[1].job = "job-e2e";
+    await scenario("无下游的任务完成只写一次", plain, async (page) => {
+      await countWrites(page);
+      await page.route("**/t/api/history/job-e2e", (route) => route.fulfill({
+        json: { task: { id: "job-e2e", status: "done", result: { path: "/tmp/out.mp4" } } },
+      }));
+      await page.goto(base);
+      await page.waitForFunction(() => window.jobWrites.includes("done"));
+      eq(await page.evaluate(() => window.jobWrites), ["done"], "one terminal write");
+      eq(await page.evaluate(() => JSON.parse(localStorage.telaBoards).boards[0].nodes[1].path),
+        "/tmp/out.mp4", "durable output");
+    });
+
     const chain = nodes();
     chain[1].job = "job-e2e";
     chain.push({ id: "child", k: "seedvr", x: 1030, y: 80, links: ["render"], p: {}, auto: true, job: "running" });

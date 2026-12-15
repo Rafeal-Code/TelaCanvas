@@ -287,3 +287,19 @@ test("stop flushes earlier progress and ignores late responses without schedulin
   assert.deepEqual(calls, ["a", "status:a", "b"]);
   assert.equal(writes, 1);
 });
+
+test("unknown results stop counting offline retries and stay stable until the reason changes", () => {
+  const node = { job: "mie" };
+  markSyncError(node, offlineError());
+  markSyncError(node, offlineError());
+  assert.equal(node.syncFail, 2);
+  markSyncUnknown(node, "无记录");
+  assert.equal(node.syncFail, undefined);
+  const first = { ...node };
+  markSyncUnknown(node, "无记录");
+  assert.deepEqual(node, first);
+  markSyncUnknown(node, "列表不可用");
+  assert.match(node.msg, /列表不可用/);
+  markSyncError(node, offlineError());
+  assert.equal(node.syncFail, 1);
+});

@@ -2625,10 +2625,11 @@ async function pollNode(n, board) {
         : children.filter((x) => x.auto);
     delete n.managed;
     queuePressure();
-    if (!persistBoard()) return;
     if (automatic.length === 1 && n.url && navigator.locks) {
       const child = automatic[0];
       const key = `tela-chain-${jobId}-${child.id}`;
+      // Only an automatic handoff needs a checkpoint before pollNode returns.
+      if (child.job || child.busy || child.submissionId || readPref(key) || !persistBoard()) return;
       await navigator.locks.request(key, async () => {
         if (readPref(key) || !child.auto || !child.links.includes(n.id) || child.job || child.busy || child.submissionId) return;
         await runNode(child.id, board, key);
