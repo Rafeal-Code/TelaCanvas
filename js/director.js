@@ -876,7 +876,7 @@ export class DirectorEngine {
 
       const sleepMs = p.pollIntervalMs ?? 850;
       const runStageNode = async (v) => {
-        if (!v || v.job || v.busy) throw Error("节点不可用，请检查任务");
+        if (!v || v.job || v.submissionId || v.busy) throw Error("节点不可用，请检查任务");
         v.completed = false;
         v.managed = true;
         try {
@@ -890,7 +890,7 @@ export class DirectorEngine {
           }
           if (!v.completed || !v.path) throw Error(v.msg || "未获得视频");
         } finally {
-          if (!v.job) delete v.managed;
+          if (!v.job && !v.submissionId) delete v.managed;
         }
       };
 

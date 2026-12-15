@@ -100,6 +100,7 @@ import {
   validateUpstreamReady,
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
+import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
 import { BoardArchive, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
 import { acquireBoardWriter, pauseMessages } from "./board-writer.js";
 import { mountRecoveryUI } from "./board-recovery-ui.js";
@@ -618,7 +619,7 @@ function showPressure(n, report) {
   box.querySelectorAll("button[data-fix-idx]").forEach((btn) => {
     const idx = Number(btn.dataset.fixIdx);
     btn.addEventListener("click", () => {
-      if (n.busy || n.job || director.isBusy) return toast("请等待当前任务结束");
+      if (n.busy || n.job || n.submissionId || director.isBusy) return toast("请等待当前任务结束");
       if (key !== JSON.stringify(adapter.buildInput(n, get))) {
         return toast("参数已变化，正在重新检测");
       }
@@ -634,7 +635,7 @@ function showPressure(n, report) {
 
 async function checkAllPressure(force) {
   for (const n of store.current.nodes.filter(isGen)) {
-    if (get(n.id) !== n || !el(n) || n.job || n.busy) continue;
+    if (get(n.id) !== n || !el(n) || n.job || n.submissionId || n.busy) continue;
     const adapter = getAdapter(n.k);
     const payload = adapter.buildInput(n, get);
     const key = JSON.stringify(payload);
@@ -950,6 +951,7 @@ function removeNode(id) {
   const target = get(id);
   if (!target) return;
   if (target.batch) return toast("请先结束托管");
+  if (target.submissionId) return toast("请先核对任务提交结果");
   if (target.job || target.busy) return toast("请先取消任务");
   snapshot();
   store.current.nodes = store.current.nodes.filter((n) => n.id !== id);
@@ -974,6 +976,7 @@ function duplicateNode(id) {
   if (n.shot) n.links = n.links.filter((x) => x !== n.owner);
   delete n.shot;
   delete n.job;
+  delete n.submissionId;
   delete n.busy;
   delete n.managed;
   delete n.owner;
@@ -990,7 +993,7 @@ function switchKind(id, k) {
   const updating =
     !panel.hidden && panel.classList.contains("editor") && panel.dataset.node === id;
   const n = get(id);
-  if (n && !n.job && !n.busy) {
+  if (n && !n.job && !n.submissionId && !n.busy) {
     snapshot();
     Object.assign(n, createNode(k, n.x, n.y, n.links, uid), {
       id,
@@ -1664,12 +1667,12 @@ function status(n) {
     msg?.remove();
   }
   let syncBox = box.querySelector(".syncActions");
-  if (n.job && n.syncUnknown) {
+  if ((n.job && n.syncUnknown) || (n.submissionId && !n.busy)) {
     if (!syncBox) {
       syncBox = document.createElement("div");
       syncBox.className = "syncActions";
       syncBox.innerHTML =
-        actionBtn("recheck-job", "重新查询", "refresh-cw", { node: n.id }) +
+        (n.submissionId ? "" : actionBtn("recheck-job", "重新查询", "refresh-cw", { node: n.id })) +
         (getAdapter(n.k).history
           ? actionBtn("job-history", "生成历史", "history")
           : "") +
@@ -1679,6 +1682,11 @@ function status(n) {
     }
   } else {
     syncBox?.remove();
+  }
+  if (n.submissionId && !n.busy) {
+    runBtn.textContent = "核对提交结果";
+    runBtn.title = "仅查询上次提交，不会重复生成";
+    return;
   }
   runBtn.textContent = n.busy
     ? "正在检查…"
@@ -1700,7 +1708,7 @@ function status(n) {
     : n.job
       ? n.syncUnknown
         ? "任务状态未知 · 只清除画布标记，不会删除服务端任务"
-        : "任务运行中 · 点击停止追踪"
+        : "任务运行中 · 点击请求停止任务"
       : "开始前会先做生成前检查";
 }
 
@@ -1810,7 +1818,7 @@ function lines() {
     const path = `M${l} ${t} C${l + d} ${t} ${x - d} ${y} ${x} ${y}`;
     svg += `<path class="wireBase" d="${path}"/><path class="wireFlow ${live ? "live" : ""}" d="${path}"/>`;
   }
-  const busy = (n) => n.job || n.busy || director.lock?.n === n;
+  const busy = (n) => n.job || n.submissionId || n.busy || director.lock?.n === n;
   for (const n of B.nodes) {
     for (const id of n.links) {
       const a = get(id);
@@ -2348,19 +2356,24 @@ async function prepareMedia(p) {
   return p;
 }
 
-async function runNode(id, owner = store.current) {
+// Only a direct user click may cancel an existing job.
+function toggleNode(id) {
+  const n = get(id);
+  if (!n || n.busy) return;
+  if (n.submissionId) return recheckJob(id);
+  if (n.job) return n.syncUnknown ? stopTracking(n) : cancelNode(n);
+  return runNode(id);
+}
+
+async function runNode(id, owner = store.current, chainKey = "") {
   const findNode = (x) => owner.nodes.find((o) => o.id === x);
   const n = findNode(id);
-  if (!n) return;
-  if (n.job) {
-    if (n.syncUnknown) return stopTracking(n);
-    return cancelNode(n);
-  }
+  if (!n || n.job || n.submissionId || n.busy) return;
+  if (owner.temp || archive.protected) return toast("请先在可保存的画布中生成");
   if (!director.lock?.n?.batch) delete n.managed;
   if (!n.managed && director.lock?.n?.batch) {
     return toast("托管运行中，请等待审核点或结束托管");
   }
-  if (n.busy) return;
   if (store.hasRunningJobs()) {
     return toast("已有任务在运行，请等待完成后再生成，避免抢占显存");
   }
@@ -2381,6 +2394,18 @@ async function runNode(id, owner = store.current) {
   try {
     const res = await adapter.submit(n, payload, {
       api,
+      submitJob: (url, data) => {
+        if (!store.db.boards.includes(owner) || findNode(id) !== n) throw Error("画布已更改，未提交");
+        if (chainKey && (readPref(chainKey) || !writePref(chainKey, "1"))) {
+          throw Error("自动任务已暂停 · 请核对生成记录");
+        }
+        return startSubmission(n, payload, persistBoard, (token) => {
+          store.undoStack.clear();
+          return api(url, data, "POST", (path, init) =>
+            fetch(path, { ...init, headers: { ...init.headers, "X-Tela-Submission": token } }),
+          );
+        });
+      },
       getNode: findNode,
       statusStore,
       prepareMedia,
@@ -2393,21 +2418,11 @@ async function runNode(id, owner = store.current) {
         if (owner === store.current) showPressure(n, report);
       },
     });
+    acceptSubmission(n, res.job, res.current);
     if (res.started) n.started = res.started;
-    n.completed = false;
-    delete n.failed;
-    delete n.jobLost;
-    delete n.audit;
-    n.review = false;
-    n.last = payload;
-    n.job = res.job.id;
-    n.current = res.current;
-    n.msg = "已提交";
-    n.pct = null;
-    store.undoStack.clear();
   } catch (e) {
-    n.msg = e.message;
-    toast(e.message);
+    n.msg = n.submissionId ? pendingMessage : e.message;
+    toast(n.msg);
   } finally {
     delete n.busy;
     if (owner === store.current) status(n);
@@ -2421,7 +2436,7 @@ async function cancelNode(n) {
 }
 
 function stopTracking(n) {
-  if (!n?.job) return;
+  if ((!n?.job && !n?.submissionId) || n.busy) return;
   if (
     !confirm(
       "停止追踪这个任务？只清除画布上的任务标记，不会删除节点、结果或服务端记录。",
@@ -2429,6 +2444,8 @@ function stopTracking(n) {
   ) {
     return;
   }
+  store.undoStack.clear();
+  delete n.submissionId;
   delete n.job;
   delete n.pct;
   delete n.syncUnknown;
@@ -2440,7 +2457,7 @@ function stopTracking(n) {
 
 async function recheckJob(id) {
   const n = get(id);
-  if (!n?.job) return toast("任务标记已清除，可重新开始生成");
+  if (!n?.job && !n?.submissionId) return toast("任务标记已清除，可重新开始生成");
   const board = store.current;
   toast("正在重新查询任务…");
   try {
@@ -2451,7 +2468,7 @@ async function recheckJob(id) {
   status(n);
   lines();
   save();
-  if (n.job) toast(n.msg || "仍无法确认任务状态");
+  if (n.job || n.submissionId) toast(n.msg || "仍无法确认任务状态");
 }
 
 // ---------- Completion notices: in-page toast, or tab title while hidden ----------
@@ -2483,8 +2500,18 @@ document.addEventListener("visibilitychange", () => {
 });
 
 async function pollNode(n, board) {
+  if (!n.job && n.submissionId) return recoverSubmission(n, api);
+  const original = n.job;
+  if (!original) return;
   const adapter = getAdapter(n.k);
-  const res = await adapter.poll(n, { api, statusStore });
+  let res;
+  try {
+    res = await adapter.poll(n, { api, statusStore });
+  } catch (error) {
+    if (n.job !== original) return;
+    throw error;
+  }
+  if (n.job !== original || !store.db.boards.includes(board)) return;
   if (res.status === "missing") {
     if (res.confirmed) markSyncGone(n);
     else markSyncUnknown(n, res.reason);
@@ -2544,24 +2571,25 @@ async function pollNode(n, board) {
       (x) => x.links.includes(n.id) && ["seedvr", "hd", "upscale"].includes(x.k),
     );
     for (const child of children) {
+      if (child.job || child.busy || child.submissionId) continue;
       child.review = true;
       child.msg = "等待审核 · 查看上游视频后手动启动";
       if (board === store.current) status(child);
     }
     notifyJobResult(n, true, jobId);
-    save();
     const automatic =
       n.managed || n.gate || director.isNodeInActiveBatch(board, n.id)
         ? []
         : children.filter((x) => x.auto);
     delete n.managed;
-    if (automatic.length === 1 && n.url) {
-      const key = `tela-chain-${res.jobId}-${automatic[0].id}`;
+    queuePressure();
+    if (!persistBoard()) return;
+    if (automatic.length === 1 && n.url && navigator.locks) {
+      const child = automatic[0];
+      const key = `tela-chain-${jobId}-${child.id}`;
       await navigator.locks.request(key, async () => {
-        if (res.jobId && readPref(key)) return;
-        await runNode(automatic[0].id, board);
-        const child = board.nodes.find((x) => x.id === automatic[0].id);
-        if (res.jobId && child?.job) writePref(key, "1");
+        if (readPref(key) || !child.auto || !child.links.includes(n.id) || child.job || child.busy || child.submissionId) return;
+        await runNode(child.id, board, key);
       });
     } else if (automatic.length > 1) {
       toast("多个自动分支，请手动选择一个启动");
@@ -4279,7 +4307,7 @@ function splitShotsOnCanvas(n) {
 const director = new DirectorEngine({
   getBoard: () => store.current,
   uid,
-  hasAnyBatchOrJob: () => store.db.boards.some((b) => b.nodes.some((a) => a.batch || a.job || a.busy)),
+  hasAnyBatchOrJob: () => store.db.boards.some((b) => b.nodes.some((a) => a.batch || a.job || a.submissionId || a.busy)),
   hasRunningJobs: () => store.hasRunningJobs(),
   confirm: (msg) => confirm(msg),
   toast,
@@ -4399,7 +4427,7 @@ async function reviewOne(id) {
   dismissChoices();
   const n = get(id);
   const path = n?.path;
-  if (!path || n.job || !n.url) return toast("请等待视频完成");
+  if (!path || n.job || n.submissionId || !n.url) return toast("请等待视频完成");
   if (director.isBusy || store.hasRunningJobs()) return toast("请等待当前任务完成");
   const goal = prompt("审片要求 · 将检查三张抽帧", n.last?.prompt || "核对主体、画面质量和构图");
   if (!goal) return;
@@ -4499,7 +4527,7 @@ document.addEventListener("click", (e) => {
     case "place-node": return placeNode(arg);
     case "pick": return pick(nodeId);
     case "pick-from-menu": dismissChoices(); return pick(nodeId);
-    case "run": return runNode(nodeId);
+    case "run": return toggleNode(nodeId);
     case "recheck-job": return recheckJob(nodeId);
     case "job-history": return historyPanel();
     case "clear-job": return stopTracking(get(nodeId));

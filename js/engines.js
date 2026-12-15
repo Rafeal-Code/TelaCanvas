@@ -182,7 +182,7 @@ export const seedvrAdapter = {
 
   async submit(node, payload, ctx) {
     ctx.onStatus?.("准备 SeedVR2 · 首次启动可能需要几分钟");
-    const job = await ctx.api("/seed/run", payload);
+    const job = await ctx.submitJob("/seed/run", payload);
     return { job, started: Date.now(), current: null };
   },
 
@@ -270,10 +270,10 @@ export const mieAdapter = {
     let job;
     if (node.k === "mie") {
       const session = await ctx.api("/m/api/sessions", payload);
-      job = (await ctx.api(`/m/api/sessions/${session.id}/preview`, {})).jobs[0];
+      job = (await ctx.submitJob(`/m/api/sessions/${session.id}/preview`, {})).jobs[0];
     } else {
       const src = linkedNodes(node, ctx.getNode).find((x) => x.result?.attempt_id);
-      job = (await ctx.api(`/m/api/sessions/${src.result.session_id}/refine`, payload)).job;
+      job = (await ctx.submitJob(`/m/api/sessions/${src.result.session_id}/refine`, payload)).job;
     }
     return { job, current: job };
   },
@@ -459,7 +459,7 @@ export const studioAdapter = {
       if (q.readiness?.ready === false) throw Error(q.readiness.reasons.join(" · "));
       if (report.level === "error") throw Error("预检未通过 " + report.messages.join(" · "));
     }
-    const res = await ctx.api("/t/api/generate/" + node.k, payload);
+    const res = await ctx.submitJob("/t/api/generate/" + node.k, payload);
     const job = res.tasks?.[0];
     if (!job) throw Error("未收到任务编号，请检查原版队列");
     return { job, current: null };
@@ -537,7 +537,7 @@ export function validateUpstreamReady(node, getNode) {
   if (
     (node.links || []).some((id) => {
       const up = getNode(id);
-      return isGen(up) && (!up.url || up.job);
+      return isGen(up) && (!up.url || up.job || up.submissionId);
     })
   ) {
     return "请先完成上游生成";

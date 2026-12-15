@@ -237,6 +237,7 @@ export function duplicateBoard(board) {
   for (const n of copy.nodes) {
     delete n.busy;
     delete n.job;
+    delete n.submissionId;
     delete n.batch;
     delete n.managed;
   }
@@ -372,7 +373,7 @@ export function repairLegacyBoard(board) {
       delete n.busy;
       changed = true;
     }
-    if (!n.job && "managed" in n) {
+    if (!n.job && !n.submissionId && "managed" in n) {
       delete n.managed;
       changed = true;
     }
@@ -699,7 +700,7 @@ export class BoardStore {
   }
 
   hasRunningJobs() {
-    return this.db.boards.some((b) => b.nodes.some((n) => n.busy || n.job));
+    return this.db.boards.some((b) => b.nodes.some((n) => n.busy || n.job || n.submissionId));
   }
 
   snapshot() {
@@ -707,7 +708,7 @@ export class BoardStore {
   }
 
   undo(workLocked = false) {
-    if (workLocked || !this.undoStack.length || this.current.nodes.some((n) => n.job || n.busy)) {
+    if (workLocked || !this.undoStack.length || this.current.nodes.some((n) => n.job || n.busy || n.submissionId)) {
       return false;
     }
     const prev = this.undoStack.pop();

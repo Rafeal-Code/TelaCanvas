@@ -32,6 +32,7 @@ export function markSyncOk(node) {
 export function markSyncUnknown(node, reason) {
   node.syncFail = (node.syncFail || 0) + 1;
   node.syncUnknown = true;
+  delete node.pct;
   node.msg = "状态未知 · " + (reason || "暂时无法确认任务状态");
   return { drop: false, kind: "unknown" };
 }
@@ -39,6 +40,7 @@ export function markSyncUnknown(node, reason) {
 // Only an authoritative answer from the owning service clears a job id.
 export function markSyncGone(node) {
   delete node.job;
+  delete node.pct;
   delete node.syncFail;
   delete node.syncUnknown;
   delete node.miss;
@@ -79,13 +81,20 @@ export function createJobLoop({
   let started = false;
   let stopped = false;
   let running = false;
+  const nextLookup = new WeakMap();
 
   async function tick() {
     if (running || stopped) return;
     running = true;
     try {
       for (const board of getBoards()) {
-        for (const node of board.nodes.filter((n) => n.job)) {
+        for (const node of board.nodes) {
+          if (node.busy || (!node.job && !node.submissionId)) continue;
+          if (!node.job && node.submissionId) {
+            const last = nextLookup.get(node);
+            if (last?.id === node.submissionId && last.time > Date.now()) continue;
+            nextLookup.set(node, { id: node.submissionId, time: Date.now() + 10000 });
+          }
           try {
             await poll(node, board);
           } catch (error) {
