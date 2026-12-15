@@ -50,9 +50,9 @@ test("activity across boards distinguishes pending, queued and unknown jobs, and
   const boards = [
     { title: "A", nodes: [{ id: "v", job: "a", msg: "等待", queued: true }] },
     { title: "B", nodes: [{ id: "v", submissionId: "b" }, { id: "w", job: "c", syncUnknown: true },
-      { id: "d", job: "d", msg: "生成", pct: 34.6 }, { id: "done", takes: [{ path: "D:/old.mp4" }] }] },
+      { id: "d", job: "d", msg: "生成", pct: 34.6 }, { id: "done", takes: [{ path: "D:/old.mp4" }], workflowTakes: { video: { path: "D:/movie.mp4", takes: [{ path: "D:/second.mp4" }] } } }] },
   ];
   assert.deepEqual(activeHistoryJobs(boards, {}).map(j => [j.index, j.id, j.status]),
     [[0, "v", "排队中"], [1, "v", "提交待确认"], [1, "w", "状态未知"], [1, "d", "生成中 35%"]]);
-  assert.deepEqual(mediaPaths(boards), ["D:/old.mp4"]);
+  assert.deepEqual(mediaPaths(boards).sort(), ["D:/movie.mp4", "D:/old.mp4", "D:/second.mp4"]);
 });

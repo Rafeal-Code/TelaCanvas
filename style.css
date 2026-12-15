@@ -2424,18 +2424,89 @@ body:has(#batchStatus) #hint {
 :root body .histBar {
   display: grid;
   grid-template-columns: minmax(0, 1.12fr) minmax(0, 0.88fr) auto;
-  gap: 6px;
-  top: -20px;
-  font-size: 0.9em;
+  gap: var(--space-2);
+  top: calc(-1 * var(--space-5));
+  font-size: var(--text-sm);
   z-index: 3;
 }
 :root body .histBar :is(select, button) {
-  padding: 8px 6px;
-  gap: 6px;
+  padding: var(--space-2) var(--space-1);
+  gap: var(--space-1);
   font-size: inherit;
   white-space: nowrap;
   width: 100%;
   justify-content: space-between;
+}
+body:has(aside.historyView:not([hidden])) #backendHint {
+  display: none;
+}
+.historyView .historyJobs:not(:empty) {
+  margin-bottom: var(--space-3);
+  border-bottom: thin solid var(--line);
+  padding-bottom: var(--space-2);
+}
+.historyJobs h3 {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+}
+:root body .historyView .historyJobs button,
+.historyNotice {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-sm);
+}
+.historyJobs button span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.historyJobs strong {
+  white-space: nowrap;
+  color: var(--key-text);
+}
+.historyUnavailable {
+  display: grid;
+  place-items: center;
+  min-height: calc(var(--space-12) * 2);
+  margin-top: var(--space-3);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--hover);
+  color: var(--muted);
+  text-align: center;
+  line-height: 1.5;
+  font-size: var(--text-sm);
+}
+:root body .historyView .histBar > button {
+  justify-content: center;
+}
+.historyView .histBack {
+  padding-block: var(--space-2);
+}
+:root body .historyView .histBack button {
+  width: auto;
+}
+.historyNotice {
+  color: var(--muted);
+  line-height: 1.5;
+  padding-left: var(--space-3);
+}
+.historyNotice.incomplete {
+  padding: var(--space-2) var(--space-3);
+  background: color-mix(in srgb, var(--warning) 8%, var(--sheet));
+  border-radius: var(--radius-md);
+  color: var(--warning);
+}
+:root body .historyNotice button {
+  width: auto;
+  font-size: var(--text-sm);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.historyView .takeTools {
+  flex-wrap: wrap;
 }
 aside.historyView {
   width: min(max(400px, 23em), 95vw);
@@ -2447,7 +2518,7 @@ aside.historyView.matrix {
 aside.historyView > .title {
   position: static;
   margin: 0;
-  padding: 6px 0;
+  padding: var(--space-2) 0;
 }
 @container (max-width:310px) {
   :root body .histBar {

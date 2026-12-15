@@ -106,9 +106,10 @@ import {
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
 import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
-import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, parseBackup, saveLabel } from "./persistence.js";
+import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, mediaPaths, parseBackup, saveLabel } from "./persistence.js";
 import { createWireRenderer } from "./wires.js";
 import { createMediaImports, linkImportedFile } from "./media-import.js";
+import { activeHistoryJobs, historyDate as dateOf, loadHistory } from "./history.js";
 import { jobFeedback } from "./job-feedback.js";
 import { visiblePoll } from "./visible-poll.js";
 import { createCardRenderer, createIconRenderer } from "./card-renderer.js";
@@ -326,6 +327,7 @@ window.addEventListener("storage", (event) => {
 });
 
 function persistBoard() {
+  updateHistoryJobs();
   if (reloading || paused) return false;
   const result = archive.save(archivePayload());
   if (result.ok) {
@@ -831,6 +833,7 @@ document.addEventListener("keydown", (e) => {
 // ---------- Side Panel & Modal Helpers ----------
 
 function show(title, html, isBoards = false) {
+  historyRequest?.abort();
   panel.classList.remove("matrix", "historyView", "library", "editor", "expanded");
   panel.classList.toggle("boards", isBoards);
   panel.hidden = false;
@@ -2385,6 +2388,7 @@ window.addEventListener("pointerup", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
     if (!panel.hidden && panel.classList.contains("boards")) return closePanel();
+    if (!panel.hidden && panel.classList.contains("historyView")) return closePanel();
     if (!panel.hidden && panel.classList.contains("editor") && panel.contains(e.target)) {
       if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
       return closePanel();
@@ -2566,6 +2570,7 @@ async function runNode(id, owner = store.current, chainKey = "", checkBatch) {
 
   n.busy = true;
   n.msg = "正在检查…";
+  updateHistoryJobs();
   if (owner === store.current) status(n);
   lines();
   try {
@@ -4141,8 +4146,10 @@ function expandParams() {
 }
 
 function closePanel() {
+  historyRequest?.abort();
   panel.hidden = true;
   if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });
+  if (panel.classList.contains("historyView")) $('header [data-action="history-panel"]').focus({ preventScroll: true });
   if (panel.classList.contains("editor")) {
     const node = get(panel.dataset.node);
     const opener = el(node)?.querySelector('[data-action="details"]');
@@ -4201,69 +4208,101 @@ async function inspectNode(id) {
 
 let records = [];
 let deletedItems = [];
+let historyIssues = [];
 let historyLimit = 24;
+let historyRequest;
+let queueFrame;
 
-function dateOf(r) {
-  const d = new Date(typeof r.time === "number" && r.time < 1e12 ? r.time * 1000 : r.time);
-  return +d || 0;
+panel.addEventListener("error", event => {
+  const media = event.target;
+  if (!(media instanceof Element) || !media.matches(".historyView .take > .media")) return;
+  const unavailable = document.createElement("div");
+  unavailable.className = "historyUnavailable";
+  unavailable.textContent = "无法预览，请检查素材和服务连接后刷新";
+  media.replaceWith(unavailable);
+}, true);
+
+function updateHistoryJobs() {
+  if (panel.hidden || !panel.classList.contains("historyView") || queueFrame) return;
+  queueFrame = requestAnimationFrame(() => {
+    queueFrame = null;
+    const box = panel.querySelector(".historyJobs");
+    if (!box || panel.hidden) return;
+    const jobs = activeHistoryJobs(store.db.boards, names);
+    const signature = JSON.stringify(jobs.map(j => [j.index, j.id, j.board, j.label]));
+    if (box.dataset.keys !== signature) {
+      if (box.dataset.keys && box.dataset.keys !== "[]" && !jobs.length && !historyIssues.length) {
+        const notice = panel.querySelector(".historyNotice span");
+        if (notice) notice.textContent = "任务状态已变化，刷新查看最新结果";
+      } else if (jobs.length && !records.length && !historyIssues.length) {
+        const notice = panel.querySelector(".historyNotice span");
+        if (notice) notice.textContent = "任务结束后可刷新查看结果";
+      }
+      const rows = jobs.map(j =>
+        `<button data-action="jump-job" data-arg="${j.index}" data-node="${esc(j.id)}"><span>${esc(j.board)} · ${esc(j.label)}</span><strong>${esc(j.status)}</strong></button>`,
+      ).join("");
+      box.innerHTML = jobs.length ? `<h3>进行中 · ${jobs.length}</h3>${rows}` : "";
+      box.dataset.keys = signature;
+    } else {
+      box.querySelectorAll("strong").forEach((s, i) => {
+        if (s.textContent !== jobs[i].status) s.textContent = jobs[i].status;
+      });
+    }
+  });
 }
 
-async function historyPanel() {
-  show("生成历史", "读取中…");
+function jumpToJob(index, id) {
+  const target = store.db.boards[index]?.nodes.find(n => n.id === id);
+  if (!target) return toast("未找到对应节点，请刷新历史");
+  if (index !== store.db.index) {
+    if (director.isBusy) return toast("请先结束当前画布的托管，再切换画布");
+    changeBoard(index);
+  } else closePanel();
+  jump(target);
+}
+
+async function historyPanel(limit = 24, recycle = false) {
+  show("生成历史", '<div class="historyJobs"></div><p role="status">正在读取生成记录…</p>');
   panel.classList.add("historyView");
-  const [t, m] = await Promise.all([
-    statusStore.studio.version
-      ? api("/t/api/history?limit=500").catch(() => ({ items: [] }))
-      : Promise.resolve({ items: [] }),
-    statusStore.health.ok
-      ? api("/m/api/sessions").catch(() => [])
-      : Promise.resolve([]),
-  ]);
-  records = (t.items || [])
-    .filter((a) => a.result_url)
-    .map((a) => ({
-      task: a.kind === "video" ? a.id : null,
-      url: STUDIO_ORIGIN + a.result_url,
-      path: a.result?.path,
-      text: a.prompt,
-      label: a.title,
-      time: a.created_at,
-    }));
-  for (const s of m || []) {
-    const r = await api("/m/api/sessions/" + s.id).catch(() => null);
-    if (!r) continue;
-    for (const a of [...(r.attempts || []), ...(r.refines || [])]) {
-      if (a.video_url) {
-        records.push({
-          url: MIE_ORIGIN + a.video_url,
-          path: (statusStore.mieProjects || "") + a.video_url.slice(7),
-          text: r.prompt,
-          label: `Mie · ${s.title} ${a.id}`,
-          time: a.created,
-          result: a.id.startsWith("a") ? { session_id: s.id, attempt_id: a.id } : null,
-        });
-      }
-    }
+  updateHistoryJobs();
+  const request = new AbortController();
+  historyRequest = request;
+  const { signal } = request;
+  try {
+    const data = await loadHistory(url => api(url, undefined, "GET", fetch, signal),
+      statusStore.mieProjects, signal);
+    if (signal.aborted || panel.hidden || !panel.classList.contains("historyView")) return;
+    historyRequest = null;
+    records = data.records;
+    deletedItems = data.trash;
+    historyIssues = data.issues;
+    paintHistory(limit, recycle && deletedItems !== null);
+  } catch (error) {
+    if (signal.aborted || panel.hidden) return;
+    show("生成历史", '<p role="alert">读取历史失败，请检查本地服务。</p>' +
+      actionBtn("history-panel", "重新读取", "refresh-cw"));
+    console.error(error);
+  } finally {
+    if (historyRequest === request) historyRequest = null;
   }
-  const more = await prod("catalog").catch(() => null);
-  if (panel.hidden || !panel.classList.contains("historyView")) return;
-  deletedItems = more?.trash || [];
-  const norm = (p) => p?.replaceAll("\\", "/").toLowerCase();
-  const removed = new Set(deletedItems.map((a) => norm(a.path)));
-  records = records
-    .concat(more?.items || [])
-    .filter((r) => !removed.has(norm(r.path)))
-    .sort((a, b) => dateOf(b) - dateOf(a));
-  paintHistory();
-  if (!more) toast("剪辑与回收服务未连接，请重新启动 Canvas");
 }
 
 function paintHistory(limit = 24, recycle = false) {
   historyLimit = limit;
   const oldScroll = panel.scrollTop;
-  const grid = localStorage.historyMode === "grid";
-  const group = localStorage.historyGroup || "day";
-  let html = `<div class="histBar"><select data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${actionBtn("toggle-recycle", recycle ? "返回" : `回收区 ${deletedItems.length}`, "archive", { recycle: recycle ? "" : "1" })}</div>`;
+  const grid = readPref("historyMode") === "grid";
+  const group = readPref("historyGroup") || "day";
+  const toggle = deletedItems === null ? '<button disabled>回收区不可用</button>' :
+    actionBtn("toggle-recycle", recycle ? "返回" : `回收区 ${deletedItems.length}`, "archive", { recycle: recycle ? "" : "1" });
+  let html = recycle ? '<div class="histBack">' + toggle + '</div>' :
+    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${toggle}</div>`;
+  if (!recycle) {
+    html += '<div class="historyJobs"></div>';
+    const message = historyIssues.length ? historyIssues.map(esc).join(" · ") :
+      records.length ? `已读取 ${records.length} 条结果` : "还没有生成结果";
+    html += `<div class="historyNotice ${historyIssues.length ? "incomplete" : ""}"><span role="status">${message}</span>` +
+      actionBtn("reload-history", historyIssues.length ? "重试" : "刷新", "refresh-cw") + "</div>";
+  }
   let prev = "";
   if (recycle) {
     html +=
@@ -4286,23 +4325,31 @@ function paintHistory(limit = 24, recycle = false) {
         html += `${prev ? "</div>" : ""}<h3>${key}</h3><div class="historyItems">`;
         prev = key;
       }
-      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}" ${!r.path || deletedItems === null ? "disabled" : ""}>${icon("trash-2")}</button></div></div>`;
     });
-    html += prev ? "</div>" : "<p>还没有生成结果</p>";
+    if (prev) html += "</div>";
     if (records.length > limit) {
       html += actionBtn("more-history", `显示更多 · 共 ${records.length} 项`, "chevron-down");
     }
   }
   show("生成历史", html);
   panel.classList.add("historyView");
+  panel.querySelector(recycle ? ".histBack button" : ".histBar select").focus({ preventScroll: true });
   panel.classList.toggle("matrix", grid && !recycle);
+  updateHistoryJobs();
   if (limit > 24) panel.scrollTop = oldScroll;
 }
 
 async function restoreTake(i) {
   const r = records[i];
-  const task = (await api("/t/api/history/" + encodeURIComponent(r.task))).task;
-  const p = structuredClone(task.params);
+  let task;
+  try {
+    task = (await api("/t/api/history/" + encodeURIComponent(r.task))).task;
+  } catch {
+    return toast("暂时无法读取任务参数，请检查 Studio 连接后重试");
+  }
+  if (panel.hidden || !panel.classList.contains("historyView") || records[i] !== r || historyRequest) return;
+  const p = structuredClone(task?.params);
   if (!p || !["fl2va", "multiref", "standard"].includes(p.video_submode || "standard")) {
     return toast("这类任务请在原版 Studio 中复用");
   }
@@ -4370,21 +4417,34 @@ function reuseRecord(i, asText = false) {
 async function dropAsset(i) {
   const r = records[i];
   const path = r?.path;
-  if (!path) return toast("未找到原文件");
+  if (!isBoardWriter() || saveFailed) return toast("请在已保存最新修改的画布页中管理文件");
+  if (!path || typeof path !== "string") return toast("未找到原文件");
   const norm = (p) => p?.replaceAll("\\", "/").toLowerCase();
-  if (store.db.boards.some((b) => b.nodes.some((n) => norm(n.path) === norm(path)))) {
+  if (mediaPaths(store.db.boards).some(p => norm(p) === norm(path))) {
     return toast("画布仍在使用此文件，请先移除对应节点或结果");
   }
   if (!confirm(`将真实文件移入 Canvas 回收区？原生历史记录仍会保留，外部引用暂时失效。\n${path}`)) {
     return;
   }
-  await prod("trash", { path });
-  historyPanel();
+  return moveHistoryAsset({ path });
 }
 
-async function restoreAsset(i) {
-  await prod("trash", { restore: deletedItems[i].id });
-  historyPanel();
+function restoreAsset(i) {
+  if (!isBoardWriter()) return toast("请在可保存的画布页中恢复文件");
+  return moveHistoryAsset({ restore: deletedItems[i].id });
+}
+
+async function moveHistoryAsset(payload) {
+  const list = deletedItems;
+  const buttons = panel.querySelectorAll('[data-action="drop-asset"],[data-action="restore-asset"]');
+  for (const btn of buttons) btn.setAttribute("disabled", "");
+  try {
+    await prod("trash", payload);
+  } catch {
+    toast("暂时无法确认回收操作，请核对文件");
+  }
+  if (panel.hidden || !panel.classList.contains("historyView") || deletedItems !== list || historyRequest) return;
+  return historyPanel(historyLimit, !!panel.querySelector(".histBack"));
 }
 
 const refreshAll = visiblePoll(async () => {
@@ -4962,6 +5022,8 @@ document.addEventListener("click", (e) => {
     case "put-asset": return putAsset(Number(idx));
     case "list-assets": return listAssets(Number(skip));
     case "sync-services": return syncServices().then(servicesPanel);
+    case "jump-job": return jumpToJob(Number(arg), nodeId);
+    case "reload-history": return historyPanel(historyLimit);
     case "toggle-recycle": return paintHistory(24, Boolean(recycle));
     case "more-history": return paintHistory(historyLimit + 24);
     case "reuse-record": return reuseRecord(Number(idx), false);
@@ -5242,8 +5304,8 @@ document.addEventListener("change", async (e) => {
     }
     case "source-changed": return sourceChanged();
     case "lib-kind": return listAssets();
-    case "history-mode": localStorage.historyMode = target.value; return paintHistory();
-    case "history-group": localStorage.historyGroup = target.value; return paintHistory();
+    case "history-mode": writePref("historyMode", target.value); return paintHistory(historyLimit);
+    case "history-group": writePref("historyGroup", target.value); return paintHistory(historyLimit);
   }
 });
 
