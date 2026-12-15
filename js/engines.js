@@ -128,6 +128,33 @@ export function estimateLocalPressure(node) {
   };
 }
 
+function hasOutput(value) {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function percent(value) {
+  return Number.isFinite(value) ? Math.min(100, Math.max(0, value)) : null;
+}
+
+// Only recognized in-flight states may advance the progress display. A new or
+// missing status must keep tracking the job without reporting a false success.
+function classifyJob(job, service) {
+  switch (job?.status) {
+    case "queued":
+    case "running":
+    case "done":
+      return null;
+    case "error":
+    case "failed":
+      return { status: "error", error: job.error || "生成失败" };
+    case "cancelled":
+    case "canceled":
+      return { status: "error", error: job.error || "已取消" };
+    default:
+      return { status: "unknown", reason: job?.reason || service + " 未返回有效的任务状态" };
+  }
+}
+
 function linkedNodes(node, getNode) {
   return (node.links || []).map((id) => getNode(id)).filter(Boolean);
 }
@@ -174,16 +201,17 @@ export const seedvrAdapter = {
       }
       throw error;
     }
-    if (!j) return { status: "unknown", reason: "SeedVR2 未返回任务状态" };
+    const outcome = classifyJob(j, "SeedVR2");
+    if (outcome) return outcome;
     const elapsedSec = node.started ? (Date.now() - node.started) / 1000 : 0;
     if (j.status === "done") {
+      if (!hasOutput(j.path) && !hasOutput(j.url)) {
+        return { status: "unknown", reason: "SeedVR2 暂未返回输出视频" };
+      }
       return { status: "done", url: j.url, path: j.path, elapsedSec, jobId: node.job };
     }
-    if (["failed", "error", "canceled", "cancelled"].includes(j.status)) {
-      return { status: "error", error: j.error || "已取消" };
-    }
     const { stepText } = parseProgressText(j.progress_text || "SeedVR2 超分中", node.last, false);
-    return { status: "running", pct: j.pct ?? null, text: stepText, elapsedSec };
+    return { status: "running", pct: percent(j.pct), text: stepText, elapsedSec };
   },
 
   async inspect(node, payload, ctx) {
@@ -264,48 +292,59 @@ export const mieAdapter = {
       }
       throw error;
     }
-    const j = jobs.find((x) => x.id === node.job);
+    if (!Array.isArray(jobs)) {
+      return { status: "unknown", reason: "Mie 未返回有效的任务列表" };
+    }
+    const live = jobs.find((x) => x?.id === node.job);
+    // Mie lists only its last 60 jobs. A saved submission includes the exact
+    // session and attempt/refine ids, so persisted output survives a restart.
+    const j = live || (node.current?.id === node.job ? node.current : null);
     if (!j) {
       return {
         status: "unknown",
         reason: "Mie 任务列表未包含此任务，可能已被清理或服务重启",
       };
     }
-    if (j.status === "done") {
-      let session = null;
-      try {
-        session = await ctx.api("/m/api/sessions/" + j.session_id);
-      } catch {}
+    if (live) {
+      const outcome = classifyJob(live, "Mie");
+      if (outcome) return outcome;
+    }
+    if (!live || j.status === "done") {
       const isHd = node.k === "hd";
-      const list = (isHd ? session?.refines : session?.attempts) || [];
-      const record = list.find(
-        (i) => i.id === (isHd ? j.refine_id : j.attempt_id),
-      );
-      if (!record?.video_url) {
-        return {
-          status: "unknown",
-          reason: "任务已完成，但 Mie 会话中暂未找到产出记录",
-        };
+      const recordId = isHd ? j.refine_id : j.attempt_id;
+      const missing = { status: "unknown", reason: "Mie 会话中暂未找到产出记录" };
+      if (!j.session_id || !recordId) return missing;
+      let session;
+      try {
+        session = await ctx.api("/m/api/sessions/" + encodeURIComponent(j.session_id));
+      } catch (error) {
+        if (error?.status === 404) return missing;
+        throw error;
       }
+      if (session?.id !== j.session_id) return missing;
+      const list = isHd ? session.refines : session.attempts;
+      const record = Array.isArray(list) && list.find((i) => i?.id === recordId);
+      if (
+        !hasOutput(record?.video_url) ||
+        !record.video_url.startsWith("/media/" + j.session_id + "/") ||
+        (record.status !== "done" && (!live || record.status != null))
+      ) return missing;
       const mieProjects = ctx.statusStore?.mieProjects || "";
       return {
         status: "done",
         url: MIE_ORIGIN + record.video_url,
-        path: mieProjects + record.video_url.slice(7),
-        result: j,
-        elapsedSec: j.elapsed_sec || 0,
+        path: mieProjects ? mieProjects.replace(/\/?$/, "/") + record.video_url.slice(7) : "",
+        result: live || { ...j, status: "done" },
+        elapsedSec: record.elapsed_sec || j.elapsed_sec || 0,
         jobId: j.id,
       };
     }
-    if (["failed", "error", "canceled", "cancelled"].includes(j.status)) {
-      return { status: "error", error: j.error || "已取消" };
-    }
-    const pct = j.progress ? j.progress * 100 : null;
+    const pct = Number.isFinite(j.progress) ? percent(j.progress * 100) : null;
     const { stepText } = parseProgressText(j.phase || j.progress_text || "排队中", node.last, false);
     return {
       status: "running",
       pct,
-      text: (pct ? `${Math.round(pct)}% · ` : "") + stepText,
+      text: (pct !== null ? `${Math.round(pct)}% · ` : "") + stepText,
       elapsedSec: j.elapsed_sec || 0,
     };
   },
@@ -438,17 +477,22 @@ export const studioAdapter = {
   async poll(node, ctx) {
     let j;
     try {
-      j = (await ctx.api("/t/api/history/" + node.job)).task;
+      j = (await ctx.api("/t/api/history/" + encodeURIComponent(node.job)))?.task;
     } catch (error) {
       if (error?.status === 404) {
-        // JSON 404 comes from Studio itself; a plain 404 means the proxy route is missing.
-        return error.json
+        // FastAPI also returns JSON for unregistered routes. Require Studio's
+        // explicit history response before permanently dropping a job id.
+        return error.json && ["找不到指定任务记录", "任务不存在"].includes(error.detail)
           ? { status: "missing", confirmed: true }
           : { status: "unknown", reason: "Studio 历史路由不可用，无法确认任务" };
       }
       throw error;
     }
-    if (!j) return { status: "missing", confirmed: true };
+    if (!j || j.id !== node.job) {
+      return { status: "unknown", reason: "Studio 未返回匹配的任务记录" };
+    }
+    const outcome = classifyJob(j, "Studio");
+    if (outcome) return outcome;
     let text = j.phase || j.progress_text || "排队中";
     let elapsedSec = j.elapsed_sec || 0;
     if (j.status === "running") {
@@ -461,6 +505,9 @@ export const studioAdapter = {
       } catch {}
     }
     if (j.status === "done") {
+      if (!hasOutput(j.result_url) && !hasOutput(j.result?.path)) {
+        return { status: "unknown", reason: "Studio 暂未返回生成结果" };
+      }
       return {
         status: "done",
         url: j.result_url ? STUDIO_ORIGIN + j.result_url : "",
@@ -469,11 +516,8 @@ export const studioAdapter = {
         jobId: j.id,
       };
     }
-    if (["failed", "error", "canceled", "cancelled"].includes(j.status)) {
-      return { status: "error", error: j.error || "已取消" };
-    }
     const { pct, stepText } = parseProgressText(text, node.last, true);
-    return { status: "running", pct, text: stepText, elapsedSec };
+    return { status: "running", pct: percent(pct), text: stepText, elapsedSec };
   },
 
   async inspect(node, payload, ctx) {

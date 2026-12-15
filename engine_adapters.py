@@ -746,9 +746,22 @@ class SeedVR2Gateway:
             async with session.get(
                 f"{self.seed_url}/queue", timeout=ClientTimeout(total=20)
             ) as q_resp:
+                q_resp.raise_for_status()
                 q = await q_resp.json()
-            active = any(item[1] == prompt_id for item in q.get("queue_running", []))
-            queued = any(item[1] == prompt_id for item in q.get("queue_pending", []))
+            if not isinstance(q, dict):
+                raise web.HTTPBadGateway(text="Seed 服务未返回有效队列")
+
+            def in_queue(key: str) -> bool:
+                entries = q.get(key, [])
+                if not isinstance(entries, list):
+                    raise web.HTTPBadGateway(text="Seed 服务未返回有效队列")
+                return any(
+                    isinstance(item, list) and len(item) >= 2 and item[1] == prompt_id
+                    for item in entries
+                )
+
+            active = in_queue("queue_running")
+            queued = in_queue("queue_pending")
             if cancel:
                 if active:
                     async with session.post(
@@ -774,28 +787,52 @@ class SeedVR2Gateway:
             async with session.get(
                 f"{self.seed_url}/history/{prompt_id}", timeout=ClientTimeout(total=20)
             ) as h_resp:
-                hist = (await h_resp.json()).get(prompt_id, {})
+                h_resp.raise_for_status()
+                history = await h_resp.json()
         except (ClientError, asyncio.TimeoutError, OSError):
             raise web.HTTPServiceUnavailable(text="Seed 服务断开")
-        self.progress_state.pop(prompt_id, None)
-        self._progress_ts.pop(prompt_id, None)
-        for items in (hist.get("outputs") or {}).get("7", {}).values():
+        record = history.get(prompt_id) if isinstance(history, dict) else None
+        result = self._history_result(record)
+        if result["status"] != "unknown":
+            self.progress_state.pop(prompt_id, None)
+            self._progress_ts.pop(prompt_id, None)
+        return result
+
+    def _history_result(self, record: object) -> dict[str, Any]:
+        # The queue and history are separate snapshots. Absence from both is
+        # possible between completion and history publication, or after pruning.
+        if not isinstance(record, dict) or not record:
+            return {"status": "unknown", "reason": "SeedVR2 队列与历史中暂未查到此任务"}
+        status = record.get("status")
+        if not isinstance(status, dict):
+            status = {}
+        messages = status.get("messages")
+        for event in messages if isinstance(messages, list) else []:
+            if not isinstance(event, list) or len(event) != 2:
+                continue
+            kind, detail = event
+            if kind == "execution_interrupted":
+                return {"status": "canceled", "error": "已取消"}
+            if kind == "execution_error":
+                error = detail.get("exception_message") if isinstance(detail, dict) else None
+                return {"status": "error", "error": error or "SeedVR2 执行失败"}
+        if status.get("status_str") == "error":
+            return {"status": "error", "error": "SeedVR2 执行失败，请查看服务日志"}
+
+        outputs = record.get("outputs")
+        video = outputs.get("7") if isinstance(outputs, dict) else None
+        if not isinstance(video, dict) or status.get("completed") is False:
+            return {"status": "unknown", "reason": "SeedVR2 暂未返回完整的输出记录"}
+        for items in video.values():
             if not isinstance(items, list):
                 continue
             for item in items:
-                if isinstance(item, dict) and str(item.get("filename", "")).endswith(".mp4"):
-                    filename = Path(item["filename"]).name
+                filename = item.get("filename") if isinstance(item, dict) else None
+                if isinstance(filename, str) and filename.lower().endswith(".mp4"):
+                    filename = Path(filename).name
                     return {
                         "status": "done",
                         "path": str(self.workspace.seed_output_dir / filename),
                         "url": "/seed/output/" + filename,
                     }
-        errors = [
-            detail.get("exception_message")
-            for kind, detail in (hist.get("status") or {}).get("messages", [])
-            if kind == "execution_error" and isinstance(detail, dict)
-        ]
-        return {
-            "status": "error",
-            "error": next(iter(errors), None) or "已停止或无输出，请检查 Seed 服务",
-        }
+        return {"status": "unknown", "reason": "SeedVR2 历史中暂未找到输出视频"}

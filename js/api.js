@@ -6,12 +6,13 @@ export const MIE_ORIGIN = "http://127.0.0.1:17870";
 export const NATIVE_ORIGIN = "http://127.0.0.1:17891";
 
 export class ApiError extends Error {
-  constructor(message, { status = 0, offline = false, json = false } = {}) {
+  constructor(message, { status = 0, offline = false, json = false, detail = "" } = {}) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.offline = offline;
     this.json = json;
+    this.detail = detail;
   }
 }
 
@@ -50,6 +51,7 @@ export async function api(url, data, method, fetchImpl = fetch, signal = undefin
         status: resp.status,
         offline: resp.status >= 502 && resp.status <= 504,
         json: parsed,
+        detail: typeof body?.detail === "string" ? body.detail : "",
       },
     );
   }

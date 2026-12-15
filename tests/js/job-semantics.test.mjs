@@ -1,41 +1,88 @@
 // Backend support matrix for "task missing" decisions:
-// - Studio: per-job history lookup. JSON 404 = task gone; plain 404 = proxy route missing.
-// - Mie: active job list only, no per-job lookup. Absent entry is always "unknown".
+// - Studio: per-job history lookup. only an explicit history miss confirms absence.
+// - Mie: pruned jobs require a matching completed session record.
 // - SeedVR2: ComfyUI queue/history via CanvasHost. 404 = seed route missing, not task gone.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { ApiError } from "../../js/api.js";
+import { api, ApiError } from "../../js/api.js";
 import { createNode } from "../../js/board-graph.js";
 import { mieAdapter, seedvrAdapter, studioAdapter } from "../../js/engines.js";
 
 const notFound = (json) =>
   new ApiError("404: Not Found", { status: 404, json });
 
-test("Studio 404 from JSON is a confirmed miss, plain 404 is a route problem", async () => {
-  const node = createNode("video", 0, 0);
-  node.job = "job-1";
-
-  const confirmed = await studioAdapter.poll(node, {
-    api: async () => {
-      throw notFound(true);
-    },
+test("Studio only accepts explicit history misses and keeps ambiguous responses", async () => {
+  const node = { k: "video", job: "job-1" };
+  const poll = (body, status) => studioAdapter.poll(node, {
+    api: (url) => api(url, undefined, undefined, async () =>
+      new Response(JSON.stringify(body), { status })),
   });
-  assert.deepEqual(confirmed, { status: "missing", confirmed: true });
-
-  const route = await studioAdapter.poll(node, {
-    api: async () => {
-      throw notFound(false);
-    },
-  });
+  for (const detail of ["找不到指定任务记录", "任务不存在"]) {
+    assert.deepEqual(await poll({ detail }, 404), { status: "missing", confirmed: true });
+  }
+  for (const body of [{ detail: "Not Found" }, { detail: "没有权限" }, "任务不存在", {}]) {
+    assert.equal((await poll(body, 404)).status, "unknown");
+  }
+  const route = await studioAdapter.poll(node, { api: async () => { throw notFound(false); } });
   assert.equal(route.status, "unknown");
   assert.match(route.reason, /路由不可用/);
+  for (const body of [null, {}, { task: null }, { task: { id: "other", status: "failed" } }]) {
+    assert.equal((await poll(body, 200)).status, "unknown");
+  }
+  assert.equal(node.job, "job-1");
+});
 
-  const empty = await studioAdapter.poll(node, {
-    api: async () => ({ task: null }),
-  });
-  assert.deepEqual(empty, { status: "missing", confirmed: true });
+test("all engines require known statuses and output evidence; zero progress is valid", async () => {
+  for (const adapter of [studioAdapter, mieAdapter, seedvrAdapter]) {
+    const poll = (data) => {
+      const task = { id: "job", ...data };
+      const response = adapter === studioAdapter ? { task } : adapter === mieAdapter ? [task] : task;
+      return adapter.poll({ job: "job" }, { api: async () => response });
+    };
+    for (const status of [undefined, "unknown", "unrecognized", "done"]) {
+      assert.equal((await poll({ status })).status, "unknown", adapter.id);
+    }
+    assert.equal((await poll({ status: "done", path: {}, url: " ", result_url: [] })).status, "unknown");
+    assert.deepEqual(await poll({ status: "failed" }), { status: "error", error: "生成失败" });
+    assert.deepEqual(await poll({ status: "canceled" }), { status: "error", error: "已取消" });
+    const active = await poll({ status: "queued", progress: 0, pct: 0, phase: "0%" });
+    assert.equal(active.status, "running");
+    assert.equal(active.pct, 0);
+    const over = await poll({ status: "queued", progress: 1.2, pct: 120, phase: "120%" });
+    assert.equal(over.pct, 100);
+  }
+});
+
+test("Mie recovers pruned previews and refinements only from a matching completed record", async () => {
+  for (const k of ["mie", "hd"]) {
+    const current = { id: "job", session_id: "s1", attempt_id: "a1", refine_id: "r1" };
+    const node = { k, job: "job", current };
+    const record = { id: k === "mie" ? "a1" : "r1", video_url: "/media/s1/output.mp4", status: "done" };
+    const session = { id: "s1", [k === "mie" ? "attempts" : "refines"]: [record] };
+    const poll = () => mieAdapter.poll(node, {
+      api: async (url) => {
+        if (url === "/m/api/jobs") return [];
+        assert.equal(url, "/m/api/sessions/s1");
+        return session;
+      },
+      statusStore: { mieProjects: "D:/projects/" },
+    });
+    const done = await poll();
+    assert.equal(done.status, "done");
+    assert.equal(done.path, "D:/projects/s1/output.mp4");
+    assert.equal(done.result.status, "done");
+    assert.equal(done.jobId, "job");
+    record.status = "running";
+    assert.equal((await poll()).status, "unknown");
+    record.status = "done";
+    session.id = "other";
+    assert.equal((await poll()).status, "unknown");
+    session.id = "s1";
+    current.id = "old";
+    assert.equal((await poll()).status, "unknown");
+  }
 });
 
 test("Mie pruned job lists stay unknown even after many checks", async () => {

@@ -721,6 +721,57 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await llm_srv.close()
 
+    async def test_seedvr2_queue_history_gap_recovers_without_losing_progress(self) -> None:
+        job = "11111111-2222-3333-4444-555555555555"
+        queue = {"queue_running": [], "queue_pending": [[1, job]]}
+        history = {}
+
+        async def read_queue(request):
+            return web.json_response(queue)
+
+        async def read_history(request):
+            return web.json_response(history)
+
+        app = web.Application()
+        app.router.add_get("/queue", read_queue)
+        app.router.add_get(f"/history/{job}", read_history)
+        async with TestServer(app) as upstream:
+            gateway = self.canvas_host.seed
+            gateway.seed_url = str(upstream.make_url("")).rstrip("/")
+            gateway._set_progress(job, 17)
+
+            async def poll():
+                response = await self.main_client.get(f"/seed/{job}")
+                self.assertEqual(response.status, 200)
+                return await response.json()
+
+            self.assertEqual((await poll())["progress_text"], "排队中")
+            queue["queue_running"] = queue.pop("queue_pending")
+            self.assertEqual((await poll())["pct"], 17)
+            queue["queue_running"] = []
+            for record in [None, {}, {"status": {"status_str": "success"}}, {"outputs": []}]:
+                if record is not None:
+                    history[job] = record
+                result = await poll()
+                self.assertEqual(result["status"], "unknown")
+                self.assertIn("reason", result)
+                self.assertEqual(gateway.progress_state[job], 17)
+
+            history[job] = {"outputs": {"7": {"images": [{"filename": "clip.mp4"}]}}}
+            result = await poll()
+            self.assertEqual(result["status"], "done")
+            self.assertEqual(result["url"], "/seed/output/clip.mp4")
+            self.assertNotIn(job, gateway.progress_state)
+            self.assertNotIn(job, gateway._progress_ts)
+
+            # A partial output must not mask an explicit execution error.
+            history[job]["status"] = {"status_str": "error", "messages": [
+                ["execution_error", {"exception_message": "显存不足"}],
+            ]}
+            self.assertEqual(await poll(), {"status": "error", "error": "显存不足"})
+            history[job]["status"] = {"messages": [["execution_interrupted", {}]]}
+            self.assertEqual((await poll())["status"], "canceled")
+
     async def test_seedvr2_early_exit_ws_robustness_progress_cap_and_shutdown(self) -> None:
         # Early exit detection fails fast without sleeping 100 times (M-1)
         exited_proc = SimpleNamespace(pid=555, poll=lambda: 1)
