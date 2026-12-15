@@ -602,17 +602,15 @@ function applyMinimums(elements) {
 // ---------- Pressure Preflight (via Engine Adapters) ----------
 
 let pressureTimer = null;
-let refreshRequested = false;
-const pressureCache = new WeakMap();
+let pressureCache = new WeakMap();
+let pressureSource = "";
 
 function queuePressure(force = false) {
   clearTimeout(pressureTimer);
-  refreshRequested ||= force;
+  if (force) pressureCache = new WeakMap();
   pressureTimer = setTimeout(() => {
     if (zoomTimer || drag) return queuePressure();
-    const fresh = refreshRequested;
-    refreshRequested = false;
-    checkAllPressure(fresh);
+    if (!document.hidden) checkAllPressure(pressureCache);
   }, 480);
 }
 
@@ -665,14 +663,15 @@ function showPressure(n, report) {
   });
 }
 
-async function checkAllPressure(force) {
+async function checkAllPressure(cache) {
   for (const n of store.current.nodes.filter(isGen)) {
+    if (document.hidden || cache !== pressureCache) return;
     if (get(n.id) !== n || !el(n) || n.job || n.submissionId || n.busy) continue;
     const adapter = getAdapter(n.k);
     const payload = adapter.buildInput(n, get);
     const key = JSON.stringify(payload);
     const old = pressureCache.get(n);
-    if (!force && old?.key === key && !old.failed) {
+    if (old?.key === key && !old.failed) {
       if (old.result && !el(n).querySelector(".pressure")?.hasChildNodes()) {
         showPressure(n, old.result);
       }
@@ -1801,8 +1800,12 @@ function draw() {
     const cached = pressureCache.get(n);
     if (cached?.result) {
       const adapter = getAdapter(n.k);
+      const box = el(n).querySelector(".pressure");
       if (cached.key === JSON.stringify(adapter.buildInput(n, get))) {
-        showPressure(n, cached.result);
+        if (!box?.hasChildNodes()) showPressure(n, cached.result);
+      } else if (box?.hasChildNodes()) {
+        box.replaceChildren();
+        box.removeAttribute("data-level");
       }
     }
   }
@@ -2857,7 +2860,7 @@ const setupView = createSetupView({
   esc,
   optionsHtml,
   toast,
-  onRefreshAll: () => refreshAll(),
+  onRefreshAll: syncServices,
   onSwitchPrefTab: (tabIdx) => prefTab(tabIdx),
   onModelsUpdated: (msg) => {
     if (!panel.hidden && panel.classList.contains("editor") && get(panel.dataset.node)) {
@@ -2877,7 +2880,7 @@ function studioPanel(mode) {
   d.onclose = () => {
     if (d.open) return;
     d.replaceChildren();
-    refreshAll();
+    syncServices();
   };
 }
 
@@ -4109,15 +4112,22 @@ async function restoreAsset(i) {
 const refreshAll = visiblePoll(async () => {
   const { studio, health } = await statusStore.refreshAll();
   store.current.nodes.forEach(syncPixels);
-  queuePressure(true);
+  const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
+  queuePressure(source !== pressureSource);
+  pressureSource = source;
   $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? ` · ${esc(studio.version)}` : ""}`;
   renderCanvasHints();
   return !health.ok || !studio.version;
 }, 15000);
 
+async function syncServices() {
+  await refreshAll();
+  queuePressure(true);
+}
+
 async function retryBackend() {
   toast("正在重新检测本地服务…");
-  await refreshAll();
+  await syncServices();
   renderCanvasHints();
   toast(
     statusStore.studio.version
@@ -4645,7 +4655,7 @@ document.addEventListener("click", (e) => {
     case "browse-up": return browse(folder.split("\\").slice(0, -1).join("\\"));
     case "put-asset": return putAsset(Number(idx));
     case "list-assets": return listAssets(Number(skip));
-    case "sync-services": return refreshAll().then(servicesPanel);
+    case "sync-services": return syncServices().then(servicesPanel);
     case "toggle-recycle": return paintHistory(24, Boolean(recycle));
     case "more-history": return paintHistory(historyLimit + 24);
     case "reuse-record": return reuseRecord(Number(idx), false);

@@ -29,8 +29,51 @@ export async function runRenderingSuite({ base, chromePath }) {
     await page.addInitScript((boards) => {
       localStorage.setItem("telaBoards", JSON.stringify({ index: 0, boards }));
     }, [board("夜景", "夜色中的站台", 5), board("黎明", "晨雾中的山路", 6)]);
+    let previews = 0;
+    page.on("request", r => { if (r.url().endsWith("/t/api/preview-cmd")) previews++; });
     await page.goto(base);
     await page.locator("#movie .pressure summary").waitFor();
+    eq(previews, 1, "首次预检");
+    const visible = value => page.evaluate(visible => {
+      Object.defineProperty(document, "hidden", { configurable: true, value: !visible });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, value);
+    const reveal = async () => {
+      const loaded = page.waitForResponse(r => r.url().endsWith("/t/api/status"));
+      await visible(true);
+      await loaded;
+      await page.waitForTimeout(750);
+    };
+    eq(await page.evaluate(() => {
+      const details = document.querySelector("#movie .pressure details");
+      details.open = true;
+      for (let i = 0; i < 10; i++) window.telaCanvas.draw();
+      return details.isConnected && details.open;
+    }), true, "重绘不会关闭或替换预检详情");
+    await visible(false);
+    await reveal();
+    eq(previews, 1, "切回前台复用已有报告");
+    await page.evaluate(() => {
+      window.telaCanvas.setVal("movie", "seconds", 7);
+      window.telaCanvas.draw();
+    });
+    await visible(false);
+    await page.waitForTimeout(750);
+    eq(previews, 1, "后台不执行排队预检");
+    eq(await page.locator("#movie .pressure details").count(), 0, "不保留过期预检");
+    await reveal();
+    eq(previews, 2, "返回后补检已更改的参数");
+    await page.route("**/t/api/status", route => route.fulfill({ json: { version: "test-changed" } }));
+    await visible(false);
+    await reveal();
+    eq(previews, 3, "服务版本更新后重新预检");
+    await page.unroute("**/t/api/status");
+    await page.evaluate(() => {
+      window.telaCanvas.setVal("movie", "seconds", 5);
+      window.telaCanvas.draw();
+    });
+    await page.locator("#movie .pressure summary").waitFor();
+    pass("保留预检展开状态，隐藏时暂停，恢复时只更新已失效报告");
     const prompt = page.locator("#script textarea");
     const seconds = page.locator('#movie input[data-field-key="seconds"]');
     await page.evaluate(() => {
