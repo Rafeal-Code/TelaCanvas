@@ -1,0 +1,73 @@
+"""Exercise the isolated production routes with real FFmpeg, ffprobe and generated inputs."""
+import asyncio
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+from aiohttp.test_utils import TestClient, TestServer
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from media_cli import MediaCLI
+from media_workspace import MediaWorkspace
+from server import CanvasHost
+
+
+async def run():
+    with TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        here = root / "Canvas"
+        here.mkdir()
+        cli = MediaCLI()
+        ws = MediaWorkspace(here, root, tela_dir=root / "Tela", cli=cli)
+        ws.exports_dir.mkdir(parents=True)
+        uploads = ws.outputs_dir / "uploads"
+        uploads.mkdir(exist_ok=True)
+        video = ws.exports_dir / "input.mp4"
+        cli.exec_tool([
+            "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+            "color=blue:s=96x64:r=24:d=2", str(video),
+        ])
+        voice = uploads / "voice.wav"
+        music = uploads / "music.wav"
+        for frequency, path in [(440, voice), (880, music)]:
+            cli.exec_tool([
+                "ffmpeg", "-v", "error", "-f", "lavfi", "-i",
+                f"sine=f={frequency}:d=0.5", str(path),
+            ])
+        host = CanvasHost(here, root, cli=cli, workspace=ws, expected_host=None)
+        async with TestClient(TestServer(host.create_main_app())) as client:
+            async def post(method, data):
+                headers = {"Origin": str(client.make_url("/")).rstrip("/")}
+                response = await client.post("/prod/" + method, json=data, headers=headers)
+                body = await response.json()
+                assert response.status == 200, (method, body)
+                return body
+
+            line = await post("tts", {"lines": [{"path": str(voice)}]})
+            subs = await post("subtitle", {"cues": [{"start": 0, "end": 1, "text": "演示字幕"}]})
+            frame = await post("frame", {"path": str(video), "at": 0.5})
+            assert Path(frame["path"]).read_bytes().startswith(b"\x89PNG")
+            path = line["items"][0]["path"]
+            for narration in ({"cues": [{"path": path, "start": 0.1}]}, {"path": path}):
+                mix = await post("mix", {
+                    "video": str(video),
+                    "narration": narration,
+                    "bgm": {"path": str(music), "loop": True},
+                    "subtitle": subs["path"],
+                    "ducking": {},
+                    "loudnorm": {},
+                })
+                streams = json.loads(cli.exec_tool([
+                    "ffprobe", "-v", "error", "-show_streams", "-of", "json", mix["path"],
+                ]))["streams"]
+                assert [s["codec_type"] for s in streams] == ["video", "audio", "subtitle"]
+                assert streams[1]["codec_name"] == "aac" and streams[2]["codec_name"] == "mov_text"
+                check = await post("check", {"path": mix["path"], "checks": ["frames"]})
+                assert check["frames"] == 48, check
+                mode = "timed cues" if "cues" in narration else "single voice track"
+                print("PASS", mode, [s["codec_name"] for s in streams], check["frames"], "frames")
+
+
+if __name__ == "__main__":
+    asyncio.run(run())

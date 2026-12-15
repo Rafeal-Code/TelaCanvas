@@ -431,6 +431,9 @@ class MediaProduction:
         length = f"{duration:.3f}"
         if narration:
             gain = self._number(narration["gain"])
+            # FFmpeg consumes each filter output once. Ducking needs a second
+            # copy of the voice track for its control signal.
+            voice = ",asplit=2[narr][control]" if bgm and ducking else "[narr]"
             if narration.get("cues"):
                 labels: list[str] = []
                 for pos, cue in enumerate(narration["cues"]):
@@ -445,13 +448,13 @@ class MediaProduction:
                 graphs.append(
                     "".join(labels)
                     + f"amix=inputs={len(labels)}:duration=longest:normalize=0,"
-                    f"apad,atrim=0:{length},asetpts=PTS-STARTPTS[narr]"
+                    f"apad,atrim=0:{length},asetpts=PTS-STARTPTS{voice}"
                 )
             else:
                 args += ["-i", str(narration["path"])]
                 graphs.append(
                     f"[{index}:a]aformat=sample_rates=48000:channel_layouts=stereo,"
-                    f"volume={gain},apad,atrim=0:{length},asetpts=PTS-STARTPTS[narr]"
+                    f"volume={gain},apad,atrim=0:{length},asetpts=PTS-STARTPTS{voice}"
                 )
                 index += 1
         if bgm:
@@ -476,7 +479,7 @@ class MediaProduction:
         if narration and bgm:
             if ducking:
                 graphs.append(
-                    "[bgm][narr]sidechaincompress="
+                    "[bgm][control]sidechaincompress="
                     f"threshold={self._number(ducking['threshold'])}:"
                     f"ratio={self._number(ducking['ratio'])}:"
                     f"attack={self._number(ducking['attack'])}:"

@@ -507,8 +507,9 @@ class AudioRoutesTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn("amix=inputs=2:duration=longest:normalize=0", filter_complex)
         self.assertIn("volume=0.25", filter_complex)
         self.assertIn("atrim=0:6.000", filter_complex)
+        self.assertEqual(filter_complex.count("asplit=2[narr][control]"), 1)
         self.assertIn(
-            "sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400",
+            "[bgm][control]sidechaincompress=threshold=0.02:ratio=10:attack=20:release=400",
             filter_complex,
         )
         self.assertIn(
@@ -544,6 +545,7 @@ class AudioRoutesTests(unittest.IsolatedAsyncioTestCase):
         filter_complex = cmd[cmd.index("-filter_complex") + 1]
         self.assertIn("[narr]anull[a]", filter_complex)
         self.assertNotIn("sidechaincompress", filter_complex)
+        self.assertNotIn("asplit", filter_complex)
         self.assertNotIn("loudnorm", filter_complex)
         self.assertNotIn("-c:s", cmd)
 
