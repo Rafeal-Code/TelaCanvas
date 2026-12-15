@@ -206,6 +206,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const aspect = page.locator('#v1 > .row [data-field-key="aspect"]');
     await aspect.focus();
     await check("v1", false, 3);
+    await page.keyboard.press("Space");
     await page.keyboard.press("ArrowDown");
     await page.keyboard.press("Enter");
     eq(await page.evaluate(() => window.telaCanvas.getNode("v1").p.aspect), "9:16", "键盘修改画幅写回节点");
