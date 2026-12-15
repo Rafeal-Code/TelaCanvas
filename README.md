@@ -52,6 +52,8 @@ workspace/
 
 ### 保存、备份与任务恢复
 
+- 画布上按 Ctrl+Z 撤销，Ctrl+Y 或 Ctrl+Shift+Z 重做。每张画布独立保留最近 40 步，刷新页面后清空。编辑文本时使用输入框自己的撤销。任务执行期间暂停画布撤销，以免恢复旧的任务状态。
+
 - 同一浏览器打开多个标签页时，只有最先打开的页面能保存和管理生成任务。看到「本页未保存」时可继续临时编辑。先导出本页，再关闭原页面并重新载入，避免丢失改动。
 - 点画布名打开「本机备份与恢复」。每天首次保存后约 2 秒写入一份自动备份，也能点「立即备份」。同一安装目录共用每日备份。备份保存在画布目录的 `.canvas-backups/`，按日期追加，不自动清理。迁移或卸载前请复制该目录，并另存媒体文件。备份包含脚本、提示词、素材路径和任务标记，分享前请核对内容。
 - 选择「恢复副本」或导入画布 JSON 会追加画布，保留现有画布。旧任务可继续查询，恢复时不会自动启动下游。损坏存档的保护模式下只能在本页打开副本，请先导出原始数据，在新浏览器配置中恢复。
@@ -79,6 +81,17 @@ node --test tests/js/*.test.mjs
 ```
 
 完整门禁使用 Node.js 22.14 及以上版本、Chrome 和已安装 requirements.txt 的 Python 环境。在仓库根目录执行 `npm ci` 和 `npm run check`。默认使用本地 .venv，也可用 TELA_PYTHON 指定解释器。门禁检查 lint、JS 存量类型问题、单测与覆盖率、Python 编译、真实宿主隔离恢复、模拟生成和节点缩放。浏览器记录按次保存在 tests/e2e/artifacts/。历史对照需要 Git 对象 5d43e7f，浅克隆可以设置 TELA_E2E_BASELINE_ROOT 指向该版本。
+
+性能和媒体专项在独立浏览器或临时目录执行。先将 M1 版本检出到独立目录，以下用 `$base` 表示该目录。画布测量分开串行运行，保留两份原始数据。媒体专项需要本机 FFmpeg 和 FFprobe。
+
+```powershell
+node scripts/bench-canvas.mjs $base
+node scripts/bench-canvas.mjs
+node scripts/bench-navigation.mjs $base
+node scripts/bench-jobs.mjs 1b4aa67
+.\.venv\Scripts\python.exe -X utf8 tests/perf/media_cache.py
+.\.venv\Scripts\python.exe -X utf8 tests/e2e/media_smoke.py
+```
 
 运行画布后，也可使用 Node.js 和已安装的 Chrome 做交互测试：
 
