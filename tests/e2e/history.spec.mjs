@@ -120,6 +120,14 @@ export async function runHistorySuite({ base, chromePath }) {
     eq(moves, [{ path: "D:/renders/雾中列车.mp4" }, { restore: "A" }], "仅发生模拟移动与恢复");
     await p.getByRole("button", { name: "返回", exact: true }).click();
     eq(await p.locator(".take").count(), 1, "恢复后重新可见");
+    let task = { id: "另一个任务", params: { prompt: "其他内容" } };
+    await p.route(base + "/t/api/history/*", r => r.fulfill({ json: { task } }));
+    await p.locator('[data-action="restore-take"]').click();
+    await p.locator("#toast").filter({ hasText: "任务编号与所选记录不符" }).waitFor();
+    task = { id: "雾中列车", params: { ref_items: "错误格式" } };
+    await p.locator('[data-action="restore-take"]').click();
+    await p.locator("#toast").filter({ hasText: "任务参数不完整" }).waitFor();
+    eq(await p.evaluate(() => window.telaCanvas.getBoard().title), "片头设计", "拒绝错配或损坏的复原请求");
     await p.keyboard.press("Escape");
     eq(await p.locator(btn).evaluate(el => el === document.activeElement), true, "Esc 返回历史按钮");
     await p.close();

@@ -4448,8 +4448,14 @@ async function restoreTakeBoard(i) {
     return toast("暂时无法读取任务参数，请检查 Studio 连接后重试");
   }
   if (panel.hidden || !panel.classList.contains("historyView") || records[i] !== r || historyRequest) return;
-  const p = structuredClone(task?.params);
-  if (!p || !["fl2va", "multiref", "standard"].includes(p.video_submode || "standard")) {
+  if (!task?.id || task.id !== r.task) return toast("任务编号与所选记录不符，请刷新历史");
+  const p = structuredClone(task.params);
+  if (!p || typeof p !== "object" || Array.isArray(p) ||
+      (p.ref_items != null && !Array.isArray(p.ref_items)) ||
+      (p.prompt != null && typeof p.prompt !== "string")) {
+    return toast("任务参数不完整，未创建画布");
+  }
+  if (!["fl2va", "multiref", "standard"].includes(p.video_submode || "standard")) {
     return toast("这类任务请在原版 Studio 中复用");
   }
   const b = createBoard("video", uid, names);
