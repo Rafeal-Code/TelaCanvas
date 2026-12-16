@@ -195,13 +195,15 @@ export async function runImportRetrySuite({ base, chromePath }) {
     await page.route(base + "/lib/search?*", route => route.fulfill({ json: { items: [], total: 0 } }));
     await page.locator('header [data-action="open-lib"]').click();
     const library = page.locator("#vault");
-    const connect = library.getByRole("button", { name: "接入文件夹" });
+    const connect = library.getByRole("button", { name: "接入素材" });
     await connect.waitFor();
     eq(await connect.evaluate(button => document.activeElement === button), true, "空库焦点落在接入入口");
     eq(await library.locator('[data-action="lib-refresh"]').count(), 0, "空库不显示无效刷新入口");
     await shot("empty-library");
     connected = true;
     await connect.press("Enter");
+    await page.locator("#libAttach[open]").waitFor();
+    await page.locator('#libAttach [data-action="lib-pick"]').click();
     await library.getByText("读取失败", { exact: true }).waitFor();
     available = true;
     await library.getByRole("button", { name: "重新读取" }).click();
@@ -344,7 +346,9 @@ async function librarySafety(browser, base, eq, pass) {
 
   await open.click();
   await add.waitFor();
-  await vault.locator('[data-action="lib-pick"]').click();
+  await vault.locator('[data-action="lib-attach"]').click();
+  await page.locator("#libAttach[open]").waitFor();
+  await page.locator('#libAttach [data-action="lib-pick"]').click();
   await retry.waitFor();
   eq(await focused(retry), true, "接入失败后可以直接回车读取目录");
   await retry.press("Enter");

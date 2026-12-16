@@ -173,14 +173,14 @@ class MediaWorkspace:
         self.trash_dir = self.here / "回收区"
         self.scenes_dir = self.here / "场景"
         self.config_file = self.here / "libraries.json"
-        self.sources_file = self.here / "library-sources.json"
+        self.links_file = self.here / "library-links.json"
         self.audit_file = self.here / "vault-moves.jsonl"
         self.legacy_moves_csv = self.here / "moves.csv"
         self.cli = cli or MediaCLI()
         self._choose_folder = choose_folder_fn or _default_choose_folder
         self._lock = threading.RLock()
         self._roots: list[str] = self._load_roots()
-        self._sources: dict[str, str] = self._load_sources()
+        self._links: list[str] = self._load_links()
         self._cache: dict[str, dict[str, dict[str, str]]] = {}
         self._cache_gen: dict[str, int] = {}
 
@@ -210,51 +210,53 @@ class MediaWorkspace:
         finally:
             tmp_path.unlink(missing_ok=True)
 
-    def _load_sources(self) -> dict[str, str]:
-        if not self.sources_file.exists():
-            return {}
+    def _load_links(self) -> list[str]:
+        if not self.links_file.exists():
+            return []
         try:
-            data = json.loads(self.sources_file.read_text(encoding="utf-8-sig"))
+            data = json.loads(self.links_file.read_text(encoding="utf-8-sig"))
         except (OSError, ValueError):
-            return {}
-        if not isinstance(data, dict):
-            return {}
-        return {
-            str(key): str(value)
-            for key, value in data.items()
-            if isinstance(key, str) and isinstance(value, str) and value
-        }
+            return []
+        if not isinstance(data, list):
+            return []
+        links: list[str] = []
+        for raw in data:
+            if not isinstance(raw, str):
+                continue
+            try:
+                url = normalize_library_source(raw)
+            except ValueError:
+                continue
+            if url and url not in links:
+                links.append(url)
+        return links
 
-    def _save_sources(self) -> None:
-        self.sources_file.parent.mkdir(parents=True, exist_ok=True)
+    def _save_links(self) -> None:
+        self.links_file.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf8",
-            dir=self.sources_file.parent,
-            prefix=".library-sources-",
+            dir=self.links_file.parent,
+            prefix=".library-links-",
             suffix=".tmp",
             delete=False,
         ) as tf:
             tmp_path = Path(tf.name)
-            tf.write(json.dumps(self._sources, ensure_ascii=False))
+            tf.write(json.dumps(self._links, ensure_ascii=False))
         try:
-            os.replace(tmp_path, self.sources_file)
+            os.replace(tmp_path, self.links_file)
         finally:
             tmp_path.unlink(missing_ok=True)
-
-    @staticmethod
-    def _source_key(path: Path) -> str:
-        return os.path.normcase(str(Path(path).resolve()))
-
-    def _with_source(self, item: dict[str, str]) -> dict[str, str]:
-        with self._lock:
-            source = self._sources.get(self._source_key(Path(item["path"])), "")
-        return {**item, "sourceUrl": source}
 
     @property
     def roots(self) -> list[str]:
         with self._lock:
             return list(self._roots)
+
+    @property
+    def library_links(self) -> list[str]:
+        with self._lock:
+            return list(self._links)
 
     @property
     def generated_roots(self) -> list[Path]:
@@ -457,25 +459,27 @@ class MediaWorkspace:
         ]
         offset = max(0, int(skip))
         return {
-            "items": [self._with_source(item) for item in filtered[offset : offset + 36]],
+            "items": filtered[offset : offset + 36],
             "total": len(filtered),
         }
 
-    def set_library_source(self, root_str: str | None, rel: object, raw_url: object) -> dict[str, str]:
-        root = self._require_registered_root(root_str)
-        src = self.assert_inside_root(root, str(rel or ""))
-        ext = src.suffix[1:].lower()
-        if not src.is_file() or ext not in MEDIA_TYPES or src.is_symlink():
-            raise ValueError("素材不存在")
+    def add_library_link(self, raw_url: object) -> list[str]:
+        url = normalize_library_source(raw_url)
+        if not url:
+            raise ValueError("素材来源网址不能为空")
+        with self._lock:
+            if url not in self._links:
+                self._links.append(url)
+                self._save_links()
+            return list(self._links)
+
+    def remove_library_link(self, raw_url: object) -> list[str]:
         url = normalize_library_source(raw_url)
         with self._lock:
-            key = self._source_key(src)
-            if url:
-                self._sources[key] = url
-            else:
-                self._sources.pop(key, None)
-            self._save_sources()
-        return {"root": str(root), "rel": str(src.relative_to(root)), "sourceUrl": url}
+            if url in self._links:
+                self._links.remove(url)
+                self._save_links()
+            return list(self._links)
 
     def resolve_library_file(self, url_path: str) -> tuple[Path, dict[str, str]]:
         for r_str in self.roots:
@@ -548,7 +552,7 @@ class MediaWorkspace:
             )
         start = max(0, int(skip))
         return {
-            "items": [self._with_source(item) for item in items[start : start + 36]],
+            "items": items[start : start + 36],
             "total": len(items),
         }
 
@@ -585,10 +589,6 @@ class MediaWorkspace:
             with self.audit_file.open("a", encoding="utf8") as log:
                 src.rename(target)
                 log.write(json.dumps([str(src), str(target)], ensure_ascii=False) + "\n")
-            old_key = self._source_key(src)
-            if old_key in self._sources:
-                self._sources[self._source_key(target)] = self._sources.pop(old_key)
-                self._save_sources()
             # Atomically sync in-memory index cache and bump generation for this root.
             self.invalidate_root_cache(root)
             return src, target

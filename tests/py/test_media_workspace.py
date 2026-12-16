@@ -166,36 +166,50 @@ class MediaWorkspaceTests(unittest.TestCase):
         self.assertIn(str(img), moves)
         self.assertEqual(moves[str(img)][0], str((self.lib_root / "scenes" / "hero.png").resolve()))
 
-    def test_library_source_url_persists_and_follows_moves(self) -> None:
+    def test_library_link_sources_persist_and_validate(self) -> None:
         img = self.lib_root / "sourced.png"
         make_rgba_png(img)
+        self.assertEqual(self.ws.library_links, [])
+        self.assertEqual(
+            self.ws.add_library_link("https://example.com/ref"),
+            ["https://example.com/ref"],
+        )
+        self.assertEqual(
+            self.ws.add_library_link("https://example.com/ref"),
+            ["https://example.com/ref"],
+        )
+        self.assertEqual(
+            self.ws.add_library_link("http://127.0.0.1:8080/source"),
+            ["https://example.com/ref", "http://127.0.0.1:8080/source"],
+        )
         self.ws.add_root(self.lib_root)
-        self.ws.set_library_source(str(self.lib_root), "sourced.png", "https://example.com/ref")
-        self.assertEqual(
-            self.ws.search_library(str(self.lib_root))["items"][0]["sourceUrl"],
-            "https://example.com/ref",
-        )
-        self.assertEqual(
-            self.ws.browse_folder(str(self.lib_root))["items"][0]["sourceUrl"],
-            "https://example.com/ref",
-        )
+        for item in (
+            self.ws.search_library(str(self.lib_root))["items"][0],
+            self.ws.browse_folder(str(self.lib_root))["items"][0],
+        ):
+            self.assertNotIn("sourceUrl", item)
         reloaded = MediaWorkspace(self.here, self.root, tela_dir=self.tela, cli=self.cli)
         self.assertEqual(
-            reloaded.search_library(str(self.lib_root))["items"][0]["sourceUrl"],
-            "https://example.com/ref",
+            reloaded.library_links,
+            ["https://example.com/ref", "http://127.0.0.1:8080/source"],
         )
-        self.ws.mkdir(str(self.lib_root), "", "moved")
-        self.ws.move_file(str(self.lib_root), "moved", "sourced.png")
-        moved = self.ws.search_library(str(self.lib_root))["items"][0]
-        self.assertEqual(moved["rel"], str(Path("moved") / "sourced.png"))
-        self.assertEqual(moved["sourceUrl"], "https://example.com/ref")
-        self.ws.set_library_source(str(self.lib_root), moved["rel"], "")
-        self.assertEqual(self.ws.search_library(str(self.lib_root))["items"][0]["sourceUrl"], "")
         for bad in ("javascript:alert(1)", "data:text/plain,x", "file:///C:/a.txt", "notaurl"):
             with self.assertRaises(ValueError):
-                self.ws.set_library_source(str(self.lib_root), moved["rel"], bad)
-        with self.assertRaises(PathSecurityError):
-            self.ws.set_library_source(str(self.lib_root), "../outside.png", "https://example.com/x")
+                self.ws.add_library_link(bad)
+        with self.assertRaises(ValueError):
+            self.ws.add_library_link("")
+        self.assertEqual(
+            self.ws.remove_library_link("https://example.com/ref"),
+            ["http://127.0.0.1:8080/source"],
+        )
+        self.assertEqual(
+            self.ws.remove_library_link("https://example.com/missing"),
+            ["http://127.0.0.1:8080/source"],
+        )
+        reloaded_after_remove = MediaWorkspace(
+            self.here, self.root, tela_dir=self.tela, cli=self.cli
+        )
+        self.assertEqual(reloaded_after_remove.library_links, ["http://127.0.0.1:8080/source"])
 
     def test_stage_media_reuses_ascii_output_copies_external_and_checks_ffprobe(self) -> None:
         in_out = self.tela / "outputs" / "images" / "ascii_ok.png"

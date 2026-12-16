@@ -1028,6 +1028,8 @@ aside.library {
   flex: none;
 }
 #tree .root button:first-child,
+#tree .root a:first-child,
+#links .root a:first-child,
 #breadcrumb span {
   flex: 1;
   min-width: 0;
@@ -1035,6 +1037,34 @@ aside.library {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.875em;
+}
+#tree .sourceLabel,
+#links .sourceLabel {
+  padding: 6px 8px 4px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+#tree .root a:first-child,
+#links .root a:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-ctrl);
+  color: var(--key-text);
+  text-decoration: none;
+}
+#tree .root a:first-child span,
+#links .root a:first-child span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#tree .root a:first-child:hover span,
+#links .root a:first-child:hover span {
+  text-decoration: underline;
 }
 #branches details {
   padding-left: 13px;
@@ -3957,11 +3987,19 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   padding-bottom: var(--space-1);
   scrollbar-width: thin;
 }
+#vault #links {
+  flex: none;
+  max-height: 24%;
+  overflow: auto;
+  padding-bottom: var(--space-1);
+  scrollbar-width: thin;
+}
+#vault #links:empty { display: none; }
 #vault #tree .root button:first-child {
   justify-content: start;
   font-size: var(--text-sm);
 }
-#vault :is(.root.active, #branches .current, #flat[aria-pressed="true"], .title [data-action="lib-pick"]) {
+#vault :is(.root.active, #branches .current, #flat[aria-pressed="true"], .title [data-action="lib-attach"]) {
   color: var(--key-text);
   background: var(--selected);
 }
@@ -4004,56 +4042,67 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   background: var(--surface-glass);
   color: var(--ink);
 }
-#vault .asset .assetSource {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  width: 100%;
-  padding: 0 var(--space-1) var(--space-1);
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-#vault .asset .assetSource > a {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  flex: 1;
-  min-width: 0;
-  min-height: var(--space-8);
-  padding: var(--space-1);
-  border-radius: var(--radius-md);
-  color: var(--key-text);
-  background: transparent;
-  text-decoration: none;
-}
-#vault .asset .assetSource > a span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-#vault .asset .assetSource > a:hover span { text-decoration: underline; }
-#vault .asset .assetSource > button {
-  display: inline-flex;
-  align-items: center;
-  justify-content: flex-start;
-  gap: var(--space-1);
-  flex: none;
-  width: auto;
-  min-height: var(--space-8);
-  padding: var(--space-1);
-  border-radius: var(--radius-md);
-  color: var(--muted);
-  font-size: var(--text-xs);
-}
-#vault .asset .assetSource > button.sourceAdd {
-  flex: 1;
-  color: var(--key-text);
-}
-#vault .asset .assetSource > button:hover { color: var(--key-text); background: var(--selected); }
 #vault .asset :is(a, button):focus-visible { outline-offset: -2px; }
 #vault .asset :is(a, button):hover { color: var(--key-text); background: var(--selected); }
 #vault #pages:empty { display: none; }
+
+#libAttach .attachHint {
+  margin: 0 0 var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+#libAttach .attachOption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  border: thin solid var(--surface-edge);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+  text-align: left;
+  cursor: pointer;
+}
+#libAttach .attachOption > svg {
+  flex: none;
+  color: var(--key-text);
+}
+#libAttach .attachOption > span {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+#libAttach .attachOption small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+#libAttach .attachLink {
+  padding-top: var(--space-3);
+  border-top: thin solid var(--surface-edge);
+}
+#libAttach .attachLink label {
+  margin: 0 0 var(--space-2);
+  font-weight: 600;
+}
+#libAttach .attachLink .row {
+  align-items: stretch;
+}
+#libAttach .attachLink input {
+  min-width: 0;
+}
+#libAttach .attachLink button {
+  flex: none;
+}
+#libAttach #libLinkState {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
 @media (max-width: 600px), (max-height: 650px) {
   :root body #vault:not([hidden]) { padding: var(--space-3); gap: var(--space-1); }
   #vault #tree { max-height: var(--space-16); }

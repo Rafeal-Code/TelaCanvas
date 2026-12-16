@@ -275,25 +275,36 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_thumb.status, 200)
         self.assertEqual(r_thumb.content_type, "image/jpeg")
 
-        # Library source metadata is editable only through the registered root.
-        r_src = await self.main_client.post(
-            "/lib/source",
-            json={"root": str(self.lib_dir), "rel": "shot.png", "url": "https://example.com/shot"},
+        # Library-level link sources are independent from asset files.
+        r_links = await self.main_client.get("/lib/links")
+        self.assertEqual(r_links.status, 200)
+        self.assertEqual(await r_links.json(), [])
+        r_link_add = await self.main_client.post(
+            "/lib/links",
+            json={"url": "https://example.com/shot"},
             headers=self._post_headers(),
         )
-        self.assertEqual(r_src.status, 200)
-        self.assertEqual((await r_src.json())["sourceUrl"], "https://example.com/shot")
+        self.assertEqual(r_link_add.status, 200)
+        self.assertEqual(await r_link_add.json(), ["https://example.com/shot"])
+        r_links2 = await self.main_client.get("/lib/links")
+        self.assertEqual(await r_links2.json(), ["https://example.com/shot"])
+        r_bad_link = await self.main_client.post(
+            "/lib/links",
+            json={"url": "javascript:alert(1)"},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_bad_link.status, 400)
         r_search2 = await self.main_client.get(
             "/lib/search", params={"root": str(self.lib_dir)}
         )
         shot_item2 = next(i for i in (await r_search2.json())["items"] if i["name"] == "shot.png")
-        self.assertEqual(shot_item2["sourceUrl"], "https://example.com/shot")
-        r_bad_src = await self.main_client.post(
-            "/lib/source",
-            json={"root": str(self.lib_dir), "rel": "shot.png", "url": "javascript:alert(1)"},
+        self.assertNotIn("sourceUrl", shot_item2)
+        r_link_remove = await self.main_client.post(
+            "/lib/links",
+            json={"remove": "https://example.com/shot"},
             headers=self._post_headers(),
         )
-        self.assertEqual(r_bad_src.status, 400)
+        self.assertEqual(await r_link_remove.json(), [])
 
         # Create folder and move via /vault/*
         r_mk = await self.main_client.post(
@@ -314,7 +325,7 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_stale.status, 404)
         r_after = await self.main_client.get("/lib/search", params={"root": str(self.lib_dir)})
         moved_item = next(i for i in (await r_after.json())["items"] if i["name"] == "shot.png")
-        self.assertEqual(moved_item["sourceUrl"], "https://example.com/shot")
+        self.assertNotIn("sourceUrl", moved_item)
 
         # /vault/moves returns repair mapping
         r_moves = await self.main_client.get("/vault/moves")

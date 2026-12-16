@@ -811,45 +811,74 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => window.telaCanvas.getNode("p1").text), "old prompt", "应用前不改原文");
   }, { nodes: imageTargetNodes });
 
-  await caseRun("素材库卡片可记录来源网址并校验协议", async (page) => {
+  await caseRun("素材库接入可选添加网址或本地文件夹", async (page) => {
     const root = "D:\\Tela\\_testlib";
     const asset = {
-      name: "hero.png", path: root + "\\hero.png", rel: "hero.png", kind: "image", url: TINY, sourceUrl: "",
+      name: "hero.png", path: root + "\\hero.png", rel: "hero.png", kind: "image", url: TINY,
     };
+    let links = [];
     const posts = [];
-    await page.route(/\/lib\/roots(?:\?.*)?$/, (route) => route.fulfill({ json: [root] }));
+    const picks = [];
+    await page.route(/\/lib\/roots(?:\?.*)?$/, async (route) => {
+      if (route.request().method() === "POST") {
+        const data = route.request().postDataJSON();
+        if (data?.pick) picks.push(data);
+      }
+      await route.fulfill({ json: [root] });
+    });
+    await page.route(/\/lib\/links$/, async (route) => {
+      if (route.request().method() === "POST") {
+        const data = route.request().postDataJSON();
+        posts.push(data);
+        if (typeof data.remove === "string") links = links.filter((url) => url !== data.remove);
+        else if (typeof data.url === "string" && !links.includes(data.url)) links.push(data.url);
+      }
+      await route.fulfill({ json: links });
+    });
     await page.route(/\/lib\/search\?/, (route) => route.fulfill({ json: { items: [{ ...asset }], total: 1 } }));
     await page.route(/\/vault\/tree\?/, (route) => route.fulfill({ json: [] }));
     await page.route(/\/vault\/browse\?/, (route) => route.fulfill({ json: { items: [{ ...asset }], total: 1 } }));
-    await page.route(/\/lib\/source$/, async (route) => {
-      const data = route.request().postDataJSON();
-      posts.push(data);
-      asset.sourceUrl = data.url;
-      await route.fulfill({ json: { root: data.root, rel: data.rel, sourceUrl: data.url } });
-    });
     await page.locator('header [data-action="open-lib"]').click();
     await page.locator("#vault:not([hidden])").waitFor();
-    await page.locator("#assets .asset .assetSource").first().waitFor();
+    await page.locator("#assets .asset").first().waitFor();
     eq(await page.locator("#assets .asset > a.assetPreview").count(), 1, "素材预览链接保留");
-    page.once("dialog", (dialog) => dialog.accept("https://example.com/hero"));
-    await page.locator('#assets .asset [data-action="edit-library-source"]').first().click();
-    await page.waitForFunction(() => document.querySelector("#assets .asset .assetSource a"));
-    eq(posts[0].root, root, "来源请求带上素材根目录");
-    eq(posts[0].rel, "hero.png", "来源请求带上相对路径");
+    eq(await page.locator("#assets .asset .assetSource").count(), 0, "素材卡片不再显示来源网址");
+    eq((await page.locator("#assets .asset").first().innerText()).includes("添加来源"), false, "素材卡片不再有添加来源入口");
+
+    await page.locator('#vault > .title [data-action="lib-attach"]').click();
+    await page.locator("#libAttach[open]").waitFor();
+    eq(await page.locator('#libAttach [data-action="lib-pick"]').count(), 1, "接入菜单提供选择本地文件夹");
+    eq(await page.locator("#libAttach #libLinkUrl").count(), 1, "接入菜单提供网址输入框");
+    await page.locator("#libLinkUrl").fill("javascript:alert(1)");
+    await page.locator("#libLinkAdd").click();
+    await page.waitForFunction(() => document.querySelector("#libLinkState")?.textContent.includes("只支持"));
+    eq(posts.length, 0, "危险协议不发送来源请求");
+
+    await page.locator("#libLinkUrl").fill("https://example.com/hero");
+    await page.locator("#libLinkAdd").click();
+    await page.locator("#links .linkRoot a").waitFor();
+    eq(posts.length, 1, "合法网址只提交一次");
     eq(posts[0].url, "https://example.com/hero", "来源网址已规范化");
-    const sourceLink = page.locator("#assets .asset .assetSource a");
-    eq(await sourceLink.getAttribute("href"), "https://example.com/hero", "素材卡片显示可点击来源");
+    eq(posts[0].root, undefined, "网址来源不绑定单个素材");
+    const sourceLink = page.locator("#links .linkRoot a");
+    eq(await sourceLink.getAttribute("href"), "https://example.com/hero", "来源列表显示可点击网址");
     eq(await sourceLink.getAttribute("rel"), "noopener noreferrer", "外部链接安全属性");
-    page.once("dialog", (dialog) => dialog.accept("javascript:alert(1)"));
-    await page.locator('#assets .asset [data-action="edit-library-source"]').first().click();
-    await page.waitForFunction(() => document.querySelector("#toast")?.textContent.includes("只支持"));
-    eq(posts.length, 1, "危险协议不发送请求");
-    page.once("dialog", (dialog) => dialog.accept(""));
-    await page.locator('#assets .asset [data-action="edit-library-source"]').first().click();
-    await page.locator("#assets .asset .assetSource .sourceAdd").waitFor();
-    eq(posts.length, 2, "清空来源会发送空网址");
-    eq(posts[1].url, "", "清空来源请求");
-    eq(await page.locator("#assets .asset .assetSource a").count(), 0, "清除后不显示来源链接");
+    eq(await page.locator("#assets .asset .assetSource").count(), 0, "添加来源后素材卡片仍无来源入口");
+
+    await page.locator('#vault > .title [data-action="lib-attach"]').click();
+    await page.locator("#libAttach[open]").waitFor();
+    await page.locator('#libAttach [data-action="lib-pick"]').click();
+    await page.waitForFunction(() => !document.querySelector("#libAttach")?.open);
+    await page.waitForFunction(() => document.querySelectorAll("#tree .root").length >= 1);
+    eq(picks.length, 1, "本地文件夹选项触达目录选择器");
+    eq(picks[0].pick, true, "选择本地文件夹走既有系统目录选择");
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator('#links .linkRoot [data-action="detach-link"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("#links .linkRoot").length === 0);
+    eq(posts.length, 2, "移除来源会发送请求");
+    eq(posts[1].remove, "https://example.com/hero", "移除对应网址来源");
+    eq(await page.locator("#assets .asset .assetSource").count(), 0, "来源移除后素材卡片不变");
   });
 
   await browser.close();

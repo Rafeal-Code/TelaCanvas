@@ -331,19 +331,25 @@ class CanvasHost:
                 )
                 return web.json_response(res)
 
-            if path == "/lib/source":
+            if path == "/lib/links":
+                if request.method == "GET":
+                    return web.json_response(self.workspace.library_links)
                 if request.method != "POST":
-                    raise web.HTTPMethodNotAllowed(request.method, {"POST"})
+                    raise web.HTTPMethodNotAllowed(request.method, {"GET", "POST"})
                 data = await request.json()
                 if not isinstance(data, dict):
                     raise ValueError("请求体必须为 JSON 对象")
-                result = await asyncio.to_thread(
-                    self.workspace.set_library_source,
-                    data.get("root"),
-                    data.get("rel"),
-                    data.get("url"),
-                )
-                return web.json_response(result)
+                if "remove" in data:
+                    links = await asyncio.to_thread(
+                        self.workspace.remove_library_link, data.get("remove")
+                    )
+                elif "url" in data:
+                    links = await asyncio.to_thread(
+                        self.workspace.add_library_link, data.get("url")
+                    )
+                else:
+                    raise ValueError("请提供素材来源网址")
+                return web.json_response(links)
 
             if path.startswith("/lib/file/"):
                 file_path, item = await asyncio.to_thread(
