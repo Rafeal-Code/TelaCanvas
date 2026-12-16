@@ -11,6 +11,7 @@ tests/e2e/artifacts/
 *.csv
 *.jsonl
 .env*
+!.env.example
 active.txt
 cpu.txt
 sensor-error.txt
@@ -26,3 +27,4 @@ studio_config.json
 .job-receipts.sqlite3*
 .canvas-backups/
 output/playwright/
+output/win-verify/

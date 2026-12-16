@@ -12,7 +12,7 @@ try {
   await page.route("**/*", route => {
     const url = new URL(route.request().url());
     if (url.origin !== new URL(base).origin) return route.abort();
-    if (/^\/(?:$|js\/|backups(?:$|\/)|[\w-]+\.(?:js|css|ico)$)/.test(url.pathname)) {
+    if (/^\/(?:$|(?:js|styles|vendor)\/|backups(?:$|\/)|[\w-]+\.(?:js|css|ico)$)/.test(url.pathname)) {
       return route.continue();
     }
     return route.fulfill({json: {}});

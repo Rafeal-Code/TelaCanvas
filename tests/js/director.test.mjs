@@ -3,17 +3,22 @@ import assert from "node:assert/strict";
 
 import { BoardStore, createNode } from "../../js/board-graph.js";
 import {
+  ACT_RATIO,
   DirectorEngine,
+  SHOT_SECONDS,
   decodeOutline,
   decodePrep,
   parseBeats,
   parseMarkdownImport,
   parseShots,
+  planLongVideo,
   prepExport,
   prepRequest,
   rememberStoryboard,
   shotNumber,
   storyInstruction,
+  storyboardBriefing,
+  storyboardBudgetClause,
 } from "../../js/director.js";
 
 test("storyInstruction builds all 5 director stages with core rules", () => {
@@ -428,4 +433,118 @@ test("DirectorEngine outline stage sends the long-form budget and stores beats",
   assert.match(instructions[0], /全片规划/);
   assert.match(instructions[0], /120 镜/);
   assert.match(instructions[0], /大纲 ·/);
+});
+
+test("planLongVideo splits 10 minutes into three acts, shot count and batches", () => {
+  const plan = planLongVideo({ targetSeconds: 600 });
+  assert.equal(ACT_RATIO.length, 3);
+  assert.equal(plan.shots, 120);
+  assert.deepEqual(plan.acts.map((a) => a.seconds), [150, 360, 90]);
+  assert.deepEqual(plan.acts.map((a) => a.shots), [30, 72, 18]);
+  assert.equal(plan.acts.reduce((sum, a) => sum + a.shots, 0), plan.shots);
+  assert.equal(plan.storyboardBatches, 15);
+  assert.equal(plan.renderSegments, 4);
+  assert.equal(plan.manualBatches, 4);
+  assert.equal(plan.plannedSeconds, 600);
+  assert.equal(plan.driftSeconds, 0);
+  assert.equal(plan.fitsOneStoryboard, false);
+});
+
+test("planLongVideo accepts strings, keeps every act non-empty and reports drift", () => {
+  const plan = planLongVideo({ targetSeconds: "90", shotSeconds: "4" });
+  assert.equal(plan.shots, 23);
+  assert.equal(plan.plannedSeconds, 92);
+  assert.equal(plan.driftSeconds, 2);
+  assert.equal(plan.acts.reduce((sum, a) => sum + a.shots, 0), 23);
+
+  const tiny = planLongVideo({ targetSeconds: 60, shotSeconds: 10 });
+  assert.equal(tiny.shots, 6);
+  assert.ok(tiny.acts.every((a) => a.shots >= 1 && a.seconds >= 1));
+
+  const exact = planLongVideo({ targetSeconds: 60, shotSeconds: 5 });
+  assert.equal(exact.fitsOneStoryboard, false);
+  assert.equal(exact.shots, 12);
+});
+
+test("planLongVideo returns null for unusable budgets so callers can hide the summary", () => {
+  assert.equal(planLongVideo(), null);
+  assert.equal(planLongVideo({ targetSeconds: 30 }), null);
+  assert.equal(planLongVideo({ targetSeconds: "abc" }), null);
+  assert.equal(planLongVideo({ targetSeconds: 600, shotSeconds: SHOT_SECONDS.min - 1 }), null);
+  assert.equal(planLongVideo({ targetSeconds: 600, shotSeconds: SHOT_SECONDS.max + 1 }), null);
+  assert.equal(planLongVideo({ targetSeconds: 5 * 3600 }), null);
+});
+
+test("storyboardBriefing and storyboardBudgetClause state the hard limits", () => {
+  const plan = planLongVideo({ targetSeconds: 600 });
+  const text = storyboardBriefing(plan);
+  assert.match(text, /600 秒/);
+  assert.match(text, /120 镜/);
+  assert.match(text, /15 批/);
+  assert.match(text, /4 段/);
+  assert.match(text, /相差 0 秒/);
+
+  const clause = storyboardBudgetClause(plan);
+  assert.match(clause, /最多 8 镜/);
+  assert.match(clause, /可续写的落点/);
+
+  assert.equal(storyboardBriefing(null), "");
+  assert.equal(storyboardBudgetClause(null), "");
+});
+
+test("DirectorEngine grouped ports, setPorts, suggestCutEdits, adoptExistingVideos & reviewNode", async () => {
+  const txt = { id: "t1", k: "text", shot: "镜 1" };
+  const vid = {
+    id: "v1",
+    k: "video",
+    links: ["t1"],
+    path: "v1.mp4",
+    url: "/v1.mp4",
+    last: { prompt: "rain" },
+    takes: [{ path: "v1.mp4", url: "/v1.mp4" }],
+    take: 0,
+  };
+  const cut = { id: "c1", k: "cut", links: ["v1"], trims: {}, feedback: "trim", note: "" };
+  const board = { nodes: [txt, vid, cut] };
+  let uidSeq = 0;
+  let saved = 0;
+  const engine = new DirectorEngine({
+    board: {
+      getBoard: () => board,
+      uid: () => `id_${++uidSeq}`,
+      hasRunningJobs: () => false,
+      newWork: (k) => board.nodes.push({ id: `w_${++uidSeq}`, k, links: [] }),
+      save: () => { saved++; },
+    },
+    ui: {
+      dismissChoices: () => {},
+      prompt: () => "核对构图",
+      toast: () => {},
+      setNote: (n, t) => { n.note = t; },
+      draw: () => {},
+      lines: () => {},
+      jump: () => {},
+      monitorBatch: () => {},
+      updateNodeStatus: () => {},
+    },
+    services: {
+      askDirector: async (_sys, _goal, path) => path ? "通过：主体清晰" : '[{"index":1,"start":0.5,"end":2.5}]',
+    },
+  });
+
+  await engine.execute("c1", "suggest");
+  assert.deepEqual(cut.trims, { v1: { start: 0.5, end: 2.5 } });
+
+  engine.adoptExistingVideos();
+  const story = board.nodes.at(-1);
+  assert.equal(story.k, "story");
+  assert.equal(story.targets.length, 1);
+
+  await engine.reviewNode("v1");
+  assert.equal(vid.audit, "通过：主体清晰");
+  assert.equal(saved, 1);
+
+  engine.setPorts({ askDirector: async () => "override-ok" });
+  await engine.reviewNode("v1");
+  assert.equal(vid.audit, "override-ok");
 });

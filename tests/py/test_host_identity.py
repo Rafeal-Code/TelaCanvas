@@ -10,8 +10,8 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 import launch
-from host_identity import APP_VERSION, STATUS_PATH, identity, verify_host
-from server import CanvasHost
+from backend.host_identity import APP_VERSION, STATUS_PATH, identity, verify_host
+from backend.server import CanvasHost
 
 
 class IdentityTest(unittest.IsolatedAsyncioTestCase):
@@ -69,7 +69,7 @@ class IdentityTest(unittest.IsolatedAsyncioTestCase):
             changed = await diagnose()
             self.assertIs(changed["update"], True)
             self.assertEqual(changed["build"], original["build"])
-            with patch("server.identity", side_effect=PermissionError):
+            with patch("backend.server.identity", side_effect=PermissionError):
                 self.assertIsNone((await diagnose())["update"])
                 self.assertNotIn("update", await (await client.get(STATUS_PATH)).json())
 

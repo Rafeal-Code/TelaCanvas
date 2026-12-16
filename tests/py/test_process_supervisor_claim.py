@@ -16,7 +16,7 @@ ROOT = Path(__file__).resolve().parents[2]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from process_supervisor import ProcessSupervisor
+from backend.process_supervisor import ProcessSupervisor
 
 
 def fake_process(pid):
@@ -94,7 +94,7 @@ class StartClaimTests(unittest.TestCase):
             calls.append(cmd)
             return SimpleNamespace(pid=15 if len(calls) == 1 else 101)
 
-        with patch("process_supervisor.time.time", return_value=100.0):
+        with patch("backend.process_supervisor.time.time", return_value=100.0):
             self.assertTrue(supervisor(self.root, popen).boot_canvas_host())
         self.assertFalse(supervisor(self.root, popen).boot_canvas_host())
         # A later launcher may be able to inspect this process again.
@@ -114,7 +114,7 @@ class StartClaimTests(unittest.TestCase):
         child = SimpleNamespace(pid=101, poll=Mock(return_value=1))
         owner = supervisor(self.root, lambda *a, **kw: child)
         self.assertTrue(owner.boot_canvas_host())
-        with patch("process_supervisor.time.sleep") as sleep:
+        with patch("backend.process_supervisor.time.sleep") as sleep:
             self.assertFalse(owner.wait_for_port(17888, attempts=5))
             sleep.assert_not_called()
             other = supervisor(self.root, self.fail)

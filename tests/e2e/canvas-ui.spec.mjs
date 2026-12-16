@@ -300,13 +300,13 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const titles = await page.$$eval("#cards article .titles", (list) =>
       list.map((x) => [x.querySelector("b").textContent.trim(), x.querySelector(".nodeType").textContent.trim()]),
     );
-    const byName = Object.fromEntries(titles);
-    ok(byName["提示词"]?.includes("PROMPT"), "提示词类型行");
-    ok(byName["参考素材"]?.includes("REFERENCE"), "参考素材类型行");
-    ok(byName["Tela 视频"]?.includes("GENERATE"), "Tela 视频类型行");
-    ok(byName["SeedVR2 · 视频超分"]?.includes("UPSCALE"), "SeedVR2 类型行");
-    ok(byName["Mie · 预览抽卡"]?.includes("GENERATE"), "Mie 预览类型行");
-    ok(byName["Mie · 高清重建"]?.includes("UPSCALE"), "Mie 高清类型行");
+    const has = (name, type) => titles.some(([title, kind]) => title.startsWith(name) && kind.includes(type));
+    ok(has("提示词", "PROMPT"), "提示词类型行");
+    ok(has("参考素材", "REFERENCE"), "参考素材类型行");
+    ok(has("Tela 视频", "GENERATE"), "Tela 视频类型行");
+    ok(has("SeedVR2 · 视频超分", "UPSCALE"), "SeedVR2 类型行");
+    ok(has("Mie 预览抽卡", "GENERATE"), "Mie 预览类型行");
+    ok(has("Mie 高清重建", "UPSCALE"), "Mie 高清类型行");
   });
 
   await caseRun("选中节点只有一个亮蓝主操作", async (page) => {
@@ -751,9 +751,12 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     },
   ];
 
-  await caseRun("图片提示词只有图片模板，不再单独显示六段结构", async (page) => {
+  await caseRun("图片目标禁用六段结构入口，模板仍可用", async (page) => {
     const buttons = await page.locator("#cards article.promptNode .writeButtons button").allInnerTexts();
-    eq(JSON.stringify(buttons.map((text) => text.trim())), JSON.stringify(["模板", "AI 扩写"]), "提示词节点按钮已收敛");
+    eq(JSON.stringify(buttons.map((text) => text.trim())), JSON.stringify(["模板", "AI 扩写", "六段结构"]), "提示词节点保留模板、AI 扩写和六段结构入口");
+    const sixPart = page.locator('[data-action="write-prompt"][data-node="p1"][data-method="structure"]');
+    eq(await sixPart.isDisabled(), true, "图片目标禁用六段结构");
+    eq(await sixPart.getAttribute("title"), "六段结构仅用于视频多参考目标", "图片目标显示禁用原因");
     await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
     await page.locator("#promptTemplates[open]").waitFor();
     const values = await page.locator("#templatePick option").evaluateAll(
@@ -775,6 +778,19 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const appended = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
     ok(appended.startsWith(text) && appended.includes("pixel-art scene"), "追加模板保留原文");
   }, { nodes: imageTargetNodes });
+
+  await caseRun("视频多参考目标可生成六段结构并写回节点", async (page) => {
+    const sixPart = page.locator('[data-action="write-prompt"][data-node="p1"][data-method="structure"]');
+    eq(await sixPart.isEnabled(), true, "视频多参考目标启用六段结构");
+    await sixPart.click();
+    await page.locator("#writer[open]").waitFor();
+    const draft = await page.locator("#draft").inputValue();
+    ok(draft.startsWith("subject_definitions:") && draft.includes("<Subject 1>"), "生成六段草稿");
+    await page.locator("#applyDraft").click();
+    await page.waitForFunction(() => !document.querySelector("#writer")?.open);
+    const text = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(text.startsWith("subject_definitions:") && text.includes("<Subject 1>"), "六段草稿已写回节点");
+  });
 
   await caseRun("视频多参考目标可以使用六段结构模板", async (page) => {
     await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
@@ -890,7 +906,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       call = route.request().postDataJSON();
       await route.fulfill({ json: { prompt: "A single studio portrait." } });
     });
-    await page.locator('[data-action="write-prompt"][data-node="p1"]').click();
+    await page.locator('[data-action="write-prompt"][data-node="p1"][data-method="write"]').click();
     await page.locator("#writer[open]").waitFor();
     await page.locator("#aiGo").click();
     await page.waitForFunction(() => document.querySelector("#writeState")?.textContent.includes("已生成"));

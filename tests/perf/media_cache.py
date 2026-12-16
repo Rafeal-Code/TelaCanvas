@@ -12,10 +12,10 @@ from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from media_cli import MediaCLI
-from media_workspace import MediaWorkspace
-from render_planner import RenderPlanner
-from server import CanvasHost
+from backend.media_cli import MediaCLI
+from backend.media_workspace import MediaWorkspace
+from backend.render_planner import RenderPlanner
+from backend.server import CanvasHost
 
 
 class CountingCLI(MediaCLI):

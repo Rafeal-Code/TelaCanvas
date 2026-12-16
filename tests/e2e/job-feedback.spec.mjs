@@ -85,6 +85,25 @@ export async function runJobFeedbackSuite({ base, chromePath }) {
           eq((await page.locator('.status[data-state="failed"]').textContent()).includes("减少参考图片后重试。"), true, "保留完整失败原因");
         }
         await page.screenshot({ animations: "disabled", path: artifactPath("screenshots/jobs-" + theme + "-" + viewport.width + ".png") });
+        if (!narrow && theme === "light") {
+          page.once("dialog", (dialog) => dialog.accept());
+          await page.locator('.status[data-state="unknown"] [data-action="clear-job"]').click();
+          await page.waitForFunction(() => {
+            const n = window.telaCanvas.getNode("gen6");
+            return n && n.job === undefined && n.syncUnknown === undefined;
+          });
+          eq(await page.evaluate(() => {
+            const n = window.telaCanvas.getNode("gen6");
+            const stored = JSON.parse(localStorage.telaBoards).boards[0].nodes.find((x) => x.id === "gen6");
+            return {
+              mem: [n.job, n.submissionId, n.syncUnknown, n.miss, n.current],
+              disk: [stored?.job, stored?.submissionId, stored?.syncUnknown, stored?.miss, stored?.current],
+            };
+          }), {
+            mem: [undefined, undefined, undefined, undefined, undefined],
+            disk: [undefined, undefined, undefined, undefined, undefined],
+          }, "点击清除标记会彻底清理追踪字段并持久化");
+        }
         eq(errors, [], "无页面异常");
         await page.close();
         counts.cases++;

@@ -1,6 +1,6 @@
 // Zero-DOM Deep Board Graph, Resolution Math, Prompt Helpers & Theme Validation Module.
 
-const SPECIAL_KINDS = new Set(["story", "cut", "scene"]);
+const SPECIAL_KINDS = new Set(["story", "cut", "scene", "shotset"]);
 
 export const NODE_NAMES = {
   text: "提示词",
@@ -13,12 +13,14 @@ export const NODE_NAMES = {
   upscale: "Tela 超分辨率",
   seedvr: "SeedVR2 · 视频超分",
   story: "AI 创作",
+  shotset: "分镜集合",
   scene: "场景搭建",
   cut: "剪辑台",
 };
 
 export const NODE_GLYPHS = {
   story: "notebook-pen",
+  shotset: "gallery-vertical",
   scene: "box",
   cut: "scissors",
   text: "type",
@@ -30,6 +32,17 @@ export const NODE_GLYPHS = {
   swap: "users",
   upscale: "expand",
 };
+
+// Official Studio and Mie workflows live in js/workflows.js so titles, capacity
+// copy, payload mapping, reference gates and persistence fields share one source.
+export {
+  WORKFLOW_GROUPS,
+  workflowForKind,
+  workflowForNode,
+  workflowGroup,
+  workflowHint,
+  workflowTitle,
+} from "./workflows.js";
 
 export const DEFAULT_VIDEO_SIZE_KEYS = ["0.38", "0.5", "0.98", "1.5", "2.0"];
 
@@ -131,8 +144,8 @@ export function createNode(k, x, y, links = [], idGen = defaultUid) {
       input_noise_scale: 0,
       latent_noise_scale: 0,
     },
-    video: { aspect: "16:9", mp: "0.5", seconds: 5 },
-    image: { aspect: "16:9", megapixels: "4mp" },
+    video: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" },
+    image: { aspect: "16:9", megapixels: "4mp", image_submode: "standard" },
     mie: {
       aspect: "16:9",
       frames: 107,
@@ -250,6 +263,10 @@ export function duplicateBoard(board) {
 export function isAllowedConnection(fromNode, targetKind) {
   if (!fromNode) return true;
   if (targetKind === "story") return !isSpecial(fromNode.k);
+  if (targetKind === "shotset") return fromNode.k === "story";
+  // Collection outputs can feed generation nodes that accept a prompt; they
+  // are port-bound, so the port (not this generic rule) carries the payload.
+  if (fromNode.k === "shotset") return ["video", "image", "mie", "swap"].includes(targetKind);
   if (targetKind === "cut") {
     return ["video", "seedvr", "hd", "mie", "upscale", "swap", "file"].includes(fromNode.k);
   }
@@ -587,6 +604,12 @@ export function computeNativeSize(node, studio = {}) {
   return `原生 ${steps} → ${((w * h) / 1e6).toFixed(2)} MP（约 ${(Math.max(w, h) / 1000).toFixed(1)}K · ${w} × ${h}）${frames ? ` · ${frames} 帧` : ""}`;
 }
 
+/**
+ * @param {any} node
+ * @param {string} key
+ * @param {any} value
+ * @param {{ getNode?: (id?: string) => any, studio?: Record<string, any>, mediaDims?: any }} [options]
+ */
 export function formatPixels(node, key, value, { getNode = () => null, studio = {}, mediaDims = null } = {}) {
   if (node.k === "seedvr" && key === "resolution") {
     return computeSeedOutput(node, getNode(node.links?.[0]), mediaDims, studio, getNode);
@@ -795,4 +818,21 @@ export class BoardStore {
       listener(reason, this.db);
     }
   }
+}
+
+// Prefer a visible gap near the click. A connected node stays downstream of its source.
+export function insertionPoint(area, size, pointer, occupied, gap, source = undefined) {
+  const { width, height } = size;
+  const clamp = (x, min, max) => Math.max(min, Math.min(x, max));
+  const visibleX = x => clamp(x, area.left, area.right - width);
+  const visibleY = y => clamp(y, area.top, area.bottom - height);
+  const x = source ? source.right + gap : visibleX(pointer.x - width / 2);
+  const y = source ? source.top : visibleY(pointer.y - height / 2);
+  const column = occupied.filter(r => x < r.right + gap && x + width + gap > r.left);
+  // The nearest free vertical position is either the target or an edge of a blocked interval.
+  const free = [y, ...column.flatMap(r => [r.top - height - gap, r.bottom + gap])]
+    .filter(t => column.every(r => t >= r.bottom + gap || t <= r.top - height - gap));
+  const score = t => Math.abs(t - y) + 2 * Math.abs(visibleY(t) - t);
+  const top = free.reduce((a, b) => score(a) <= score(b) ? a : b);
+  return { x, y: top, panX: visibleX(x) - x, panY: visibleY(top) - top };
 }

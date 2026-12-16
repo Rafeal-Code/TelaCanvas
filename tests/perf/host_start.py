@@ -37,10 +37,10 @@ def measure():
     with tempfile.TemporaryDirectory(prefix="Tela 计时 ") as tmp:
         folder = Path(tmp) / "测试 画布"
         folder.mkdir()
-        for pattern in ("*.py", "*.css", "index.html", "icons.js", "requirements.txt", "requirements-win.lock"):
-            for path in ROOT.glob(pattern):
-                shutil.copy2(path, folder)
-        shutil.copytree(ROOT / "js", folder / "js")
+        for rel in ("launch.py", "server.py", "index.html", "requirements.txt", "requirements-win.lock"):
+            shutil.copy2(ROOT / rel, folder / rel)
+        for sub in ("backend", "js", "styles", "vendor"):
+            shutil.copytree(ROOT / sub, folder / sub)
         for attempt in range(6):
             start = perf_counter()
             with subprocess.Popen(

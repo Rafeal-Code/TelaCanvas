@@ -4,8 +4,15 @@
 // 存档安全层：加载结果分级（EMPTY / VALID / INVALID_JSON / INVALID_STRUCTURE / READ_FAILED），
 // 损坏时进入粘性写入保护，所有写入入口都不再触碰原始键，原始字符串可逐字节导出。
 
+import { workflowMediaFields } from "./workflows.js";
+
 export const STORAGE_KEY = "telaBoards";
 export const RECOVERY_KEY = "telaBoards.recovery";
+// 存档版本元数据放在独立键：画布数据本身保持原结构，旧版页面读到的仍是纯 db。
+export const META_KEY = "telaBoards.meta";
+// 冲突落败方（本页）的快照，避免旧标签页关闭后修改彻底丢失。
+export const CONFLICT_KEY = "telaBoards.conflict";
+export const CONFLICT_KIND = "tela-canvas-conflict";
 export const BACKUP_KIND = "tela-canvas-backup";
 export const BACKUP_VERSION = 1;
 export const BACKUP_NOTE =
@@ -42,20 +49,56 @@ export function saveLabel(savedAt = 0) {
   return `已保存 ${hh}:${mm}`;
 }
 
+// ---------- 存档版本（多标签页） ----------
+// 版本号独立保存；缺失、损坏或旧版页面从未写过时一律按 0 处理，
+// 真正决定能否写入的仍然是"读取基线 raw 是否被外部改动"。
+
+export function readArchiveMeta(storage, key = META_KEY) {
+  const read = readRawArchive(storage, key);
+  if (!read.ok) return { revision: 0, savedAt: 0, tab: "", raw: null, ok: false };
+  if (read.raw === null) return { revision: 0, savedAt: 0, tab: "", raw: null, ok: true };
+  try {
+    const data = JSON.parse(read.raw);
+    const revision = finiteOr(data?.revision, 0);
+    return {
+      revision: revision > 0 ? Math.trunc(revision) : 0,
+      savedAt: Math.max(0, finiteOr(data?.savedAt, 0)),
+      tab: typeof data?.tab === "string" ? data.tab : "",
+      raw: read.raw,
+      ok: true,
+    };
+  } catch {
+    // 版本元数据坏了不影响画布本身：退回 0，写入仍由 raw 基线把关。
+    return { revision: 0, savedAt: 0, tab: "", raw: read.raw, ok: true };
+  }
+}
+
+// 读取冲突副本（仅当本页写入被拦截且已保留快照时存在）。
+export function readConflictCopy(storage, key = CONFLICT_KEY) {
+  const read = readRawArchive(storage, key);
+  if (!read.ok) return { ok: false, reason: "READ_FAILED", error: read.error };
+  if (read.raw === null) return { ok: false, reason: "NONE" };
+  try {
+    const data = JSON.parse(read.raw);
+    if (!data || data.kind !== CONFLICT_KIND || !Array.isArray(data.boards)) {
+      return { ok: false, reason: "INVALID" };
+    }
+    return { ok: true, ...data };
+  } catch {
+    return { ok: false, reason: "INVALID" };
+  }
+}
+
 // Include nested takes, audio and cut references without embedding media.
+// Workflow-owned fields come from the same workflow table the payload uses, so
+// a new official workflow cannot forget to stage its own media.
 export const MEDIA_FIELDS = Object.freeze([
-    "ref_items",
-    "ref_images",
-    "ref_image",
-    "first_frame",
-    "last_frame",
+    ...workflowMediaFields(),
     "audio_file",
     "control_media",
     "guide_video",
     "role_image",
     "extra_ref_images",
-    "canvas_path",
-    "mask_path",
     "input_path",
     "ref_mask",
   ]);
@@ -187,14 +230,14 @@ function stateOf(storage, key) {
   return archiveStates.get(storage)?.get(key) ?? null;
 }
 
-function rememberState(storage, key, status, raw = null) {
+function rememberState(storage, key, status, raw = null, revision = 0) {
   if (!storage || typeof storage !== "object") return;
   let byKey = archiveStates.get(storage);
   if (!byKey) {
     byKey = new Map();
     archiveStates.set(storage, byKey);
   }
-  byKey.set(key, { status, raw });
+  byKey.set(key, { status, raw, revision });
 }
 
 function protectionError(status, detail) {
@@ -204,9 +247,10 @@ function protectionError(status, detail) {
       [LOAD_STATUS.INVALID_STRUCTURE]: "本地存档结构异常，已暂停自动保存以保护原始内容",
       [LOAD_STATUS.READ_FAILED]: "无法读取本地存档，已暂停保存",
     }[status] || "本地存档不可写";
-  const error = new Error(detail ? `${base}（${detail}）` : base);
-  error.reason = "PROTECTED";
-  error.status = status;
+  const error = Object.assign(new Error(detail ? `${base}（${detail}）` : base), {
+    reason: "PROTECTED",
+    status,
+  });
   return error;
 }
 
@@ -354,7 +398,8 @@ export function inspectBoardArchive(raw) {
 
 // ---------- 写入保护 ----------
 
-function writeArchive(storage, db, key, state = stateOf(storage, key)) {
+function writeArchive(storage, db, key, state = stateOf(storage, key), options = {}) {
+  const { metaKey = null, tab = "", now = Date.now() } = options;
   if (state && isWriteProtected(state.status)) {
     return { ok: false, reason: "PROTECTED", status: state.status, error: protectionError(state.status) };
   }
@@ -403,27 +448,67 @@ function writeArchive(storage, db, key, state = stateOf(storage, key)) {
     };
   }
   let raw;
+  let revision = null;
+  let savedAt = 0;
   try {
     raw = JSON.stringify(db);
+    // 版本号只是提示与排序依据；缺省为 0，旧版页面没有 meta 也能继续工作。
+    const meta = metaKey ? readArchiveMeta(target, metaKey) : { revision: 0, savedAt: 0 };
     // Each instance owns its baseline. A second reader must never advance it.
     if (state) {
       const latest = readRawArchive(target, key);
       if (!latest.ok) return { ok: false, reason: "WRITE_FAILED", error: new Error(latest.error) };
-      if (latest.raw !== state.raw) return { ok: false, reason: "CONFLICT" };
+      if (latest.raw !== state.raw) {
+        const base = Number(state.revision) || 0;
+        return {
+          ok: false,
+          reason: "CONFLICT",
+          status: state.status ?? null,
+          revision: base,
+          latestRevision: meta.revision,
+          latestSavedAt: meta.savedAt,
+          // 本页读取的版本比磁盘上的旧：明确告诉调用方"落后"，而不是笼统冲突。
+          behind: base < meta.revision,
+          latestRaw: latest.raw,
+        };
+      }
     }
     target.setItem(key, raw);
+    if (metaKey) {
+      revision = Math.max(Number(state?.revision) || 0, meta.revision) + 1;
+      savedAt = now;
+      try {
+        target.setItem(metaKey, JSON.stringify({ revision, savedAt, tab }));
+      } catch {
+        // 版本元数据写不进去只影响冲突提示的精度，主存档已落盘，不报保存失败。
+        revision = null;
+        savedAt = 0;
+      }
+    }
   } catch (error) {
     return { ok: false, reason: "WRITE_FAILED", status: state?.status ?? null, error };
   }
-  rememberState(storage, key, LOAD_STATUS.VALID, raw);
-  return { ok: true, status: LOAD_STATUS.VALID, raw };
+  rememberState(storage, key, LOAD_STATUS.VALID, raw, revision ?? 0);
+  return { ok: true, status: LOAD_STATUS.VALID, raw, revision, savedAt };
 }
 
 export class BoardArchive {
-  constructor(storage = null, { key = STORAGE_KEY, recoveryKey = RECOVERY_KEY } = {}) {
+  constructor(
+    storage = null,
+    {
+      key = STORAGE_KEY,
+      recoveryKey = RECOVERY_KEY,
+      metaKey = META_KEY,
+      conflictKey = CONFLICT_KEY,
+      tab = "",
+    } = {},
+  ) {
     this.storage = storage;
     this.key = key;
     this.recoveryKey = recoveryKey;
+    this.metaKey = metaKey;
+    this.conflictKey = conflictKey;
+    this.tab = tab;
     this.result = null;
     this.load();
   }
@@ -444,6 +529,10 @@ export class BoardArchive {
     return this.result?.raw ?? null;
   }
 
+  get revision() {
+    return this.result?.revision ?? 0;
+  }
+
   get protected() {
     return isWriteProtected(this.status);
   }
@@ -461,14 +550,28 @@ export class BoardArchive {
     } else {
       this.result = inspectBoardArchive(read.raw);
     }
-    rememberState(this.storage, this.key, this.result.status, this.result.raw);
+    // 版本与时间戳不参与结构判定，只用于多标签页先后比较。
+    const meta = readArchiveMeta(this.storage, this.metaKey);
+    this.result = { ...this.result, revision: meta.revision, savedAt: meta.savedAt };
+    rememberState(this.storage, this.key, this.result.status, this.result.raw, this.result.revision);
     return this.result;
   }
 
   save(db) {
-    const result = writeArchive(this.storage, db, this.key, this.result);
+    const result = writeArchive(this.storage, db, this.key, this.result, {
+      metaKey: this.metaKey,
+      tab: this.tab,
+    });
     if (result.ok) {
-      this.result = { status: LOAD_STATUS.VALID, db, raw: result.raw, issues: [], error: null };
+      this.result = {
+        status: LOAD_STATUS.VALID,
+        db,
+        raw: result.raw,
+        issues: [],
+        error: null,
+        revision: result.revision ?? this.result.revision ?? 0,
+        savedAt: result.savedAt || this.result.savedAt || 0,
+      };
     }
     return result;
   }
@@ -477,6 +580,37 @@ export class BoardArchive {
   exportRaw() {
     const raw = this.result?.raw;
     return typeof raw === "string" ? raw : null;
+  }
+
+  // 冲突落败方的本页快照写到独立键：较新存档留在原键，两边都可取回。
+  // 只有调用方在收到 CONFLICT 后显式触发，save() 本身绝不自动写第二个键。
+  preserveConflictCopy(db, details = {}) {
+    const target = resolveStorage(this.storage);
+    if (!target || typeof target.setItem !== "function") {
+      return { ok: false, reason: "READ_FAILED", error: "storage-unavailable" };
+    }
+    const revision = Number(details.revision) || 0;
+    const latestRevision = Number(details.latestRevision) || 0;
+    try {
+      const payload = {
+        app: "TelaCanvas",
+        kind: CONFLICT_KIND,
+        at: new Date(details.now ?? Date.now()).toISOString(),
+        revision,
+        latestRevision,
+        behind: Boolean(details.behind ?? revision < latestRevision),
+        index: db.index || 0,
+        boards: structuredClone(db.boards),
+      };
+      target.setItem(this.conflictKey, JSON.stringify(payload));
+    } catch (error) {
+      return { ok: false, reason: "WRITE_FAILED", error: describe(error) };
+    }
+    return { ok: true, key: this.conflictKey, revision, latestRevision };
+  }
+
+  readConflictCopy() {
+    return readConflictCopy(this.storage, this.conflictKey);
   }
 
   // 仅保护态可用，且只在调用方显式触发时写独立键，绝不动原键。
@@ -500,4 +634,196 @@ export class BoardArchive {
 export function loadBoardArchive(storage, options) {
   const archive = new BoardArchive(storage, options);
   return { ...archive.result, protected: archive.protected };
+}
+
+// Resolve before reading the archive. The browser also releases the lock if a tab crashes.
+export async function acquireBoardWriter(locks) {
+  return new Promise((resolve, reject) => {
+    if (!locks?.request) return resolve({ reason: "unavailable" });
+    locks
+      .request("telaBoards.writer", { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          resolve({ reason: "occupied" });
+          return;
+        }
+        return new Promise((release) => resolve({ release }));
+      })
+      .catch(reject);
+  }).catch(() => ({ reason: "unavailable" }));
+}
+
+export const pauseMessages = {
+  occupied: [
+    "另一页正在编辑画布",
+    "本页暂不保存，也不能提交任务。请先导出本页修改，再关闭另一页，重新载入最新画布。",
+  ],
+  stale: [
+    "存档已在其他位置更改",
+    "为保留最新版本，本页已暂停保存和提交任务。请先导出本页的修改，再重新载入。",
+  ],
+  unavailable: [
+    "浏览器无法协调多个标签页",
+    "本页已暂停保存和提交任务。请先导出本页内容，再用支持 Web Locks 的浏览器打开本机画布。",
+  ],
+};
+
+export function createBlockedStorage() {
+  const blocked = () => {
+    throw new DOMException("localStorage is not available", "SecurityError");
+  };
+  return { getItem: blocked, setItem: blocked, removeItem: blocked };
+}
+
+export function stripTempBoards(db) {
+  if (!db?.boards?.some((b) => b.temp)) return db;
+  const boards = db.boards.filter((b) => !b.temp);
+  return { ...db, index: Math.max(0, Math.min(db.index || 0, boards.length - 1)), boards };
+}
+
+/**
+ * Deep board persistence & multi-tab write-authority session.
+ * @param {{
+ *   storage?: any,
+ *   safeStorage?: any,
+ *   writer?: { reason?: string, release?: () => void },
+ *   archive?: BoardArchive,
+ *   getDb?: () => any,
+ *   isCurrentTemp?: () => boolean,
+ *   now?: () => number,
+ *   onBeforeSave?: () => void,
+ *   onRenderState?: (error?: any) => void,
+ *   onPause?: () => void,
+ *   onScheduleSnapshot?: () => void,
+ *   onWarn?: (message: string) => void,
+ * }} options
+ */
+export function createBoardSession({
+  storage,
+  safeStorage = null,
+  writer = {},
+  archive = new BoardArchive(storage || createBlockedStorage()),
+  getDb = () => archive.db,
+  isCurrentTemp = () => false,
+  now = () => Date.now(),
+  onBeforeSave = () => {},
+  onRenderState = () => {},
+  onPause = () => {},
+  onScheduleSnapshot = () => {},
+  onWarn = () => {},
+} = {}) {
+  const state = {
+    paused: writer.reason || "",
+    loadResult: archive.result,
+    loadStatus: archive.status,
+    saveFailed: false,
+    saveBlocked: Boolean(archive.protected),
+    blockedWrites: 0,
+    lastSavedAt: 0,
+    saveWarnedAt: 0,
+    reloading: false,
+    conflictInfo: null,
+    booted: false,
+  };
+
+  function payload() {
+    return stripTempBoards(getDb());
+  }
+
+  function isWriter() {
+    return !state.paused && !archive.protected && !state.reloading && !isCurrentTemp();
+  }
+
+  function pauseWrites(reason = "stale") {
+    if (state.paused || archive.protected) return false;
+    state.paused = reason;
+    writer.release?.();
+    onRenderState();
+    onPause();
+    return true;
+  }
+
+  function handleStorageEvent(event) {
+    if (event.storageArea !== safeStorage || (event.key && event.key !== archive.key)) return;
+    if (event.key === null || event.newValue !== archive.raw) pauseWrites("stale");
+  }
+
+  function save() {
+    onBeforeSave();
+    if (state.reloading || state.paused) return false;
+    const result = archive.save(payload());
+    if (result.ok) {
+      state.saveFailed = false;
+      state.saveBlocked = false;
+      state.lastSavedAt = now();
+      if (state.booted && isWriter()) onScheduleSnapshot();
+    } else if (result.reason === "CONFLICT") {
+      const kept = archive.preserveConflictCopy(payload(), result);
+      state.conflictInfo = {
+        revision: result.revision ?? 0,
+        latestRevision: result.latestRevision ?? 0,
+        behind: Boolean(result.behind),
+        preserved: kept.ok,
+        key: kept.ok ? kept.key : "",
+      };
+      pauseWrites("stale");
+      return false;
+    } else if (result.reason === "PROTECTED") {
+      state.saveFailed = false;
+      state.saveBlocked = true;
+      state.blockedWrites += 1;
+      state.loadStatus = archive.status;
+    } else {
+      state.saveFailed = true;
+      state.saveBlocked = false;
+    }
+    onRenderState(result.error);
+    if (!result.ok && !state.saveBlocked && now() - state.saveWarnedAt > 15000) {
+      state.saveWarnedAt = now();
+      onWarn("本地保存失败，画布仍在当前页面 · 点顶栏「未保存」重试，或在画板菜单导出备份");
+    }
+    return result.ok;
+  }
+
+  function reload() {
+    state.loadResult = archive.load();
+    state.loadStatus = archive.status;
+    if (archive.protected) return { ok: false, protected: true };
+    state.saveFailed = false;
+    state.saveBlocked = false;
+    state.lastSavedAt = 0;
+    state.blockedWrites = 0;
+    state.conflictInfo = null;
+    return { ok: true, db: archive.db, status: state.loadStatus };
+  }
+
+  function statusSnapshot(boards = getDb()?.boards || []) {
+    return {
+      load: state.loadStatus,
+      protected: Boolean(archive.protected),
+      blocked: state.saveBlocked || Boolean(state.paused),
+      paused: state.paused,
+      failed: state.saveFailed,
+      blockedWrites: state.blockedWrites,
+      revision: archive.revision,
+      conflict: state.conflictInfo,
+      tempBoards: boards.filter((b) => b.temp).length,
+    };
+  }
+
+  return {
+    archive,
+    state,
+    payload,
+    isWriter,
+    pauseWrites,
+    handleStorageEvent,
+    save,
+    reload,
+    release: () => writer.release?.(),
+    markBooted: () => {
+      state.booted = true;
+      state.blockedWrites = 0;
+    },
+    statusSnapshot,
+  };
 }

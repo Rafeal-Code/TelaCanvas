@@ -8,8 +8,8 @@ from uuid import uuid4
 from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
-from job_receipts import JobReceipts, parse_receipt
-from server import CanvasHost
+from backend.job_receipts import JobReceipts, parse_receipt
+from backend.server import CanvasHost
 
 
 class ReceiptTests(unittest.IsolatedAsyncioTestCase):

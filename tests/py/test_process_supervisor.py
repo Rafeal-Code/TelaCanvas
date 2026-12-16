@@ -12,8 +12,8 @@ if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
 import launch
-from process_supervisor import ProcessSupervisor, clean_child_env
-from system_probe import SystemProbe
+from backend.process_supervisor import ProcessSupervisor, clean_child_env
+from backend.system_probe import SystemProbe
 
 
 class ProcessSupervisorTests(unittest.TestCase):

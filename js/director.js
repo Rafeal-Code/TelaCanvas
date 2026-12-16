@@ -1,8 +1,10 @@
-// Story preparation and user commands. Batch phases live in director-batch.js.
+// Story planning, preparation, and user commands. Batch phases live in director-batch.js.
 
-import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
+import { clipList, createNode, isPic, validateClipEdits, validateSceneBoxes } from "./board-graph.js";
+import { applyShotToNode } from "./collection.js";
 import { advanceOutput, runBatch, shotRecord, startBatch } from "./director-batch.js";
 export { childrenOf, shotRecord } from "./director-batch.js";
+import { parseStoryboard } from "./storyboard.js";
 import {
   auditLine,
   auditShots,
@@ -16,7 +18,111 @@ import {
   refBudget,
   shotAnchorLine,
 } from "./consistency.js";
-import { planLongVideo, storyboardBriefing, storyboardBudgetClause } from "./story-plan.js";
+import { currentTakeIndex, setTakeVerdict } from "./takes.js";
+
+export const SHOT_SECONDS = { min: 2, max: 10, default: 5 };
+
+// McKee three-act split (25% / 60% / 15%), cross-checked against the 3:7:2 retelling.
+export const ACT_RATIO = [0.25, 0.6, 0.15];
+export const ACT_NAMES = ["建置", "对抗", "结局"];
+
+// Hard limits taken from the current code, not from taste:
+// rememberStoryboard (8), createShotNodes (32), build_render_plan (32).
+export const STORYBOARD_SHOT_LIMIT = 8;
+export const MANUAL_SHOT_LIMIT = 32;
+export const RENDER_CLIP_LIMIT = 32;
+
+export const MIN_TARGET_SECONDS = 60;
+export const MAX_TARGET_SECONDS = 4 * 60 * 60;
+
+function toNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim()) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function splitByRatio(total, ratio) {
+  const raw = ratio.map((r) => total * r);
+  const parts = raw.map((v) => Math.floor(v));
+  let rest = total - parts.reduce((a, b) => a + b, 0);
+  const order = raw
+    .map((v, i) => [v - parts[i], i])
+    .sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (let k = 0; rest > 0; k += 1, rest -= 1) parts[order[k % order.length][1]] += 1;
+  return parts;
+}
+
+function ensureAtLeastOne(parts) {
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i] >= 1) continue;
+    let max = 0;
+    for (let j = 1; j < parts.length; j += 1) if (parts[j] > parts[max]) max = j;
+    if (parts[max] <= 1) break;
+    parts[max] -= 1;
+    parts[i] = 1;
+  }
+  return parts;
+}
+
+/**
+ * Plan a long-form piece from a target duration.
+ * Returns null for unusable input so callers can simply hide the summary.
+ * @param {{ targetSeconds?: number, shotSeconds?: number }} [options]
+ */
+export function planLongVideo({ targetSeconds, shotSeconds = SHOT_SECONDS.default } = {}) {
+  const total = toNumber(targetSeconds);
+  const per = toNumber(shotSeconds);
+  if (total == null || total < MIN_TARGET_SECONDS || total > MAX_TARGET_SECONDS) return null;
+  if (per == null || per < SHOT_SECONDS.min || per > SHOT_SECONDS.max) return null;
+
+  const shots = Math.ceil(total / per);
+  const actSeconds = splitByRatio(Math.round(total), ACT_RATIO);
+  const actShots = ensureAtLeastOne(splitByRatio(shots, ACT_RATIO));
+  const acts = ACT_NAMES.map((name, i) => ({
+    index: i + 1,
+    name,
+    seconds: actSeconds[i],
+    shots: actShots[i],
+  }));
+
+  return {
+    seconds: total,
+    shotSeconds: per,
+    shots,
+    acts,
+    plannedSeconds: shots * per,
+    driftSeconds: +(shots * per - total).toFixed(1),
+    storyboardBatches: Math.ceil(shots / STORYBOARD_SHOT_LIMIT),
+    manualBatches: Math.ceil(shots / MANUAL_SHOT_LIMIT),
+    renderSegments: Math.ceil(shots / RENDER_CLIP_LIMIT),
+    fitsOneStoryboard: shots <= STORYBOARD_SHOT_LIMIT,
+  };
+}
+
+/** One-line Chinese briefing reused by prompts and the story node UI. */
+export function storyboardBriefing(plan) {
+  if (!plan) return "";
+  const minutes = (plan.seconds / 60).toFixed(plan.seconds % 60 ? 1 : 0);
+  const acts = plan.acts.map((a) => `${a.name} ${a.seconds} 秒/${a.shots} 镜`).join("、");
+  return (
+    `目标总时长 ${Math.round(plan.seconds)} 秒（约 ${minutes} 分钟），按 ${plan.shotSeconds} 秒/镜规划 ${plan.shots} 镜：${acts}。` +
+    `单次 AI 分镜上限 ${STORYBOARD_SHOT_LIMIT} 镜（约 ${STORYBOARD_SHOT_LIMIT * plan.shotSeconds} 秒），需 ${plan.storyboardBatches} 批；` +
+    `单次合成上限 ${RENDER_CLIP_LIMIT} 段，需 ${plan.renderSegments} 段中间片再拼接。规划总长 ${plan.plannedSeconds} 秒，与目标相差 ${plan.driftSeconds} 秒。`
+  );
+}
+
+/** Prompt clause appended to the storyboard task when a target duration exists. */
+export function storyboardBudgetClause(plan) {
+  if (!plan) return "";
+  return (
+    `\n本次输出属于长篇规划，全片：${storyboardBriefing(plan)}` +
+    `本次只交付最多 ${STORYBOARD_SHOT_LIMIT} 镜（约 ${STORYBOARD_SHOT_LIMIT * plan.shotSeconds} 秒），` +
+    "请写同一幕内相邻、可直接衔接的镜头，并在镜尾保留可续写的落点。"
+  );
+}
 
 export const STORY_SKILL = {
   core: `导演技能 · 剧本拆解 v1
@@ -299,8 +405,10 @@ export function decodeOutline(n, rawText) {
   return parsed;
 }
 
+// Materials already on the canvas (linked nodes) plus text files dropped into
+// the story card. Every entry carries a type label for the 已有素材 list.
 export function referenceList(n, getNode) {
-  return (n.links || [])
+  const linked = (n.links || [])
     .map((id) => getNode(id))
     .filter(Boolean)
     .map((a) => ({
@@ -320,11 +428,21 @@ export function referenceList(n, getNode) {
       text: a.k === "text" ? a.text : "",
       url: a.url,
     }));
+  const files = (n.textFiles || []).map((file, i) => ({
+    id: `text-file-${i}`,
+    path: file.name,
+    name: file.name,
+    note: n.notes?.[`text-file-${i}`] || file.note || "",
+    kind: "文本文件",
+    text: file.text || "",
+    url: "",
+  }));
+  return [...linked, ...files];
 }
 
 export function prepRequest(n, getNode) {
   const refs = referenceList(n, getNode);
-  const mediaRefs = refs.filter((r) => r.kind !== "文本");
+  const mediaRefs = refs.filter((r) => r.kind !== "文本" && r.kind !== "文本文件");
   if (mediaRefs.some((r) => !r.path)) {
     throw Error("有参考节点未就绪，请先添加素材或断开连接");
   }
@@ -341,7 +459,11 @@ export function prepRequest(n, getNode) {
       note: `画布参考 ${refs.indexOf(r) + 1} · ${r.note || "综合参考"}`,
     })),
     extra: refs
-      .map((r, i) => (r.kind === "文本" ? `参考 ${i + 1} 文本 · ${r.note}\n${r.text || ""}` : ""))
+      .map((r, i) =>
+        r.kind === "文本" || r.kind === "文本文件"
+          ? `参考 ${i + 1} ${r.kind}${r.name ? " · " + r.name : ""}${r.note ? " · " + r.note : ""}\n${r.text || ""}`
+          : "",
+      )
       .filter(Boolean)
       .join("\n"),
     count: frameCount,
@@ -390,84 +512,156 @@ function carriedRefs(storyNode, getNode, cast, scenes) {
   return refs;
 }
 
-export function createShotNodes(board, storyNode, getNode, idGen) {
+export function createShotNodes(board, storyNode, getNode, idGen, options = {}) {
   const source = shotSource(storyNode);
-  const shots = parseShots(source);
-  if (!shots.length) {
+  const all = parseStoryboard(source);
+  if (!all.length) {
     throw Error("未识别到分镜，请每镜另起一行，例如「镜头 1：列车进站」，或点击「生成分镜」");
   }
-  if (shots.length > 32) {
-    throw Error(`一次最多拆 32 镜，当前有 ${shots.length} 镜，请分批拆分`);
+  if (all.length > 32) {
+    throw Error(`一次最多拆 32 镜，当前有 ${all.length} 镜，请分批拆分`);
   }
-  const empty = shots.find((s) => !s.text);
+  const empty = all.find((shot) => !shot.prompt);
   if (empty) {
     throw Error(`镜头 ${empty.number} 缺少内容，请在编号后或下一行写画面描述`);
   }
+  const only = options.only ? new Set(options.only) : null;
+  const shots = only ? all.filter((shot) => only.has(shot.key)) : all;
+  if (!shots.length) throw Error("请选择要拆出的镜头");
   const cast = parseCast(storyNode.cast);
   const scenes = parseScenes(storyNode.scenes);
   const carried = carriedRefs(storyNode, getNode, cast, scenes);
   const summary = {
     shots: shots.length,
+    total: all.length,
+    reused: 0,
+    removed: 0,
     roles: { 角色: 0, 场景: 0, 道具: 0, 通用: 0 },
     truncated: 0,
     refs: 0,
     perShot: [],
   };
   storyNode.splitText = source;
-  storyNode.shots = [];
   const existing = board.nodes.slice();
-  const pairs = shots.map(({ number, text }) => {
-    const s = createNode("text", 0, 0, [storyNode.id], idGen);
+  // Reuse storyboard-made nodes by stable key so re-splitting updates prompts
+  // and media facts instead of stacking duplicate pairs.
+  const byKey = { text: new Map(), video: new Map() };
+  for (const node of board.nodes) {
+    if (node.createdBy !== "storyboard" || node.sbFrom !== "split") continue;
+    if (node.owner !== storyNode.id || !node.sbKey) continue;
+    if (node.k === "text") byKey.text.set(node.sbKey, node);
+    if (node.k === "video") byKey.video.set(node.sbKey, node);
+  }
+  const pairs = [];
+  const createdPairs = [];
+  const wanted = new Set(all.map((shot) => shot.key));
+  for (const shot of shots) {
+    const text = shot.prompt;
     const sceneId =
       storyNode.sceneId ||
       detectSceneId(scenes, text) ||
       (scenes.length === 1 ? scenes[0].id : "");
-    const all = pickShotRefs({
+    const allRefs = pickShotRefs({
       shot: text,
       sceneId,
       carry: storyNode.carry,
       refs: carried,
     });
-    const picked = refBudget(all, REF_BUDGET);
-    const v = createNode(
-      "video",
-      0,
-      0,
-      [s.id, ...picked.map((r) => r.id)],
-      idGen,
-    );
+    const picked = refBudget(allRefs, REF_BUDGET);
     const anchor =
       text.startsWith("【锚点】")
         ? ""
         : shotAnchorLine({ cast, scenes, shot: text, sceneId: storyNode.sceneId });
-    s.text = anchor ? `${anchor}\n${text}` : text;
-    s.anchor = Boolean(anchor);
-    s.shot = "镜头 " + number;
-    s.owner = storyNode.id;
-    s.video = v.id;
-    s.refs = picked.map((r) => r.id);
-    s.sceneId = sceneId;
+    const prompt = anchor ? `${anchor}\n${text}` : text;
+    let s = byKey.text.get(shot.key);
+    const freshText = !s;
+    if (!s) s = createNode("text", 0, 0, [storyNode.id], idGen);
+    let v = byKey.video.get(shot.key);
+    const freshVideo = !v;
+    if (!v) v = createNode("video", 0, 0, [], idGen);
+    Object.assign(s, {
+      text: prompt,
+      anchor: Boolean(anchor),
+      shot: "镜头 " + shot.number,
+      owner: storyNode.id,
+      createdBy: "storyboard",
+      sbFrom: "split",
+      sbKey: shot.key,
+      video: v.id,
+      refs: picked.map((r) => r.id),
+      sceneId,
+    });
+    s.links = [storyNode.id, ...(s.links || []).filter((id) => id !== storyNode.id)];
+    Object.assign(v, {
+      owner: storyNode.id,
+      createdBy: "storyboard",
+      sbFrom: "split",
+      sbKey: shot.key,
+      refs: picked.map((r) => r.id),
+      sceneId,
+    });
+    v.links = [s.id, ...picked.map((r) => r.id)];
+    applyShotToNode(shot, v);
+    if (freshText) {
+      board.nodes.push(s);
+      byKey.text.set(shot.key, s);
+    }
+    if (freshVideo) {
+      board.nodes.push(v);
+      byKey.video.set(shot.key, v);
+    }
+    if (!freshText || !freshVideo) summary.reused++;
+    const pair = [s, v];
+    pairs.push(pair);
+    if (freshText && freshVideo) createdPairs.push(pair);
     const shotRoles = { 角色: 0, 场景: 0, 道具: 0, 通用: 0 };
     for (const ref of picked) {
       shotRoles[ref.role] = (shotRoles[ref.role] || 0) + 1;
       summary.roles[ref.role] = (summary.roles[ref.role] || 0) + 1;
     }
-    const cut = all.length - picked.length;
+    const cut = allRefs.length - picked.length;
     summary.truncated += cut;
     summary.refs += picked.length;
     summary.perShot.push({ roles: shotRoles, truncated: cut });
-    v.owner = storyNode.id;
-    storyNode.shots.push(s.id);
-    board.nodes.push(s, v);
-    return [s, v];
-  });
+  }
+  if (only) {
+    // Partial splits keep every previously split shot in the batch order.
+    storyNode.shots = all
+      .map((shot) => byKey.text.get(shot.key)?.id)
+      .filter(Boolean);
+  } else {
+    storyNode.shots = pairs.map(([s]) => s.id);
+    // A full split is also a rebuild: drop only nodes this storyboard made and
+    // still owns, so manual nodes and port-generated targets survive.
+    const gone = new Set(
+      board.nodes
+        .filter(
+          (node) =>
+            node.createdBy === "storyboard" &&
+            node.sbFrom === "split" &&
+            node.owner === storyNode.id &&
+            node.sbKey &&
+            !wanted.has(node.sbKey),
+        )
+        .map((node) => node.id),
+    );
+    if (gone.size) {
+      board.nodes = board.nodes.filter((node) => !gone.has(node.id));
+      for (const node of board.nodes) {
+        if (node.links?.some((id) => gone.has(id))) {
+          node.links = node.links.filter((id) => !gone.has(id));
+        }
+      }
+      summary.removed = gone.size;
+    }
+  }
   if (storyNode.chainMode) {
     pairs.forEach(([s, v], i) => {
       v.p.video_submode =
         i === 0 ? (s.refs.length ? "multiref" : "standard") : "fl2va";
     });
   }
-  return { pairs, existing, summary };
+  return { pairs, created: createdPairs, existing, summary };
 }
 
 export function placeShotPairs(storyNode, pairs, existing, measure) {
@@ -522,15 +716,55 @@ function reviewInstruction(n, shotText, number = 1) {
 
 // ---------- Director actions ----------
 
+function abortableSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function defaultDownloadMarkdown(n, content) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type: "text/markdown" }));
+  a.download = `分镜-${n.id}.md`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function flattenPorts(raw = {}) {
+  const { board, ui, services, ...rest } = raw;
+  return {
+    ...(board || {}),
+    ...(ui || {}),
+    ...(services || {}),
+    ...rest,
+  };
+}
+
 export class DirectorEngine {
   /**
    * Coordinates manual actions and supervised batches under one interruptible lock.
-   * All side-effects (AI calls, node runs, cut rendering, confirmations, view updates)
-   * cross an explicit ports seam.
+   * Accepts grouped `{ board, ui, services }` ports or flat port overrides.
    */
   constructor(ports) {
-    this.ports = ports;
+    this.ports = {
+      sleep: abortableSleep,
+      downloadMarkdown: defaultDownloadMarkdown,
+      ...flattenPorts(ports),
+    };
     this.lock = null;
+  }
+
+  setPorts(overrides = {}) {
+    Object.assign(this.ports, flattenPorts(overrides));
   }
 
   get isBusy() {
@@ -671,7 +905,14 @@ export class DirectorEngine {
         return;
       }
       if (action === "scene") {
-        p.createSceneFromBrief(brief());
+        if (p.createSceneFromBrief) {
+          p.createSceneFromBrief(brief());
+        } else {
+          p.newWork("scene");
+          board.nodes.at(-1).idea = brief();
+          p.notify?.("scene-from-brief");
+          p.draw();
+        }
         return;
       }
       if (action === "layout") {
@@ -703,19 +944,23 @@ export class DirectorEngine {
           }
           rememberStoryboard(n, await plan("board", boardTask()));
         }
+        // Default split stops at one collection node; per-shot and full splits
+        // are explicit actions inside that card.
         const summary = p.splitShots(n) || {};
-        const first = getNode(n.shots[0]);
-        p.focusNodes([n.id], [n, first, getNode(first.video)].filter(Boolean));
+        p.focusNodes([n.id], [n, summary.collection].filter(Boolean));
         const firstShot = summary.perShot?.[0] || {};
         const roles = firstShot.roles || {};
         p.setNote(
           n,
-          `已创建 ${n.shots.length} 个新镜头，旧节点保留。本镜参考：角色 ${roles["角色"] || 0}、场景 ${roles["场景"] || 0}，按 ${REF_BUDGET} 张预算截断 ${firstShot.truncated || 0} 张。勾选后可托管。${summary.voice?.note ? " " + summary.voice.note : ""}`,
+          summary.collectionOnly
+            ? `已生成分镜集合 · ${summary.total} 镜。在集合节点里选择输出口，或按镜头拆出。`
+            : `已拆出 ${summary.shots} 镜（复用 ${summary.reused || 0}，清理 ${summary.removed || 0}）。本镜参考：角色 ${roles["角色"] || 0}、场景 ${roles["场景"] || 0}，按 ${REF_BUDGET} 张预算截断 ${firstShot.truncated || 0} 张。`,
         );
         return;
       }
       if (action === "suggest") {
-        await p.suggestCutEdits(n, ai);
+        if (p.suggestCutEdits) await p.suggestCutEdits(n, ai);
+        else await this.suggestCutEdits(n, ai);
         return;
       }
       if (action === "render") {
@@ -748,7 +993,7 @@ export class DirectorEngine {
           if (parseShots(shotSource(n)).length > 8) {
             throw Error("自动拆分超过 8 镜，请改为手动拆分后勾选");
           }
-          p.splitShots(n);
+          p.splitShots(n, { all: true });
         },
         review: async (text, number, path) =>
           jsonAnswer(await ai(reviewInstruction(n, text, number), text, path)),
@@ -762,6 +1007,96 @@ export class DirectorEngine {
     } finally {
       if (this.lock === lock) this.lock = null;
       p.monitorBatch();
+      p.lines();
+    }
+  }
+
+  async suggestCutEdits(n, aiFn) {
+    const p = this.ports;
+    const board = p.getBoard();
+    const getNode = (x) => board.nodes.find((o) => o.id === x);
+    const list = clipList(n).map((c, i) => ({
+      index: i + 1,
+      start: c.start,
+      end: c.end || null,
+      description: getNode(c.id)?.last?.prompt || getNode(c.id)?.shot || "",
+    }));
+    const edits = jsonAnswer(
+      await aiFn(
+        '根据剪辑指令重排和裁切。只返回 JSON 数组 [{"index":1,"start":0,"end":null}]，索引从1开始，单位秒，end 为 null 表示片尾。不得重复。',
+        `${JSON.stringify(list)}\n${n.feedback || ""}`,
+      ),
+    );
+    if (!validateClipEdits(list, edits)) throw Error("无效剪辑方案，已保留原时间线");
+    p.snapshot?.();
+    n.links = edits.map((e) => n.links[e.index - 1]);
+    n.trims = Object.fromEntries(edits.map(({ start, end }, i) => [n.links[i], { start, end }]));
+    p.setNote(n, "已按建议更新，可预览或 Ctrl+Z 撤销");
+    p.draw();
+  }
+
+  adoptExistingVideos() {
+    const p = this.ports;
+    const B = p.getBoard();
+    const getNode = (x) => B.nodes.find((o) => o.id === x);
+    const nodes = B.nodes.filter(
+      (n) => n.k === "video" && n.links.some((i) => getNode(i)?.k === "text"),
+    );
+    if (!nodes.length) return p.toast("请先连接提示词和 Tela 视频节点");
+    p.snapshot?.();
+    p.newWork("story");
+    const host = B.nodes.at(-1);
+    host.shots = [];
+    for (const [i, v] of nodes.entries()) {
+      const promptNode = v.links.map(getNode).find((m) => m?.k === "text");
+      const item = {
+        id: p.uid(),
+        video: v.id,
+        shot: promptNode.shot || "镜头 " + (i + 1),
+        source: promptNode.id,
+      };
+      host.targets ??= [];
+      host.targets.push(item);
+      host.shots.push(item.id);
+    }
+    host.note = "已接入已有视频节点。勾选后会重新生成，请先检查参数。";
+    p.notify?.("existing-videos");
+    p.draw();
+    p.jump(host);
+  }
+
+  async reviewNode(id) {
+    const p = this.ports;
+    p.dismissChoices?.();
+    const B = p.getBoard();
+    const getNode = (x) => B.nodes.find((o) => o.id === x);
+    const n = getNode(id);
+    const path = n?.path;
+    if (!path || n.job || n.submissionId || !n.url) return p.toast("请等待视频完成");
+    if (this.isBusy || p.hasRunningJobs()) return p.toast("请等待当前任务完成");
+    const goal = (p.prompt || globalThis.prompt)?.(
+      "审片要求 · 将检查三张抽帧",
+      n.last?.prompt || "核对主体、画面质量和构图",
+    );
+    if (!goal) return;
+    try {
+      n.msg = "AI 抽帧审片中…";
+      p.updateNodeStatus(n);
+      const report = await p.askDirector(
+        "根据三张按时间排序的抽帧给出通过、复用、返工或待审意见和理由。用中文，在一百字内。",
+        goal,
+        path,
+      );
+      if (getNode(id) !== n || path !== n.path) return;
+      n.audit = report;
+      setTakeVerdict(n, currentTakeIndex(n), report);
+      n.msg = report;
+      p.save();
+    } catch (e) {
+      n.msg = "请人工审核 · " + e.message;
+    }
+    if (getNode(id) === n) {
+      p.updateNodeStatus(n);
       p.lines();
     }
   }

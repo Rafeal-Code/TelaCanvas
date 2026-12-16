@@ -13,17 +13,17 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from media_cli import MediaCLI, VideoInfo
-from media_workspace import MediaWorkspace
-from render_planner import (
+from backend.media_cli import MediaCLI, VideoInfo
+from backend.media_workspace import MediaWorkspace
+from backend.render_planner import (
     RenderPlanner,
     build_render_plan,
     plan_render_batches,
     snap_duration,
-    validate_scene_boxes,
 )
-from setup_manager import PkgFetcher, SetupManager, safe_unpack_zip
-from system_probe import GIB, SystemProbe
+from backend.scene_export import SceneExporter, validate_scene_boxes
+from backend.setup_manager import PkgFetcher, SetupManager, safe_unpack_zip
+from backend.system_probe import GIB, SystemProbe
 
 
 class SystemProbeSetupRenderTests(unittest.TestCase):
@@ -279,7 +279,7 @@ class SystemProbeSetupRenderTests(unittest.TestCase):
             validate_scene_boxes([[0, 0, 0, -1, 2, 3]])
         with self.assertRaises(ValueError):
             validate_scene_boxes([[float("nan"), 0, 0, 1, 2, 3]])
-        scene_res = planner.export_scene([[0, 0, 0, 2, 2, 2]])
+        scene_res = SceneExporter(ws, ok_cli).export_scene([[0, 0, 0, 2, 2, 2]])
         self.assertTrue(scene_res["file"].endswith(".blend"))
         self.assertTrue(str(ok_cli.last_cmd[-3]).endswith(str(Path("assets") / "scene_build.py")))
 
@@ -341,8 +341,8 @@ class SystemProbeSetupRenderTests(unittest.TestCase):
                 os.environ,
                 {"VIRTUAL_ENV": "C:/leak", "PYTHONHOME": "C:/leak", "PYTHONPATH": "C:/leak"},
             ),
-            mock.patch("setup_manager.subprocess.run", side_effect=fake_run),
-            mock.patch("setup_manager.subprocess.check_output", side_effect=fake_check_output),
+            mock.patch("backend.setup_manager.subprocess.run", side_effect=fake_run),
+            mock.patch("backend.setup_manager.subprocess.check_output", side_effect=fake_check_output),
         ):
             mgr._run_step(["echo", "ok"], self.root)
             mgr._probe_cuda_missing_dlls(Path("python.exe"), self.root)
@@ -352,6 +352,25 @@ class SystemProbeSetupRenderTests(unittest.TestCase):
             self.assertNotIn("VIRTUAL_ENV", env)
             self.assertNotIn("PYTHONHOME", env)
             self.assertNotIn("PYTHONPATH", env)
+
+    def test_cuda_probe_uses_utf8_replace_and_pythonutf8(self) -> None:
+        mgr = SetupManager(self.here, self.root)
+        captured: dict[str, object] = {}
+
+        def fake_check_output(cmd, **kwargs):
+            captured["cmd"] = cmd
+            captured["kwargs"] = kwargs
+            return ""
+
+        with mock.patch("backend.setup_manager.subprocess.check_output", side_effect=fake_check_output):
+            out = mgr._probe_cuda_missing_dlls(self.here / "python.exe", self.here)
+
+        self.assertEqual(out, "")
+        kwargs = captured["kwargs"]
+        assert isinstance(kwargs, dict)
+        self.assertEqual(kwargs.get("encoding"), "utf-8")
+        self.assertEqual(kwargs.get("errors"), "replace")
+        self.assertEqual(kwargs["env"]["PYTHONUTF8"], "1")
 
         # M-4: backend_status("studio") and install("studio") agree on Tela vs tela-cu134
         cu = self.root / "tela-cu134"
@@ -415,12 +434,6 @@ class SegmentRenderTests(unittest.TestCase):
         self.src = self.vids / "a.mp4"
         self.src.write_bytes(b"1")
         self.ws = MediaWorkspace(self.here, self.root, tela_dir=self.tela)
-        mem = mock.patch(
-            "psutil.virtual_memory",
-            return_value=SimpleNamespace(available=64 * GIB),
-        )
-        mem.start()
-        self.addCleanup(mem.stop)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -429,7 +442,9 @@ class SegmentRenderTests(unittest.TestCase):
         return [{"path": str(self.src), "start": start, "end": end} for _ in range(count)]
 
     def _planner(self, cli, free: int = 8 * GIB) -> RenderPlanner:
-        return RenderPlanner(self.ws, cli, free_bytes_fn=lambda _: free)
+        return RenderPlanner(
+            self.ws, cli, free_bytes_fn=lambda _: free, available_bytes_fn=lambda: 64 * GIB
+        )
 
     def _sessions(self) -> list[Path]:
         folder = self.ws.exports_dir / ".segments"
@@ -590,7 +605,7 @@ class SegmentRenderTests(unittest.TestCase):
             self._planner(cli).render(self._clips(40))
         self.assertFalse((self._sessions()[0] / "seg_00.mp4").exists())
         retry = BatchRenderFakeCLI()
-        with mock.patch("render_planner.media_digest", return_value="1" * 64) as digest:
+        with mock.patch("backend.render_planner.media_digest", return_value="1" * 64) as digest:
             self._planner(retry).render(self._clips(40))
             digest.assert_called_once_with(self.src)
         self.assertEqual(len(retry.calls), 4)

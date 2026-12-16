@@ -17,14 +17,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from engine_adapters import MieGateway, SeedVR2Gateway, StudioGateway
-from media_cli import MediaCLI, VideoInfo
-from media_workspace import MediaWorkspace
-from process_supervisor import ProcessSupervisor
-from render_planner import RenderPlanner
-from server import CanvasHost
-from setup_manager import SetupManager
-from system_probe import GIB, SystemProbe
+from backend.engine_adapters import EngineRouter, SeedVR2Gateway, StudioGateway, WorkGate
+from backend.media_cli import MediaCLI, VideoInfo
+from backend.media_workspace import MediaWorkspace
+from backend.process_supervisor import ProcessSupervisor
+from backend.render_planner import RenderPlanner
+from backend.server import CanvasHost
+from backend.setup_manager import SetupManager
+from backend.system_probe import GIB, SystemProbe
 
 
 def _write_png(path: Path) -> None:
@@ -168,17 +168,19 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         ws = MediaWorkspace(self.here, self.root, tela_dir=self.tela, cli=cli)
         sup = ProcessSupervisor(self.here, self.root, probe=probe)
         setup_mgr = SetupManager(self.here, self.root, probe=probe, supervisor=sup)
+        work_gate = WorkGate()
         studio_gw = StudioGateway(
             ws, probe, sup, cli,
+            work_gate=work_gate,
             studio_url=up_url,
             comfy_mie_url=up_url,
             comfy_seed_url=up_url,
             ollama_local_url=up_url,
             ollama_writer_chat_url=up_url,
         )
-        mie_gw = MieGateway(mie_url=up_url)
+        engine_router = EngineRouter(studio_gw, mie_url=up_url, comfy_url=up_url)
         seed_gw = SeedVR2Gateway(self.here, ws, sup, seed_url=up_url)
-        planner = RenderPlanner(ws, cli, free_bytes_fn=probe.free_bytes)
+        planner = RenderPlanner(ws, cli, free_bytes_fn=probe.free_bytes, available_bytes_fn=lambda: 64 * GIB)
 
         self.canvas_host = CanvasHost(
             self.here,
@@ -188,8 +190,9 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
             workspace=ws,
             supervisor=sup,
             setup_manager=setup_mgr,
+            work_gate=work_gate,
             studio_gateway=studio_gw,
-            mie_gateway=mie_gw,
+            engine_router=engine_router,
             seed_gateway=seed_gw,
             render_planner=planner,
             comfy_url=up_url,
@@ -230,6 +233,46 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         try:
             r4 = await strict_client.get("/ports")
             self.assertEqual(r4.status, 403)
+            # Loopback alias localhost:17888 redirects "/" to canonical origin (127.0.0.1:17888)
+            r_root = await strict_client.get(
+                "/?foo=1",
+                headers={"Host": "localhost:17888"},
+                allow_redirects=False,
+            )
+            self.assertEqual(r_root.status, 302)
+            self.assertEqual(r_root.headers.get("Location"), "http://127.0.0.1:17888/?foo=1")
+            # API requests with localhost:17888 succeed and enforce matching Origin
+            r_ports = await strict_client.get("/ports", headers={"Host": "localhost:17888"})
+            self.assertEqual(r_ports.status, 200)
+            r_post_ok = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "localhost:17888", "Origin": "http://localhost:17888"},
+            )
+            self.assertEqual(r_post_ok.status, 200)
+            r_post_upper_host = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "LOCALHOST:17888", "Origin": "http://localhost:17888"},
+            )
+            self.assertEqual(r_post_upper_host.status, 200)
+            r_post_no_origin = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "localhost:17888"},
+            )
+            self.assertEqual(r_post_no_origin.status, 403)
+            r_post_cross_origin = await strict_client.post(
+                "/tools/config",
+                json={},
+                headers={"Host": "localhost:17888", "Origin": "http://127.0.0.1:17888"},
+            )
+            self.assertEqual(r_post_cross_origin.status, 403)
+            # Wrong port or non-loopback host stays 403
+            r_bad_port = await strict_client.get("/ports", headers={"Host": "localhost:19999"})
+            self.assertEqual(r_bad_port.status, 403)
+            r_bad_host = await strict_client.get("/ports", headers={"Host": "evil.example:17888"})
+            self.assertEqual(r_bad_host.status, 403)
         finally:
             await strict_client.close()
 
@@ -454,7 +497,7 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         chat_call = next(c for c in self.upstream_calls if c["path"] == "/v1/chat/completions")
         self.assertEqual(chat_call["auth"], "Bearer secret-k")
 
-        # Shared writers lock blocks /tools/release when active_writers > 0 or ai_gate locked!
+        # Shared WorkGate blocks /tools/release when active_writers > 0, ai_gate locked, or mix_gate locked!
         self.canvas_host.studio.active_writers = 1
         try:
             r_rel_blocked = await self.main_client.post(
@@ -463,6 +506,15 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(r_rel_blocked.status, 400)
         finally:
             self.canvas_host.studio.active_writers = 0
+
+        await self.canvas_host.work_gate.mix.acquire()
+        try:
+            r_mix_blocked = await self.main_client.post(
+                "/tools/release", json={}, headers=self._post_headers()
+            )
+            self.assertEqual(r_mix_blocked.status, 400)
+        finally:
+            self.canvas_host.work_gate.mix.release()
 
         # /setup/models forwards validated IDs to Studio
         r_dl = await self.main_client.post(
@@ -719,15 +771,15 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         legacy_mie = web.Application()
         legacy_server = TestServer(legacy_mie)
         await legacy_server.start_server()
-        orig_mie = self.canvas_host.mie.mie_url
-        self.canvas_host.mie.mie_url = f"http://127.0.0.1:{legacy_server.port}"
+        orig_mie = self.canvas_host.engine_router.mie_url
+        self.canvas_host.engine_router.mie_url = f"http://127.0.0.1:{legacy_server.port}"
         try:
             r_old = await self.main_client.get("/graph", params={"sid": "s_abc", "id": "a1"})
             self.assertEqual(r_old.status, 404)
             text = await r_old.text()
             self.assertIn("mie-template/app/server.py", text)
         finally:
-            self.canvas_host.mie.mie_url = orig_mie
+            self.canvas_host.engine_router.mie_url = orig_mie
             await legacy_server.close()
 
         # Verify mie-template/app/server.py session_dir & api_session_graph validation directly
@@ -968,7 +1020,7 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
             await ws_srv.close()
 
     async def test_run_host_cleans_up_runners_on_startup_failure(self) -> None:
-        import server as srv_mod
+        from backend import server as srv_mod
 
         cleaned: list[str] = []
         orig_cleanup = web.AppRunner.cleanup
@@ -992,6 +1044,51 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(OSError):
                 await srv_mod.run_host(main_port=0, native_port=0)
         self.assertEqual(len(cleaned), 2)
+
+    async def test_release_holds_exclusive_work_gate_and_setup_rejects_unhashable_source(self) -> None:
+        # 1. Mismatched work_gate + studio_gateway raises explicitly
+        other_gate = WorkGate()
+        with self.assertRaises(ValueError):
+            CanvasHost(
+                self.here,
+                self.root,
+                work_gate=other_gate,
+                studio_gateway=self.canvas_host.studio,
+            )
+
+        # 2. Unhashable / non-string setup payload fields return 400 (never 500)
+        for path, body in (
+            ("/setup/install", {"kind": "studio", "source": ["mirror"]}),
+            ("/setup/models", {"ids": ["m1"], "source": {"mirror": True}}),
+        ):
+            r = await self.main_client.post(path, json=body, headers=self._post_headers())
+            self.assertEqual(r.status, 400)
+
+        # 3. /tools/release holds WorkGate exclusively across network awaits
+        old_delay = self.canvas_host.studio._release_delay
+        self.canvas_host.studio._release_delay = 0.25
+        try:
+            rel_task = asyncio.create_task(
+                self.main_client.post("/tools/release", json={}, headers=self._post_headers())
+            )
+            for _ in range(30):
+                if self.canvas_host.work_gate.is_busy():
+                    break
+                await asyncio.sleep(0.01)
+            self.assertTrue(self.canvas_host.work_gate.is_busy())
+            r_dup = await self.main_client.post(
+                "/tools/release", json={}, headers=self._post_headers()
+            )
+            self.assertEqual(r_dup.status, 400)
+            r_mix = await self.main_client.post(
+                "/prod/mix", json={"video": "x.mp4"}, headers=self._post_headers()
+            )
+            self.assertEqual(r_mix.status, 400)
+            r_rel = await rel_task
+            self.assertEqual(r_rel.status, 200)
+        finally:
+            self.canvas_host.studio._release_delay = old_delay
+        self.assertFalse(self.canvas_host.work_gate.is_busy())
 
 
 if __name__ == "__main__":

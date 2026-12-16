@@ -14,20 +14,20 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from media_cli import (
+from backend.defect_inspector import (
     CHECK_NAMES,
     CHECK_VERSION,
-    MediaCLI,
-    VideoInfo,
-    _parse_blackdetect,
-    _parse_ebur128,
-    _parse_freezedetect,
-    _parse_silencedetect,
+    DefectInspector,
+    parse_blackdetect,
+    parse_ebur128,
+    parse_freezedetect,
+    parse_silencedetect,
 )
-from media_workspace import MediaWorkspace
-from render_planner import RenderPlanner
-from server import CanvasHost
-from system_probe import GIB, SystemProbe
+from backend.media_cli import MediaCLI, VideoInfo
+from backend.media_workspace import MediaWorkspace
+from backend.render_planner import RenderPlanner
+from backend.server import CanvasHost
+from backend.system_probe import GIB, SystemProbe
 
 BLACK_STDERR = (
     "[blackdetect @ 0x55f0] black_start:3.041667 black_end:3.541667 black_duration:0.5\n"
@@ -68,19 +68,19 @@ class ParserTests(unittest.TestCase):
             "[blackdetect @ 0x1] black_start:3.041667 black_end:3.541667"
             " black_duration:0.5\n"
         )
-        spans = _parse_blackdetect(raw)
+        spans = parse_blackdetect(raw)
         self.assertEqual(len(spans), 2)
         self.assertEqual(spans[0], {"start": 0.0, "end": 0.5, "duration": 0.5})
         self.assertEqual(spans[1]["start"], 3.042)
         self.assertEqual(spans[1]["end"], 3.542)
 
     def test_blackdetect_drops_unterminated_and_ignores_noise(self) -> None:
-        self.assertEqual(_parse_blackdetect("[blackdetect @ 0x1] black_start:2.0"), [])
-        self.assertEqual(_parse_blackdetect("no detector output"), [])
-        self.assertEqual(_parse_blackdetect(b""), [])
+        self.assertEqual(parse_blackdetect("[blackdetect @ 0x1] black_start:2.0"), [])
+        self.assertEqual(parse_blackdetect("no detector output"), [])
+        self.assertEqual(parse_blackdetect(b""), [])
 
     def test_freezedetect_orders_end_inferred(self) -> None:
-        spans = _parse_freezedetect(FREEZE_STDERR)
+        spans = parse_freezedetect(FREEZE_STDERR)
         self.assertEqual(len(spans), 2)
         self.assertEqual(spans[0], {"start": 3.042, "end": 3.542, "duration": 0.5})
         self.assertEqual(spans[1], {"start": 6.542, "end": 8.042, "duration": 1.5})
@@ -90,7 +90,7 @@ class ParserTests(unittest.TestCase):
             "[freezedetect @ 0x1] lavfi.freezedetect.freeze_duration: 1.25\n"
         )
         self.assertEqual(
-            _parse_freezedetect(partial),
+            parse_freezedetect(partial),
             [{"start": 9.0, "end": 10.25, "duration": 1.25}],
         )
         # 混排：duration 先于 start 时归到上一段
@@ -100,7 +100,7 @@ class ParserTests(unittest.TestCase):
             "lavfi.freezedetect.freeze_duration: 1.0\n"
         )
         self.assertEqual(
-            _parse_freezedetect(mixed), [{"start": 1.0, "end": 2.0, "duration": 1.0}]
+            parse_freezedetect(mixed), [{"start": 1.0, "end": 2.0, "duration": 1.0}]
         )
 
     def test_silencedetect_zero_start_and_open_tail(self) -> None:
@@ -109,7 +109,7 @@ class ParserTests(unittest.TestCase):
             "[silencedetect @ 0x1] silence_end: 0.5 | silence_duration: 0.5\n"
             "[silencedetect @ 0x1] silence_start: 9.2\n"
         )
-        spans = _parse_silencedetect(raw)
+        spans = parse_silencedetect(raw)
         self.assertEqual(len(spans), 2)
         self.assertEqual(spans[0]["start"], 0.0)
         self.assertEqual(spans[0]["end"], 0.5)
@@ -119,17 +119,17 @@ class ParserTests(unittest.TestCase):
         self.assertTrue(spans[1]["open"])
 
     def test_ebur128_summary_only(self) -> None:
-        stats = _parse_ebur128(EBUR128_STDERR)
+        stats = parse_ebur128(EBUR128_STDERR)
         self.assertEqual(stats["i"], -21.9)
         self.assertEqual(stats["lra"], 3.0)
         self.assertEqual(stats["true_peak"], -16.3)
 
     def test_ebur128_missing_fields_and_inf(self) -> None:
         self.assertEqual(
-            _parse_ebur128("  Integrated loudness:\n    I:  -inf LUFS\n"),
+            parse_ebur128("  Integrated loudness:\n    I:  -inf LUFS\n"),
             {"i": None, "lra": None, "true_peak": None},
         )
-        self.assertEqual(_parse_ebur128(""), {"i": None, "lra": None, "true_peak": None})
+        self.assertEqual(parse_ebur128(""), {"i": None, "lra": None, "true_peak": None})
 
 
 class ScriptedCLI(MediaCLI):
@@ -184,6 +184,14 @@ class ScriptedCLI(MediaCLI):
     def exec_capture(self, args, timeout=60.0):
         text = " ".join(str(a) for a in args)
         self.calls.append(text)
+        if "scale=320:-2" in text:
+            if "hash" in self.timeouts:
+                raise subprocess.TimeoutExpired(cmd=text, timeout=timeout)
+            from PIL import Image
+            out_dir = Path(str(args[-1])).parent
+            for idx in range(1, 3):
+                Image.new("RGB", (32, 32), (10, 10, 10)).save(out_dir / f"f_{idx:04d}.png")
+            return 0, b"", b""
         table = {
             "blackdetect": ("black", self.black_text),
             "freezedetect": ("freeze", self.freeze_text),
@@ -197,22 +205,17 @@ class ScriptedCLI(MediaCLI):
                 return 0, b"", payload.encode()
         raise AssertionError(f"未预期的命令：{text}")
 
-    def count_frames(self, path):
+    def count_frames(self, path, timeout=600.0):
         if "frames" in self.timeouts:
-            raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=600)
+            raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=timeout)
         return self.frames_count
-
-    def hash_probe(self, path, fps=2.0):
-        if "hash" in self.timeouts:
-            raise subprocess.TimeoutExpired(cmd="ffmpeg", timeout=300)
-        return dict(self.hash_result)
 
 
 class ScanDefectTests(unittest.TestCase):
     def scan(self, cli: ScriptedCLI, **kwargs) -> dict[str, object]:
         options = {"checks": CHECK_NAMES, "expect": {"cuts": [3.042, 6.5, 8.0], "duration": 11.0}}
         options.update(kwargs)
-        return cli.scan_defects(Path("/Tela/outputs/edits/cut_abc.mp4"), **options)
+        return DefectInspector(cli).scan_defects(Path("/Tela/outputs/edits/cut_abc.mp4"), **options)
 
     def test_black_and_freeze_with_suppression(self) -> None:
         body = self.scan(ScriptedCLI())
@@ -241,7 +244,7 @@ class ScanDefectTests(unittest.TestCase):
 
     def test_frames_without_expect_reports_only(self) -> None:
         cli = ScriptedCLI()
-        body = cli.scan_defects(Path("/Tela/outputs/edits/a.mp4"), checks=("frames",))
+        body = DefectInspector(cli).scan_defects(Path("/Tela/outputs/edits/a.mp4"), checks=("frames",))
         self.assertEqual(body["frames"], 264)
         self.assertIsNone(body["checks"]["frames"]["ok"])
         self.assertIsNone(body["checks"]["frames"]["want"])
@@ -330,7 +333,7 @@ class ScanDefectTests(unittest.TestCase):
         cli.freeze_text = ""
         body = self.scan(cli, checks=("freeze", "hash"))
         self.assertIsNone(body["checks"]["hash"]["ok"])
-        self.assertEqual(body["checks"]["hash"]["sampled"], 22)
+        self.assertEqual(body["checks"]["hash"]["sampled"], 2)
         self.assertIn("待复核", body["checks"]["hash"]["detail"])
         self.assertEqual([item["code"] for item in body["defects"]], [])
 
@@ -344,13 +347,13 @@ class ScanDefectTests(unittest.TestCase):
             return str(path)
 
         cli = MediaCLI(which_fn=lambda name: None)
-        with mock.patch("media_cli.tempfile.mkdtemp", side_effect=fake_mkdtemp), mock.patch.object(
+        with mock.patch("backend.defect_inspector.tempfile.mkdtemp", side_effect=fake_mkdtemp), mock.patch.object(
             MediaCLI,
             "exec_capture",
             return_value=(1, b"", b"boom"),
         ):
             with self.assertRaisesRegex(ValueError, "处理失败"):
-                cli.hash_probe("/Tela/outputs/edits/a.mp4")
+                DefectInspector(cli).hash_probe("/Tela/outputs/edits/a.mp4")
         self.assertEqual(len(created), 1)
         self.assertFalse(created[0].exists())
 
@@ -464,7 +467,7 @@ class CheckRouteTests(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(body["probe"])
 
     async def test_check_route_not_blocked_by_ai_gate(self) -> None:
-        gate = self.host.studio.ai_gate
+        gate = self.host.work_gate.ai
         await gate.acquire()
         try:
             resp = await self.client.post(

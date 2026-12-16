@@ -4,15 +4,29 @@ export function wirePath(left, top, x, y, bend = Math.max(55, Math.abs(x - left)
 
 // Preserve path elements and their animation during a drag. Update geometry
 // by position in the ordered edge list. The temporary wire always comes last.
+// A target may name the collection port it leaves from; the port's own top
+// offset keeps every wire attached to its row instead of the card center.
 export function createWireRenderer(svg) {
   const paths = [];
   return function render(nodes, element, busy, pending) {
     const sources = new Map(nodes.map(node => [node.id, node]));
     const curves = [];
-    function curve(source, x, y, live = false) {
+    const portOffset = (source, card, port) => {
+      if (!port) return card.offsetHeight / 2;
+      const dot = card.querySelector(`[data-port-id="${port}"]`);
+      if (!dot) return card.offsetHeight / 2;
+      // Measure on screen so padding and canvas zoom cancel out, then convert
+      // back to board units with the card's scale ratio.
+      const box = card.getBoundingClientRect();
+      const spot = dot.getBoundingClientRect();
+      const scale = card.offsetHeight ? box.height / card.offsetHeight : 1;
+      return scale ? (spot.top + spot.height / 2 - box.top) / scale : card.offsetHeight / 2;
+    };
+    function curve(source, x, y, live = false, port = "") {
       const card = element(source);
+      const top = source.y + portOffset(source, card, port);
       curves.push({
-        d: wirePath(source.x + card.offsetWidth, source.y + card.offsetHeight / 2, x, y),
+        d: wirePath(source.x + card.offsetWidth, top, x, y),
         live: Boolean(live),
       });
     }
@@ -23,7 +37,9 @@ export function createWireRenderer(svg) {
       const y = target.y + card.offsetHeight / 2;
       for (const id of target.links) {
         const source = sources.get(id);
-        if (source && element(source)) curve(source, target.x, y, busy(target) || busy(source));
+        if (source && element(source)) {
+          curve(source, target.x, y, busy(target) || busy(source), target.port || "");
+        }
       }
     }
     if (pending && pending.x != null && element(pending.n)) {
@@ -31,7 +47,7 @@ export function createWireRenderer(svg) {
       if (pending.reverse) {
         curves.push({ d: wirePath(x, y, n.x, n.y + element(n).offsetHeight / 2, 70), live: false });
       } else {
-        curve(n, x, y);
+        curve(n, x, y, false, pending.port || "");
       }
     }
 
