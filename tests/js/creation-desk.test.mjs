@@ -125,6 +125,7 @@ test("剧本卡拖到画布归属不变，重复拖出复用同一张卡，收�
   assert.equal(first.k, "script");
   assert.equal(first.owner, n.id, "归属仍是创作台");
   assert.equal(first.createdBy, "desk");
+  assert.equal(first.width, 460, "画布剧本卡给足卡头宽度");
   assert.equal(n.scriptPos, "canvas");
   assert.equal(scriptNodeOf(board.nodes, n.id), first);
   assert.equal(scriptStoryOf(board.nodes, first), n);

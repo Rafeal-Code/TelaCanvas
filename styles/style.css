@@ -628,10 +628,12 @@ aside.boards {
   background: color-mix(in srgb, var(--key) 8%, transparent);
 }
 .wsMenu button.danger {
-  color: #b42318;
+  color: light-dark(#b42318, #ff9b9b);
 }
-.wsMenu button.danger:hover {
-  background: #fff0f1;
+.wsMenu button.danger:hover,
+.wsMenu button.danger:focus-visible {
+  background: color-mix(in srgb, light-dark(#b42318, #ff9b9b) 12%, transparent);
+  color: light-dark(#b42318, #ff9b9b);
 }
 .boardField {
   display: flex;

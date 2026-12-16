@@ -307,12 +307,17 @@
 .deskStoryboard {
   grid-column: 2;
   grid-row: 1;
-  max-height: 372px;
+  max-height: 400px;
 }
 .deskAssetCard {
   grid-column: 2;
   grid-row: 2;
-  max-height: 208px;
+  max-height: 430px;
+}
+.deskStoryboard.expanded,
+.deskAssetCard.expanded,
+.deskStoryboard.gap-open {
+  max-height: min(560px, calc(100vh - 140px));
 }
 .deskCardHead,
 .deskCardMeta,
@@ -332,18 +337,22 @@
 .deskCardHead {
   display: flex;
   align-items: center;
+  flex-wrap: nowrap;
   gap: var(--space-2);
+  min-width: 0;
   min-height: 40px;
   cursor: grab;
   user-select: none;
 }
 .deskCardHead strong {
+  flex: none;
   font-size: 15px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .deskCard[data-docked="canvas"] .deskCardHead,
 #cards article .deskCardHead {
-  cursor: default;
+  cursor: grab;
 }
 .deskCardIcon {
   display: grid;
@@ -356,11 +365,13 @@
   color: var(--key);
 }
 .deskSource {
+  flex: none;
   padding: 1px 7px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--ink) 6%, transparent);
   color: var(--muted);
   font-size: 11px;
+  white-space: nowrap;
 }
 .deskGrip {
   display: grid;
@@ -377,6 +388,11 @@
   border-radius: var(--radius-ctrl);
   color: var(--ink);
   font-size: var(--text-xs);
+  white-space: nowrap;
+}
+/* 画布剧本卡的卡头一行放下来源与操作，不竖排换行 */
+.scriptCard[data-docked="canvas"] {
+  min-width: 440px;
 }
 .deskCardHead button:hover {
   border-color: var(--line-strong, var(--key));
@@ -458,6 +474,7 @@
   padding: 6px;
 }
 .deskCard .scriptBlockEdit {
+  position: relative;
   gap: 2px;
   padding: 2px 0 2px 6px;
   border-left-width: 2px;
@@ -465,7 +482,7 @@
 .deskCard .scriptBlockHead {
   gap: 3px;
   flex-wrap: nowrap;
-  overflow: hidden;
+  overflow: visible;
 }
 .deskCard .scriptBlockHead select,
 .deskCard .scriptBlockHead input {
@@ -475,12 +492,13 @@
   font-size: 12px;
 }
 .deskCard .scriptBlockHead .scriptBlockType {
-  width: 86px;
+  width: 74px;
   flex: none;
 }
 .deskCard .scriptBlockHead input {
-  width: 76px;
-  flex: none;
+  width: 72px;
+  flex: 0 1 72px;
+  min-width: 48px;
 }
 .deskCard .scriptBlockHead button {
   width: 24px;
@@ -493,7 +511,11 @@
   color: var(--muted);
 }
 .deskCard .scriptBlockMore > summary {
-  padding: 2px 4px;
+  display: grid;
+  place-items: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctrl);
   cursor: pointer;
@@ -503,11 +525,21 @@
   display: none;
 }
 .deskCard .scriptBlockMore > div {
+  position: absolute;
+  top: 28px;
+  right: 0;
+  z-index: 4;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+  width: min(260px, 90%);
   margin-top: 4px;
+  padding: 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  box-shadow: 0 8px 22px #11182722;
 }
 .deskCard .scriptBlockMore label {
   display: inline-flex;
@@ -515,24 +547,20 @@
   gap: 3px;
   font-size: 11px;
 }
-.deskCard .scriptBlockMore .scriptBlockNote {
-  width: 128px;
+.deskCard .scriptBlockMore .scriptBlockNote,
+.deskCard .scriptBlockMore .scriptBlockEmotion {
+  width: 104px;
   min-height: 26px;
   height: 26px;
   font-size: 12px;
 }
 .deskCard .scriptBlockTools {
   display: flex;
-  flex: none;
-  gap: 2px;
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.12s ease;
-}
-.deskCard .scriptBlockEdit:hover .scriptBlockTools,
-.deskCard .scriptBlockEdit:focus-within .scriptBlockTools {
-  opacity: 1;
-  pointer-events: auto;
+  gap: 4px;
+  margin-left: auto;
+  padding-top: 2px;
+  border-top: 1px dashed var(--line);
+  width: 100%;
 }
 .deskCard .scriptBlockEdit textarea {
   min-height: 32px;
@@ -552,36 +580,47 @@
 .deskTableWrap {
   flex: none;
   overflow: auto;
-  max-height: 132px;
+  max-height: 232px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
+  scrollbar-width: auto;
   scrollbar-gutter: stable;
+}
+.deskTableWrap::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+.deskTableWrap::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--muted) 55%, transparent);
+  background-clip: padding-box;
 }
 .deskShotTable {
   width: 100%;
-  min-width: 698px;
+  min-width: 660px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
   line-height: 1.5;
 }
 .deskShotTable .c-no {
-  width: 46px;
+  width: 44px;
 }
 .deskShotTable .c-seconds {
-  width: 54px;
+  width: 48px;
 }
 .deskShotTable .c-aspect {
-  width: 68px;
+  width: 60px;
 }
 .deskShotTable .c-prompt {
   width: 336px;
 }
 .deskShotTable .c-materials {
-  width: 120px;
+  width: 104px;
 }
 .deskShotTable .c-status {
-  width: 74px;
+  width: 68px;
 }
 .deskShotTable th {
   position: sticky;
@@ -603,6 +642,18 @@
 }
 .deskShotTable tr:last-child td {
   border-bottom: 0;
+}
+/* 窄容器横向滚动时状态列固定在右侧，始终可见 */
+.deskShotTable th:last-child,
+.deskShotTable td:last-child {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  background: var(--sheet);
+  box-shadow: -7px 0 8px -7px #11182733;
+}
+.deskShotTable th:last-child {
+  z-index: 3;
 }
 .deskShotTable input,
 .deskShotTable select,
@@ -676,6 +727,9 @@
   max-height: 100px;
   overflow: auto;
 }
+.deskGapPanel.open .deskGapList {
+  max-height: 220px;
+}
 .deskGapRow {
   display: flex;
   align-items: center;
@@ -735,9 +789,10 @@
 
 /* 素材行：状态 + 补进分镜 + 移除 */
 .deskAssetAction {
-  flex: none;
-  min-height: 26px;
-  padding: 0 6px;
+  flex: 0 0 auto;
+  min-width: 74px;
+  min-height: 28px;
+  padding: 0 7px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctrl);
   color: var(--key);
@@ -784,7 +839,8 @@
 .deskAssetRow {
   display: flex;
   align-items: center;
-  gap: var(--space-2);
+  flex-wrap: wrap;
+  gap: 6px;
   min-height: 48px;
   padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);
@@ -804,8 +860,9 @@
 }
 .deskAssetInfo {
   display: flex;
+  flex: 1 1 120px;
   flex-direction: column;
-  min-width: 0;
+  min-width: 100px;
 }
 .deskAssetInfo b {
   overflow: hidden;
@@ -824,10 +881,15 @@
 }
 .deskAssetRow > button {
   flex: none;
+  width: auto;
+  min-height: 28px;
+  padding: 0 7px;
+  color: var(--muted);
+}
+.deskAssetRow > button[data-action="remove-asset-card"] {
   width: 28px;
   height: 28px;
   padding: 0;
-  color: var(--muted);
 }
 
 .deskShelf {
@@ -900,7 +962,7 @@
   font-size: var(--text-xs);
 }
 
-@media (max-width: 1023px) {
+@media (max-width: 1080px) {
   .studioDesk {
     top: auto;
     bottom: 12px;
@@ -928,7 +990,7 @@
 
 @media (pointer: coarse) {
   .deskMatChip,
-  .deskManualCreate summary,
+  .deskManualCreate,
   .deskSend {
     min-height: 44px;
   }

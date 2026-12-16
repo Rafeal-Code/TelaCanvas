@@ -150,10 +150,12 @@ export function detachScriptCard(board, story, x, y, idGen) {
     node.owner = story.id;
     node.createdBy = "desk";
     node.note = "剧本卡 · 归属创作台";
+    node.width = 460;
     board.nodes.push(node);
   } else {
     node.x = x;
     node.y = y;
+    if (!node.width) node.width = 460;
   }
   return node;
 }
