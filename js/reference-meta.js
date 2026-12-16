@@ -1,10 +1,5 @@
-// Local reference provenance only. These helpers never fetch or resolve URLs.
-const IMAGE_PATH = /\.(png|jpe?g|webp|bmp)$/i;
+// Local library source URL helpers. These never fetch or resolve URLs.
 const MAX_SOURCE_URL = 2000;
-
-export function isImageReferencePath(path) {
-  return typeof path === "string" && IMAGE_PATH.test(path);
-}
 
 export function normalizeSourceUrl(raw) {
   const value = typeof raw === "string" ? raw.trim() : "";

@@ -904,7 +904,7 @@ aside.library {
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.asset a {
+.asset > a.assetPreview {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -1100,7 +1100,7 @@ aside.library {
 #branches svg {
   color: #7b7b7b;
 }
-#vault .asset button {
+#vault .asset > button[data-action="put-asset"] {
   width: 100%;
 }
 #vault #pages {
@@ -1493,7 +1493,7 @@ dialog small {
 [data-theme="dark"] :is(aside p, pre) {
   color: var(--mut);
 }
-[data-theme="dark"] .asset a {
+[data-theme="dark"] .asset > a.assetPreview {
   background: #222c;
 }
 [data-theme="dark"] .dark {
@@ -3998,12 +3998,59 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   background: var(--input);
 }
 #vault .asset > svg.lucide { padding: var(--space-6); color: var(--key-text); }
-#vault .asset a {
+#vault .asset > a.assetPreview {
   top: var(--space-1);
   right: var(--space-1);
   background: var(--surface-glass);
   color: var(--ink);
 }
+#vault .asset .assetSource {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  width: 100%;
+  padding: 0 var(--space-1) var(--space-1);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+#vault .asset .assetSource > a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: 1;
+  min-width: 0;
+  min-height: var(--space-8);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  color: var(--key-text);
+  background: transparent;
+  text-decoration: none;
+}
+#vault .asset .assetSource > a span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#vault .asset .assetSource > a:hover span { text-decoration: underline; }
+#vault .asset .assetSource > button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: var(--space-1);
+  flex: none;
+  width: auto;
+  min-height: var(--space-8);
+  padding: var(--space-1);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+#vault .asset .assetSource > button.sourceAdd {
+  flex: 1;
+  color: var(--key-text);
+}
+#vault .asset .assetSource > button:hover { color: var(--key-text); background: var(--selected); }
 #vault .asset :is(a, button):focus-visible { outline-offset: -2px; }
 #vault .asset :is(a, button):hover { color: var(--key-text); background: var(--selected); }
 #vault #pages:empty { display: none; }

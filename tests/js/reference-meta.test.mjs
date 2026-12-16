@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { isImageReferencePath, normalizeSourceUrl } from "../../js/reference-meta.js";
+import { normalizeSourceUrl } from "../../js/reference-meta.js";
 
 test("source URLs accept only http and https and normalize their host", () => {
   assert.deepEqual(normalizeSourceUrl("  https://www.example.com/ref?id=1 "), {
@@ -21,10 +21,4 @@ test("source URLs clear on blank input and reject other schemes or malformed val
     assert.ok(result.error);
   }
   assert.equal(normalizeSourceUrl("https://example.com/" + "a".repeat(2000)).ok, false);
-});
-
-test("only image reference paths get the source URL editor", () => {
-  assert.equal(isImageReferencePath("C:\\Tela\\frame.PNG"), true);
-  assert.equal(isImageReferencePath("C:\\Tela\\clip.mp4"), false);
-  assert.equal(isImageReferencePath(""), false);
 });

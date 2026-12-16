@@ -331,6 +331,20 @@ class CanvasHost:
                 )
                 return web.json_response(res)
 
+            if path == "/lib/source":
+                if request.method != "POST":
+                    raise web.HTTPMethodNotAllowed(request.method, {"POST"})
+                data = await request.json()
+                if not isinstance(data, dict):
+                    raise ValueError("请求体必须为 JSON 对象")
+                result = await asyncio.to_thread(
+                    self.workspace.set_library_source,
+                    data.get("root"),
+                    data.get("rel"),
+                    data.get("url"),
+                )
+                return web.json_response(result)
+
             if path.startswith("/lib/file/"):
                 file_path, item = await asyncio.to_thread(
                     self.workspace.resolve_library_file, path

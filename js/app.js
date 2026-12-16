@@ -131,7 +131,7 @@ import {
 import { TAIL_FRAME_AT, addTailFrameAsset, findTailFrameAsset } from "./frame-assets.js";
 import { promptModeForTarget } from "./prompt-format.js";
 import { templateText, templatesForTarget } from "./prompt-templates.js";
-import { isImageReferencePath, normalizeSourceUrl } from "./reference-meta.js";
+import { normalizeSourceUrl } from "./reference-meta.js";
 
 const $ = (s) => document.querySelector(s);
 const panel = $("aside");
@@ -1280,50 +1280,7 @@ function fileMediaHtml(n) {
       <small>检查服务连接或文件位置，<br>也可拖入素材库文件重新关联。</small>
       ${n.url ? actionBtn("reload-file", "刷新预览", "refresh-cw", { node: n.id }) : ""}
     </div>
-    <div class="fileFoot"><span title="${esc(n.path)}">${esc(name)}</span><button data-action="pick" data-node="${n.id}">${n.url ? "替换" : "重新关联"}</button></div>${fileSourceHtml(n)}`;
-}
-
-function sourceAnchor(ref) {
-  const source = normalizeSourceUrl(ref.sourceUrl);
-  if (!source.ok || !source.url) return "";
-  return `<a class="refSourceLink" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" title="打开来源：${esc(source.url)}">${icon("external-link")}来源</a>`;
-}
-
-function fileSourceHtml(n) {
-  if (n.k !== "file" || !isImageReferencePath(n.path)) return "";
-  const source = normalizeSourceUrl(n.sourceUrl);
-  if (!source.ok || !source.url) {
-    return `<div class="fileSource"><button data-action="edit-source" data-node="${esc(n.id)}" title="添加参考图来源网址">${icon("external-link")}添加来源网址</button></div>`;
-  }
-  return `<div class="fileSource"><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" title="${esc(source.url)}">${icon("external-link")}<span>${esc(source.host)}</span></a><button data-action="copy-source" data-node="${esc(n.id)}" title="复制来源网址" aria-label="复制来源网址">${icon("copy")}</button><button data-action="edit-source" data-node="${esc(n.id)}" title="编辑来源网址" aria-label="编辑来源网址">${icon("pencil")}</button></div>`;
-}
-
-function editSourceUrl(id) {
-  const n = get(id);
-  if (!n || n.k !== "file") return;
-  const raw = prompt("参考图来源网址（仅支持 http/https，留空清除）", n.sourceUrl || "");
-  if (raw === null) return;
-  const source = normalizeSourceUrl(raw);
-  if (!source.ok) return toast(source.error);
-  if (source.url === (n.sourceUrl || "")) return;
-  snapshot();
-  if (source.url) n.sourceUrl = source.url;
-  else delete n.sourceUrl;
-  save();
-  draw();
-  toast(source.url ? "已保存来源网址" : "已清除来源网址");
-}
-
-async function copySourceUrl(id) {
-  const n = get(id);
-  const source = normalizeSourceUrl(n?.sourceUrl);
-  if (!source.ok || !source.url) return toast("没有可复制的来源网址");
-  try {
-    await navigator.clipboard.writeText(source.url);
-    toast("已复制来源网址");
-  } catch {
-    toast("复制失败，请打开来源后从地址栏复制");
-  }
+    <div class="fileFoot"><span title="${esc(n.path)}">${esc(name)}</span><button data-action="pick" data-node="${n.id}">${n.url ? "替换" : "重新关联"}</button></div>`;
 }
 
 // A decode error can mean a temporary outage. Preserve the saved reference.
@@ -1399,14 +1356,14 @@ function pictureStripHtml(n, pics) {
   if (!pics?.length) return "";
   if (pics.length === 1) {
     const ref = pics[0];
-    return `<div class="pictures oneRef"><div><img data-ref="${esc(ref.id)}" src="${esc(ref.url)}" alt=""><button data-action="jump" data-node="${esc(ref.id)}" aria-label="定位参考素材 picture1" title="定位参考素材 · ${esc(ref.path)}">picture1</button></div>${sourceAnchor(ref)}</div>`;
+    return `<div class="pictures oneRef"><div><img data-ref="${esc(ref.id)}" src="${esc(ref.url)}" alt=""><button data-action="jump" data-node="${esc(ref.id)}" aria-label="定位参考素材 picture1" title="定位参考素材 · ${esc(ref.path)}">picture1</button></div></div>`;
   }
   return (
     '<div class="pictures">' +
     pics
       .map(
         (a, i) =>
-          `<div title="${esc(a.path)}"><img data-ref="${esc(a.id)}" src="${esc(a.url)}"><select title="调整引用顺序" data-change="order-pic" data-node="${n.id}" data-from="${i}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), i)}</select>${sourceAnchor(a)}</div>`,
+          `<div title="${esc(a.path)}"><img data-ref="${esc(a.id)}" src="${esc(a.url)}"><select title="调整引用顺序" data-change="order-pic" data-node="${n.id}" data-from="${i}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), i)}</select></div>`,
       )
       .join("") +
     "</div>"
@@ -4020,6 +3977,7 @@ const pollMetrics = visiblePoll(async () => {
 
 let roots = [];
 let assets = [];
+let assetSkip = 0;
 let assetRev = 0;
 let branch = [];
 let folder = "";
@@ -4286,6 +4244,7 @@ async function newFolder() {
 async function listAssets(skip = 0) {
   if (!treeReady || !$("#tree")) return;
   const seq = ++assetRev;
+  assetSkip = skip;
   const root = activeRoot;
   const q = $("#query").value.trim();
   const kind = $("#kind").value;
@@ -4328,7 +4287,8 @@ async function listAssets(skip = 0) {
         (a, i) => `<div class="asset" draggable="true" title="${esc(a.rel)}" data-drag-asset="${i}">
           ${a.kind === "image" ? `<img loading="lazy" draggable="false" src="${esc(a.url)}?thumb=1">` : a.kind === "video" ? `<video muted preload="metadata" data-hover-play="1" src="${esc(a.url)}"></video>` : icon("music")}
           <button data-action="put-asset" data-idx="${i}" title="添加到画布 · ${esc(a.name)}"><span>${esc(a.name)}</span>${icon("plus")}</button>
-          <a target="_blank" href="${esc(a.url)}" title="预览" aria-label="预览 ${esc(a.name)}">${icon("expand")}</a></div>`,
+          <a class="assetPreview" target="_blank" href="${esc(a.url)}" title="预览" aria-label="预览 ${esc(a.name)}">${icon("expand")}</a>
+          ${librarySourceHtml(a, i)}</div>`,
       )
       .join("") || `<p role="status">${q || kind ? "没有匹配的素材，试试其他关键词或类型。" : "这里还没有图片、视频或音频。"}</p>`;
 
@@ -4348,6 +4308,44 @@ async function listAssets(skip = 0) {
     (skip ? actionBtn("list-assets", "上一页", "chevron-left", { skip: skip - 36 }) : "") +
     (skip + 36 < r.total ? actionBtn("list-assets", "下一页", "chevron-right", { skip: skip + 36 }) : "");
   icons();
+}
+
+function librarySourceHtml(a, i) {
+  const source = normalizeSourceUrl(a.sourceUrl);
+  if (source.ok && source.url) {
+    return `<div class="assetSource"><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" title="打开来源：${esc(source.url)}">${icon("external-link")}<span>${esc(source.host)}</span></a><button data-action="copy-library-source" data-idx="${i}" title="复制来源网址" aria-label="复制来源网址">${icon("copy")}</button><button data-action="edit-library-source" data-idx="${i}" title="编辑来源网址" aria-label="编辑来源网址">${icon("pencil")}</button></div>`;
+  }
+  return `<div class="assetSource"><button class="sourceAdd" data-action="edit-library-source" data-idx="${i}" title="添加素材来源网址">${icon("external-link")}添加来源</button></div>`;
+}
+
+async function editLibrarySource(i) {
+  const a = assets[i];
+  if (!a) return;
+  const raw = prompt("素材来源网址（仅支持 http/https，留空清除）", a.sourceUrl || "");
+  if (raw === null) return;
+  const source = normalizeSourceUrl(raw);
+  if (!source.ok) return toast(source.error);
+  if (source.url === (a.sourceUrl || "")) return;
+  const root = activeRoot;
+  try {
+    const result = await libApi("source", { root, rel: a.rel, url: source.url });
+    a.sourceUrl = result?.sourceUrl || "";
+    toast(source.url ? "已保存素材来源" : "已清除素材来源");
+    if (!vault.hidden && root === activeRoot) await listAssets(assetSkip);
+  } catch (error) {
+    toast("保存来源失败：" + (error?.message || "请检查素材库服务"));
+  }
+}
+
+async function copyLibrarySource(i) {
+  const source = normalizeSourceUrl(assets[i]?.sourceUrl);
+  if (!source.ok || !source.url) return toast("没有可复制的来源网址");
+  try {
+    await navigator.clipboard.writeText(source.url);
+    toast("已复制来源网址");
+  } catch {
+    toast("复制失败，请打开来源后从地址栏复制");
+  }
 }
 
 function putAsset(i, e) {
@@ -5753,8 +5751,6 @@ document.addEventListener("click", (e) => {
     case "review-one": return reviewOne(nodeId);
     case "prompt-template": return promptTemplate(nodeId);
     case "write-prompt": return writePrompt(nodeId);
-    case "edit-source": return editSourceUrl(nodeId);
-    case "copy-source": return copySourceUrl(nodeId);
     case "writer-model-settings": btn.closest("dialog")?.close(); preferences(); prefTab(1); return;
     case "tail-frame": return takeTailFrame(nodeId);
     case "branch-seedvr": selected = nodeId; return addNode("seedvr");
@@ -5814,6 +5810,8 @@ document.addEventListener("click", (e) => {
     case "browse-root": return browse("");
     case "browse-up": return browse(folder.split("\\").slice(0, -1).join("\\"));
     case "put-asset": return putAsset(Number(idx));
+    case "edit-library-source": return editLibrarySource(Number(idx));
+    case "copy-library-source": return copyLibrarySource(Number(idx));
     case "list-assets": return listAssets(Number(skip));
     case "sync-services": {
       btn.disabled = true;

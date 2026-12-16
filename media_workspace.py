@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Iterable
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from PIL import Image, ImageOps
 
@@ -46,6 +46,19 @@ SUBTITLE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.(?:srt|ass)", re.IGNORECAS
 
 HIDDEN_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _INVALID_FOLDER_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+MAX_SOURCE_URL = 2000
+
+
+def normalize_library_source(raw: object) -> str:
+    value = str(raw or "").strip()
+    if not value:
+        return ""
+    if len(value) > MAX_SOURCE_URL:
+        raise ValueError("来源网址过长")
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("来源网址只支持 http:// 或 https://")
+    return value
 
 
 class PathSecurityError(PermissionError):
@@ -160,12 +173,14 @@ class MediaWorkspace:
         self.trash_dir = self.here / "回收区"
         self.scenes_dir = self.here / "场景"
         self.config_file = self.here / "libraries.json"
+        self.sources_file = self.here / "library-sources.json"
         self.audit_file = self.here / "vault-moves.jsonl"
         self.legacy_moves_csv = self.here / "moves.csv"
         self.cli = cli or MediaCLI()
         self._choose_folder = choose_folder_fn or _default_choose_folder
         self._lock = threading.RLock()
         self._roots: list[str] = self._load_roots()
+        self._sources: dict[str, str] = self._load_sources()
         self._cache: dict[str, dict[str, dict[str, str]]] = {}
         self._cache_gen: dict[str, int] = {}
 
@@ -194,6 +209,47 @@ class MediaWorkspace:
             os.replace(tmp_path, self.config_file)
         finally:
             tmp_path.unlink(missing_ok=True)
+
+    def _load_sources(self) -> dict[str, str]:
+        if not self.sources_file.exists():
+            return {}
+        try:
+            data = json.loads(self.sources_file.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(data, dict):
+            return {}
+        return {
+            str(key): str(value)
+            for key, value in data.items()
+            if isinstance(key, str) and isinstance(value, str) and value
+        }
+
+    def _save_sources(self) -> None:
+        self.sources_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf8",
+            dir=self.sources_file.parent,
+            prefix=".library-sources-",
+            suffix=".tmp",
+            delete=False,
+        ) as tf:
+            tmp_path = Path(tf.name)
+            tf.write(json.dumps(self._sources, ensure_ascii=False))
+        try:
+            os.replace(tmp_path, self.sources_file)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+    @staticmethod
+    def _source_key(path: Path) -> str:
+        return os.path.normcase(str(Path(path).resolve()))
+
+    def _with_source(self, item: dict[str, str]) -> dict[str, str]:
+        with self._lock:
+            source = self._sources.get(self._source_key(Path(item["path"])), "")
+        return {**item, "sourceUrl": source}
 
     @property
     def roots(self) -> list[str]:
@@ -400,7 +456,26 @@ class MediaWorkspace:
             and all(term in item["rel"].casefold() for term in terms)
         ]
         offset = max(0, int(skip))
-        return {"items": filtered[offset : offset + 36], "total": len(filtered)}
+        return {
+            "items": [self._with_source(item) for item in filtered[offset : offset + 36]],
+            "total": len(filtered),
+        }
+
+    def set_library_source(self, root_str: str | None, rel: object, raw_url: object) -> dict[str, str]:
+        root = self._require_registered_root(root_str)
+        src = self.assert_inside_root(root, str(rel or ""))
+        ext = src.suffix[1:].lower()
+        if not src.is_file() or ext not in MEDIA_TYPES or src.is_symlink():
+            raise ValueError("素材不存在")
+        url = normalize_library_source(raw_url)
+        with self._lock:
+            key = self._source_key(src)
+            if url:
+                self._sources[key] = url
+            else:
+                self._sources.pop(key, None)
+            self._save_sources()
+        return {"root": str(root), "rel": str(src.relative_to(root)), "sourceUrl": url}
 
     def resolve_library_file(self, url_path: str) -> tuple[Path, dict[str, str]]:
         for r_str in self.roots:
@@ -472,7 +547,10 @@ class MediaWorkspace:
                 }
             )
         start = max(0, int(skip))
-        return {"items": items[start : start + 36], "total": len(items)}
+        return {
+            "items": [self._with_source(item) for item in items[start : start + 36]],
+            "total": len(items),
+        }
 
     def mkdir(self, root_str: str | None, folder: str, name: str) -> Path:
         root = self._require_registered_root(root_str)
@@ -507,6 +585,10 @@ class MediaWorkspace:
             with self.audit_file.open("a", encoding="utf8") as log:
                 src.rename(target)
                 log.write(json.dumps([str(src), str(target)], ensure_ascii=False) + "\n")
+            old_key = self._source_key(src)
+            if old_key in self._sources:
+                self._sources[self._source_key(target)] = self._sources.pop(old_key)
+                self._save_sources()
             # Atomically sync in-memory index cache and bump generation for this root.
             self.invalidate_root_cache(root)
             return src, target

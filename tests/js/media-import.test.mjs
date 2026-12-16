@@ -15,19 +15,6 @@ test("replacing Mie history media detaches the old attempt, refreshing its URL p
   assert.equal(missingPath.result, undefined);
 });
 
-test("changing a reference file clears its source URL, refreshing the same file keeps it", () => {
-  const target = {
-    k: "file",
-    path: "D:\\refs\\character.png",
-    url: "/old",
-    sourceUrl: "https://example.com/character",
-  };
-  replaceFileMedia(target, { path: "d:/refs/character.png", url: "/fresh" });
-  assert.equal(target.sourceUrl, "https://example.com/character");
-  replaceFileMedia(target, { path: "D:\\refs\\other.png", url: "/other" });
-  assert.equal("sourceUrl" in target, false);
-});
-
 function setup(upload) {
   const target = { k: "file", id: "r", path: "old", url: "/old" };
   const board = { nodes: [target] };

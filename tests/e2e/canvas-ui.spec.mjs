@@ -811,27 +811,45 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => window.telaCanvas.getNode("p1").text), "old prompt", "应用前不改原文");
   }, { nodes: imageTargetNodes });
 
-  await caseRun("参考图可记录来源网址，危险协议被拒绝且可清除", async (page) => {
-    page.once("dialog", (dialog) => dialog.accept("https://example.com/ref?x=1"));
-    await page.locator('[data-action="edit-source"][data-node="f1"]').click();
-    await page.waitForFunction(() => Boolean(window.telaCanvas.getNode("f1").sourceUrl));
-    eq(await page.evaluate(() => window.telaCanvas.getNode("f1").sourceUrl), "https://example.com/ref?x=1");
-    const fileLink = page.locator("#cards .fileNode .fileSource a");
-    eq(await fileLink.getAttribute("href"), "https://example.com/ref?x=1");
-    eq(await fileLink.getAttribute("rel"), "noopener noreferrer");
-    eq(await page.locator("#cards .gen .refSourceLink").first().getAttribute("href"), "https://example.com/ref?x=1");
+  await caseRun("素材库卡片可记录来源网址并校验协议", async (page) => {
+    const root = "D:\\Tela\\_testlib";
+    const asset = {
+      name: "hero.png", path: root + "\\hero.png", rel: "hero.png", kind: "image", url: TINY, sourceUrl: "",
+    };
+    const posts = [];
+    await page.route(/\/lib\/roots(?:\?.*)?$/, (route) => route.fulfill({ json: [root] }));
+    await page.route(/\/lib\/search\?/, (route) => route.fulfill({ json: { items: [{ ...asset }], total: 1 } }));
+    await page.route(/\/vault\/tree\?/, (route) => route.fulfill({ json: [] }));
+    await page.route(/\/vault\/browse\?/, (route) => route.fulfill({ json: { items: [{ ...asset }], total: 1 } }));
+    await page.route(/\/lib\/source$/, async (route) => {
+      const data = route.request().postDataJSON();
+      posts.push(data);
+      asset.sourceUrl = data.url;
+      await route.fulfill({ json: { root: data.root, rel: data.rel, sourceUrl: data.url } });
+    });
+    await page.locator('header [data-action="open-lib"]').click();
+    await page.locator("#vault:not([hidden])").waitFor();
+    await page.locator("#assets .asset .assetSource").first().waitFor();
+    eq(await page.locator("#assets .asset > a.assetPreview").count(), 1, "素材预览链接保留");
+    page.once("dialog", (dialog) => dialog.accept("https://example.com/hero"));
+    await page.locator('#assets .asset [data-action="edit-library-source"]').first().click();
+    await page.waitForFunction(() => document.querySelector("#assets .asset .assetSource a"));
+    eq(posts[0].root, root, "来源请求带上素材根目录");
+    eq(posts[0].rel, "hero.png", "来源请求带上相对路径");
+    eq(posts[0].url, "https://example.com/hero", "来源网址已规范化");
+    const sourceLink = page.locator("#assets .asset .assetSource a");
+    eq(await sourceLink.getAttribute("href"), "https://example.com/hero", "素材卡片显示可点击来源");
+    eq(await sourceLink.getAttribute("rel"), "noopener noreferrer", "外部链接安全属性");
     page.once("dialog", (dialog) => dialog.accept("javascript:alert(1)"));
-    await page.locator('[data-action="edit-source"][data-node="f1"]').click();
+    await page.locator('#assets .asset [data-action="edit-library-source"]').first().click();
     await page.waitForFunction(() => document.querySelector("#toast")?.textContent.includes("只支持"));
-    eq(
-      await page.evaluate(() => window.telaCanvas.getNode("f1").sourceUrl),
-      "https://example.com/ref?x=1",
-      "危险协议不写入",
-    );
+    eq(posts.length, 1, "危险协议不发送请求");
     page.once("dialog", (dialog) => dialog.accept(""));
-    await page.locator('[data-action="edit-source"][data-node="f1"]').click();
-    await page.waitForFunction(() => window.telaCanvas.getNode("f1").sourceUrl === undefined);
-    eq(await page.locator("#cards .fileNode .fileSource a").count(), 0, "清除后不显示来源链接");
+    await page.locator('#assets .asset [data-action="edit-library-source"]').first().click();
+    await page.locator("#assets .asset .assetSource .sourceAdd").waitFor();
+    eq(posts.length, 2, "清空来源会发送空网址");
+    eq(posts[1].url, "", "清空来源请求");
+    eq(await page.locator("#assets .asset .assetSource a").count(), 0, "清除后不显示来源链接");
   });
 
   await browser.close();
