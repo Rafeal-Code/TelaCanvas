@@ -242,6 +242,45 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         r_trav = await self.main_client.get("/js/../server.py")
         self.assertEqual(r_trav.status, 404)
 
+    async def test_prompt_template_library_roundtrip_and_validation(self) -> None:
+        r_missing = await self.main_client.get("/prompt-templates")
+        self.assertEqual(r_missing.status, 200)
+        self.assertEqual(await r_missing.json(), {"templates": None})
+
+        template = {
+            "id": "custom.one",
+            "name": "我的模板",
+            "category": "自定义",
+            "target": "image",
+            "description": "测试",
+            "text": "A quiet watercolor landscape.",
+            "builtin": False,
+        }
+        r_save = await self.main_client.post(
+            "/prompt-templates",
+            json={"templates": [template]},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_save.status, 200)
+        self.assertEqual((await r_save.json())["templates"], [template])
+        r_load = await self.main_client.get("/prompt-templates")
+        self.assertEqual((await r_load.json())["templates"], [template])
+
+        r_bad = await self.main_client.post(
+            "/prompt-templates",
+            json={"templates": [{**template, "id": "bad id"}]},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_bad.status, 400)
+        r_shape = await self.main_client.post(
+            "/prompt-templates",
+            json={"templates": "not-a-list"},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_shape.status, 400)
+        r_after = await self.main_client.get("/prompt-templates")
+        self.assertEqual((await r_after.json())["templates"], [template])
+
     async def test_lib_and_vault_move_invalidate_cache_in_same_host(self) -> None:
         img = self.lib_dir / "shot.png"
         _write_png(img)

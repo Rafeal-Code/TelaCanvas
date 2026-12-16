@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = frozenset("""
 启动画布.cmd 开启CPU温度.cmd bootstrap.ps1 sensor.ps1 requirements.txt requirements-win.lock
 launch.py server.py host_identity.py process_supervisor.py setup_manager.py system_probe.py
-canvas_backups.py job_receipts.py engine_adapters.py media_cli.py media_workspace.py
+canvas_backups.py job_receipts.py engine_adapters.py media_cli.py media_workspace.py prompt_template_store.py
 media_production.py render_planner.py assets/scene_build.py seed.json 托管工作手册.md
 index.html style.css skins.css nodes.css setup-ui.css shell-ui.css inspector.css icons.js LUCIDE-LICENSE.txt
 js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js js/board-writer.js

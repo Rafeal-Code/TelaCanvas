@@ -793,6 +793,94 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ok(text.startsWith("subject_definitions:") && text.includes("<Subject 1>"), "六段骨架已填入节点");
   });
 
+  await caseRun("提示词模板可新增、搜索、修改、删除并重新载入", async (page) => {
+    let saved = null;
+    const saves = [];
+    await page.route("**/prompt-templates", async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") return route.fulfill({ json: { templates: saved } });
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        saves.push(body);
+        saved = body.templates;
+        return route.fulfill({ json: { templates: saved } });
+      }
+      return route.fulfill({ status: 405, json: { detail: "method not allowed" } });
+    });
+
+    const open = async () => {
+      await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+      await page.locator("#promptTemplates[open]").waitFor();
+      await page.waitForFunction(() => !document.querySelector("#templateNew")?.disabled);
+    };
+    await open();
+    eq(await page.locator("#templateNew").isEnabled(), true, "模板库读取完成后可新建");
+
+    await page.locator("#templateNew").click();
+    await page.locator("#templateEdit[open]").waitFor();
+    await page.locator("#templateEditName").fill("我的水彩模板");
+    await page.locator("#templateEditCategory").fill("我的分类");
+    await page.locator("#templateEditTarget").selectOption("image");
+    await page.locator("#templateEditDescription").fill("用于测试的原创模板");
+    await page.locator("#templateEditText").fill("zebra-moon-937 watercolor landscape with a quiet fox.");
+    await page.locator("#templateEditSave").click();
+    await page.waitForFunction(() => !document.querySelector("#templateEdit")?.open);
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value.startsWith("custom."));
+    eq(saves.length, 1, "新建模板保存一次");
+    const created = saves[0].templates.find((template) => template.name === "我的水彩模板");
+    ok(created && created.id.startsWith("custom."), "自定义模板获得独立 ID");
+    eq(created.target, "image", "新建模板保存适用范围");
+    eq(created.builtin, false, "新建模板标记为自定义");
+    eq(created.category, "我的分类", "新建模板保存分类");
+    eq(created.description, "用于测试的原创模板", "新建模板保存说明");
+    eq(created.text, "zebra-moon-937 watercolor landscape with a quiet fox.", "新建模板保存正文");
+
+    await page.locator("#templateSearch").fill("zebra-moon-937");
+    await page.waitForFunction(() => document.querySelectorAll("#templatePick option").length === 1);
+    eq(await page.locator("#templatePick").inputValue(), created.id, "可按正文关键词查到新模板");
+    await page.locator("#templateEditAction").click();
+    await page.locator("#templateEdit[open]").waitFor();
+    eq(await page.locator("#templateEditName").inputValue(), "我的水彩模板", "编辑模板时带出原内容");
+    await page.locator("#templateEditName").fill("我的水彩模板（已修改）");
+    await page.locator("#templateEditDescription").fill("修改后的说明");
+    await page.locator("#templateEditText").fill("zebra-moon-937 updated watercolor landscape.");
+    await page.locator("#templateEditSave").click();
+    await page.waitForFunction(() => !document.querySelector("#templateEdit")?.open);
+    await page.waitForFunction(() => document.querySelector("#templatePick option:checked")?.textContent.includes("已修改"));
+    eq(saves.length, 2, "修改模板保存一次");
+    const edited = saves[1].templates.find((template) => template.id === created.id);
+    eq(edited.name, "我的水彩模板（已修改）", "修改后的名称已保存");
+    eq(edited.description, "修改后的说明", "修改后的说明已保存");
+    eq(edited.text, "zebra-moon-937 updated watercolor landscape.", "修改后的正文已保存");
+    eq(saves[1].templates.length, saves[0].templates.length, "修改不会改变模板数量");
+
+    await page.locator('#promptTemplates [data-action="close-dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates")?.open);
+    await open();
+    await page.locator("#templateSearch").fill("zebra-moon-937");
+    await page.waitForFunction(() => document.querySelectorAll("#templatePick option").length === 1);
+    eq(await page.locator("#templatePick option").innerText(), "我的水彩模板（已修改）", "重新打开后读取已保存模板");
+    eq(await page.locator("#templatePreview").inputValue(), "zebra-moon-937 updated watercolor landscape.", "重新载入时正文一致");
+
+    await page.locator("#templateSearch").fill("完全不可能匹配的词-xyz");
+    await page.waitForFunction(() => document.querySelector("#templatePick option")?.textContent.includes("没有匹配"));
+    eq(await page.locator("#templatePick").isDisabled(), true, "无匹配时模板下拉禁用");
+    await page.locator("#templateScope").selectOption("all");
+    await page.locator("#templateSearch").fill("六段结构");
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value === "video.reference.six-sections");
+    eq(await page.locator("#templateReplace").isDisabled(), true, "全部模板范围中不适用模板只读");
+    await page.locator("#templateScope").selectOption("target");
+    await page.locator("#templateSearch").fill("zebra-moon-937");
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value.startsWith("custom."));
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator("#templateDelete").click();
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value === "");
+    eq(saves.length, 3, "删除模板保存一次");
+    eq(saves[2].templates.some((template) => template.id === created.id), false, "删除后模板不再进入模板库");
+    ok(saves[2].templates.some((template) => template.id === "image.character.turnaround"), "删除不会影响内置模板");
+  }, { nodes: imageTargetNodes });
+
   await caseRun("图片目标的 AI 扩写仍使用 image 模式", async (page) => {
     let call;
     await page.route("**/tools/config", (route) => route.fulfill({

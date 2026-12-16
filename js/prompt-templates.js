@@ -79,18 +79,40 @@ export const PROMPT_TEMPLATES = Object.freeze([
   },
 ]);
 
-export function findPromptTemplate(id) {
-  return PROMPT_TEMPLATES.find((template) => template.id === id) || null;
+// Editable copies for first-run defaults. The server stores the full list only
+// after the user changes it, leaving future bundled defaults available on reset.
+export function builtinTemplateCatalog() {
+  return PROMPT_TEMPLATES.map((template) => ({ ...template, builtin: true }));
 }
 
-export function templatesForTarget(target, imageCount = 0) {
-  if (!target) return [...PROMPT_TEMPLATES];
+export function findPromptTemplate(id, catalog = PROMPT_TEMPLATES) {
+  return catalog.find((template) => template.id === id) || null;
+}
+
+export function templatesForTarget(target, imageCount = 0, catalog = PROMPT_TEMPLATES) {
+  if (!target) return [...catalog];
   const scope = promptScopeForTarget(target);
   const mode = promptModeForTarget(target, imageCount);
-  return PROMPT_TEMPLATES.filter(
+  return catalog.filter(
     (template) =>
       template.target === scope && (!template.targetMode || template.targetMode === mode),
   );
+}
+
+export function searchPromptTemplates(templates, query) {
+  const terms = String(query || "")
+    .trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean);
+  if (!terms.length) return [...templates];
+  return templates.filter((template) => {
+    const haystack = [template.name, template.category, template.description, template.text]
+      .filter(Boolean)
+      .join("\n")
+      .toLowerCase();
+    return terms.every((term) => haystack.includes(term));
+  });
 }
 
 export function templateText(template, { text = "", pics = 0 } = {}) {

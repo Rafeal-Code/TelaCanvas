@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 
 import {
   PROMPT_TEMPLATES,
+  builtinTemplateCatalog,
   findPromptTemplate,
+  searchPromptTemplates,
   templateText,
   templatesForTarget,
 } from "../../js/prompt-templates.js";
@@ -37,4 +39,34 @@ test("templateText returns still-image captions and builds the six-part draft lo
   assert.match(draft, /<Picture 2>/);
   assert.equal(findPromptTemplate("missing"), null);
   assert.ok(PROMPT_TEMPLATES.some((template) => template.target === "video"));
+});
+
+test("builtinTemplateCatalog returns editable copies without mutating the bundled defaults", () => {
+  const catalog = builtinTemplateCatalog();
+  assert.ok(catalog.length >= 9);
+  assert.ok(catalog.every((template) => template.builtin === true));
+  catalog[0].name = "改过的名字";
+  assert.notEqual(PROMPT_TEMPLATES[0].name, "改过的名字");
+});
+
+test("a custom catalog can add, filter and search user templates", () => {
+  const custom = {
+    id: "custom.fox",
+    name: "水彩狐狸",
+    category: "我的分类",
+    target: "image",
+    description: "雨夜街角的小狐狸",
+    text: "A zebra moon over a quiet watercolor valley.",
+    builtin: false,
+  };
+  const catalog = [...builtinTemplateCatalog(), custom];
+  const image = { k: "image", p: {} };
+  assert.ok(templatesForTarget(image, 0, catalog).some((template) => template.id === custom.id));
+  assert.equal(templatesForTarget({ k: "video", p: {} }, 0, catalog).some((template) => template.id === custom.id), false);
+  assert.deepEqual(searchPromptTemplates(catalog, "水彩 狐狸").map((template) => template.id), [custom.id]);
+  assert.deepEqual(searchPromptTemplates(catalog, "ZEBRA").map((template) => template.id), [custom.id]);
+  assert.deepEqual(searchPromptTemplates(catalog, "我的分类").map((template) => template.id), [custom.id]);
+  assert.deepEqual(searchPromptTemplates(catalog, "找不到的词"), []);
+  assert.equal(searchPromptTemplates(catalog, "").length, catalog.length);
+  assert.equal(findPromptTemplate(custom.id, catalog).name, "水彩狐狸");
 });

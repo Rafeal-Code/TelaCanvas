@@ -130,7 +130,12 @@ import {
 } from "./job-tracker.js";
 import { TAIL_FRAME_AT, addTailFrameAsset, findTailFrameAsset } from "./frame-assets.js";
 import { promptModeForTarget } from "./prompt-format.js";
-import { templateText, templatesForTarget } from "./prompt-templates.js";
+import {
+  builtinTemplateCatalog,
+  searchPromptTemplates,
+  templateText,
+  templatesForTarget,
+} from "./prompt-templates.js";
 import { normalizeSourceUrl } from "./reference-meta.js";
 
 const $ = (s) => document.querySelector(s);
@@ -3735,10 +3740,37 @@ function writePrompt(id) {
   });
 }
 
+let promptTemplateCache = null;
+let promptTemplateRun = 0;
+
+function promptTemplateCacheSet(templates) {
+  promptTemplateCache = templates.map((template) => ({ ...template }));
+  return promptTemplateCache;
+}
+
+function newPromptTemplateId() {
+  let token = "";
+  try {
+    token = globalThis.crypto?.randomUUID?.().replaceAll("-", "").slice(0, 16) || "";
+  } catch {}
+  if (!token) token = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
+  return `custom.${token}`;
+}
+
+async function persistPromptTemplates(templates) {
+  const result = await api("prompt-templates", { templates });
+  if (!result || !Array.isArray(result.templates)) throw new Error("画布服务未返回有效模板库");
+  return promptTemplateCacheSet(result.templates);
+}
+
 function promptTemplate(id) {
   const n = get(id);
   if (!n || n.k !== "text") return;
   const targets = promptTargets(id);
+  const run = ++promptTemplateRun;
+  let catalog = promptTemplateCache ? promptTemplateCache.map((template) => ({ ...template })) : builtinTemplateCatalog();
+  let storeReady = false;
+  let storeMessage = "";
   const d = modalStart(
     "promptTemplates",
     "提示词模板",
@@ -3755,36 +3787,87 @@ function promptTemplate(id) {
           )}</select>`
         : "<small>当前提示词尚未连接生成节点，显示全部模板。</small>"
     }</div>
+    <div class="row templateSearchRow"><input id="templateSearch" type="search" placeholder="搜索名称、分类、说明或正文" aria-label="搜索提示词模板"><select id="templateScope" aria-label="模板范围"><option value="target">当前目标</option><option value="all">全部模板</option></select><button id="templateNew" type="button">新建模板</button></div>
     <div class="row"><select id="templatePick" aria-label="选择提示词模板"></select></div>
     <small id="templateInfo"></small>
     <textarea id="templatePreview" rows="11" aria-label="模板正文"></textarea>
-    <div class="row"><button id="templateReplace">替换正文</button><button id="templateAppend">追加到末尾</button></div>`,
+    <div class="row"><button id="templateReplace">替换正文</button><button id="templateAppend">追加到末尾</button></div>
+    <div class="row templateManageRow"><button id="templateEditAction" type="button">编辑当前模板</button><button id="templateDelete" type="button">删除当前模板</button><span class="sp"></span><button id="templateReset" type="button">恢复内置模板</button></div>
+    <small id="templateStoreState" role="status">正在读取模板库…</small>`,
   );
   const target = d.querySelector("#templateTarget");
   const pick = d.querySelector("#templatePick");
   const preview = d.querySelector("#templatePreview");
   const info = d.querySelector("#templateInfo");
+  const search = d.querySelector("#templateSearch");
+  const scope = d.querySelector("#templateScope");
+  const newButton = d.querySelector("#templateNew");
+  const editButton = d.querySelector("#templateEditAction");
+  const deleteButton = d.querySelector("#templateDelete");
+  const resetButton = d.querySelector("#templateReset");
+  const replaceButton = d.querySelector("#templateReplace");
+  const appendButton = d.querySelector("#templateAppend");
+  const storeState = d.querySelector("#templateStoreState");
   let list = [];
   const currentTarget = () => (target?.value ? get(target.value) : null);
   const currentPics = () => {
     const t = currentTarget();
     return t ? imagesForNode(store.current, t) : [];
   };
+  const selectedTemplate = () => catalog.find((template) => template.id === pick.value) || null;
+  const updateManage = () => {
+    const hasSelection = Boolean(selectedTemplate());
+    newButton.disabled = !storeReady;
+    editButton.disabled = !storeReady || !hasSelection;
+    deleteButton.disabled = !storeReady || !hasSelection;
+    resetButton.disabled = !storeReady;
+  };
+  const syncStoreState = () => {
+    storeState.textContent = storeMessage || (storeReady ? "模板保存在本机；内置模板可随时恢复。" : "正在读取模板库…");
+    updateManage();
+  };
   const refreshPreview = () => {
     const template = list.find((item) => item.id === pick.value);
+    if (!template) {
+      preview.value = "";
+      preview.readOnly = false;
+      info.textContent = "";
+      replaceButton.disabled = appendButton.disabled = true;
+      updateManage();
+      return;
+    }
     preview.value = templateText(template, { text: n.text || "", pics: currentPics().length });
-    info.textContent = template
-      ? `${template.target === "image" ? "图片模板" : "视频模板"} · ${template.description || ""}`
-      : "";
+    const t = currentTarget();
+    const applies = !t || templatesForTarget(t, currentPics().length, catalog).some((item) => item.id === template.id);
+    const details = [
+      template.target === "image" ? "图片模板" : "视频模板",
+      template.category,
+      template.builtin ? "内置" : "自定义",
+      template.description,
+    ].filter(Boolean);
+    if (!applies) details.push("不适用于当前目标，仅可查看或编辑");
+    info.textContent = details.join(" · ");
+    preview.readOnly = !applies;
+    replaceButton.disabled = appendButton.disabled = !applies;
+    updateManage();
   };
   const refreshList = (preferred = "") => {
     const t = currentTarget();
-    list = templatesForTarget(t, currentPics().length);
+    const applicable = templatesForTarget(t, currentPics().length, catalog);
+    const base = scope.value === "all" ? catalog : applicable;
+    list = searchPromptTemplates(base, search.value);
+    const wanted = preferred || pick.value || list[0]?.id;
     if (!list.length) {
-      pick.innerHTML = '<option value="">当前目标暂无可用模板</option>';
+      const query = search.value.trim();
+      pick.innerHTML = `<option value="">${query ? "没有匹配的模板" : "当前范围暂无模板"}</option>`;
       pick.disabled = true;
       preview.value = "";
-      info.textContent = "视频六段模板仅用于多参考视频目标";
+      preview.readOnly = false;
+      info.textContent = query
+        ? "没有匹配的模板，可换个关键词或新建模板。"
+        : "当前范围暂无模板，可切换范围或新建模板。";
+      replaceButton.disabled = appendButton.disabled = true;
+      updateManage();
       return;
     }
     pick.disabled = false;
@@ -3799,14 +3882,9 @@ function promptTemplate(id) {
           `<optgroup label="${esc(category)}">${items.map((template) => `<option value="${esc(template.id)}">${esc(template.name)}</option>`).join("")}</optgroup>`,
       )
       .join("");
-    pick.value = list.some((template) => template.id === preferred)
-      ? preferred
-      : list[0].id;
+    pick.value = list.some((template) => template.id === wanted) ? wanted : list[0].id;
     refreshPreview();
   };
-  if (target) target.addEventListener("change", () => refreshList());
-  pick.addEventListener("change", refreshPreview);
-  refreshList();
   const apply = (append) => {
     const value = preview.value.trim();
     if (!value) return;
@@ -3817,8 +3895,166 @@ function promptTemplate(id) {
     d.close();
     toast(append ? "已将模板追加到提示词末尾" : "已将模板写入提示词");
   };
-  d.querySelector("#templateReplace").addEventListener("click", () => apply(false));
-  d.querySelector("#templateAppend").addEventListener("click", () => apply(true));
+  const openEditor = (existing = null) => {
+    if (!storeReady) return;
+    const editing = Boolean(existing);
+    const builder = existing?.builder === "sixPart";
+    const t = currentTarget();
+    const initialTarget = existing?.target || (t?.k === "video" ? "video" : "image");
+    const categories = [...new Set(catalog.map((template) => template.category).filter(Boolean))];
+    const e = modalStart(
+      "templateEdit",
+      editing ? "编辑模板" : "新建模板",
+      `<form id="templateEditForm" class="templateEditForm">
+        <label for="templateEditName">名称</label>
+        <input id="templateEditName" maxlength="80" required value="${esc(existing?.name || "")}" placeholder="例如：我的水彩风格">
+        <div class="row"><div><label for="templateEditCategory">分类</label><input id="templateEditCategory" maxlength="40" list="templateEditCategories" value="${esc(existing?.category || "自定义")}"></div><div><label for="templateEditTarget">适用范围</label><select id="templateEditTarget" ${builder ? "disabled" : ""}><option value="image" ${initialTarget === "image" ? "selected" : ""}>图片</option><option value="video" ${initialTarget === "video" ? "selected" : ""}>视频</option></select></div></div>
+        <label for="templateEditDescription">说明（可选）</label>
+        <input id="templateEditDescription" maxlength="300" value="${esc(existing?.description || "")}" placeholder="这个模板适合什么场景">
+        <label for="templateEditText">模板正文</label>
+        <textarea id="templateEditText" rows="12" maxlength="20000" ${builder ? 'disabled placeholder="六段结构由当前提示词动态生成，不需要手动填写正文。"' : ""}>${esc(existing?.text || "")}</textarea>
+        <small id="templateEditHelp">${builder ? "六段结构由当前提示词动态生成，只能修改名称、分类和说明。" : "正文会保存到本机模板库；模板只是文本，不调用模型，也不改动已有提示词。"}</small>
+        <small id="templateEditState" role="status"></small>
+        <div class="row"><button type="button" data-action="close-dialog">取消</button><button type="submit" id="templateEditSave" class="dark">保存模板</button></div>
+      </form>
+      <datalist id="templateEditCategories">${categories.map((category) => `<option value="${esc(category)}"></option>`).join("")}</datalist>`,
+    );
+    const nameInput = e.querySelector("#templateEditName");
+    const categoryInput = e.querySelector("#templateEditCategory");
+    const targetInput = e.querySelector("#templateEditTarget");
+    const descriptionInput = e.querySelector("#templateEditDescription");
+    const textInput = e.querySelector("#templateEditText");
+    const state = e.querySelector("#templateEditState");
+    const saveButton = e.querySelector("#templateEditSave");
+    const form = e.querySelector("#templateEditForm");
+    nameInput.focus();
+    nameInput.select();
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const name = nameInput.value.trim();
+      const category = categoryInput.value.trim() || "自定义";
+      const description = descriptionInput.value.trim();
+      const text = textInput.value.trim();
+      const targetValue = builder ? "video" : targetInput.value;
+      if (!name) {
+        state.textContent = "请输入模板名称";
+        nameInput.focus();
+        return;
+      }
+      if (!builder && !text) {
+        state.textContent = "请输入模板正文";
+        textInput.focus();
+        return;
+      }
+      if (!["image", "video"].includes(targetValue)) {
+        state.textContent = "请选择适用范围";
+        return;
+      }
+      const id = existing?.id || newPromptTemplateId();
+      const edited = {
+        ...(existing || {}),
+        id,
+        name,
+        category,
+        target: targetValue,
+        description,
+        text: builder ? "" : text,
+        builtin: existing?.builtin === true,
+      };
+      if (builder) {
+        edited.builder = "sixPart";
+        edited.targetMode = "video_multiref";
+      } else if (targetValue === "video" && existing?.targetMode === "video_multiref") {
+        edited.targetMode = "video_multiref";
+      } else {
+        delete edited.targetMode;
+        delete edited.builder;
+      }
+      const candidate = editing ? catalog.map((template) => (template.id === id ? edited : template)) : [...catalog, edited];
+      saveButton.disabled = true;
+      state.textContent = "正在保存…";
+      try {
+        catalog = await persistPromptTemplates(candidate);
+        storeReady = true;
+        storeMessage = "";
+        if (e.open) e.close();
+        if (!d.open) return;
+        refreshList(id);
+        syncStoreState();
+        toast(editing ? "已保存模板修改" : "已新建模板");
+      } catch (error) {
+        state.textContent = "保存失败：" + (error?.message || "请检查画布服务");
+        saveButton.disabled = false;
+      }
+    });
+  };
+  if (target) target.addEventListener("change", () => refreshList(pick.value));
+  pick.addEventListener("change", refreshPreview);
+  search.addEventListener("input", () => refreshList(pick.value));
+  scope.addEventListener("change", () => refreshList(pick.value));
+  newButton.addEventListener("click", () => openEditor());
+  editButton.addEventListener("click", () => {
+    const template = selectedTemplate();
+    if (template) openEditor(template);
+  });
+  deleteButton.addEventListener("click", async () => {
+    const template = selectedTemplate();
+    if (!template || !storeReady) return;
+    if (!confirm(`删除模板「${template.name}」？\n\n内置模板可以通过「恢复内置模板」找回。`)) return;
+    try {
+      catalog = await persistPromptTemplates(catalog.filter((item) => item.id !== template.id));
+      storeMessage = "";
+      refreshList("");
+      syncStoreState();
+      toast("已删除模板");
+    } catch (error) {
+      storeMessage = "删除失败：" + (error?.message || "请检查画布服务");
+      syncStoreState();
+    }
+  });
+  resetButton.addEventListener("click", async () => {
+    if (!storeReady) return;
+    if (!confirm("恢复内置模板？内置模板的内容会恢复默认；你新建的模板会保留。")) return;
+    const custom = catalog.filter((template) => !template.builtin);
+    try {
+      catalog = await persistPromptTemplates([...builtinTemplateCatalog(), ...custom]);
+      storeMessage = "";
+      refreshList(pick.value);
+      syncStoreState();
+      toast("已恢复内置模板");
+    } catch (error) {
+      storeMessage = "恢复失败：" + (error?.message || "请检查画布服务");
+      syncStoreState();
+    }
+  });
+  replaceButton.addEventListener("click", () => apply(false));
+  appendButton.addEventListener("click", () => apply(true));
+  refreshList();
+  syncStoreState();
+  void (async () => {
+    try {
+      const result = await api("prompt-templates");
+      if (!result || !(result.templates === null || Array.isArray(result.templates))) {
+        throw new Error("画布服务未返回有效模板库");
+      }
+      const next = result.templates === null ? builtinTemplateCatalog() : result.templates;
+      if (run !== promptTemplateRun) return;
+      promptTemplateCacheSet(next);
+      catalog = next.map((template) => ({ ...template }));
+      storeReady = true;
+      storeMessage = "";
+      if (!d.open) return;
+      refreshList(pick.value);
+      syncStoreState();
+    } catch (error) {
+      if (run !== promptTemplateRun) return;
+      storeReady = false;
+      storeMessage = `无法读取模板库：${error?.message || "请检查画布服务"}。${
+        promptTemplateCache ? "当前显示上次读取的模板" : "当前仅能使用内置模板"
+      }，编辑功能暂不可用。`;
+      if (d.open) syncStoreState();
+    }
+  })();
 }
 
 // ---------- Hardware Monitor ----------

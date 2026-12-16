@@ -32,6 +32,7 @@ from media_workspace import (
     media_digest,
 )
 from process_supervisor import ProcessSupervisor
+from prompt_template_store import PromptTemplateStore
 from render_planner import RenderPlanner
 from setup_manager import SetupManager
 from system_probe import SystemProbe
@@ -98,6 +99,7 @@ class CanvasHost:
         self.probe = probe or SystemProbe(self.here)
         self.cli = cli or MediaCLI()
         self.workspace = workspace or MediaWorkspace(self.here, self.root, cli=self.cli)
+        self.prompt_template_store = PromptTemplateStore(self.here)
         self.production = MediaProduction(self.workspace, self.cli)
         self.supervisor = supervisor or ProcessSupervisor(
             self.here, self.root, probe=self.probe
@@ -507,6 +509,26 @@ class CanvasHost:
 
     # ---------- Production / Director Routes (/prod/*) ----------
 
+    async def handle_prompt_templates(self, request: web.Request) -> web.Response:
+        if request.method == "GET":
+            try:
+                templates = await asyncio.to_thread(self.prompt_template_store.load)
+            except ValueError as exc:
+                return web.json_response({"detail": str(exc)}, status=400)
+            return web.json_response({"templates": templates})
+        if request.method != "POST":
+            raise web.HTTPMethodNotAllowed(request.method, {"GET", "POST"})
+        try:
+            payload = await request.json()
+            if not isinstance(payload, dict) or "templates" not in payload:
+                raise ValueError("请提供模板列表")
+            saved = await asyncio.to_thread(
+                self.prompt_template_store.save, payload["templates"]
+            )
+            return web.json_response({"templates": saved})
+        except ValueError as exc:
+            return web.json_response({"detail": str(exc)}, status=400)
+
     async def handle_prod(self, request: web.Request) -> web.StreamResponse:
         sub = request.path[len("/prod") :]
         try:
@@ -673,6 +695,7 @@ class CanvasHost:
         app.router.add_route("*", "/vault/{tail:.*}", self.handle_vault)
         app.router.add_route("*", "/seed/{tail:.*}", self.handle_seed)
         app.router.add_route("*", "/tools/{tail:.*}", self.handle_tools)
+        app.router.add_route("*", "/prompt-templates", self.handle_prompt_templates)
         app.router.add_route("*", "/prod/{tail:.*}", self.handle_prod)
         app.router.add_get("/{path:.*}", self.handle_static)
         return app

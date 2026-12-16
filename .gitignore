@@ -16,6 +16,7 @@ cpu.txt
 sensor-error.txt
 libraries.json
 library-links.json
+prompt-templates.json
 studio_config.json
 
 *.starting

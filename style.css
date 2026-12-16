@@ -1382,18 +1382,75 @@ dialog small {
   border-radius: 10px;
 }
 #writer,
-#promptTemplates {
+#promptTemplates,
+#templateEdit {
   width: min(740px, 96vw);
 }
 #writer textarea,
-#promptTemplates textarea {
+#promptTemplates textarea,
+#templateEdit textarea {
   margin: 8px 0;
   font-size: 1em;
   line-height: 1.7;
 }
 #writer .row,
-#promptTemplates .row {
+#promptTemplates .row,
+#templateEdit .row {
   margin-top: 12px;
+}
+#promptTemplates #templateInfo,
+#promptTemplates #templateStoreState,
+#templateEdit #templateEditHelp,
+#templateEdit #templateEditState {
+  display: block;
+  margin-top: 8px;
+  color: var(--mut);
+  line-height: 1.55;
+}
+#promptTemplates .templateSearchRow input {
+  flex: 1;
+  min-width: 0;
+}
+#promptTemplates .templateSearchRow select,
+#promptTemplates .templateSearchRow button {
+  flex: none;
+}
+#promptTemplates .templateSearchRow select {
+  width: auto;
+}
+#promptTemplates .templateSearchRow button,
+#promptTemplates .templateManageRow button {
+  padding: var(--space-1) var(--space-2);
+  border: thin solid var(--surface-edge);
+  border-radius: var(--radius-ctrl);
+  background: var(--sheet);
+  box-shadow: var(--control-shadow);
+}
+#promptTemplates .templateSearchRow button:hover:not(:disabled),
+#promptTemplates .templateManageRow button:hover:not(:disabled) {
+  background: var(--selected);
+}
+#promptTemplates .templateManageRow {
+  flex-wrap: wrap;
+}
+#promptTemplates .templateManageRow .sp {
+  flex: 1;
+}
+#templateEdit .templateEditForm label {
+  margin-top: 10px;
+}
+#templateEdit .templateEditForm > label:first-child {
+  margin-top: 0;
+}
+#templateEdit .templateEditForm .row {
+  align-items: flex-end;
+}
+#templateEdit .templateEditForm .row > div {
+  flex: 1;
+  min-width: 0;
+}
+#templateEdit textarea:disabled {
+  opacity: 0.65;
 }
 #monitor {
   position: fixed;
