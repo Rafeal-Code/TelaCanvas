@@ -24,10 +24,10 @@ vendor/liquid.js vendor/icons.js vendor/LIQUID-GLASS-LICENSE.txt vendor/UI-LICEN
 index.html
 styles/style.css styles/skins.css styles/nodes.css styles/setup-ui.css styles/shell-ui.css styles/inspector.css styles/liquid.css
 js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js
-js/card-renderer.js js/consistency.js js/director-batch.js js/director.js js/engines.js
+js/card-renderer.js js/collection.js js/consistency.js js/director-batch.js js/director.js js/engines.js
 js/history.js js/inspector.js js/job-lifecycle.js js/media-import.js
 js/panel-controllers.js js/persistence.js js/post-production.js js/review.js js/setup-view.js js/snapshots.js
-js/take-compare.js js/takes.js js/voice.js js/wires.js
+js/storyboard.js js/take-compare.js js/takes.js js/voice.js js/wires.js js/workflows.js
 mie-template/app/server.py
 mie-template/custom_nodes/MieTela-H3Upscale/LICENSE
 mie-template/custom_nodes/MieTela-H3Upscale/__init__.py
