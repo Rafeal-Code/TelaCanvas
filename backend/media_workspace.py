@@ -790,36 +790,181 @@ class MediaWorkspace:
 
     # ---------- Trash Archive & Production Catalog ----------
 
+    def _trash_id(self, raw: object) -> str:
+        key = str(raw)
+        if not re.fullmatch(r"[a-f0-9]{32}", key):
+            raise ValueError("无效记录")
+        return key
+
+    # Older archives stored the bare original path; newer ones store a JSON
+    # record with the task and source that produced it. Read both.
+    def _trash_meta(self, meta: Path) -> dict[str, object]:
+        try:
+            raw = meta.read_text(encoding="utf-8").strip()
+        except OSError:
+            raise ValueError("无效记录")
+        if raw.startswith("{"):
+            try:
+                data = json.loads(raw)
+            except ValueError:
+                data = {}
+            return {
+                "path": str(data.get("path") or ""),
+                "taskId": str(data.get("taskId") or data.get("task") or ""),
+                "source": str(data.get("source") or ""),
+            }
+        return {"path": raw, "taskId": "", "source": ""}
+
+    def _write_trash_meta(self, meta: Path, data: dict[str, object]) -> None:
+        meta.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+
+    def _trash_payload(self, meta: Path, original: str) -> Path:
+        return meta.with_suffix(Path(original).suffix)
+
+    @property
+    def _purged_file(self) -> Path:
+        return self.trash_dir / ".purged.json"
+
+    def _read_purged(self) -> list[str]:
+        try:
+            data = json.loads(self._purged_file.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return []
+        return [str(x) for x in data] if isinstance(data, list) else []
+
+    # Permanently deleted files leave a tombstone so history rows can show the
+    # asset as gone instead of silently dropping it.
+    def _add_purged(self, paths: list[str]) -> None:
+        existing = self._read_purged()
+        seen = {str(p).replace("\\", "/").lower() for p in existing}
+        changed = False
+        for raw in paths:
+            path = str(raw or "")
+            key = path.replace("\\", "/").lower()
+            if path and key not in seen:
+                existing.append(path)
+                seen.add(key)
+                changed = True
+        if not changed:
+            return
+        self.trash_dir.mkdir(exist_ok=True)
+        tmp = self._purged_file.with_suffix(".tmp")
+        tmp.write_text(json.dumps(existing, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, self._purged_file)
+
+    def _restore_trash(self, raw: object) -> dict[str, object]:
+        key_str = self._trash_id(raw)
+        meta = self.trash_dir / (key_str + ".json")
+        if not meta.is_file():
+            raise ValueError("无效记录")
+        info = self._trash_meta(meta)
+        original = str(info["path"])
+        dest = self.resolve_generated_source(original, exists=False)
+        if dest.exists():
+            raise ValueError("原位置已有文件，未覆盖")
+        payload_file = self._trash_payload(meta, original)
+        if not payload_file.is_file():
+            raise ValueError("回收区文件不存在")
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        payload_file.rename(dest)
+        meta.unlink()
+        self.invalidate_cache_for_path(dest)
+        return {"id": key_str, **info}
+
+    def _purge_trash(self, raw: object) -> dict[str, object]:
+        key_str = self._trash_id(raw)
+        meta = self.trash_dir / (key_str + ".json")
+        if not meta.is_file():
+            raise ValueError("无效记录")
+        info = self._trash_meta(meta)
+        original = str(info["path"])
+        payload_file = self._trash_payload(meta, original)
+        if payload_file.is_file():
+            payload_file.unlink()
+        else:
+            for candidate in self.trash_dir.glob(key_str + ".*"):
+                if candidate.is_file() and candidate.suffix.lower() != ".json":
+                    candidate.unlink(missing_ok=True)
+        meta.unlink(missing_ok=True)
+        if original:
+            self._add_purged([original])
+        return {"id": key_str, **info}
+
+    def _archive_trash(self, item: object) -> dict[str, object]:
+        if isinstance(item, str):
+            raw_path, task_id, source = item, "", ""
+        elif isinstance(item, dict):
+            raw_path = str(item.get("path") or "")
+            task_id = str(item.get("taskId") or item.get("task") or "")
+            source = str(item.get("source") or "")
+        else:
+            raise ValueError("无效记录")
+        src = self.resolve_generated_source(raw_path, exists=False)
+        info = {"path": str(src), "taskId": task_id, "source": source}
+        if not src.is_file():
+            self._add_purged([str(src)])
+            return {**info, "missing": True}
+        meta = self.trash_dir / (uuid.uuid4().hex + ".json")
+        self._write_trash_meta(meta, info)
+        try:
+            src.rename(self._trash_payload(meta, str(src)))
+        except Exception:
+            meta.unlink(missing_ok=True)
+            raise
+        self.invalidate_cache_for_path(src)
+        return {**info, "id": meta.stem}
+
     def archive_or_restore(self, payload: dict[str, object]) -> dict[str, object]:
         with self._lock:
             self.trash_dir.mkdir(exist_ok=True)
-            restore_key = payload.get("restore")
-            if restore_key:
-                key_str = str(restore_key)
-                if not re.fullmatch(r"[a-f0-9]{32}", key_str):
+            if "purge" in payload:
+                keys = payload["purge"]
+                if not isinstance(keys, list):
+                    return {"purged": [self._purge_trash(keys)]}
+                purged: list[dict[str, object]] = []
+                errors: list[dict[str, object]] = []
+                for key in keys:
+                    try:
+                        purged.append(self._purge_trash(key))
+                    except Exception as exc:  # noqa: BLE001 — one bad key must not block the rest
+                        errors.append({"id": key, "error": str(exc)})
+                return {"purged": purged, "errors": errors}
+            if "restore" in payload:
+                keys = payload["restore"]
+                if not isinstance(keys, list):
+                    return {"restored": [self._restore_trash(keys)]}
+                restored: list[dict[str, object]] = []
+                errors: list[dict[str, object]] = []
+                for key in keys:
+                    try:
+                        restored.append(self._restore_trash(key))
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append({"id": key, "error": str(exc)})
+                return {"restored": restored, "errors": errors}
+            if "items" in payload:
+                items = payload.get("items")
+                if not isinstance(items, list) or not items:
                     raise ValueError("无效记录")
-                meta = self.trash_dir / (key_str + ".json")
-                if not meta.is_file():
-                    raise ValueError("无效记录")
-                dest = self.resolve_generated_source(meta.read_text(encoding="utf8"), exists=False)
-                if dest.exists():
-                    raise ValueError("原位置已有文件，未覆盖")
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                meta.with_suffix(dest.suffix).rename(dest)
-                meta.unlink()
-                self.invalidate_cache_for_path(dest)
-                return {}
-
-            src = self.resolve_generated_source(str(payload.get("path") or ""), exists=True)
-            meta = self.trash_dir / (uuid.uuid4().hex + ".json")
-            meta.write_text(str(src), encoding="utf8")
-            try:
-                src.rename(meta.with_suffix(src.suffix))
-            except Exception:
-                meta.unlink(missing_ok=True)
-                raise
-            self.invalidate_cache_for_path(src)
-            return {}
+                moved: list[dict[str, object]] = []
+                missing: list[dict[str, object]] = []
+                errors: list[dict[str, object]] = []
+                for item in items:
+                    try:
+                        result = self._archive_trash(item)
+                    except Exception as exc:  # noqa: BLE001
+                        errors.append({
+                            "path": item.get("path") if isinstance(item, dict) else str(item),
+                            "error": str(exc),
+                        })
+                        continue
+                    (missing if result.get("missing") else moved).append(result)
+                return {"moved": moved, "missing": missing, "errors": errors}
+            result = self._archive_trash({
+                "path": payload.get("path") or "",
+                "taskId": payload.get("taskId") or "",
+                "source": payload.get("source") or "",
+            })
+            return {} if not result.get("missing") else {"missing": [result]}
 
     def production_catalog(self) -> dict[str, object]:
         items: list[dict[str, str]] = []
@@ -836,11 +981,43 @@ class MediaWorkspace:
                             "url": self.movie_url(p.name, bucket=label),
                         }
                     )
-        trash_items = [
-            {"id": p.stem, "path": p.read_text(encoding="utf8")}
-            for p in (self.trash_dir.glob("*.json") if self.trash_dir.exists() else ())
-        ]
-        return {"items": items, "trash": trash_items}
+        trash_items: list[dict[str, str]] = []
+        for meta in (self.trash_dir.glob("*.json") if self.trash_dir.exists() else ()):
+            if meta.name.startswith(".") or not meta.is_file():
+                continue
+            try:
+                info = self._trash_meta(meta)
+            except ValueError:
+                continue
+            original = str(info["path"])
+            payload_file = self._trash_payload(meta, original)
+            trash_items.append(
+                {
+                    "id": meta.stem,
+                    **info,
+                    "name": Path(original).name,
+                    "ext": payload_file.suffix.lower(),
+                    "url": self.trash_url(meta.stem, payload_file.suffix) if payload_file.is_file() else "",
+                }
+            )
+        trash_items.sort(key=lambda item: str(item.get("name") or ""))
+        return {"items": items, "trash": trash_items, "purged": self._read_purged()}
+
+    # Trash previews go through /prod so the browser never sees a raw path.
+    def resolve_trash_file(self, key: str) -> Path:
+        clean = Path(key).name
+        if clean != key or not re.fullmatch(r"[a-f0-9]{32}\.[a-z0-9]+", clean, re.IGNORECASE):
+            raise ValueError("无效记录")
+        file = self.trash_dir / clean.lower()
+        if not file.is_file():
+            file = self.trash_dir / clean
+        if not file.is_file():
+            raise ValueError("回收区文件不存在")
+        return file
+
+    @staticmethod
+    def trash_url(key: str, suffix: str) -> str:
+        return "/prod/trashfile/" + quote(f"{key}{suffix}".lower(), safe="")
 
     # ---------- Story Reference Material Preparation ----------
 

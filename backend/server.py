@@ -542,6 +542,11 @@ class CanvasHost:
                 response.content_type = self.workspace.subtitle_content_type(subtitle)
                 response.charset = "utf-8"
                 return response
+            if sub.startswith("/trashfile/"):
+                trashed = await asyncio.to_thread(
+                    self.workspace.resolve_trash_file, sub[len("/trashfile/") :]
+                )
+                return web.FileResponse(trashed)
             if request.method != "POST":
                 raise ValueError("无效操作")
             payload = await request.json()
