@@ -102,6 +102,24 @@ test("新画布创作台只连分镜节点，旧画布保留既有素材连线",
   assert.equal(connectionRule(strict, file, story).ok, true, "已有连线允许移除");
 });
 
+test("剧本卡是托管卡，任何方向都不参与自由连线", () => {
+  const story = createNode("story", 0, 0);
+  const card = createNode("script", 0, 0);
+  card.owner = story.id;
+  const video = createNode("video", 0, 0);
+  const board = { storyStrict: true, nodes: [story, card, video] };
+  for (const [from, to] of [
+    [video, card],
+    [card, video],
+    [story, card],
+    [card, story],
+  ]) {
+    const rule = connectionRule(board, from, to);
+    assert.equal(rule.ok, false);
+    assert.match(rule.reason, /剧本卡.*托管卡/);
+  }
+});
+
 test("computeLayout handles DAGs and tolerates malformed cycles without stack overflow", () => {
   const a = createNode("text", 0, 0);
   const b = createNode("video", 0, 0, [a.id]);

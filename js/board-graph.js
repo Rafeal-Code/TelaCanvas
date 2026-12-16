@@ -1,6 +1,6 @@
 // Zero-DOM Deep Board Graph, Resolution Math, Prompt Helpers & Theme Validation Module.
 
-const SPECIAL_KINDS = new Set(["story", "cut", "scene", "shotset"]);
+const SPECIAL_KINDS = new Set(["story", "script", "cut", "scene", "shotset"]);
 
 export const NODE_NAMES = {
   text: "提示词",
@@ -13,6 +13,7 @@ export const NODE_NAMES = {
   upscale: "Tela 超分辨率",
   seedvr: "SeedVR2 · 视频超分",
   story: "AI 创作",
+  script: "剧本卡",
   shotset: "分镜集合",
   scene: "场景搭建",
   cut: "剪辑台",
@@ -20,6 +21,7 @@ export const NODE_NAMES = {
 
 export const NODE_GLYPHS = {
   story: "notebook-pen",
+  script: "notebook-pen",
   shotset: "gallery-vertical",
   scene: "box",
   cut: "scissors",
@@ -316,6 +318,9 @@ export function storyStrictOf(board) {
 // is always allowed so nobody gets stuck with an old link.
 export function connectionRule(board, fromNode, toNode) {
   if (!fromNode || !toNode) return { ok: false, reason: "连接失败，请重试" };
+  if (fromNode.k === "script" || toNode.k === "script") {
+    return { ok: false, reason: "剧本卡是托管卡：归属创作台，不参与自由连线" };
+  }
   const linked = (toNode.links || []).includes(fromNode.id);
   if (!linked && toNode.k === "story" && storyStrictOf(board)) {
     return {

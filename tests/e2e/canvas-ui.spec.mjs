@@ -52,6 +52,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     nodes = baseNodes(),
     zoom = 0.86,
     prefs = {},
+    setup = null,
   } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "zh-CN" });
     const page = await context.newPage();
@@ -70,6 +71,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       },
       { nodes, theme, prefs },
     );
+    if (setup) await setup(page, base);
     await page.goto(base + "/", { waitUntil: "networkidle" });
     await page.waitForTimeout(600);
     if (zoom !== 0.86) {
@@ -1157,6 +1159,123 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     );
   }, {
     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] }],
+  });
+
+  await caseRun("空创作台只显示使用手册、对话和素材接口", async (page) => {
+    await page.locator("#story .deskSkeleton").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .prepTabs").count(), 0, "不显示剧本/分镜/素材页签");
+    eq(await page.locator("#story .shotTable").count(), 0, "空态不显示分镜表");
+    eq(await page.locator("#story .materialGaps").count(), 0, "空态不显示素材缺口");
+    eq(await page.locator("#story .scriptCard").count(), 0, "还没有剧本卡");
+    ok((await page.locator("#story .deskManual summary").innerText()).includes("使用手册"), "顶部有使用手册入口");
+    await page.locator("#story .deskManual summary").click();
+    ok((await page.locator("#story .deskManual").innerText()).includes("拖到画布"), "手册展开为静态说明");
+    eq(await page.locator('#story [data-input="desk-chat"]').count(), 1, "有对话输入框");
+    const materials = await page.locator("#story .deskMaterials button").allInnerTexts();
+    eq(materials.join("/"), "图像/视频/音频/文本", "素材接口一排四类");
+    eq(await page.locator('#story [data-work="auto"]').count(), 0, "空态不出现托管入口");
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskInput: "" }],
+  });
+
+  await caseRun("对话生成剧本卡，失败重试保留输入", async (page) => {
+    const prompt = "雨夜站台，男人在列车进站前找回丢失的车票，30 秒。";
+    await page.locator('#story [data-input="desk-chat"]').fill(prompt);
+    await page.locator('#story [data-action="desk-send"]').click();
+    await page.locator("#story .deskError").waitFor({ timeout: 10000 });
+    ok((await page.locator("#story .deskError").innerText()).includes("重试"), "失败给出重试入口");
+    eq(await page.locator('#story [data-input="desk-chat"]').inputValue(), prompt, "失败后输入不丢");
+    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
+    ok((await page.locator("#story .scriptBody").innerText()).includes("还没有正文"), "剧本卡先占位");
+    await page.locator('#story [data-action="desk-retry"]').click();
+    await page.waitForFunction(
+      () => document.querySelector("#story .scriptBody")?.textContent.includes("林默"),
+      undefined,
+      { timeout: 10000 },
+    );
+    await page.waitForTimeout(300);
+    eq(await page.locator("#story .deskError").count(), 0, "重试成功后清掉错误");
+    ok((await page.locator("#story .scriptBody").innerText()).includes("雨夜站台"), "阅读显示剧本正文");
+    eq(await page.locator('#story [data-action="script-next"]').count(), 2, "给出两个快捷入口");
+    eq(await page.locator('#story .scriptCard[data-docked="desk"]').count(), 1, "剧本卡放在台内");
+    eq(await page.locator('#story [data-input="desk-chat"]').inputValue(), "", "成功后清空输入");
+    const saved = await page.evaluate(() => {
+      const n = window.telaCanvas.getBoard().nodes.find((x) => x.id === "story");
+      return { script: n.script, busy: n.deskBusy, job: n.job, links: n.links.length };
+    });
+    ok(saved.script.includes("雨夜站台"), "正文写回 story.script");
+    eq(saved.busy, false, "生成完成后解除忙碌");
+    eq(saved.job, undefined, "不自动入队");
+    eq(saved.links, 0, "空态没有额外连线");
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskInput: "" }],
+    setup: async (page, base) => {
+      let calls = 0;
+      await page.route(base + "/tools/config", (route) =>
+        route.fulfill({ json: { base, model: "local-test", hasKey: false } }));
+      await page.route(base + "/prod/ai", (route) => {
+        calls += 1;
+        return route.fulfill({
+          json: calls === 1
+            ? { text: "这次先不按分类返回。" }
+            : { text: JSON.stringify({ script: "雨夜站台，林默在列车进站前找回丢失的车票。", inventory: "暂无", missing: "暂无" }) },
+        });
+      });
+    },
+  });
+
+  await caseRun("剧本卡阅读/编辑/保存，放到画布后收回", async (page) => {
+    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .scriptBody").innerText(), "第一版正文", "阅读只显示正文");
+    eq(await page.locator("#story .scriptCard textarea").count(), 0, "阅读模式没有编辑框");
+    await page.locator('#story [data-action="script-next"][data-arg="self"]').click();
+    const editor = page.locator('#story [data-input="script-draft"]');
+    await editor.waitFor({ timeout: 3000 });
+    eq(await editor.inputValue(), "第一版正文", "编辑先带入现有正文");
+    await editor.fill("第二版正文\n第二段。");
+    await page.locator('#story [data-action="script-save"]').click();
+    await page.waitForTimeout(250);
+    const reading = await page.locator("#story .scriptBody").innerText();
+    ok(reading.includes("第二版正文") && reading.includes("第二段"), "保存后回到阅读");
+    const saved = await page.evaluate(() => window.telaCanvas.getBoard().nodes.find((n) => n.id === "story").script);
+    eq(saved, "第二版正文\n第二段。", "保存写回现有 story 数据");
+
+    await page.locator('#story [data-action="script-detach"]').click();
+    await page.locator("#cards article.script").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .scriptCard").count(), 0, "拖到画布后台内不再重复显示");
+    ok((await page.locator("#story .scriptDockNote").innerText()).includes("收回"), "台内保留收回提示");
+    ok((await page.locator("#cards article.script .scriptBody").innerText()).includes("第二段"), "画布卡复用同一份正文");
+    const detached = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      const card = nodes.find((n) => n.k === "script");
+      return { owner: card.owner, id: card.id, pos: nodes.find((n) => n.id === "story").scriptPos };
+    });
+    eq(detached.owner, "story", "画布剧本卡归属不变");
+    eq(detached.pos, "canvas");
+
+    await page.locator('#cards article.script [data-action="script-recall"]').click();
+    await page.waitForTimeout(250);
+    eq(await page.locator("#cards article.script").count(), 0, "收回移除画布卡");
+    eq(await page.locator("#story .scriptCard").count(), 1, "正文回到台内");
+
+    const head = await page.locator('#story .scriptCard[data-docked="desk"] .scriptCardHead').boundingBox();
+    const cardBox = await page.locator("#story").boundingBox();
+    await page.mouse.move(head.x + head.width / 2, head.y + head.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(cardBox.x + cardBox.width + 260, cardBox.y + 120, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+    const dragged = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      return {
+        cards: nodes.filter((n) => n.k === "script").length,
+        pos: nodes.find((n) => n.id === "story").scriptPos,
+      };
+    });
+    eq(dragged.cards, 1, "拖动剧本卡到画布会生成画布卡");
+    eq(dragged.pos, "canvas", "拖出后位置切到画布");
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true, script: "第一版正文" }],
   });
 
   await caseRun("图片缩略图双击放大、滚轮拖动与键盘切换", async (page) => {

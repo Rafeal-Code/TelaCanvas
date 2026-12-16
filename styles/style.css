@@ -5080,3 +5080,172 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   margin: 0;
   accent-color: var(--key);
 }
+
+/* ---------- Creation desk skeleton (phase 1) ---------- */
+.workNode.story.deskSkeleton {
+  --node-default-width: max(640px, 46em);
+}
+.workNode.script {
+  --node-default-width: 420px;
+}
+.deskSkeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+}
+.deskSkeleton .deskManual {
+  margin: 0;
+}
+.deskSkeleton .deskManual ol {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.deskChat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.deskChat textarea {
+  min-height: 84px;
+}
+.deskChatFoot,
+.deskMaterials {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.deskChatFoot small {
+  color: var(--muted);
+}
+.deskSend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-ctrl);
+  background: var(--key);
+  color: var(--actionText);
+  font-weight: 600;
+}
+.deskSend:disabled {
+  opacity: 0.6;
+}
+.deskMaterials {
+  flex-wrap: wrap;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.deskMatLabel {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.deskMaterials button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+.deskMaterials button:hover {
+  border-color: var(--line-strong);
+}
+.scriptCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+}
+.scriptCardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-6);
+  cursor: grab;
+  user-select: none;
+}
+.scriptCard[data-docked="canvas"] .scriptCardHead {
+  cursor: default;
+}
+.scriptCardHead strong {
+  font-size: var(--text-sm);
+}
+.scriptCardHead small,
+.scriptPos {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.scriptBody {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.scriptEmpty {
+  color: var(--muted);
+}
+.scriptCard textarea.scriptEdit {
+  min-height: 180px;
+  font-size: var(--text-sm);
+  line-height: 1.7;
+}
+.scriptCardFoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.scriptCardFoot button,
+.scriptDockNote button,
+.deskBoardNote button,
+.deskError button {
+  min-height: var(--space-7);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+.scriptCardFoot button:hover,
+.scriptDockNote button:hover,
+.deskBoardNote button:hover,
+.deskError button:hover {
+  border-color: var(--line-strong);
+}
+.scriptDockNote,
+.deskBoardNote {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.deskError {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger, var(--line-strong));
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.deskError details {
+  width: 100%;
+}
+
