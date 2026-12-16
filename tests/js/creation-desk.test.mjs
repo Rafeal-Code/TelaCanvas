@@ -50,19 +50,23 @@ test("剧本阅读/编辑/保存复用 story.script，取消不覆盖正文", ()
   beginScriptEdit(n);
   assert.equal(n.scriptMode, "edit");
   assert.equal(n.scriptDraft, "旧正文");
-  n.scriptDraft = "新正文";
+  assert.equal(n.scriptDraftDoc.scenes[0].blocks[0].content, "旧正文");
+  n.scriptDraftDoc.scenes[0].blocks[0].content = "新正文";
   cancelScriptEdit(n);
   assert.equal(n.scriptMode, "read");
   assert.equal(n.script, "旧正文", "取消不写回");
   assert.equal("scriptDraft" in n, false);
+  assert.equal("scriptDraftDoc" in n, false);
 
   beginScriptEdit(n);
-  n.scriptDraft = "新正文";
+  n.scriptDraftDoc.scenes[0].blocks[0].content = "新正文";
   saveScriptDraft(n);
   assert.equal(n.script, "新正文");
   assert.equal(n.scriptMode, "read");
   assert.equal(n.deskSent, true);
+  assert.equal(n.scriptDoc.scenes[0].blocks[0].content, "新正文", "结构化数据同步保存");
   assert.equal("scriptDraft" in n, false);
+  assert.equal("scriptDraftDoc" in n, false);
   assert.equal(scriptText(n), "新正文");
 });
 

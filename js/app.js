@@ -154,11 +154,22 @@ import {
   isDeskStory,
   overlapRatio,
   saveScriptDraft,
-  scriptDraftOf,
   scriptNodeOf,
   scriptStoryOf,
-  scriptText,
 } from "./creation-desk.js";
+import {
+  SCRIPT_BLOCK_LABELS,
+  SCRIPT_BLOCK_TYPES,
+  SCRIPT_LANGUAGES,
+  addScriptBlock,
+  detectLanguage,
+  ensureScriptScene,
+  moveScriptBlock,
+  parseScriptText,
+  removeScriptBlock,
+  scriptDocOf,
+  setScriptBlockType,
+} from "./script-doc.js";
 import {
   SHOT_ASPECTS,
   SHOT_MODE_OPTIONS,
@@ -2464,20 +2475,126 @@ function clipRowHtml(cut, clip, i) {
 // Empty desk shows only the manual, the chat box and material entries. Once a
 // chat turn is sent the script card appears and can dock inside or on canvas.
 
+function scriptSceneTitle(scene) {
+  const meta = [scene.space, scene.place, scene.time].filter(Boolean).join(" · ");
+  return meta ? `<div class="scriptSceneTitle">场 ${esc(scene.no)} · ${esc(meta)}</div>` : "";
+}
+
+function scriptBlockReadHtml(block) {
+  const content = esc(block.content);
+  if (block.type === "dialogue") {
+    const speaker = block.speaker
+      ? `<span class="scriptSpeaker">${esc(block.speaker)}${
+          block.emotion ? `<em>（${esc(block.emotion)}）</em>` : ""
+        }</span>`
+      : "";
+    return `<p class="scriptDialogue">${speaker}<span class="scriptLine">${content}</span></p>`;
+  }
+  const className =
+    {
+      sound: "scriptSound",
+      transition: "scriptTransition",
+      text: "scriptText",
+      free: "scriptFree",
+    }[block.type] || "scriptAction";
+  return `<p class="${className}">${content}</p>`;
+}
+
+/** 阅读模式：按场排成自然段落，不显示字段名与类型标记。 */
+function scriptReadHtml(story) {
+  const doc = scriptDocOf(story);
+  const scenes = doc.scenes.filter(
+    (scene) =>
+      scene.blocks.some((block) => block.content.trim()) ||
+      [scene.space, scene.place, scene.time, scene.summary].some(Boolean),
+  );
+  if (!scenes.length) {
+    return `<div class="scriptBody" aria-label="剧本正文"><span class="scriptEmpty">还没有正文。可以点「我自己写」直接写，或重试生成。</span></div>`;
+  }
+  return `<div class="scriptBody" aria-label="剧本正文">${scenes
+    .map((scene) => {
+      const summary = scene.summary ? `<p class="scriptSummary">${esc(scene.summary)}</p>` : "";
+      const blocks = scene.blocks
+        .filter((block) => block.content.trim())
+        .map(scriptBlockReadHtml)
+        .join("");
+      return `<section class="scriptSceneRead">${scriptSceneTitle(scene)}${summary}${blocks}</section>`;
+    })
+    .join("")}</div>`;
+}
+
+function scriptDraftDocOf(story) {
+  if (!story.scriptDraftDoc?.scenes?.length) story.scriptDraftDoc = ensureScriptScene(scriptDocOf(story));
+  return story.scriptDraftDoc;
+}
+
+function scriptBlockEditHtml(block, sceneIndex, blockIndex, bindId, total) {
+  const attrs = `data-node="${bindId}" data-scene="${sceneIndex}" data-block="${blockIndex}"`;
+  const types = SCRIPT_BLOCK_TYPES.map(
+    (type) => `<option value="${type}" ${block.type === type ? "selected" : ""}>${SCRIPT_BLOCK_LABELS[type]}</option>`,
+  ).join("");
+  const langs = Object.entries(SCRIPT_LANGUAGES)
+    .map(([key, label]) => `<option value="${key}" ${block.lang === key ? "selected" : ""}>${label}</option>`)
+    .join("");
+  const dialogue = block.type === "dialogue"
+    ? `<input data-input="script-block" data-prop="speaker" ${attrs} value="${esc(block.speaker)}" placeholder="说话人" aria-label="说话人">
+      <input data-input="script-block" data-prop="emotion" ${attrs} value="${esc(block.emotion)}" placeholder="情绪" aria-label="情绪">`
+    : "";
+  return `<div class="scriptBlockEdit" data-type="${block.type}">
+    <div class="scriptBlockHead">
+      <select data-change="script-block-type" ${attrs} aria-label="块类型">${types}</select>
+      <select data-change="script-block-lang" ${attrs} aria-label="语言">${langs}</select>
+      ${dialogue}
+      <div class="sp"></div>
+      <button data-action="script-block-move" data-arg="up" ${attrs} ${blockIndex ? "" : "disabled"} title="上移" aria-label="上移">${icon("arrow-up")}</button>
+      <button data-action="script-block-move" data-arg="down" ${attrs} ${blockIndex < total - 1 ? "" : "disabled"} title="下移" aria-label="下移">${icon("arrow-down")}</button>
+      <button data-action="script-block-remove" ${attrs} title="删除" aria-label="删除">${icon("x")}</button>
+    </div>
+    <textarea rows="2" data-input="script-block" data-prop="content" ${attrs} aria-label="${SCRIPT_BLOCK_LABELS[block.type]}内容" placeholder="写这一块的内容">${esc(block.content)}</textarea>
+    <input class="scriptBlockNote" data-input="script-block" data-prop="note" ${attrs} value="${esc(block.note)}" placeholder="备注（可选）" aria-label="备注">
+  </div>`;
+}
+
+function scriptSceneEditHtml(scene, sceneIndex, bindId) {
+  const meta = [scene.space, scene.place, scene.time].filter(Boolean).join(" · ") || "未标地点";
+  const summary = scene.summary ? `<small>${esc(scene.summary)}</small>` : "";
+  const blocks = scene.blocks
+    .map((block, blockIndex) => scriptBlockEditHtml(block, sceneIndex, blockIndex, bindId, scene.blocks.length))
+    .join("");
+  const add = (type, label) =>
+    `<button data-action="script-add-block" data-arg="${type}" data-node="${bindId}" data-scene="${sceneIndex}">+ ${label}</button>`;
+  return `<section class="scriptSceneEdit">
+    <div class="scriptSceneHead"><strong>场 ${esc(scene.no)}</strong><span>${esc(meta)}</span>${summary}</div>
+    ${blocks || '<div class="scriptBlockEmpty">这一场还没有块，从下面添加。</div>'}
+    <div class="scriptBlockAdd">${add("dialogue", "对白")}${add("action", "动作")}${add("transition", "转场")}</div>
+  </section>`;
+}
+
+function scriptEditHtml(story, bindId) {
+  const doc = ensureScriptScene(scriptDraftDocOf(story));
+  return `<div class="scriptDocEdit">
+    ${doc.scenes.map((scene, index) => scriptSceneEditHtml(scene, index, bindId)).join("")}
+    <details class="scriptPaste"><summary>整段文本导入</summary>
+      <textarea rows="4" data-input="script-paste" data-node="${bindId}" placeholder="粘贴已有剧本或 AI 回复；认不出的段落会保留为原文块" aria-label="整段剧本文本">${esc(story.scriptPaste || "")}</textarea>
+      <div class="scriptPasteFoot"><small>没写场头的整段会存成原文块</small><div class="sp"></div><button data-action="script-parse-paste" data-node="${bindId}">解析成场</button></div>
+    </details>
+  </div>`;
+}
+
 function scriptCardHtml(story, dock, bindId = story.id) {
   const editing = story.scriptMode === "edit";
-  const body = editing
-    ? `<textarea class="scriptEdit" rows="10" aria-label="剧本正文" data-input="script-draft" data-node="${bindId}">${esc(scriptDraftOf(story))}</textarea>
-      <div class="scriptCardFoot"><div class="sp"></div><button data-action="script-save" data-node="${bindId}">保存</button><button data-action="script-cancel" data-node="${bindId}">取消</button></div>`
-    : `<div class="scriptBody" aria-label="剧本正文">${scriptText(story) ? esc(scriptText(story)) : '<span class="scriptEmpty">还没有正文。可以点「我自己写」直接写，或重试生成。</span>'}</div>
-      <div class="scriptCardFoot"><button data-action="script-next" data-arg="board" data-node="${bindId}">只写分镜</button><button data-action="script-next" data-arg="self" data-node="${bindId}">我自己写</button><button data-action="script-edit" data-node="${bindId}">编辑</button><div class="sp"></div>${
+  const body = editing ? scriptEditHtml(story, bindId) : scriptReadHtml(story);
+  const foot = editing
+    ? `<div class="scriptCardFoot"><div class="sp"></div><button data-action="script-save" data-node="${bindId}">保存</button><button data-action="script-cancel" data-node="${bindId}">取消</button></div>`
+    : `<div class="scriptCardFoot"><button data-action="script-next" data-arg="board" data-node="${bindId}">只写分镜</button><button data-action="script-next" data-arg="self" data-node="${bindId}">我自己写</button><button data-action="script-edit" data-node="${bindId}">编辑</button><div class="sp"></div>${
         dock === "desk"
           ? `<button data-action="script-detach" data-node="${bindId}">放到画布</button>`
           : `<button data-action="script-recall" data-node="${bindId}">收回</button>`
       }</div>`;
   return `<section class="scriptCard" data-docked="${dock}">
-    <div class="scriptCardHead"${dock === "desk" ? ' title="拖到画布上自由摆放"' : ""}>${icon("notebook-pen")}<strong>剧本卡</strong><span class="scriptPos">${dock === "desk" ? "台内" : "画布"}</span><div class="sp"></div><small>${editing ? "编辑正文" : "阅读"}</small></div>
+    <div class="scriptCardHead"${dock === "desk" ? ' title="拖到画布上自由摆放"' : ""}>${icon("notebook-pen")}<strong>剧本卡</strong><span class="scriptPos">${dock === "desk" ? "台内" : "画布"}</span><div class="sp"></div><small>${editing ? "编辑剧本" : "阅读"}</small></div>
     ${body}
+    ${foot}
   </section>`;
 }
 
@@ -2536,6 +2653,9 @@ async function deskSend(storyId) {
   if (after !== story) return;
   story.deskBusy = false;
   if (String(story.script || "").trim()) {
+    story.scriptDoc = parseScriptText(story.script);
+    delete story.scriptDraftDoc;
+    delete story.scriptPaste;
     story.deskError = "";
     story.deskInput = "";
   } else {
@@ -6208,7 +6328,10 @@ document.addEventListener("click", (e) => {
         beginScriptEdit(story);
         draw();
         save();
-        const field = scriptCardEl(story)?.querySelector('[data-input="script-draft"]');
+        const card = scriptCardEl(story);
+        const field =
+          card?.querySelector('[data-input="script-block"][data-prop="content"]') ||
+          card?.querySelector('[data-input="script-paste"]');
         if (field instanceof HTMLElement) field.focus();
         return;
       }
@@ -6237,6 +6360,56 @@ document.addEventListener("click", (e) => {
       draw();
       save();
       toast("剧本已保存");
+      return;
+    }
+    case "script-add-block": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const doc = scriptDraftDocOf(story);
+      const block = addScriptBlock(doc, Number(btn.dataset.scene), arg || "action");
+      if (!block) return;
+      save();
+      draw();
+      return;
+    }
+    case "script-block-remove": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const removed = removeScriptBlock(
+        scriptDraftDocOf(story),
+        Number(btn.dataset.scene),
+        Number(btn.dataset.block),
+      );
+      if (!removed) return;
+      save();
+      draw();
+      return;
+    }
+    case "script-block-move": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const result = moveScriptBlock(
+        scriptDraftDocOf(story),
+        Number(btn.dataset.scene),
+        Number(btn.dataset.block),
+        arg === "up" ? -1 : 1,
+      );
+      if (!result.moved) return;
+      save();
+      draw();
+      if (result.notice) toast(result.notice);
+      return;
+    }
+    case "script-parse-paste": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const text = String(story.scriptPaste || "").trim();
+      if (!text) return toast("先粘贴整段剧本或 AI 回复");
+      story.scriptDraftDoc = ensureScriptScene(parseScriptText(text));
+      delete story.scriptPaste;
+      save();
+      draw();
+      toast("已按场解析，认不出的内容保留为原文块");
       return;
     }
     case "script-detach": {
@@ -6533,9 +6706,32 @@ document.addEventListener("change", async (e) => {
     return;
   }
   const target = /** @type {HTMLInputElement} */ (hit);
-  const { change, node: nodeId, fieldKey, from, prop, idx, ref, shot } = target.dataset;
+  const { change, node: nodeId, fieldKey, from, prop, idx, ref, shot, scene, block: blockIndex } = target.dataset;
 
   switch (change) {
+    case "script-block-type": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const result = setScriptBlockType(
+        scriptDraftDocOf(story),
+        Number(scene),
+        Number(blockIndex),
+        target.value,
+      );
+      if (!result.ok) return;
+      save();
+      draw();
+      if (result.notice) toast(result.notice);
+      return;
+    }
+    case "script-block-lang": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      const block = story?.scriptDraftDoc?.scenes?.[Number(scene)]?.blocks?.[Number(blockIndex)];
+      if (!block) return;
+      block.lang = Object.hasOwn(SCRIPT_LANGUAGES, target.value) ? target.value : "";
+      save();
+      return;
+    }
     case "set-val": return setVal(nodeId, fieldKey, target.value);
     case "ref-text": {
       const n = get(nodeId);
@@ -6817,7 +7013,7 @@ document.addEventListener("input", (e) => {
   ) {
     return;
   }
-  const { input: kind, node: nodeId, prop, ref, unit } = target.dataset;
+  const { input: kind, node: nodeId, prop, ref, unit, scene, block: blockIndex } = target.dataset;
 
   switch (kind) {
     case "desk-chat": {
@@ -6828,10 +7024,23 @@ document.addEventListener("input", (e) => {
       }
       return;
     }
-    case "script-draft": {
+    case "script-block": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      const block = story?.scriptDraftDoc?.scenes?.[Number(scene)]?.blocks?.[Number(blockIndex)];
+      if (!block) return;
+      block[prop] = target.value;
+      if (prop === "content") {
+        block.lang = detectLanguage(target.value);
+        const select = target.closest(".scriptBlockEdit")?.querySelector('[data-change="script-block-lang"]');
+        if (select instanceof HTMLSelectElement) select.value = block.lang;
+      }
+      save();
+      return;
+    }
+    case "script-paste": {
       const story = scriptStoryOf(store.current.nodes, get(nodeId));
       if (story) {
-        story.scriptDraft = target.value;
+        story.scriptPaste = target.value;
         save();
       }
       return;

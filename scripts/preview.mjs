@@ -7,6 +7,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMockHost } from "../tests/e2e/mock-host.mjs";
+import { parseScriptText, scriptDocToText } from "../js/script-doc.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.TELA_PREVIEW_PORT || 4310);
@@ -29,6 +30,35 @@ A soaked man in a grey trench coat steps onto the platform, neon signs reflectin
 - 参考：角色卡·林默；场景卡·S1；首帧·picture1
 
 Close-up of his hand clutching a torn ticket, rain dripping from the sleeve, shallow depth of field, flickering sign light.`;
+
+const DEMO_SCRIPT_TEXT = `场 1｜内景·站台·夜
+摘要：雨夜，林默在末班车前找回丢失的车票。
+
+△ 顶灯忽明忽暗，雨水顺着玻璃往下爬。
+林默（低声）：I thought you'd be gone.
+LIN MO: 车票还在我手里。
+广播（画外）：Last train to Harbor, boarding now.
+音效：远处列车进站，铁轨震动。
+转场：切至站台外。
+
+场 2｜外景·站台外·清晨
+摘要：雨停了，站台只剩一盏灯。
+
+CUT TO: 雨停了。
+他抬头看向电子屏，屏幕只剩一行英文。
+字幕：三年前
+转场：切至黑场。
+
+场 3｜内景·车厢·夜
+摘要：车票过期三年，他还是上了车。
+
+乘客（画外）：Mind the gap.
+乘务员：This ticket expired three years ago.
+林默：我知道。
+音效：车门合拢。`;
+
+const DEMO_SCRIPT_DOC = parseScriptText(DEMO_SCRIPT_TEXT);
+const DEMO_SCRIPT_SYNC = scriptDocToText(DEMO_SCRIPT_DOC);
 
 const DEMO_NODES = [
   {
@@ -91,6 +121,7 @@ const DEMO_NODES = [
   { id: "demo-ref", k: "file", assetKey: "char.林默", assetName: "林默", x: 1020, y: 300, path: "E:/preview/ref.png", url: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='152' height='96'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2367e8f9'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='152' height='96' fill='url(%23g)'/%3E%3Ccircle cx='112' cy='30' r='14' fill='%23fff' opacity='.55'/%3E%3C/svg%3E", links: [], p: {} },
   { id: "demo-set", k: "shotset", x: 980, y: 900, links: [], p: {}, owner: "demo-story", createdBy: "storyboard", portCount: 3, ports: [] },
   { id: "demo-desk", k: "story", x: 20, y: 1120, links: [], p: {}, deskSkeleton: true, deskInput: "", assets: [], textFiles: [] },
+  { id: "demo-script", k: "story", x: 20, y: 1760, links: [], p: {}, deskSkeleton: true, deskSent: true, deskInput: "", script: DEMO_SCRIPT_SYNC, scriptDoc: DEMO_SCRIPT_DOC, assets: [], textFiles: [] },
   { id: "demo-video", k: "video", x: 1430, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" } },
   { id: "demo-extend", k: "video", x: 1430, y: 380, links: ["demo-text"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "extend" } },
   { id: "demo-image", k: "image", x: 1430, y: 720, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", megapixels: "4mp", image_submode: "inpaint" } },
@@ -101,7 +132,7 @@ const DEMO_NODES = [
 
 const BOOTSTRAP = `<script>
 (() => {
-  if (localStorage.getItem("telaPreviewSeed") !== "storyboard-4") {
+  if (localStorage.getItem("telaPreviewSeed") !== "storyboard-5") {
     localStorage.setItem("telaBoards", JSON.stringify({
       index: 0,
       boards: [{
@@ -113,7 +144,7 @@ const BOOTSTRAP = `<script>
         nodes: ${JSON.stringify(DEMO_NODES)},
       }],
     }));
-    localStorage.setItem("telaPreviewSeed", "storyboard-4");
+    localStorage.setItem("telaPreviewSeed", "storyboard-5");
   }
   localStorage.setItem("themeChoice", "dark");
 })();

@@ -2,6 +2,13 @@
 // Pure helpers only; the view layer owns rendering and AI calls.
 
 import { createNode } from "./board-graph.js";
+import {
+  cloneScriptDoc,
+  ensureScriptScene,
+  normalizeScriptDoc,
+  scriptDocOf,
+  scriptDocToText,
+} from "./script-doc.js";
 
 export const DESK_MANUAL = [
   "在下方对话里描述想拍的内容：人物、目标、场景、时长。",
@@ -38,6 +45,7 @@ export function beginScriptEdit(n) {
   if (!n) return null;
   n.scriptMode = "edit";
   n.scriptDraft = scriptText(n);
+  n.scriptDraftDoc = ensureScriptScene(cloneScriptDoc(scriptDocOf(n)));
   return n;
 }
 
@@ -45,16 +53,20 @@ export function cancelScriptEdit(n) {
   if (!n) return null;
   n.scriptMode = "read";
   delete n.scriptDraft;
+  delete n.scriptDraftDoc;
   return n;
 }
 
-/** Save through the existing story.script field; structured mapping is next round. */
+/** 保存结构化剧本，同时把纯文本写回 story.script 供旧链路使用。 */
 export function saveScriptDraft(n) {
   if (!n) return null;
-  n.script = String(n.scriptDraft ?? "");
+  const doc = normalizeScriptDoc(n.scriptDraftDoc || scriptDocOf(n));
+  n.scriptDoc = doc;
+  n.script = scriptDocToText(doc);
   n.scriptMode = "read";
   n.deskSent = true;
   delete n.scriptDraft;
+  delete n.scriptDraftDoc;
   return n;
 }
 

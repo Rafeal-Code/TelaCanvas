@@ -1229,8 +1229,9 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.locator("#story .scriptBody").innerText(), "第一版正文", "阅读只显示正文");
     eq(await page.locator("#story .scriptCard textarea").count(), 0, "阅读模式没有编辑框");
     await page.locator('#story [data-action="script-next"][data-arg="self"]').click();
-    const editor = page.locator('#story [data-input="script-draft"]');
-    await editor.waitFor({ timeout: 3000 });
+    await page.locator("#story .scriptDocEdit").waitFor({ timeout: 3000 });
+    eq(await page.locator("#story .scriptBlockEdit").count(), 1, "编辑按块列出");
+    const editor = page.locator('#story [data-input="script-block"][data-prop="content"]').first();
     eq(await editor.inputValue(), "第一版正文", "编辑先带入现有正文");
     await editor.fill("第二版正文\n第二段。");
     await page.locator('#story [data-action="script-save"]').click();
@@ -1276,6 +1277,99 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(dragged.pos, "canvas", "拖出后位置切到画布");
   }, {
     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true, script: "第一版正文" }],
+  });
+
+  await caseRun("剧本按场阅读，编辑块并把转场留在场尾", async (page) => {
+    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .scriptSceneRead").count(), 2, "阅读按场分节");
+    ok(
+      (await page.locator("#story .scriptSceneTitle").first().innerText()).includes("场 1 · 内景 · 站台 · 夜"),
+      "场头显示场号、地点与时间",
+    );
+    eq(
+      await page.locator("#story .scriptDialogue .scriptSpeaker").first().innerText(),
+      "林默（低声）",
+      "对白带说话人",
+    );
+    eq(
+      await page.locator("#story .scriptDialogue .scriptLine").first().innerText(),
+      "I thought you'd be gone.",
+      "对白单独成行",
+    );
+    const reading = await page.locator("#story .scriptBody").innerText();
+    ok(!reading.includes("说话人") && !reading.includes("对白"), "阅读不显示字段名");
+
+    await page.locator('#story [data-action="script-edit"]').click();
+    await page.locator("#story .scriptSceneEdit").first().waitFor({ timeout: 3000 });
+    eq(await page.locator("#story .scriptSceneEdit").count(), 2, "编辑按场列出块");
+
+    const transition = page.locator('#story .scriptBlockEdit[data-type="transition"]').first();
+    eq(
+      await transition.locator('[data-change="script-block-type"]').inputValue(),
+      "transition",
+      "转场块类型正确",
+    );
+    await transition.locator('[data-action="script-block-move"][data-arg="up"]').click();
+    await page.locator("#toast").filter({ hasText: "场尾" }).waitFor({ timeout: 3000 });
+    const lastType = await page
+      .locator("#story .scriptSceneEdit")
+      .first()
+      .locator(".scriptBlockEdit")
+      .last()
+      .locator('[data-change="script-block-type"]')
+      .inputValue();
+    eq(lastType, "transition", "转场自动回到场尾");
+
+    const firstScene = page.locator("#story .scriptSceneEdit").first();
+    await firstScene
+      .locator(".scriptBlockEdit")
+      .first()
+      .locator('[data-input="script-block"][data-prop="content"]')
+      .fill("雨刷停了。");
+    const before = await firstScene.locator(".scriptBlockEdit").count();
+    await firstScene.locator('[data-action="script-add-block"][data-arg="dialogue"]').click();
+    eq(await firstScene.locator(".scriptBlockEdit").count(), before + 1, "可以增加块");
+
+    await page.locator('#story [data-action="script-save"]').click();
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => {
+      const n = window.telaCanvas.getBoard().nodes.find((x) => x.id === "story");
+      return {
+        script: n.script,
+        scenes: n.scriptDoc.scenes.length,
+        last: n.scriptDoc.scenes[0].blocks.at(-1).type,
+        dialogue: n.scriptDoc.scenes[0].blocks.find((block) => block.type === "dialogue")?.content,
+      };
+    });
+    eq(after.scenes, 2, "scriptDoc 保留两场");
+    eq(after.last, "transition", "保存后转场仍在场尾");
+    eq(after.dialogue, "I thought you'd be gone.", "结构保留对白");
+    ok(after.script.includes("雨刷停了。"), "正文写回 story.script");
+    ok(after.script.includes("I thought you'd be gone."), "对白同步写回纯文本");
+    ok((await page.locator("#story .scriptBody").innerText()).includes("雨刷停了。"), "保存后回到阅读");
+  }, {
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      deskSkeleton: true,
+      deskSent: true,
+      script: [
+        "场 1｜内景·站台·夜",
+        "摘要：雨夜，林默在站台等车。",
+        "",
+        "△ 雨刷扫过玻璃。",
+        "林默（低声）：I thought you'd be gone.",
+        "音效：远处列车进站。",
+        "转场：切至站台外。",
+        "",
+        "场 2｜外景·站台外·清晨",
+        "他抬头看向电子屏。",
+      ].join("\n"),
+    }],
   });
 
   await caseRun("图片缩略图双击放大、滚轮拖动与键盘切换", async (page) => {
