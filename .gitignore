@@ -17,6 +17,8 @@ cpu.txt
 sensor-error.txt
 libraries.json
 studio_config.json
+.asset-lifecycle.json
+.asset-lifecycle.json.broken-*
 
 *.starting
 回收区/

@@ -18,6 +18,7 @@ if __package__ in (None, ""):
     if _repo_root not in sys.path:
         sys.path.insert(0, _repo_root)
 
+from backend.asset_lifecycle import AssetLifecycle
 from backend.canvas_backups import CanvasBackups
 from backend.defect_inspector import DefectInspector
 from backend.engine_adapters import (
@@ -119,6 +120,7 @@ class CanvasHost:
         scene_exporter: SceneExporter | None = None,
         receipts: JobReceipts | None = None,
         backups: CanvasBackups | None = None,
+        assets: AssetLifecycle | None = None,
         comfy_url: str = "http://127.0.0.1:8191",
         mie_url: str = "http://127.0.0.1:17870",
         expected_host: str | None = "127.0.0.1:17888",
@@ -169,6 +171,7 @@ class CanvasHost:
         )
         self.receipts = receipts or JobReceipts(self.here / ".job-receipts.sqlite3")
         self.backups = backups or CanvasBackups(self.here / ".canvas-backups")
+        self.assets = assets or AssetLifecycle(self.here, self.workspace)
         self.expected_host = expected_host
         self.native_host = native_host
         self.book_path = self.here / "托管工作手册.md"
@@ -513,6 +516,25 @@ class CanvasHost:
                 return web.json_response(
                     await asyncio.to_thread(self.workspace.production_catalog)
                 )
+            if sub == "/temp":
+                if request.method == "GET":
+                    items = await asyncio.to_thread(
+                        self.assets.snapshot,
+                        kind=request.query.get("kind") or None,
+                        state=request.query.get("state") or None,
+                    )
+                    counts = await asyncio.to_thread(self.assets.counts)
+                    return web.json_response({"items": items, "counts": counts})
+                # 保留（kept）与租约（protected）属于 P2/P3，本轮只提供只读清单。
+                return web.json_response(
+                    {"ok": False, "enabled": False, "detail": "保留与租约尚未启用"},
+                    status=501,
+                )
+            if sub in ("/temp/keep", "/temp/lease"):
+                return web.json_response(
+                    {"ok": False, "enabled": False, "detail": "保留与租约尚未启用"},
+                    status=501,
+                )
             if sub == "/book":
                 text = self.book_path.read_text(encoding="utf-8-sig")
                 return web.json_response({"text": text})
@@ -649,6 +671,11 @@ class CanvasHost:
             a[HTTP_CLIENT_KEY] = ClientSession(
                 timeout=ClientTimeout(total=120), trust_env=False
             )
+            # 启动对账是关闭清理的兜底：坏清单/丢失文件不能让宿主起不来。
+            try:
+                await asyncio.to_thread(self.assets.reconcile)
+            except Exception:
+                pass
 
         async def on_cleanup(a: web.Application) -> None:
             await self.seed.shutdown()
