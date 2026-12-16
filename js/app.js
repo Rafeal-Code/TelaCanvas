@@ -101,8 +101,11 @@ import {
   syncCollection,
 } from "./collection.js";
 import {
+  WORKFLOW_GROUPS,
+  workflowForKind,
   workflowForNode,
   workflowForRestore,
+  workflowGroup,
   workflowHint,
   workflowPayloadFields,
   workflowRestoreStripFields,
@@ -897,19 +900,67 @@ function positionPicker() {
   nodePicker.style.top = Math.max(gap, Math.min(top, innerHeight - nodePicker.offsetHeight - gap)) + "px";
 }
 
+// Workflow groups collapse into one picker entry: the group is the node kind,
+// its submenu picks which official workflow that node starts with.
+function pickerEntries() {
+  const anchors = new Map();
+  const covered = new Set();
+  for (const group of WORKFLOW_GROUPS) {
+    const anchor = group.kind || group.workflows[0]?.kind;
+    if (anchor) anchors.set(anchor, group);
+    for (const workflow of group.workflows) covered.add(workflow.kind);
+  }
+  const entries = [];
+  for (const kind of Object.keys(names)) {
+    const group = anchors.get(kind);
+    if (group) entries.push({ group: group.id });
+    else if (!covered.has(kind) && kind !== COLLECTION_KIND) entries.push({ kind });
+  }
+  return entries;
+}
+
+function renderNodePicker(groupId = null, focus = true) {
+  const group = groupId ? workflowGroup(groupId) : null;
+  if (group) {
+    nodePicker.innerHTML =
+      `<button class="pickerBack" data-action="picker-back" title="返回节点列表" aria-label="返回节点列表">${icon("arrow-left")}返回</button>` +
+      `<small class="pickerTitle">${esc(group.label)} · 选择工作流</small>` +
+      group.workflows
+        .map((workflow) =>
+          actionBtn("insert-node", workflow.title, glyph[workflow.kind] || "box", {
+            arg: workflow.kind,
+            workflow: `${group.id}/${workflow.id}`,
+          }),
+        )
+        .join("");
+  } else {
+    nodePicker.innerHTML = pickerEntries()
+      .map((entry) => {
+        if (entry.group) {
+          const item = workflowGroup(entry.group);
+          const anchor = item.kind || item.workflows[0]?.kind;
+          return actionBtn("picker-group", `${item.label} ›`, glyph[anchor] || "box", { arg: item.id });
+        }
+        return actionBtn("insert-node", names[entry.kind], glyph[entry.kind] || "box", { arg: entry.kind });
+      })
+      .join("");
+  }
+  icons();
+  if (focus) {
+    const first = nodePicker.querySelector("button");
+    if (first instanceof HTMLButtonElement) first.focus({ preventScroll: true });
+  }
+  requestAnimationFrame(() => {
+    if (nodePicker.matches(":popover-open")) positionPicker();
+  });
+}
+
 nodePicker.addEventListener("beforetoggle", event => {
   if (event.newState !== "open") return;
   dismissChoices();
   togglePositions(false);
   // The storyboard collection is created by the split flow, not by hand.
-  nodePicker.innerHTML = Object.keys(names)
-    .filter((k) => k !== COLLECTION_KIND)
-    .map(k => actionBtn("insert-node", names[k], glyph[k] || "box", { arg: k })).join("");
-  icons();
-  nodePicker.firstElementChild.autofocus = true;
-  requestAnimationFrame(() => {
-    if (nodePicker.matches(":popover-open")) positionPicker();
-  });
+  renderNodePicker();
 });
 nodePicker.addEventListener("focusout", e => {
   if (e.relatedTarget && !nodePicker.contains(e.relatedTarget)) nodePicker.hidePopover();
@@ -1109,7 +1160,7 @@ function placeNearControl(n, pointer, source) {
   persistAndCheck();
 }
 
-function addNode(k, pointer) {
+function addNode(k, pointer, workflow = "") {
   if (k === "file") return pick();
   const B = store.current;
   snapshot();
@@ -1121,6 +1172,9 @@ function addNode(k, pointer) {
     a && (isGen({ k }) || k === "cut" || k === "story") && isAllowedConnection(a, k) ? [a.id] : [],
     uid,
   );
+  const group = workflow ? workflowGroup(String(workflow).split("/")[0]) : null;
+  const picked = group?.workflows.find((item) => item.id === String(workflow).slice(group.id.length + 1));
+  if (group?.param && picked) n.p[group.param] = picked.value;
   while (B.nodes.some((m) => Math.abs(m.x - n.x) < 340 && Math.abs(m.y - n.y) < 215)) {
     n.y += 260;
   }
@@ -1132,20 +1186,28 @@ function addNode(k, pointer) {
   else fit();
 }
 
-function removeNode(id) {
-  const target = get(id);
-  if (!target) return;
-  if (target.batch) return toast("请先结束托管");
-  if (target.submissionId) return toast("请先核对任务提交结果");
-  if (target.job || target.busy) return toast("请先取消任务");
+function removeNodes(ids) {
+  const targets = [...new Set(ids)].map(get).filter(Boolean);
+  if (!targets.length) return;
+  targets.forEach((n) => clearValidation(n.id));
+  if (targets.some((n) => n.batch)) return toast("请先结束托管");
+  if (targets.some((n) => n.submissionId)) return toast("请先核对任务提交结果");
+  if (targets.some((n) => n.job || n.busy)) return toast("请先取消任务");
   snapshot();
-  store.current.nodes = store.current.nodes.filter((n) => n.id !== id);
+  const gone = new Set(targets.map((n) => n.id));
+  store.current.nodes = store.current.nodes.filter((n) => !gone.has(n.id));
   store.current.nodes.forEach((n) => {
-    n.links = n.links.filter((x) => x !== id);
+    n.links = n.links.filter((x) => !gone.has(x));
   });
-  if (panel.dataset.node === id && panel.classList.contains("editor")) panel.hidden = true;
+  if (gone.has(panel.dataset.node) && panel.classList.contains("editor")) panel.hidden = true;
+  if (selected && gone.has(selected)) selected = undefined;
+  for (const id of gone) marked.delete(id);
   store.notify("remove");
   draw();
+}
+
+function removeNode(id) {
+  removeNodes([id]);
 }
 
 function duplicateNode(id) {
@@ -1898,6 +1960,78 @@ function workCardHtml(n, band, grip) {
   return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
 
+// A node's workflow token names either an official workflow (group/id) or a
+// plain node kind that no workflow group owns.
+function nodeWorkflowToken(n) {
+  const group = workflowForKind(n?.k);
+  const workflow = workflowForNode(n);
+  if (!group || !workflow) return `node/${n?.k || ""}`;
+  return `${group.id}/${workflow.id}`;
+}
+
+// One dropdown covers every official workflow plus the remaining node kinds, so
+// switching 文生 / 首尾帧 / 多参合拍 never requires deleting the card.
+function workflowSelectHtml(n) {
+  const current = nodeWorkflowToken(n);
+  const covered = new Set();
+  for (const group of WORKFLOW_GROUPS) {
+    for (const workflow of group.workflows) covered.add(workflow.kind);
+  }
+  const groups = WORKFLOW_GROUPS.map((group) => {
+    const options = group.workflows
+      .map((workflow) => {
+        const value = `${group.id}/${workflow.id}`;
+        return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(workflow.title)}</option>`;
+      })
+      .join("");
+    return `<optgroup label="${esc(group.label)}">${options}</optgroup>`;
+  }).join("");
+  const leaves = Object.entries(names)
+    .slice(2)
+    .filter(([kind]) => !isSpecial(kind) && !covered.has(kind))
+    .map(([kind, label]) => {
+      const value = `node/${kind}`;
+      return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(label)}</option>`;
+    })
+    .join("");
+  return `${groups}${leaves ? `<optgroup label="其他节点">${leaves}</optgroup>` : ""}`;
+}
+
+function switchWorkflow(id, token) {
+  const raw = String(token || "");
+  const slash = raw.indexOf("/");
+  if (slash < 0) return;
+  const scope = raw.slice(0, slash);
+  const rest = raw.slice(slash + 1);
+  if (scope === "node") return switchKind(id, rest);
+  const group = workflowGroup(scope);
+  const workflow = group?.workflows.find((item) => item.id === rest);
+  if (!group || !workflow) return;
+  const kind = workflow.kind || group.kind;
+  const current = get(id);
+  if (!current) return;
+  clearValidation(id);
+  if (current.k !== kind) {
+    switchKind(id, kind);
+    const next = get(id);
+    if (!next) return;
+    if (group.param) {
+      next.p[group.param] = workflow.value;
+      store.notify("switch-kind");
+      draw();
+    }
+    if (panel.dataset.node === id) inspector.details(id);
+    return;
+  }
+  if (group.param && current.p[group.param] !== workflow.value) {
+    snapshot();
+    current.p[group.param] = workflow.value;
+    store.notify("switch-kind");
+    draw();
+  }
+  if (panel.dataset.node === id) inspector.details(id);
+}
+
 // Inline prompt state lives on the linked text node when there is one,
 // otherwise on the generation node's own prompt parameter.
 function inlinePromptSource(n) {
@@ -1924,8 +2058,7 @@ function markValidation(n, message, field = "") {
   toast(message);
 }
 
-function kindLabel(n) {
-  const p = n.p || {};
+function kindLabel(n) {  const p = n.p || {};
   if (n.k === "text") return "PROMPT";
   if (n.k === "file") {
     if (!n.path) return "REFERENCE";
@@ -2494,6 +2627,7 @@ const countMark = document.createElement("div");
 countMark.id = "selectionInfo";
 countMark.hidden = true;
 document.body.append(countMark);
+const deleteSelected = toolbar.querySelector("#deleteSelected");
 
 // Only the primary action needs a glyph. Move it with the selection instead
 // of cloning another SVG for every generation node in a large project.
@@ -2520,6 +2654,11 @@ function reflectSelection() {
   else if (!primary) runGlyph.remove();
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
+  if (deleteSelected instanceof HTMLButtonElement) {
+    deleteSelected.hidden = marked.size < 2;
+    deleteSelected.title = marked.size > 1 ? `删除所选的 ${marked.size} 个节点` : "删除所选节点";
+    deleteSelected.setAttribute("aria-label", deleteSelected.title);
+  }
 
   // Copy, import and node creation can change the selection directly before draw().
   inspector.syncSelection(get(selected));
@@ -3721,6 +3860,7 @@ const inspector = createInspectorController({
   },
   getHistoryOpener: () => historyOpener,
   focusEl: (sel) => $(sel),
+  workflowSelect: (node) => workflowSelectHtml(node),
 });
 
 const {
@@ -4618,7 +4758,14 @@ document.addEventListener("click", (e) => {
       }
       if (!panel.hidden && !editorOpen()) closePanel();
       return addNode(arg, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
-        docked: action === "insert-node" || toolbar.contains(btn) });
+        docked: action === "insert-node" || toolbar.contains(btn) }, btn.dataset.workflow || "");
+    }
+    case "picker-group": return renderNodePicker(String(arg));
+    case "picker-back": return renderNodePicker();
+    case "remove-selected": {
+      const ids = new Set(marked);
+      if (selected) ids.add(selected);
+      return removeNodes([...ids]);
     }
     case "undo": return undo();
     case "redo": return redo();
@@ -5046,6 +5193,7 @@ document.addEventListener("change", async (e) => {
       return;
     }
     case "switch-kind": return switchKind(nodeId, target.value);
+    case "workflow": return switchWorkflow(nodeId, target.value);
     case "order-pic": {
       snapshot();
       if (reorderPicture(store.current, nodeId, Number(from), Number(target.value))) {

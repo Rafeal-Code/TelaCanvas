@@ -373,6 +373,14 @@
     color: var(--key-text);
     outline-offset: 0;
   }
+  & #nodePicker .pickerBack,
+  & #nodePicker .pickerTitle { grid-column: 1 / -1; }
+  & #nodePicker .pickerBack { justify-self: start; }
+  & #nodePicker .pickerTitle {
+    padding: var(--space-1) var(--space-2);
+    color: var(--muted);
+    font-size: var(--text-sm);
+  }
   @media (max-width: 400px) {
     & #nodePicker button { padding: var(--space-1); gap: var(--space-1); white-space: normal; }
   }
