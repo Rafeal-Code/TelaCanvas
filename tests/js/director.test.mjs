@@ -12,6 +12,7 @@ import {
   parseMarkdownImport,
   parseShots,
   planLongVideo,
+  createShotVideoNodes,
   prepExport,
   prepRequest,
   rememberStoryboard,
@@ -547,4 +548,91 @@ test("DirectorEngine grouped ports, setPorts, suggestCutEdits, adoptExistingVide
   engine.setPorts({ askDirector: async () => "override-ok" });
   await engine.reviewNode("v1");
   assert.equal(vid.audit, "override-ok");
+});
+
+test("分镜一键生成：一镜一个视频节点，重复执行只更新自己建的那批", () => {
+  const md = `## 镜头 1
+- 时长：6 秒
+- 画幅：9:16
+- 分辨率：0.98
+- 模式：多参合拍
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S1
+
+雨夜站台，林默回头。
+
+## 镜头 2
+- 时长：4 秒
+- 画幅：16:9
+- 分辨率：0.5
+- 模式：首尾帧
+- 素材：道具·黄铜钥匙｜必需｜参考｜1；角色·林默｜可选｜参考｜2
+- 键：S2
+
+钥匙在掌心转动。`;
+  const story = {
+    id: "story-1",
+    k: "story",
+    md,
+    assets: [
+      { key: "char.林默", role: "角色", name: "林默", aliases: [], requirement: "必需" },
+      { key: "prop.黄铜钥匙", role: "道具", name: "黄铜钥匙", aliases: [], requirement: "必需" },
+    ],
+  };
+  const ref = { id: "f1", k: "file", path: "D:/ref/linmo.png", assetKey: "char.林默", links: [], p: {} };
+  const model = { id: "f2", k: "file", path: "D:/ref/key.blend", assetKey: "prop.黄铜钥匙", links: [], p: {} };
+  const manual = { id: "manual", k: "video", x: 0, y: 0, links: [], p: {} };
+  const board = { storyStrict: true, nodes: [story, ref, model, manual] };
+  const set = { id: "set-1", k: "shotset", owner: "story-1" };
+  const get = (id) => board.nodes.find((node) => node.id === id);
+  let seq = 0;
+  const uid = () => `v${++seq}`;
+
+  const first = createShotVideoNodes(board, story, get, uid, set);
+  assert.equal(first.summary.created, 2);
+  assert.equal(first.summary.reused, 0);
+  assert.equal(first.created.length, 2);
+  assert.equal(board.nodes.filter((node) => node.k === "text").length, 0, "不建提示词节点");
+
+  const v1 = board.nodes.find((node) => node.sbKey === "S1");
+  assert.equal(v1.k, "video");
+  assert.equal(v1.shot, "镜头 1");
+  assert.equal(v1.owner, "story-1");
+  assert.equal(v1.sbSource, "set-1");
+  assert.equal(v1.createdBy, "storyboard");
+  assert.equal(v1.sbFrom, "batch");
+  assert.equal(v1.p.seconds, 6);
+  assert.equal(v1.p.aspect, "9:16");
+  assert.equal(v1.p.mp, "0.98");
+  assert.equal(v1.p.video_submode, "multiref");
+  assert.equal(v1.p.prompt, "雨夜站台，林默回头。");
+  assert.deepEqual(v1.links, ["f1"]);
+  assert.deepEqual(v1.materialRefs.map((item) => item.assetId), ["node:f1"]);
+  assert.equal(v1.materialMissing.length, 0);
+
+  const v2 = board.nodes.find((node) => node.sbKey === "S2");
+  assert.equal(v2.p.video_submode, "fl2va");
+  assert.equal(v2.p.seconds, 4);
+  assert.deepEqual(v2.links, ["f1"], "可选素材仍自动填入");
+  assert.equal(v2.materialMissing.length, 1);
+  assert.match(v2.materialMissing[0].reason, /类型不兼容/);
+
+  // 手动节点不受影响；给批量节点补的手动参考在重跑后仍保留。
+  const extra = { id: "f3", k: "file", path: "D:/ref/extra.png", links: [], p: {} };
+  board.nodes.push(extra);
+  v1.links.push("f3");
+  const second = createShotVideoNodes(board, story, get, uid, set);
+  assert.equal(second.summary.created, 0);
+  assert.equal(second.summary.reused, 2);
+  assert.equal(board.nodes.filter((node) => node.sbFrom === "batch").length, 2, "不重复建节点");
+  assert.deepEqual(v1.links, ["f3", "f1"], "手动参考优先保留");
+  assert.deepEqual(manual.links, []);
+  assert.equal(manual.sbKey, undefined);
+
+  // 删掉一镜后只清理批量节点，手工节点保持。
+  story.md = md.split("## 镜头 2")[0];
+  const third = createShotVideoNodes(board, story, get, uid, set);
+  assert.equal(third.summary.removed, 1);
+  assert.equal(board.nodes.filter((node) => node.sbFrom === "batch").length, 1);
+  assert.ok(board.nodes.includes(manual));
 });

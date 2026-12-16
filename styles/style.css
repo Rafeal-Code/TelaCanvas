@@ -1172,6 +1172,11 @@ dialog input[type="range"] {
   display: block;
   padding: 6px 10px;
 }
+#choices .menuEmpty {
+  color: var(--mut);
+  font-size: 12px;
+  line-height: 1.5;
+}
 aside.boards {
   z-index: 5;
 }
@@ -4529,6 +4534,54 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   background: var(--accent-soft);
   color: var(--key-text);
   font-size: var(--text-xs);
+}
+.setMiss,
+.shotMiss {
+  display: block;
+  margin-top: 2px;
+  color: var(--warning);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.setMissing {
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: var(--text-xs);
+}
+.setMissing ul {
+  margin: var(--space-1) 0;
+  padding-inline-start: 1.2em;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.setMissing small {
+  color: var(--muted);
+}
+.legacyNote {
+  margin-block: var(--space-2);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-inline-start: 3px solid var(--warning);
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+.materialLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: 11px;
+}
+.materialLine.missing {
+  color: var(--warning);
+}
+.matMissingText {
+  overflow-wrap: anywhere;
 }
 .setPorts .prepHeading,
 .setShots .prepHeading {

@@ -9,7 +9,9 @@ import {
   assetCategoryOf,
   assetRecord,
   assetKeyFor,
+  assetKindOfPath,
   assetStateOf,
+  buildMaterialIndex,
   canKeepAsset,
   canTransitionAsset,
   countAssets,
@@ -23,11 +25,13 @@ import {
   keepSummaryOf,
   leaseLabel,
   materialKeyFor,
+  materialUsesOf,
   normalizeAssetCard,
   parseAssetCards,
   parseAssetKey,
   parseAssetMeta,
   parseMaterials,
+  resolveShotMaterials,
   seedLabel,
   serializeAssetCards,
   targetDirOf,
@@ -327,6 +331,103 @@ test("保留前的状态判断与失败提示按状态/HTTP 码分述", () => {
   assert.match(keepErrorMessage(404), /不存在/);
   assert.match(keepErrorMessage(400, "目标目录不存在"), /目标目录无效.*目标目录不存在/);
   assert.match(keepErrorMessage(0), /画布服务/);
+});
+
+test("画布素材索引按路径分类，显式 assetKey 优先", () => {
+  assert.equal(assetKindOfPath("a/b/c.png"), "image");
+  assert.equal(assetKindOfPath("a/clip.MP4"), "video");
+  assert.equal(assetKindOfPath("a/voice.wav"), "audio");
+  assert.equal(assetKindOfPath("a/kitchen.blend"), "model");
+  assert.equal(assetKindOfPath("a/readme.txt"), "unknown");
+
+  const index = buildMaterialIndex([
+    { id: "f1", path: "D:/ref/portrait.png", assetKey: "char.林默" },
+    { id: "f2", path: "D:/ref/station.png", assetName: "S1 站台·夜" },
+    { id: "f3", path: "D:/ref/notes.txt" },
+    { id: "f4" },
+  ]);
+  assert.deepEqual(
+    index.map((entry) => [entry.assetId, entry.name, entry.kind]),
+    [
+      ["node:f1", "portrait", "image"],
+      ["node:f2", "S1 站台·夜", "image"],
+    ],
+  );
+  assert.equal(index[0].key, "char.林默");
+  assert.ok(index[0].aliases.includes("portrait"));
+});
+
+test("每镜素材按 assetKey 匹配，缺失与类型问题逐条说明", () => {
+  const cards = [
+    normalizeAssetCard({ key: "char.林默", role: "角色", name: "林默", aliases: ["阿默"] }),
+    normalizeAssetCard({ key: "prop.黄铜钥匙", role: "道具", name: "黄铜钥匙" }),
+  ];
+  const index = buildMaterialIndex([
+    { id: "f1", path: "D:/ref/linmo.png", assetKey: "char.林默" },
+    { id: "f2", path: "D:/ref/key.blend", assetKey: "prop.黄铜钥匙" },
+  ]);
+  const shot = {
+    materials: parseMaterials(
+      "角色·林默｜必需｜参考｜1；道具·黄铜钥匙｜必需｜参考｜2；场景·S1｜可选｜参考｜3",
+    ).items,
+  };
+  const { refs, missing } = resolveShotMaterials(shot, { cards, index });
+  assert.deepEqual(
+    refs.map((ref) => [ref.assetId, ref.name, ref.requirement]),
+    [["node:f1", "林默", "必需"]],
+  );
+  assert.equal(missing.length, 2);
+  assert.equal(missing[0].name, "黄铜钥匙");
+  assert.match(missing[0].reason, /类型不兼容（建模）/);
+  assert.equal(missing[1].name, "S1");
+  assert.equal(missing[1].requirement, "可选");
+  assert.match(missing[1].reason, /未找到/);
+});
+
+test("素材匹配兼容别名、歧义与单镜参考上限，旧 refs 也能解析", () => {
+  const cards = [normalizeAssetCard({ key: "char.林默", role: "角色", name: "林默", aliases: ["阿默"] })];
+  const aliasIndex = buildMaterialIndex([
+    { id: "f1", path: "D:/ref/linmo.png", assetName: "阿默" },
+  ]);
+  const aliasShot = { materials: parseMaterials("角色·阿默｜必需｜参考｜1").items };
+  assert.deepEqual(
+    resolveShotMaterials(aliasShot, { cards, index: aliasIndex }).refs.map((ref) => ref.nodeId),
+    ["f1"],
+  );
+
+  const dup = buildMaterialIndex([
+    { id: "a", path: "D:/a/linmo.png" },
+    { id: "b", path: "D:/b/linmo.png" },
+  ]);
+  const dupShot = { materials: parseMaterials("角色·linmo｜必需｜参考｜1").items };
+  const ambiguous = resolveShotMaterials(dupShot, { index: dup });
+  assert.equal(ambiguous.refs.length, 0);
+  assert.match(ambiguous.missing[0].reason, /多个同名素材/);
+
+  const many = buildMaterialIndex(
+    Array.from({ length: 4 }, (_, i) => ({ id: `n${i}`, path: `D:/r/a${i}.png` })),
+  );
+  const manyShot = {
+    materials: parseMaterials(
+      [0, 1, 2, 3].map((i) => `道具·a${i}｜必需｜参考｜${i + 1}`).join("；"),
+    ).items,
+  };
+  const capped = resolveShotMaterials(manyShot, { index: many });
+  assert.equal(capped.refs.length, 3);
+  assert.match(capped.missing[0].reason, /超出单镜参考上限（3）/);
+
+  const legacy = { refs: { cast: ["林默"], scenes: ["S1"], first: "", last: "", extra: [] } };
+  assert.deepEqual(
+    materialUsesOf(legacy).map((use) => [use.key, use.usage]),
+    [
+      ["char.林默", "参考"],
+      ["loc.s1", "参考"],
+    ],
+  );
+  assert.deepEqual(
+    resolveShotMaterials(legacy, { cards, index: aliasIndex }).refs.map((ref) => ref.nodeId),
+    ["f1"],
+  );
 });
 
 test("目标目录拼接与保留成功摘要", () => {

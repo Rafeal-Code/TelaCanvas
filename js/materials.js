@@ -4,6 +4,8 @@
 // Pure functions only: the story card, the shot table and the asset view all
 // project these structures, nothing here touches the DOM or the filesystem.
 
+import { normalizeText } from "./consistency.js";
+
 // ---------- Roles, usages, categories, states ----------
 
 export const ASSET_ROLES = ["角色", "场景", "道具", "风格", "音频", "模型"];
@@ -181,6 +183,182 @@ export function formatMaterials(items = []) {
 /** Required materials decide whether a shot may run. */
 export function requiredMaterials(items = []) {
   return items.filter((item) => normalizeRequirement(item.requirement) === "必需");
+}
+
+// ---------- Canvas asset index & per-shot resolution (P2) ----------
+
+// One video node takes at most three visual references today.
+export const MATERIAL_REF_LIMIT = 3;
+
+const IMAGE_PATH = /\.(png|jpe?g|webp|bmp|gif)$/i;
+const VIDEO_PATH = /\.(mp4|webm|mov|mkv|avi)$/i;
+const AUDIO_PATH = /\.(mp3|wav|flac|ogg|m4a)$/i;
+const MODEL_PATH = /\.blend$/i;
+
+const USAGE_KINDS = {
+  参考: ["image", "video"],
+  视频参考: ["video"],
+  首帧: ["image"],
+  尾帧: ["image"],
+  风格: ["image"],
+  模型预览: ["image"],
+  音频: ["audio"],
+};
+
+const KIND_LABELS = { image: "图像", video: "视频", audio: "音频", model: "建模" };
+
+export function assetKindOfPath(path = "") {
+  const raw = String(path || "");
+  if (MODEL_PATH.test(raw)) return "model";
+  if (VIDEO_PATH.test(raw)) return "video";
+  if (AUDIO_PATH.test(raw)) return "audio";
+  if (IMAGE_PATH.test(raw)) return "image";
+  return "unknown";
+}
+
+function baseNameOf(path) {
+  return String(path || "")
+    .replaceAll("\\", "/")
+    .split("/")
+    .at(-1)
+    .replace(/\.[^.]+$/, "");
+}
+
+/**
+ * Available media on the canvas: any node with a file path can serve as a
+ * reference. Explicit `assetKey` / `assetName` win over the file name.
+ */
+export function buildMaterialIndex(nodes = []) {
+  return (Array.isArray(nodes) ? nodes : [])
+    .filter((node) => node && node.path)
+    .map((node) => {
+      const file = baseNameOf(node.path);
+      return {
+        assetId: `node:${node.id}`,
+        nodeId: node.id,
+        key: String(node.assetKey || ""),
+        name: String(node.assetName || node.name || file || "未命名"),
+        aliases: [...(Array.isArray(node.aliases) ? node.aliases : []), file].filter(Boolean),
+        kind: assetKindOfPath(node.path),
+        path: node.path,
+      };
+    })
+    .filter((entry) => entry.kind !== "unknown");
+}
+
+/**
+ * Declared uses of one shot. Falls back to the legacy `- 参考：` names so old
+ * storyboards keep resolving after the table adds `- 素材：`.
+ */
+export function materialUsesOf(shot = {}) {
+  const declared = Array.isArray(shot.materials) ? shot.materials : [];
+  if (declared.length) {
+    return declared.map((item, i) => ({
+      ...item,
+      requirement: normalizeRequirement(item.requirement),
+      usage: normalizeUsage(item.usage, item.role),
+      order: Math.max(1, Number(item.order) || i + 1),
+    }));
+  }
+  const refs = shot.refs || {};
+  const uses = [];
+  const push = (role, name, usage) => {
+    const text = String(name || "").trim();
+    if (!text) return;
+    uses.push({
+      key: assetKeyFor(role, text),
+      role,
+      name: text,
+      requirement: DEFAULT_REQUIREMENT,
+      usage,
+      order: uses.length + 1,
+    });
+  };
+  for (const name of refs.cast || []) push("角色", name, "参考");
+  for (const name of refs.scenes || []) push("场景", name, "参考");
+  push("道具", refs.first, "首帧");
+  push("道具", refs.last, "尾帧");
+  return uses;
+}
+
+/**
+ * Match one shot's declarations against the canvas index.
+ * Returns `{refs, missing}`: refs carry the node to wire, missing explains why
+ * nothing was filled. A miss never throws and never blocks other shots.
+ */
+export function resolveShotMaterials(shot, { cards = [], index = [], limit = MATERIAL_REF_LIMIT } = {}) {
+  const refs = [];
+  const missing = [];
+  const used = new Set();
+  const cap = Math.max(1, Number(limit) || MATERIAL_REF_LIMIT);
+  for (const use of materialUsesOf(shot)) {
+    const wantedName = normalizeText(use.name);
+    const card =
+      cards.find((item) => item.key === use.key) ||
+      cards.find((item) =>
+        [item.name, ...(item.aliases || [])].some(
+          (name) => wantedName && normalizeText(name) === wantedName,
+        ),
+      );
+    const role = use.role || card?.role || DEFAULT_ASSET_ROLE;
+    const base = {
+      key: use.key || card?.key || "",
+      name: use.name || card?.name || "",
+      role,
+      requirement: normalizeRequirement(use.requirement),
+      usage: normalizeUsage(use.usage, role),
+    };
+    const names = [use.name, card?.name, ...(card?.aliases || [])]
+      .map((name) => normalizeText(name))
+      .filter(Boolean);
+    const keys = new Set([use.key, card?.key].filter(Boolean));
+    const candidates = [
+      ...new Map(
+        index
+          .filter(
+            (entry) =>
+              (entry.key && keys.has(entry.key)) ||
+              names.some((wanted) =>
+                [entry.name, ...(entry.aliases || [])].some(
+                  (value) => normalizeText(value) === wanted,
+                ),
+              ),
+          )
+          .map((entry) => [entry.assetId, entry]),
+      ).values(),
+    ];
+    if (!candidates.length) {
+      missing.push({ ...base, reason: "未找到可用素材" });
+      continue;
+    }
+    const allowed = USAGE_KINDS[base.usage] || ["image", "video"];
+    const compatible = candidates.filter((entry) => allowed.includes(entry.kind));
+    if (!compatible.length) {
+      const kind = KIND_LABELS[candidates[0].kind] || candidates[0].kind;
+      missing.push({ ...base, reason: `类型不兼容（${kind}）` });
+      continue;
+    }
+    if (compatible.length > 1) {
+      missing.push({ ...base, reason: `多个同名素材（${compatible.length}），请手动指定` });
+      continue;
+    }
+    const entry = compatible[0];
+    if (used.has(entry.assetId)) continue;
+    if (refs.length >= cap) {
+      missing.push({ ...base, reason: `超出单镜参考上限（${cap}）` });
+      continue;
+    }
+    used.add(entry.assetId);
+    refs.push({
+      assetId: entry.assetId,
+      nodeId: entry.nodeId,
+      key: base.key,
+      name: base.name || entry.name,
+      usage: base.usage,
+      requirement: base.requirement,
+    });
+  }
+  return { refs, missing };
 }
 
 // ---------- Asset cards (创作台) ----------

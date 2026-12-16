@@ -443,6 +443,39 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(linked, true, "新节点连到视频节点");
   });
 
+  await caseRun("新画布拒绝素材连入创作台，旧画布保留连线", async (page) => {
+    await page.evaluate(() => {
+      window.telaCanvas.getBoard().storyStrict = true;
+    });
+    const drag = async () => {
+      const port = await page.locator("#f1 .port.out").boundingBox();
+      const target = await page.locator("#story").boundingBox();
+      await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(target.x + target.width / 2, target.y + 60, { steps: 10 });
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+    };
+    await drag();
+    eq(await page.evaluate(() => window.telaCanvas.getNode("story").links.length), 0, "新画布拒绝连线");
+    ok((await page.locator("#toast").innerText()).includes("创作台只连分镜节点"), "提示明确原因");
+    await page.evaluate(() => {
+      window.telaCanvas.getBoard().storyStrict = false;
+      window.telaCanvas.draw();
+    });
+    await drag();
+    eq(
+      await page.evaluate(() => window.telaCanvas.getNode("story").links.includes("f1")),
+      true,
+      "旧画布仍允许素材连线",
+    );
+  }, {
+    nodes: [
+      { id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] },
+      { id: "f1", k: "file", x: 1000, y: 96, links: [], p: {}, path: "ref.png", url: TINY },
+    ],
+  });
+
   await caseRun("切换与新建画布", async (page) => {
     await page.locator("#boards").click();
     await page.locator('[data-action="create-board"][data-arg="video"]').click();
@@ -771,6 +804,118 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         },
       ],
     }],
+  });
+
+  await caseRun("分镜节点一键生成视频节点，素材自动填充与缺失可见", async (page) => {
+    await page.locator("#story .shotTable").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .shotMiss").count(), 1, "分镜表标出缺失镜头");
+    ok((await page.locator("#story .shotMiss").innerText()).includes("黄铜钥匙"), "缺失写到镜头行");
+    const set = page.locator("#set");
+    ok((await set.locator(".setMissing").innerText()).includes("黄铜钥匙"), "分镜卡列出缺失清单");
+    await set.locator('[data-action="set-video-batch"]').click();
+    await page.waitForFunction(
+      () => window.telaCanvas.getBoard().nodes.filter((n) => n.sbFrom === "batch").length === 2,
+    );
+    const state = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      const v1 = nodes.find((n) => n.sbKey === "S1");
+      const v2 = nodes.find((n) => n.sbKey === "S2");
+      return {
+        texts: nodes.filter((n) => n.k === "text").length,
+        v1: {
+          id: v1.id,
+          shot: v1.shot,
+          links: v1.links.length,
+          seconds: v1.p.seconds,
+          aspect: v1.p.aspect,
+          mp: v1.p.mp,
+          sub: v1.p.video_submode,
+          refs: v1.materialRefs.length,
+          missing: v1.materialMissing.length,
+          title: document.getElementById(v1.id)?.querySelector(".title b")?.textContent,
+        },
+        v2: {
+          id: v2.id,
+          missing: v2.materialMissing.map((item) => item.name),
+          line: document.getElementById(v2.id)?.querySelector(".materialLine")?.textContent.trim() || "",
+        },
+        setMissing: document.querySelector("#set .setMissing")?.textContent || "",
+        manual: nodes.find((n) => n.id === "manual").sbKey,
+      };
+    });
+    eq(state.texts, 0, "默认不建提示词节点");
+    eq(state.v1.shot, "镜头 1", "节点记录镜号");
+    eq(state.v1.title, "镜头 1", "标题带镜号");
+    eq(state.v1.seconds, 6, "按时长创建");
+    eq(state.v1.aspect, "9:16", "按画幅创建");
+    eq(state.v1.mp, "0.98", "按分辨率创建");
+    eq(state.v1.sub, "multiref", "按生成模式创建");
+    eq(state.v1.links, 1, "自动填入参考素材");
+    eq(state.v1.refs, 1, "记录素材快照");
+    eq(state.v1.missing, 0, "命中素材不标缺失");
+    ok(state.v2.missing.includes("黄铜钥匙"), "缺失素材记在视频节点");
+    ok(state.v2.line.includes("缺 1"), "视频卡展示缺失清单");
+    ok(state.setMissing.includes("黄铜钥匙"), "生成后分镜卡仍显示缺失");
+    eq(state.manual, undefined, "手工节点不被标记");
+    eq(await page.locator("#cards article.video").count(), 3, "两个分镜视频加一个手工视频");
+    await set.locator('[data-action="set-video-batch"]').click();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(
+        () => window.telaCanvas.getBoard().nodes.filter((n) => n.sbFrom === "batch").length,
+      ),
+      2,
+      "重复执行只更新不重复建",
+    );
+  }, {
+    nodes: [
+      {
+        id: "story",
+        k: "story",
+        x: 40,
+        y: 96,
+        links: [],
+        p: {},
+        md: `## 镜头 1
+- 时长：6 秒
+- 画幅：9:16
+- 分辨率：0.98
+- 模式：多参合拍
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S1
+
+雨夜站台，林默回头。
+
+## 镜头 2
+- 时长：4 秒
+- 画幅：16:9
+- 分辨率：0.5
+- 模式：首尾帧
+- 素材：道具·黄铜钥匙｜必需｜参考｜1
+- 键：S2
+
+钥匙在掌心转动。`,
+        assets: [
+          { key: "char.林默", role: "角色", name: "林默", aliases: [], requirement: "必需", generate: null },
+          { key: "prop.黄铜钥匙", role: "道具", name: "黄铜钥匙", aliases: [], requirement: "必需", generate: null },
+        ],
+      },
+      {
+        id: "set",
+        k: "shotset",
+        x: 1000,
+        y: 96,
+        links: [],
+        p: {},
+        owner: "story",
+        createdBy: "storyboard",
+        portCount: 3,
+        ports: [],
+      },
+      { id: "ref-img", k: "file", x: 40, y: 760, links: [], p: {}, path: "ref.png", url: TINY, assetKey: "char.林默", assetName: "林默" },
+      { id: "ref-model", k: "file", x: 380, y: 760, links: [], p: {}, path: "key.blend", assetKey: "prop.黄铜钥匙" },
+      { id: "manual", k: "video", x: 1450, y: 760, links: [], p: { aspect: "16:9", mp: "0.5", seconds: 5 } },
+    ],
   });
 
   await caseRun("节点选择器按工作流分组，插入即带预设", async (page) => {

@@ -44,12 +44,13 @@ import {
   imagesForNode,
   insertionPoint,
   pictureIndex,
-  isAllowedConnection,
+  connectionRule,
   isGen,
   isSpecial,
   normalizePromptTags,
   reorderPicture,
   repairLegacyBoard,
+  storyStrictOf,
   toggleConnection,
 } from "./board-graph.js";
 import {
@@ -59,6 +60,7 @@ import {
   STORY_SKILL,
   childrenOf,
   createShotNodes,
+  createShotVideoNodes,
   parseMarkdownImport,
   parseShots,
   placeShotPairs,
@@ -106,6 +108,7 @@ import {
   assetBadges,
   assetCategoryOf,
   assetRecord,
+  buildMaterialIndex,
   canKeepAsset,
   countAssets,
   demoAssets,
@@ -118,6 +121,7 @@ import {
   keepSummaryOf,
   leaseLabel,
   normalizeAssetCard,
+  resolveShotMaterials,
   serializeAssetCards,
   targetDirOf,
 } from "./materials.js";
@@ -1229,11 +1233,15 @@ function addNode(k, pointer, workflow = "") {
   const B = store.current;
   snapshot();
   const a = get(selected);
+  const linkable =
+    a &&
+    (isGen({ k }) || k === "cut" || k === "story") &&
+    connectionRule(B, a, { k, links: [] }).ok;
   const n = createNode(
     k,
     a ? a.x + 470 : 100 - B.x / B.z,
     a ? a.y : 115 - B.y / B.z,
-    a && (isGen({ k }) || k === "cut" || k === "story") && isAllowedConnection(a, k) ? [a.id] : [],
+    linkable ? [a.id] : [],
     uid,
   );
   const group = workflow ? workflowGroup(String(workflow).split("/")[0]) : null;
@@ -1702,9 +1710,16 @@ function shotRefsCell(n, index, shot) {
 
 function shotRowsHtml(n) {
   const id = n.id;
-  const rows = storyShots(n)
+  const shots = storyShots(n);
+  const cards = assetCardList(n);
+  const assets = buildMaterialIndex(store.current.nodes);
+  const rows = shots
     .map((shot, index) => {
       const label = `镜头 ${shot.number}`;
+      const missing = resolveShotMaterials(shot, { cards, index: assets }).missing;
+      const missNote = missing.length
+        ? `<small class="shotMiss" title="${esc(missing.map((m) => `${m.name}：${m.reason}`).join("；"))}">缺失 ${missing.length}：${esc(missing.map((m) => m.name).join("、"))}</small>`
+        : "";
       return `<tr>
       <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
       <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
@@ -1712,7 +1727,7 @@ function shotRowsHtml(n) {
       <td><input value="${esc(shot.resolution)}" aria-label="${label}分辨率" title="像素档位，如 0.5；或 960x544" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="resolution"></td>
       <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
       <td><textarea rows="3" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
-      <td><input class="shotMaterials" value="${esc(formatMaterials(shot.materials))}" placeholder="角色·林默｜必需｜参考" title="用「；」分隔多个素材：类型·名称｜必需性｜用途｜顺序" aria-label="${label}素材" data-change="shot-material" data-node="${id}" data-idx="${index}"></td>
+      <td><input class="shotMaterials" value="${esc(formatMaterials(shot.materials))}" placeholder="角色·林默｜必需｜参考" title="用「；」分隔多个素材：类型·名称｜必需性｜用途｜顺序" aria-label="${label}素材" data-change="shot-material" data-node="${id}" data-idx="${index}">${missNote}</td>
       <td>${shotRefsCell(n, index, shot)}</td>
       <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
     </tr>`;
@@ -1843,7 +1858,8 @@ function bindPortTarget(set, port, target) {
   target.sbKey = shot.key;
   const text = target.links.map(get).find((node) => node?.k === "text");
   if (!text) {
-    const node = createNode("text", target.x - 400, target.y, [story.id], uid);
+    const parent = storyStrictOf(store.current) ? [] : [story.id];
+    const node = createNode("text", target.x - 400, target.y, parent, uid);
     Object.assign(node, {
       text: shotNodeText(story, shot),
       shot: `镜头 ${shot.number}`,
@@ -1876,7 +1892,8 @@ function makePortPair(set, port, x, y) {
   const story = get(set.owner);
   const shot = port.item;
   if (!story || !shot) return null;
-  const text = createNode("text", x, y, [story.id], uid);
+  const parent = storyStrictOf(store.current) ? [] : [story.id];
+  const text = createNode("text", x, y, parent, uid);
   const video = createNode("video", x + 380, y, [text.id], uid);
   for (const node of [text, video]) {
     Object.assign(node, {
@@ -1904,14 +1921,26 @@ function collectionCardHtml(set) {
   const shots = storyShots(story);
   const ports = collectionPorts(set, shots);
   const picks = collectionPicks.get(set.id) || new Set();
+  const cards = assetCardList(story);
+  const assets = buildMaterialIndex(store.current.nodes);
+  const states = new Map(
+    shots.map((shot) => [shot.key, resolveShotMaterials(shot, { cards, index: assets })]),
+  );
+  const missingRows = shots.flatMap((shot) =>
+    (states.get(shot.key)?.missing || []).map((item) => ({ shot, item })),
+  );
   const list = shots
     .map((shot) => {
       const media = /^\d+(?:\.\d+)?$/.test(shot.resolution)
         ? `${shot.resolution} MP`
         : shot.resolution;
+      const missing = states.get(shot.key)?.missing || [];
+      const missNote = missing.length
+        ? `<small class="setMiss">缺 ${missing.length}：${esc(missing.map((m) => m.name).join("、"))}</small>`
+        : "";
       return `<div class="setShotRow">
       <input type="checkbox" ${picks.has(shot.key) ? "checked" : ""} aria-label="选择镜头 ${shot.number}" data-change="set-pick" data-node="${set.id}" data-key="${esc(shot.key)}">
-      <div class="setShotBody"><b>镜头 ${shot.number}</b>${shot.nodes.length ? '<span class="setBadge">已拆出</span>' : ""}<small>${shot.seconds} 秒 · ${esc(shot.aspect)} · ${esc(media)} · ${esc(SHOT_STATUS[shot.status])} · ${esc(SHOT_MODE_OPTIONS[shot.mode] || "")}</small><p>${esc(shot.prompt.slice(0, 120))}${shot.prompt.length > 120 ? "…" : ""}</p></div>
+      <div class="setShotBody"><b>镜头 ${shot.number}</b>${shot.nodes.length ? '<span class="setBadge">已拆出</span>' : ""}<small>${shot.seconds} 秒 · ${esc(shot.aspect)} · ${esc(media)} · ${esc(SHOT_STATUS[shot.status])} · ${esc(SHOT_MODE_OPTIONS[shot.mode] || "")}</small><p>${esc(shot.prompt.slice(0, 120))}${shot.prompt.length > 120 ? "…" : ""}</p>${missNote}</div>
       <button data-action="set-split" data-node="${set.id}" data-key="${esc(shot.key)}">拆出</button>
     </div>`;
     })
@@ -1943,9 +1972,10 @@ function collectionCardHtml(set) {
     <div class="workBtns"><button data-action="ports-make" data-node="${set.id}">一键生成并接入</button><button data-action="ports-sync" data-node="${set.id}">同步已连接</button></div>
     <small>输出口按镜头键绑定，不按顺序；改镜号或增删镜头后已连的线仍指向原镜头。手动拖端口或一键生成都会把时长、画幅、分辨率写进视频节点。</small></section>
     <section class="setShots"><div class="prepHeading"><strong>镜头 · ${shots.length}</strong><div class="sp"></div>
-      <button data-action="set-split-picked" data-node="${set.id}">拆出选中</button><button data-action="set-split-all" data-node="${set.id}">全部拆出</button></div>
+      <button data-action="set-video-batch" data-node="${set.id}">生成视频节点</button><button data-action="set-split-picked" data-node="${set.id}">拆出选中</button><button data-action="set-split-all" data-node="${set.id}">全部拆出</button></div>
       <div class="setShotList">${list || '<small class="shotEmpty">还没有分镜。先在上游创作节点生成分镜。</small>'}</div>
-      <small>拆出会按镜头键复用已有节点并更新提示词与媒体参数，只清理上一次由分镜创建、这次已不存在的节点。</small></section>`;
+      <small>「生成视频节点」一镜一个、不建提示词节点，按镜头键复用；「拆出」保留旧版提示词节点，两者都只清理自己创建且已不存在的节点。</small>
+      ${missingRows.length ? `<div class="setMissing"><strong>素材缺失 · ${missingRows.length}</strong><ul>${missingRows.map(({ shot, item }) => `<li>镜头 ${shot.number} · ${esc(item.role)}·${esc(item.name)}（${esc(item.requirement)}）· ${esc(item.reason)}</li>`).join("")}</ul><small>缺失不阻塞其它镜头；补齐素材后重新点「生成视频节点」即可更新参考。</small></div>` : ""}</section>`;
 }
 
 function prepWorkspaceHtml(n, b, area) {
@@ -2040,8 +2070,18 @@ function workCardHtml(n, band, grip) {
   let body = "";
   if (n.k === "story") {
     const shots = childrenOf(n, get);
+    // Legacy boards keep their素材 wires; new boards start without them.
+    const legacyLinks = storyStrictOf(store.current)
+      ? []
+      : (n.links || []).filter((id) => {
+          const a = get(id);
+          return a && !isSpecial(a.k);
+        });
     body =
       prepWorkspaceHtml(n, b, area) +
+      (legacyLinks.length
+        ? `<div class="legacyNote" role="note">旧版素材连线 · ${legacyLinks.length} 条：本画布保留可用，但新画布不再允许把素材连进创作台；改用素材卡的 assetKey 引用即可。</div>`
+        : "") +
       `<details class="skillInfo"><summary>导演技能 · 剧本拆解　已启用</summary><pre>${esc(Object.values(STORY_SKILL).join("\n\n"))}</pre></details>` +
       `${n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""}
       <details ${shots.length || n.batch ? "open" : ""}><summary>托管与审核 · ${shots.length} 镜</summary>
@@ -2198,6 +2238,19 @@ function resizeGrip(n) {
   return `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" data-resize="1" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`;
 }
 
+// Material snapshot of a batch-generated video: matched refs plus the misses
+// that need a human decision.
+function materialLineHtml(n) {
+  const refs = Array.isArray(n.materialRefs) ? n.materialRefs : [];
+  const missing = Array.isArray(n.materialMissing) ? n.materialMissing : [];
+  if (!refs.length && !missing.length) return "";
+  const reasons = missing.map((m) => `${m.name}：${m.reason}`).join("；");
+  const names = missing
+    .map((m) => `${m.name}${m.requirement === "可选" ? "（可选）" : ""}`)
+    .join("、");
+  return `<div class="materialLine${missing.length ? " missing" : ""}"><span>参考 ${refs.length}</span>${missing.length ? `<span class="matMissingText" title="${esc(reasons)}">缺 ${missing.length}：${esc(names)}</span>` : ""}</div>`;
+}
+
 function cardHtml(n, band, pictures) {
   const grip = resizeGrip(n);
   if (isSpecial(n.k)) return workCardHtml(n, band, grip);
@@ -2251,7 +2304,7 @@ function cardHtml(n, band, pictures) {
             ["hd", "image", "video", "mie", "seedvr"].includes(k)
               ? { hd: "target_mp", image: "megapixels", seedvr: "resolution" }[k] || "mp"
               : "",
-          )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
+          )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${k === "video" ? materialLineHtml(n) : ""}${chainHtml(n)}${foot}`;
 
   const titleText = n.shot || workflowTitle(n) || names[k];
   return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}${issue ? " invalid" : ""}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k, workflowHint(n))}${body}${
@@ -2659,14 +2712,18 @@ function dismissChoices() {
 function nodeMenu(e, source = null, reverse = false, port = "") {
   const x = e.clientX;
   const y = e.clientY;
-  const keys = Object.keys(names).filter(
-    (k) => k !== COLLECTION_KIND &&
-      (!source || (reverse ? isAllowedConnection({ k }, source.k) : isAllowedConnection(source, k))),
-  );
+  const allowed = (k) => {
+    if (!source) return true;
+    const candidate = { k, links: [] };
+    const [from, to] = reverse ? [candidate, source] : [source, candidate];
+    return connectionRule(store.current, from, to).ok;
+  };
+  const keys = Object.keys(names).filter((k) => k !== COLLECTION_KIND && allowed(k));
   pendingMenu = { ...boardPoint(viewPoint(e)), source, reverse, port };
-  choices.innerHTML =
-    `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>` +
-    keys.map((k) => actionBtn("place-node", names[k], glyph[k] || "box", { arg: k })).join("");
+  const head = `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>`;
+  choices.innerHTML = keys.length
+    ? head + keys.map((k) => actionBtn("place-node", names[k], glyph[k] || "box", { arg: k })).join("")
+    : head + '<small class="menuEmpty">这里没有可连接的节点类型</small>';
   choices.hidden = false;
   icons();
   choices.style.left = Math.max(8, Math.min(innerWidth - choices.offsetWidth - 8, x + 6)) + "px";
@@ -2680,8 +2737,15 @@ function placeNode(k) {
   dismissChoices();
   if (source && get(source.id) !== source) return;
   snapshot();
-  const n = createNode(k, x - (reverse ? 390 : 0), y - 40, source && !reverse ? [source.id] : [], uid);
-  if (source && reverse) source.links.push(n.id);
+  const linkable =
+    source &&
+    connectionRule(
+      B,
+      reverse ? { k, links: [] } : source,
+      reverse ? source : { k, links: [] },
+    ).ok;
+  const n = createNode(k, x - (reverse ? 390 : 0), y - 40, source && !reverse && linkable ? [source.id] : [], uid);
+  if (source && reverse && linkable) source.links.push(n.id);
   B.nodes.push(n);
   if (source && port && isCollection(source)) {
     const entry = collectionPorts(source, collectionShots(source)).find((p) => p.id === port);
@@ -2968,12 +3032,13 @@ window.addEventListener("pointerup", (e) => {
     } else if (source && to && isCollection(source)) {
       const entry = collectionPorts(source, collectionShots(source)).find((p) => p.id === port);
       snapshot();
+      const rule = connectionRule(store.current, source, to);
       if (!entry?.item) {
         store.discardSnapshot();
         toast("请把线拖到输出口圆点上，并为该输出口选择镜头");
-      } else if (!isAllowedConnection(source, to.k)) {
+      } else if (!rule.ok) {
         store.discardSnapshot();
-        toast("输出口只能接到可接收提示词的生成节点");
+        toast(rule.reason || "输出口只能接到可接收提示词的生成节点");
       } else if (bindPortTarget(source, entry, to)) {
         syncCollection(source, collectionShots(source));
         clearValidation(to.id);
@@ -2985,7 +3050,8 @@ window.addEventListener("pointerup", (e) => {
     } else if (target) {
       const [a, b] = temp.reverse ? [target, temp.n] : [temp.n, target];
       snapshot();
-      if (toggleConnection(store.current, a.id, b.id)) {
+      const rule = connectionRule(store.current, a, b);
+      if (rule.ok && toggleConnection(store.current, a.id, b.id)) {
         clearValidation(b.id);
         if (!panel.hidden && panel.classList.contains("editor") && panel.dataset.node === b.id) {
           details(b.id);
@@ -2993,7 +3059,7 @@ window.addEventListener("pointerup", (e) => {
         store.notify("connect");
       } else {
         store.discardSnapshot();
-        toast("节点不兼容或连接会形成回路");
+        toast(rule.reason || "节点不兼容或连接会形成回路");
       }
     }
     temp = null;
@@ -5080,6 +5146,26 @@ function splitShotsOnCanvas(n, options = {}) {
   return summary;
 }
 
+// 分镜节点一键生成：一镜一个视频节点，不建提示词节点；重复执行只更新自己建的那批。
+function batchShotVideos(set, story) {
+  snapshot();
+  const { created, summary } = createShotVideoNodes(store.current, story, get, uid, set);
+  const width = el(set)?.offsetWidth || 560;
+  let y = set.y;
+  for (const video of created) {
+    const height = el(video)?.offsetHeight || 240;
+    const spot = freeSpot(set.x + width + 140, y, 380, height);
+    video.x = spot.x;
+    video.y = spot.y;
+    y = spot.y + height + 60;
+  }
+  syncCollection(set, storyShots(story));
+  store.notify("set-video-batch");
+  draw();
+  save();
+  return summary;
+}
+
 const director = new DirectorEngine({
   board: {
     getBoard: () => store.current,
@@ -5520,6 +5606,22 @@ document.addEventListener("click", (e) => {
       draw();
       toast(count ? `已同步 ${count} 个视频节点` : "没有可同步的连接");
       return save();
+    }
+    case "set-video-batch": {
+      const set = get(nodeId);
+      const story = get(set?.owner);
+      if (!isCollection(set) || !story) return toast("来源分镜节点已删除");
+      let summary;
+      try {
+        summary = batchShotVideos(set, story);
+      } catch (e) {
+        store.discardSnapshot();
+        return toast(e.message);
+      }
+      const bits = [`新建 ${summary.created}`, `更新 ${summary.reused}`];
+      if (summary.removed) bits.push(`清理 ${summary.removed}`);
+      if (summary.missingCount) bits.push(`缺素材 ${summary.missingCount}`);
+      return toast(`视频节点 · ${bits.join(" · ")}`);
     }
     case "set-split":
     case "set-split-picked":
