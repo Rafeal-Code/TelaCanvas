@@ -1078,6 +1078,161 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.locator(".histBar").count(), 1, "可回到记录视图");
   }, { nodes: [] });
 
+  await caseRun("资产页读真实 /prod/temp，保留入库展示路径与摘要", async (page) => {
+    let kept = false;
+    const record = (over = {}) => ({
+      id: "tmp_keep01",
+      kind: "image",
+      state: "temp",
+      media: { path: "D:/tmp/img_a.png", ext: ".png", size: 2048, digest: "0123456789abcdef" },
+      job: { engine: "studio", state: "done" },
+      meta: { size: "1920x1080", aspect: "16:9", megapixels: "2mp", seed: 12 },
+      leases: [],
+      attempts: 0,
+      lastError: null,
+      ...over,
+    });
+    await page.route(base + "/prod/temp", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            record(),
+            record({
+              id: "tmp_fail01",
+              state: "delete_failed",
+              lastError: "关闭清理时文件被占用",
+              media: { path: "D:/tmp/img_b.png", size: 1024, digest: "fedcba9876543210" },
+            }),
+            record({
+              id: "tmp_pend01",
+              kind: "video",
+              state: "keep_pending",
+              lastError: "磁盘已满",
+              media: { path: "D:/tmp/clip.webm", size: 4096, digest: "aaaabbbbccccdddd" },
+            }),
+          ],
+          counts: { image: 2, video: 1, model: 0 },
+        }),
+      }),
+    );
+    await page.route(base + "/lib/roots", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify(["S:/lib"]) }),
+    );
+    await page.route(base + "/vault/tree*", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify(["shots", "refs"]) }),
+    );
+    await page.route(base + "/prod/temp/keep", (route) => {
+      kept = true;
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          state: "kept",
+          item: record({
+            state: "kept",
+            media: { path: "D:/tmp/img_a.png", size: 2048, digest: "0123456789abcdef" },
+            keep: { targetDir: "S:/lib/shots", mediaPath: "S:/lib/shots/img_a.png", digest: "0123456789abcdef" },
+          }),
+        }),
+      });
+    });
+
+    await page.locator('header [data-action="history-panel"]').click();
+    await page.locator('.histViews [data-action="show-assets"]').click();
+    await page.locator(".historyView .assetBar").waitFor({ timeout: 5000 });
+    eq(await page.locator(".assetNotice").count(), 0, "接口可用时不再标注示例数据");
+    eq(await page.locator(".assetCard").count(), 1, "默认只看临时状态");
+    await page.locator('.historyView select[data-change="asset-state"]').selectOption("");
+    await page.waitForTimeout(150);
+    eq(await page.locator(".assetCard").count(), 3, "全部状态三条");
+    const hints = await page.locator(".assetHint").allInnerTexts();
+    ok(hints.some((t) => t.includes("关闭清理时文件被占用")), "delete_failed 展示原因");
+    ok(hints.some((t) => t.includes("磁盘已满") && t.includes("重试保留")), "keep_pending 展示原因与下一步");
+
+    await page.locator('[data-action="keep-retry"][data-arg="tmp_fail01"]').click();
+    const dialog = page.locator("dialog#keep");
+    await dialog.waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector("#keepRoot")?.options.length > 0);
+    await page.locator("#keepFolder").selectOption("shots");
+    eq(await page.locator("#keepPath").inputValue(), "S:/lib/shots", "目标路径按素材库根与子目录拼接");
+    await page.locator("#keepGo").click();
+    await page.waitForFunction(() => (document.querySelector("#keepState")?.textContent || "").includes("已保留"));
+    const state = await page.locator("#keepState").innerText();
+    ok(state.includes("S:/lib/shots/img_a.png"), "展示入库后的目标路径：" + state);
+    const tail = await page.locator("#keepTail").innerText();
+    ok(tail.includes("0123456789abcdef".slice(0, 16)), "展示 digest 摘要：" + tail);
+    eq(kept, true, "调用了一次 /prod/temp/keep");
+    await page.locator("dialog#keep [data-action='close-dialog']").click();
+    const keptCard = page.locator(".assetCard", { has: page.locator(".assetKept") }).first();
+    const keptText = await keptCard.locator(".assetKept").innerText();
+    ok(keptText.includes("S:/lib/shots/img_a.png"), "卡片展示入库后的目标路径：" + keptText);
+    ok(keptText.includes("摘要 0123456789ab"), "卡片展示 digest 摘要：" + keptText);
+    eq(await keptCard.locator(".assetHint").count(), 0, "已保留卡片不再重复提示");
+  }, { nodes: [] });
+
+  await caseRun("保留失败按 403/500 分别提示，500 后卡片落到待归档", async (page) => {
+    let calls = 0;
+    const item = (state, lastError = null) => ({
+      id: "tmp_keep02",
+      kind: "image",
+      state,
+      lastError,
+      media: { path: "D:/tmp/img_c.png", size: 512, digest: "abababababababab" },
+      job: { engine: "studio", state: "done" },
+      meta: null,
+      leases: [],
+      attempts: state === "keep_pending" ? 1 : 0,
+    });
+    await page.route(base + "/prod/temp", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ items: [calls === 0 ? item("temp") : item("keep_pending", "校验失败")] }),
+      }),
+    );
+    await page.route(base + "/lib/roots", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify(["S:/lib"]) }),
+    );
+    await page.route(base + "/vault/tree*", (route) =>
+      route.fulfill({ contentType: "application/json", body: "[]" }),
+    );
+    await page.route(base + "/prod/temp/keep", (route) => {
+      calls += 1;
+      if (calls === 1) {
+        route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "目标目录不在已接入的素材库内" }),
+        });
+        return;
+      }
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "校验失败", state: "keep_pending" }),
+      });
+    });
+
+    await page.locator('header [data-action="history-panel"]').click();
+    await page.locator('.histViews [data-action="show-assets"]').click();
+    await page.locator(".assetCard").first().waitFor({ timeout: 5000 });
+    await page.locator('[data-action="keep-asset"]').first().click();
+    await page.waitForFunction(() => document.querySelector("#keepRoot")?.options.length > 0);
+    await page.locator("#keepGo").click();
+    await page.waitForFunction(() => (document.querySelector("#keepState")?.textContent || "").includes("403"));
+    ok((await page.locator("#keepState").innerText()).includes("不在已接入的素材库内"), "403 指向素材库目录问题");
+
+    await page.locator("#keepGo").click();
+    await page.waitForFunction(() => (document.querySelector("#keepState")?.textContent || "").includes("500"));
+    ok((await page.locator("#keepState").innerText()).includes("待归档"), "500 提示已落到待归档");
+    await page.locator("dialog#keep [data-action='close-dialog']").click();
+    // 记录已从 temp 移到 keep_pending，切到「全部状态」才能看到它。
+    await page.locator('.historyView select[data-change="asset-state"]').selectOption("");
+    await page.waitForTimeout(300);
+    const hint = await page.locator(".assetHint").first().innerText();
+    ok(hint.includes("校验失败") && hint.includes("重试保留"), "刷新后卡片展示原因与重试入口：" + hint);
+  }, { nodes: [] });
+
   await browser.close();
   return counts;
 }

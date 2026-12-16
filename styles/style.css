@@ -4799,9 +4799,60 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 }
 .assetFoot {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   justify-content: space-between;
   gap: var(--space-1);
   margin-top: auto;
   color: var(--muted);
   font-size: 11px;
 }
+.assetFoot button {
+  flex: none;
+  width: auto;
+  justify-content: center;
+  padding: 2px 8px;
+  min-height: calc(var(--space-8) - var(--space-2));
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: 11px;
+  color: var(--key-text);
+  background: var(--control-fill);
+}
+.assetFoot button:hover:not(:disabled) {
+  border-color: var(--key-text);
+}
+.assetFoot button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.assetSize {
+  font-variant-numeric: tabular-nums;
+}
+.assetHint,
+.assetKept {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--control-fill);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.assetHint b,
+.assetKept b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.assetHint span,
+.assetKept span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.assetHint[data-tone="error"] { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.assetHint[data-tone="pending"] { background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.assetHint[data-tone="busy"] { background: color-mix(in srgb, var(--key-text) 8%, transparent); }
+.assetKept[data-tone="ok"] { background: color-mix(in srgb, var(--success) 12%, transparent); }
+.assetState[data-state="deleting"] { color: #5a4a00; background: #efe7c8; }
+.assetState[data-state="missing"] { color: #6b4a8c; background: #ece0f7; }

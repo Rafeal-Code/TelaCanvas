@@ -11,7 +11,9 @@ import {
   api,
   callTool,
   isLocalUrl,
+  libApi,
   prod,
+  vaultApi,
   visiblePoll,
 } from "./api.js";
 import {
@@ -103,14 +105,21 @@ import {
   ASSET_STATE_FILTERS,
   assetBadges,
   assetCategoryOf,
-  assetStateOf,
+  assetRecord,
+  canKeepAsset,
   countAssets,
   demoAssets,
   filterAssets,
+  formatBytes,
   formatMaterials,
   groupAssets,
+  keepErrorMessage,
+  keepHintOf,
+  keepSummaryOf,
+  leaseLabel,
   normalizeAssetCard,
   serializeAssetCards,
+  targetDirOf,
 } from "./materials.js";
 import {
   SHOT_ASPECTS,
@@ -4249,6 +4258,7 @@ let assetRecords = [];
 let assetMocked = false;
 let assetCategory = "";
 let assetState = "temp";
+const assetBusy = new Set();
 
 async function assetsPanel() {
   closeLib(false);
@@ -4258,11 +4268,42 @@ async function assetsPanel() {
     assetRecords = Array.isArray(data) ? data : (data?.items ?? []);
     assetMocked = false;
   } catch {
-    // P2 才接入真实清单；在此之前用同结构的示例数据把视图跑通。
+    // 只有接口不可用时才退回示例数据，并在页面顶部标注。
     assetRecords = demoAssets();
     assetMocked = true;
   }
   paintAssets();
+}
+
+function assetCardHtml(record) {
+  const view = assetRecord(record);
+  const hint = keepHintOf(record);
+  const badges = assetBadges(record)
+    .map((badge) => `<span class="assetBadge">${esc(badge.label)}</span>`)
+    .join("");
+  const size = formatBytes(view.bytes);
+  const bytes = size ? `<span class="assetSize">${esc(size)}</span>` : "";
+  const lease = leaseLabel(view.leaseCount);
+  const keepable = canKeepAsset(record);
+  const busy = assetBusy.has(view.id);
+  const kept = view.state === "kept" && view.keep;
+  const keep = keepable
+    ? `<button data-action="${hint.action === "keep-retry" ? "keep-retry" : "keep-asset"}" data-arg="${esc(view.id)}" ${busy ? "disabled" : ""}>${busy ? "保留中…" : hint.action === "keep-retry" ? "重试保留" : "保留"}</button>`
+    : "";
+  const hintRow =
+    !kept && (hint.reason || hint.next)
+      ? `<div class="assetHint" data-tone="${esc(hint.tone)}">${hint.reason ? `<b>${esc(hint.reason)}</b>` : ""}${hint.next ? `<span>${esc(hint.next)}</span>` : ""}</div>`
+      : "";
+  const keptRow = kept
+    ? `<div class="assetKept" data-tone="ok"><b>${esc(view.keep.mediaPath || view.keep.targetDir || "已入库")}</b><span>摘要 ${esc((view.keep.digest || view.digest || "").slice(0, 12) || "—")}</span></div>`
+    : "";
+  return `<div class="assetCard" data-cat="${assetCategoryOf(record)}" data-state="${view.state}">
+      <div class="assetCardHead"><strong title="${esc(view.name)}">${esc(view.name)}</strong><span class="assetState" data-state="${view.state}">${esc(ASSET_STATES[view.state])}</span></div>
+      <small class="assetPath" title="${esc(view.path)}">${esc(view.path)}</small>
+      <div class="assetBadges">${badges || '<span class="assetBadge">无参数</span>'}${bytes}${lease ? `<span class="assetBadge">${esc(lease)}</span>` : ""}</div>
+      ${hintRow}${keptRow}
+      <div class="assetFoot"><span>${view.meta ? "含参数快照" : "无侧车"}</span><span>${esc(view.job?.engine || "")}</span>${keep}</div>
+    </div>`;
 }
 
 function paintAssets(category = assetCategory) {
@@ -4271,36 +4312,142 @@ function paintAssets(category = assetCategory) {
   const shown = filterAssets(assetRecords, { category, state: assetState });
   const groups = groupAssets(shown);
   const tabs = Object.entries(ASSET_CATEGORIES)
-    .map(([key, label]) => `<button data-action="asset-category" data-arg="${key}" aria-pressed="${category === key}">${label} · ${counts[key]}</button>`)
+    .map(
+      ([key, label]) =>
+        `<button data-action="asset-category" data-arg="${key}" aria-pressed="${category === key}">${label} · ${counts[key]}</button>`,
+    )
     .join("");
   const bars = `<div class="assetBar"><div class="assetGroups" role="group" aria-label="素材分类"><button data-action="asset-category" data-arg="" aria-pressed="${category === ""}">全部 · ${assetRecords.length}</button>${tabs}</div>
     <select aria-label="按状态筛选" data-change="asset-state">${optionsHtml(Object.fromEntries([["", "全部状态"], ...ASSET_STATE_FILTERS.map((s) => [s, ASSET_STATES[s]])]), assetState)}</select></div>`;
-  const card = (record) => {
-    const state = assetStateOf(record);
-    const name = record.name || String(record.path || "").split(/[\\/]/).pop() || "未命名";
-    const badges = assetBadges(record).map((badge) => `<span class="assetBadge">${esc(badge.label)}</span>`).join("");
-    return `<div class="assetCard" data-cat="${assetCategoryOf(record)}" data-state="${state}">
-      <div class="assetCardHead"><strong title="${esc(name)}">${esc(name)}</strong><span class="assetState" data-state="${state}">${esc(ASSET_STATES[state])}</span></div>
-      <small class="assetPath" title="${esc(record.path || "")}">${esc(record.path || "")}</small>
-      <div class="assetBadges">${badges || '<span class="assetBadge">无参数</span>'}</div>
-      <div class="assetFoot"><span>${record.meta ? "含参数快照" : "无侧车"}</span><span>${esc(record.job?.engine || "")}</span></div>
-    </div>`;
-  };
   const body = category
-    ? `<div class="assetList">${shown.map(card).join("")}</div>`
+    ? `<div class="assetList">${shown.map(assetCardHtml).join("")}</div>`
     : Object.entries(ASSET_CATEGORIES)
         .map(([key, label]) => {
-          const rows = groups[key].map(card).join("");
+          const rows = groups[key].map(assetCardHtml).join("");
           return rows ? `<h3>${label} · ${groups[key].length}</h3><div class="assetList">${rows}</div>` : "";
         })
         .join("");
   const notice = assetMocked
-    ? '<div class="assetNotice">本地服务还没有 /prod/temp，以下为示例数据；分类、字段与状态筛选已按清单契约实现。</div>'
+    ? '<div class="assetNotice">本地服务没有返回 /prod/temp，以下为示例数据；接入后同一视图直接读真实清单。</div>'
     : "";
-  const empty = `<div class="assetList"><p>暂无临时素材。生成完成后会出现在这里。</p></div>`;
+  const empty = `<div class="assetList"><p>没有符合条件的临时素材。${assetState ? "可以切到「全部状态」再看看。" : "生成完成后会出现在这里。"}</p></div>`;
   showHistory(`${historyViewBar("assets")}${notice}${bars}<div class="historyActivity" role="status"></div>${body || empty}`);
   panel.classList.remove("matrix");
   syncHistoryActions();
+  icons();
+}
+
+/**
+ * 保留入库：目录选择复用 /lib/roots 与 /vault/tree，和后端一样只允许
+ * 素材库根目录内的绝对路径。
+ */
+function keepAsset(id) {
+  const record = assetRecords.find((item) => item.id === id);
+  if (!record) return;
+  const view = assetRecord(record);
+  const d = modalStart(
+    "keep",
+    `保留入库 · ${view.name}`,
+    `<label for="keepRoot">素材库目录</label>
+    <select id="keepRoot"><option value="">读取中…</option></select>
+    <label for="keepFolder">子目录</label>
+    <select id="keepFolder"><option value="">（根目录）</option></select>
+    <label for="keepPath">目标路径</label>
+    <input id="keepPath" readonly value="">
+    <small id="keepState"></small>
+    <div class="row"><button id="keepGo" class="dark" ${assetBusy.has(view.id) ? "disabled" : ""}>${assetBusy.has(view.id) ? "保留中…" : "开始保留"}</button></div>
+    <small id="keepTail"></small>`,
+  );
+  const rootSel = $("#keepRoot");
+  const folderSel = $("#keepFolder");
+  const pathBox = $("#keepPath");
+  const state = $("#keepState");
+  const tail = $("#keepTail");
+  const go = $("#keepGo");
+  const paintPath = () => {
+    pathBox.value = targetDirOf(rootSel.value, folderSel.value);
+  };
+  const loadFolders = async () => {
+    folderSel.innerHTML = '<option value="">（根目录）</option>';
+    paintPath();
+    if (!rootSel.value) return;
+    folderSel.disabled = true;
+    try {
+      const folders = await vaultApi(`tree?${new URLSearchParams({ root: rootSel.value })}`);
+      const list = (Array.isArray(folders) ? folders : []).sort((a, b) =>
+        a.localeCompare(b, "zh-CN", { numeric: true }),
+      );
+      folderSel.insertAdjacentHTML(
+        "beforeend",
+        list.map((folder) => `<option value="${esc(folder)}">${esc(folder)}</option>`).join(""),
+      );
+    } catch {
+      state.textContent = "读取子目录失败，可先保留到根目录，或稍后重试。";
+    } finally {
+      folderSel.disabled = false;
+    }
+  };
+  libApi("roots")
+    .then((list) => {
+      d.dataset.roots = String(list.length);
+      rootSel.innerHTML = (list || []).map((root) => `<option value="${esc(root)}">${esc(root)}</option>`).join("");
+      if (!list?.length) {
+        state.textContent = "还没有接入素材库目录，请先在素材库里接入一个目录。";
+        go.disabled = true;
+      }
+      paintPath();
+      return loadFolders();
+    })
+    .catch(() => {
+      state.textContent = "读取素材库目录失败，请确认画布服务仍在运行。";
+      go.disabled = true;
+    });
+  d.addEventListener("change", (event) => {
+    if (event.target === rootSel) {
+      loadFolders();
+    } else if (event.target === folderSel) {
+      paintPath();
+    }
+  });
+  go.addEventListener("click", async () => {
+    const targetDir = targetDirOf(rootSel.value, folderSel.value);
+    if (!targetDir) {
+      state.textContent = "请先选择素材库目录。";
+      return;
+    }
+    assetBusy.add(view.id);
+    go.disabled = true;
+    go.textContent = "保留中…";
+    state.textContent = `正在复制到 ${targetDir}…`;
+    try {
+      const res = await api("/prod/temp/keep", { assetId: view.id, targetDir }, "POST", fetch);
+      const summary = keepSummaryOf(res.item || {});
+      state.textContent = summary.targetPath
+        ? `已保留：${summary.targetPath}`
+        : "已保留到素材库。";
+      tail.textContent = summary.digest ? `摘要 ${summary.digest.slice(0, 16)}` : "";
+      const index = assetRecords.findIndex((item) => item.id === view.id);
+      if (index >= 0 && res.item) assetRecords[index] = res.item;
+      paintAssets();
+    } catch (e) {
+      state.textContent = keepErrorMessage(e.status, e.detail || e.message);
+      if (e.status === 500) {
+        // 复制失败时后端已落 keep_pending，刷新一次让卡片显示原因与下一步。
+        try {
+          const data = await api("/prod/temp", undefined, "GET", fetch);
+          assetRecords = Array.isArray(data) ? data : (data?.items ?? []);
+          paintAssets();
+        } catch {
+          assetRecords = assetRecords.map((item) => (item.id === view.id ? { ...item, state: "keep_pending", lastError: e.detail || e.message } : item));
+          paintAssets();
+        }
+      }
+    } finally {
+      assetBusy.delete(view.id);
+      go.disabled = false;
+      go.textContent = "开始保留";
+    }
+  });
 }
 
 function paintHistory(limit = 24, recycle = false) {
@@ -5221,6 +5368,8 @@ document.addEventListener("click", (e) => {
     case "show-records": return paintHistory(historyLimit, false);
     case "show-assets": return assetsPanel();
     case "asset-category": return paintAssets(arg || "");
+    case "keep-asset":
+    case "keep-retry": return keepAsset(arg || "");
     case "add-asset-card": {
       const n = get(nodeId);
       if (!n) return;

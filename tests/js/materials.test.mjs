@@ -7,14 +7,21 @@ import {
   ASSET_STATE_FILTERS,
   assetBadges,
   assetCategoryOf,
+  assetRecord,
   assetKeyFor,
   assetStateOf,
+  canKeepAsset,
   canTransitionAsset,
   countAssets,
   demoAssets,
   filterAssets,
+  formatBytes,
   formatMaterials,
   groupAssets,
+  keepErrorMessage,
+  keepHintOf,
+  keepSummaryOf,
+  leaseLabel,
   materialKeyFor,
   normalizeAssetCard,
   parseAssetCards,
@@ -23,6 +30,7 @@ import {
   parseMaterials,
   seedLabel,
   serializeAssetCards,
+  targetDirOf,
 } from "../../js/materials.js";
 import { parseStoryboard, patchStoryboard, serializeStoryboard } from "../../js/storyboard.js";
 
@@ -257,4 +265,86 @@ test("资产徽标按分类展示侧车字段", () => {
   assert.ok(labels.includes("音频 generate"));
   const model = rows.find((r) => r.kind === "model");
   assert.deepEqual(assetBadges(model), [], "建模没有侧车字段时不虚构徽标");
+});
+
+test("/prod/temp 记录归一化：缺字段降级，租约与失败原因可读", () => {
+  const record = {
+    id: "tmp_abc12345",
+    kind: "video",
+    state: "keep_pending",
+    media: { path: "D:/tmp/shot.webm", ext: ".webm", size: 2048, digest: "abcdef0123456789" },
+    keep: { targetDir: "S:/lib", mediaPath: "S:/lib/shot.webm", digest: "abcdef0123456789" },
+    leases: [{ boardId: "b1" }, { boardId: "b2" }],
+    attempts: 2,
+    lastError: "目标目录不存在",
+    job: { engine: "studio", state: "done" },
+    meta: { size: "1792x1056" },
+    createdAtIso: "2026-12-10T10:00:00",
+  };
+  const view = assetRecord(record);
+  assert.equal(view.id, "tmp_abc12345");
+  assert.equal(view.kind, "video");
+  assert.equal(view.state, "keep_pending");
+  assert.equal(view.name, "shot.webm");
+  assert.equal(view.leaseCount, 2);
+  assert.equal(view.attempts, 2);
+  assert.equal(view.keep.targetDir, "S:/lib");
+  assert.equal(formatBytes(2048), "2.0 KB");
+  assert.equal(leaseLabel(2), "2 个租约");
+  assert.equal(leaseLabel(0), "");
+
+  const bare = assetRecord({ id: "x", media: { path: "C:/a.png" } });
+  assert.equal(bare.state, "temp");
+  assert.equal(bare.name, "a.png");
+  assert.equal(bare.keep, null);
+  assert.equal(bare.bytes, 0);
+});
+
+test("保留前的状态判断与失败提示按状态/HTTP 码分述", () => {
+  assert.equal(canKeepAsset({ id: "a", state: "temp" }), true);
+  assert.equal(canKeepAsset({ id: "a", state: "delete_failed" }), true);
+  assert.equal(canKeepAsset({ id: "a", state: "keep_pending" }), false);
+  assert.equal(canKeepAsset({ id: "a", state: "kept" }), false);
+  assert.equal(canKeepAsset({ state: "temp" }), false, "没有编号不能保留");
+
+  const pending = keepHintOf({ id: "a", state: "keep_pending", lastError: "磁盘已满" });
+  assert.equal(pending.action, "keep-retry");
+  assert.equal(pending.reason, "磁盘已满");
+  assert.match(pending.next, /重试保留/);
+
+  const failed = keepHintOf({ id: "b", state: "delete_failed" });
+  assert.equal(failed.action, "keep-retry");
+  assert.match(failed.reason, /删除失败/);
+  assert.match(failed.next, /重试保留/);
+
+  const kept = keepHintOf({ id: "c", state: "kept", keep: { targetDir: "S:/lib" } });
+  assert.match(kept.next, /S:\/lib/);
+  assert.equal(kept.action, "");
+
+  assert.match(keepErrorMessage(403), /不在已接入的素材库内/);
+  assert.match(keepErrorMessage(409, "keep_pending 状态的素材不能保留"), /不允许保留/);
+  assert.match(keepErrorMessage(500, "校验失败"), /待归档.*校验失败/);
+  assert.match(keepErrorMessage(404), /不存在/);
+  assert.match(keepErrorMessage(400, "目标目录不存在"), /目标目录无效.*目标目录不存在/);
+  assert.match(keepErrorMessage(0), /画布服务/);
+});
+
+test("目标目录拼接与保留成功摘要", () => {
+  assert.equal(targetDirOf("S:/lib", ""), "S:/lib");
+  assert.equal(targetDirOf("S:/lib/", "/shots/"), "S:/lib/shots");
+  assert.equal(targetDirOf("S:\\lib", "shots"), "S:\\lib/shots");
+  assert.equal(targetDirOf("", "a"), "/a");
+
+  const summary = keepSummaryOf({
+    id: "tmp_x",
+    state: "kept",
+    media: { path: "D:/tmp/a.png", digest: "0123456789abcdef" },
+    keep: { targetDir: "S:/lib", mediaPath: "S:/lib/a.png", digest: "0123456789abcdef" },
+  });
+  assert.deepEqual(summary, {
+    targetPath: "S:/lib/a.png",
+    targetDir: "S:/lib",
+    digest: "0123456789abcdef",
+    state: "kept",
+  });
 });

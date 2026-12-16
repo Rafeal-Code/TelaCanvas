@@ -202,6 +202,99 @@ if (!html.includes(marker)) throw Error("index.html 缺少 app.js 入口，预�
 const page = (mode) => html.replace(marker, `${BOOTSTRAP}${servicePanel(mode)}${marker}`);
 let version = await frontendStamps();
 
+const PREVIEW_VAULT = "S:/MieTela/vault";
+const previewAssets = [
+  {
+    id: "tmp_pv_image1",
+    kind: "image",
+    state: "temp",
+    media: { path: "S:/MieTela/outputs/img_1216_101500_2560x1440.png", ext: ".png", size: 3355443, digest: "9f2c41ab77d0e511" },
+    meta: { size: "2560x1440", aspect: "16:9", megapixels: "4mp", seed: 815623, prompt: "灰底三视图，冷光，林默" },
+    job: { engine: "studio", state: "done" },
+    leases: [],
+    attempts: 0,
+    lastError: null,
+    createdAtIso: "2026-12-16T10:15:00",
+  },
+  {
+    id: "tmp_pv_video1",
+    kind: "video",
+    state: "temp",
+    media: { path: "S:/MieTela/outputs/shot3_upscaled.mp4", ext: ".mp4", size: 18874368, digest: "5a77be01cc9d3f22" },
+    meta: {
+      size: "1792x1056",
+      base_size: "928x544",
+      seconds: 5,
+      frames: 124,
+      upscaler: "seedvr2",
+      params: { audio_mode: "generate", video_submode: "fl2va" },
+    },
+    job: { engine: "studio", state: "done" },
+    leases: [{ boardId: "b1", nodeId: "v1" }],
+    attempts: 0,
+    lastError: null,
+    createdAtIso: "2026-12-16T10:20:00",
+  },
+  {
+    id: "tmp_pv_model1",
+    kind: "model",
+    state: "temp",
+    media: { path: "S:/MieTela/outputs/scene_kitchen.blend", ext: ".blend", size: 5242880, digest: "77c1de90aa21b3e4" },
+    meta: null,
+    job: { engine: "blender", state: "done" },
+    leases: [],
+    attempts: 0,
+    lastError: null,
+    createdAtIso: "2026-12-16T10:24:00",
+  },
+  {
+    id: "tmp_pv_pending",
+    kind: "image",
+    state: "keep_pending",
+    media: { path: "S:/MieTela/outputs/img_1216_105000_1920x1080.png", ext: ".png", size: 2097152, digest: "ab12cd34ef567890" },
+    meta: { size: "1920x1080", aspect: "16:9", megapixels: "2mp", seed: -1 },
+    job: { engine: "studio", state: "done" },
+    leases: [],
+    attempts: 1,
+    lastError: "目标目录不存在",
+    createdAtIso: "2026-12-16T10:50:00",
+  },
+  {
+    id: "tmp_pv_failed",
+    kind: "image",
+    state: "delete_failed",
+    media: { path: "S:/MieTela/outputs/img_1216_110500_1024x1024.png", ext: ".png", size: 1048576, digest: "0011aabbccdd2233" },
+    meta: { size: "1024x1024", aspect: "1:1", megapixels: "1mp", seed: 7 },
+    job: { engine: "studio", state: "done" },
+    leases: [],
+    attempts: 2,
+    lastError: "关闭清理时文件被其他程序占用",
+    createdAtIso: "2026-12-16T11:05:00",
+  },
+];
+
+function previewCounts() {
+  const counts = { image: 0, video: 0, model: 0 };
+  for (const item of previewAssets) counts[item.kind] = (counts[item.kind] || 0) + 1;
+  return counts;
+}
+
+function readBody(req) {
+  return new Promise((resolve) => {
+    let raw = "";
+    req.on("data", (chunk) => {
+      raw += chunk;
+    });
+    req.on("end", () => {
+      try {
+        resolve(JSON.parse(raw || "{}"));
+      } catch {
+        resolve({});
+      }
+    });
+  });
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", "http://127.0.0.1");
   if (url.pathname === "/__preview/version") {
@@ -219,6 +312,45 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/ports") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     return res.end(JSON.stringify(SERVICE_MODES[serviceMode]));
+  }
+  // 资产页 P2：预览里给出一份和 /prod/temp 同结构的清单，保留流程可点通。
+  if (url.pathname === "/prod/temp" && req.method === "GET") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ items: previewAssets, counts: previewCounts() }));
+  }
+  if (url.pathname === "/prod/temp/keep" && req.method === "POST") {
+    const body = await readBody(req);
+    const record = previewAssets.find((item) => item.id === body.assetId);
+    if (!record) {
+      res.writeHead(404, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ detail: "素材未找到" }));
+    }
+    if (!String(body.targetDir || "").startsWith(PREVIEW_VAULT)) {
+      res.writeHead(403, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ detail: "目标目录不在已接入的素材库内" }));
+    }
+    if (["kept", "keep_pending", "missing", "delete_failed"].includes(record.state)) {
+      res.writeHead(409, { "Content-Type": "application/json; charset=utf-8" });
+      return res.end(JSON.stringify({ detail: `${record.state} 状态的素材不能保留` }));
+    }
+    const name = String(record.media.path).split(/[\\/]/).pop();
+    record.state = "kept";
+    record.lastError = null;
+    record.keep = {
+      targetDir: String(body.targetDir),
+      mediaPath: `${String(body.targetDir).replace(/\/$/, "")}/${name}`,
+      digest: record.media.digest,
+    };
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8" });
+    return res.end(JSON.stringify({ ok: true, state: "kept", item: record }));
+  }
+  if (url.pathname === "/lib/roots") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify([PREVIEW_VAULT]));
+  }
+  if (url.pathname === "/vault/tree") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify(["shots", "refs", "build"]));
   }
   if (url.pathname === "/" || url.pathname === "/index.html") {
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });

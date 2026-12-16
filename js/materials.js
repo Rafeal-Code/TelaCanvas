@@ -41,11 +41,19 @@ export const ASSET_STATES = {
   keep_pending: "待归档",
   kept: "已保留",
   protected: "受保护",
+  deleting: "删除中",
   delete_failed: "删除失败",
   missing: "文件已丢失",
 };
 
-export const ASSET_STATE_FILTERS = ["temp", "keep_pending", "kept", "protected", "delete_failed"];
+export const ASSET_STATE_FILTERS = [
+  "temp",
+  "keep_pending",
+  "kept",
+  "protected",
+  "delete_failed",
+  "missing",
+];
 
 // `kept` is terminal: only "media + sidecar copied and verified" reaches it.
 export const ASSET_TRANSITIONS = {
@@ -523,4 +531,141 @@ export function demoAssets() {
       }),
     },
   ];
+}
+
+// ---------- /prod/temp lifecycle records (P2) ----------
+
+// States that must not start another keep: kept is terminal, the rest are busy.
+const KEEP_BLOCKED = new Set(["kept", "keep_pending", "deleting", "missing"]);
+
+/** Normalize one `/prod/temp` record; missing fields degrade instead of throwing. */
+export function assetRecord(record = {}) {
+  const media = record.media && typeof record.media === "object" ? record.media : {};
+  const keep = record.keep && typeof record.keep === "object" ? record.keep : null;
+  const path = String(media.path || record.path || "");
+  return {
+    id: String(record.id || ""),
+    kind: assetCategoryOf(record),
+    state: assetStateOf(record),
+    path,
+    name: String(record.name || path.split(/[\\/]/).pop() || "未命名"),
+    ext: String(media.ext || ""),
+    bytes: Number(media.size || record.size || 0),
+    digest: String(media.digest || ""),
+    meta: record.meta && typeof record.meta === "object" ? record.meta : null,
+    job: record.job && typeof record.job === "object" ? record.job : null,
+    createdAtIso: String(record.createdAtIso || ""),
+    attempts: Number(record.attempts || 0),
+    lastError: String(record.lastError || ""),
+    leaseCount: Array.isArray(record.leases) ? record.leases.length : 0,
+    keep: keep
+      ? {
+          targetDir: String(keep.targetDir || ""),
+          mediaPath: String(keep.mediaPath || ""),
+          digest: String(keep.digest || ""),
+        }
+      : null,
+  };
+}
+
+export function formatBytes(bytes) {
+  const value = Number(bytes) || 0;
+  if (!value) return "";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KB`;
+  return `${(value / 1024 / 1024).toFixed(1)} MB`;
+}
+
+export function canKeepAsset(record = {}) {
+  const view = assetRecord(record);
+  return Boolean(view.id) && !KEEP_BLOCKED.has(view.state);
+}
+
+/** Reason + next step for the awkward states; `action` names the button to offer. */
+export function keepHintOf(record = {}) {
+  const view = assetRecord(record);
+  const reason = view.lastError;
+  switch (view.state) {
+    case "keep_pending":
+      return {
+        tone: "pending",
+        reason: reason || "复制中断，尚未完成校验与登记。",
+        next: "待归档：点「重试保留」继续复制进素材库。",
+        action: "keep-retry",
+      };
+    case "delete_failed":
+      return {
+        tone: "error",
+        reason: reason || "关闭清理时删除失败。",
+        next: "可以「重试保留」收进素材库，或稍后再清理。",
+        action: "keep-retry",
+      };
+    case "kept":
+      return {
+        tone: "ok",
+        reason: "",
+        next: view.keep?.targetDir ? `已入库：${view.keep.targetDir}` : "已入库",
+        action: "",
+      };
+    case "protected":
+      return {
+        tone: "busy",
+        reason: `生成占用中（${view.leaseCount} 个租约）`,
+        next: "任务结束后即可保留。",
+        action: "",
+      };
+    case "deleting":
+      return { tone: "busy", reason: "正在删除。", next: "稍后刷新再看。", action: "" };
+    case "missing":
+      return { tone: "error", reason: "媒体或侧车已丢失。", next: "需要重新生成。", action: "" };
+    default:
+      return { tone: "", reason, next: "", action: "" };
+  }
+}
+
+/** Map `/prod/temp/keep` HTTP status to an actionable message. */
+export function keepErrorMessage(status, detail = "") {
+  const extra = String(detail || "").trim();
+  switch (Number(status)) {
+    case 403:
+      return `目标目录不在已接入的素材库内（403）。请从 /vault 已接入的目录里选。${extra ? ` ${extra}` : ""}`;
+    case 404:
+      return `素材或文件已不存在（404）。${extra ? ` ${extra}` : "刷新后再试。"}`;
+    case 409:
+      return `当前状态不允许保留（409）。${extra || "素材可能已被占用或已入库。"}`;
+    case 500:
+      return `复制或校验失败（500），素材已标记为待归档，可重试保留。${extra ? ` ${extra}` : ""}`;
+    case 400:
+      return `目标目录无效（400）。${extra || "请选择已存在的目录。"}`;
+    default:
+      return extra || "保留失败，请检查画布服务是否仍在运行。";
+  }
+}
+
+/** Join a vault root with a relative folder exactly like the backend expects. */
+export function targetDirOf(root, folder = "") {
+  const base = String(root || "")
+    .trim()
+    .replace(/[\\/]+$/, "");
+  const sub = String(folder || "")
+    .trim()
+    .replace(/^[\\/]+/, "")
+    .replace(/[\\/]+$/, "");
+  return sub ? `${base}/${sub}` : base;
+}
+
+/** Success payload of keep: target path + digest for the confirmation toast. */
+export function keepSummaryOf(item = {}) {
+  const view = assetRecord(item);
+  return {
+    targetPath: view.keep?.mediaPath || "",
+    targetDir: view.keep?.targetDir || "",
+    digest: view.keep?.digest || view.digest,
+    state: view.state,
+  };
+}
+
+export function leaseLabel(count) {
+  const value = Number(count) || 0;
+  return value > 0 ? `${value} 个租约` : "";
 }
