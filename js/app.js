@@ -71,10 +71,32 @@ import {
 import {
   auditLine,
   auditShots,
+  detectSceneId,
   normalizeCarry,
   parseCast,
   parseScenes,
+  shotAnchorLine,
 } from "./consistency.js";
+import {
+  SHOT_ASPECTS,
+  SHOT_MODE_OPTIONS,
+  SHOT_REF_KINDS,
+  SHOT_STATUS,
+  linkShotNodes,
+  parseStoryboard,
+  patchStoryboard,
+} from "./storyboard.js";
+import {
+  applyShotToNode,
+} from "./collection.js";
+import {
+  workflowForNode,
+  workflowForRestore,
+  workflowHint,
+  workflowPayloadFields,
+  workflowRestoreStripFields,
+  workflowTitle,
+} from "./workflows.js";
 import { createPostProduction } from "./post-production.js";
 import {
   clipListWithTakes,
@@ -1460,6 +1482,131 @@ function auditPanelHtml(n, audit) {
   return `<details class="auditPanel" open><summary>规则检查 · ${audit.summary.errors} 硬错误 / ${audit.summary.warnings} 提示 · 共 ${audit.summary.checked} 镜</summary><ul>${rows || "<li>未发现可判定的连续性问题</li>"}</ul></details>`;
 }
 
+// ---------- Storyboard table & existing materials ----------
+
+// Markdown is the persisted source; the table is its projection. Runtime-only
+// node links let a later rebuild remove exactly the storyboard-made nodes.
+function storyShots(n) {
+  return linkShotNodes(parseStoryboard(shotSource(n) || ""), n, get);
+}
+
+// One table edit writes straight back to Markdown. Typing must not redraw the
+// card, so the raw MD field is synced in place instead.
+function patchShot(n, index, patch) {
+  const result = patchStoryboard(shotSource(n) || "", Number(index), patch);
+  if (!result) return null;
+  n.md = result.md;
+  syncShotDownstream(n, result.shots[Number(index)], patch);
+  save();
+  const field = el(n)?.querySelector('textarea[data-prop="md"]');
+  if (field instanceof HTMLTextAreaElement && field.value !== result.md) field.value = result.md;
+  return result.shots[Number(index)];
+}
+
+// The same text the shot splitter writes, so a prompt edit keeps the
+// character/scene anchor in sync with the generated text node.
+function shotNodeText(story, shot) {
+  const cast = parseCast(story.cast);
+  const scenes = parseScenes(story.scenes);
+  const sceneId =
+    story.sceneId ||
+    detectSceneId(scenes, shot.prompt) ||
+    (scenes.length === 1 ? scenes[0].id : "");
+  const anchor =
+    shot.prompt.startsWith("【锚点】")
+      ? ""
+      : shotAnchorLine({ cast, scenes, shot: shot.prompt, sceneId: story.sceneId });
+  return anchor ? `${anchor}\n${shot.prompt}` : shot.prompt;
+}
+
+// Shot nodes and port targets carry sbKey, so edited shot facts reach the
+// video nodes already wired to them without a redraw or a second form.
+function syncShotDownstream(story, shot, patch) {
+  if (!shot) return;
+  const movedPrompt = Object.hasOwn(patch, "prompt");
+  const movedMedia = ["seconds", "aspect", "resolution", "mode"].some((key) =>
+    Object.hasOwn(patch, key),
+  );
+  if (!movedPrompt && !movedMedia) return;
+  for (const node of store.current.nodes) {
+    if (node.sbKey !== shot.key) continue;
+    if (node.owner !== story.id && !node.sbSource) continue;
+    if (movedPrompt && node.k === "text" && node.createdBy === "storyboard") {
+      node.text = shotNodeText(story, shot);
+    }
+    if (movedMedia && node.k === "video") applyShotToNode(shot, node);
+  }
+}
+
+function refInputValue(kind, value) {
+  if (kind === "cast" || kind === "scenes") {
+    return [...new Set(String(value || "").split(/[、,，]+/).map((x) => x.trim()).filter(Boolean))];
+  }
+  return String(value || "").trim();
+}
+
+function shotRefsCell(n, index, shot) {
+  return `<div class="shotRefs">${SHOT_REF_KINDS.map((kind) => {
+    const value = kind.key === "cast" || kind.key === "scenes"
+      ? (shot.refs[kind.key] || []).join("、")
+      : shot.refs[kind.key] || "";
+    return `<label title="${kind.token}"><span>${kind.label}</span><input value="${esc(value)}" placeholder="—" data-input="shot-ref" data-node="${n.id}" data-idx="${index}" data-kind="${kind.key}"></label>`;
+  }).join("")}</div>`;
+}
+
+function shotRowsHtml(n) {
+  const id = n.id;
+  const rows = storyShots(n)
+    .map((shot, index) => {
+      const label = `镜头 ${shot.number}`;
+      return `<tr>
+      <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
+      <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
+      <td><select aria-label="${label}画幅" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
+      <td><input value="${esc(shot.resolution)}" aria-label="${label}分辨率" title="像素档位，如 0.5；或 960x544" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="resolution"></td>
+      <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
+      <td><textarea rows="3" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
+      <td>${shotRefsCell(n, index, shot)}</td>
+      <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
+    </tr>`;
+    })
+    .join("");
+  return rows || `<tr><td colspan="8" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
+}
+
+function shotTableHtml(n) {
+  const id = n.id;
+  return `<div class="shotTableWrap"><table class="shotTable" aria-label="分镜表">
+    <thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>分辨率</th><th>模式</th><th>提示词</th><th>参考</th><th>状态</th></tr></thead>
+    <tbody>${shotRowsHtml(n)}</tbody>
+  </table></div>
+  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 参考 / 状态 / 产物 / 键。画幅、分辨率与时长会直接写入下游视频节点，不用重复填。</small>
+  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>`;
+}
+
+function materialName(ref) {
+  if (ref.name) return ref.name;
+  const base = String(ref.path || "").replaceAll("\\", "/").split("/").at(-1);
+  if (base) return base;
+  return String(ref.text || "").replace(/\s+/g, " ").slice(0, 28) || "未命名";
+}
+
+function materialListHtml(n) {
+  const refs = referenceList(n, get);
+  const rows = refs
+    .map((ref) => {
+      const file = ref.id.startsWith("text-file-");
+      return `<tr><td><span class="matKind">${esc(ref.kind)}</span></td>
+      <td>${file ? esc(ref.name) : `<button class="matJump" title="定位原节点" data-action="jump" data-node="${ref.id}">${esc(materialName(ref))}</button>`}</td>
+      <td>${esc(ref.note || "—")}</td>
+      <td>${file ? `<button title="移除文本文件" data-action="unref-text-file" data-node="${n.id}" data-ref="${ref.id}">${icon("x")}</button>` : ""}</td></tr>`;
+    })
+    .join("");
+  return `<div class="materialBlock"><div class="prepHeading"><strong>已有素材 · ${refs.length}</strong><div class="sp"></div><label class="addText" title="接收 txt / md / json 作为已有素材">文本文件<input type="file" accept=".txt,.md,.markdown,.json,text/plain,text/markdown,application/json" data-change="ref-text" data-node="${n.id}"></label>${actionBtn("pick", "画布素材", "plus", { node: n.id })}</div>
+    <table class="materialTable" aria-label="已有素材"><thead><tr><th>类型</th><th>名称</th><th>用途</th><th></th></tr></thead><tbody>${rows || `<tr><td colspan="4" class="shotEmpty">还没有素材。连接画布上的图像 / 视频 / 音频 / 文本节点，或添加文本文件。</td></tr>`}</tbody></table>
+    <small>这里列出连入本卡的画布节点（标类型）和文本文件，创作与分镜都会引用。</small></div>`;
+}
+
 function prepWorkspaceHtml(n, b, area) {
   const tab = n.prepTab || (parseShots(n.md).length ? "md" : "script");
   const id = n.id;
@@ -1467,7 +1614,7 @@ function prepWorkspaceHtml(n, b, area) {
   const tips = {
     script: "剧本会显示在这里，可以直接改写。",
     outline: "每行「幕-节拍｜地点·时段｜秒数｜可见变化」，点「分幕大纲」按三幕生成。",
-    md: "每镜另起一行，正文也可写在标题下方。\n镜头 1：列车进站\n镜头 2：车门打开",
+    md: "分镜表由下方 MD 自动生成，表格改动会同步回 MD。",
     inventory: "AI 将按编号整理已有素材及可用细节。",
     missing: "缺少的角色、场景、道具和建议生成提示词。",
     questions: "点击追问，AI 会结合参考素材向你提问。",
@@ -1481,10 +1628,16 @@ function prepWorkspaceHtml(n, b, area) {
       )
       .join("")}</div>
     ${Object.keys(PREP_TABS)
-      .map(
-        (k) =>
-          `<div data-prep="${k}" ${k === tab ? "" : "hidden"}><textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea></div>`,
-      )
+      .map((k) => {
+        const body =
+          k === "md"
+            ? shotTableHtml(n)
+            : k === "inventory"
+              ? materialListHtml(n) +
+                `<textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`
+              : `<textarea aria-label="${PREP_TABS[k]}" placeholder="${tips[k]}" data-input="node-prop" data-node="${id}" data-prop="${k}"></textarea>`;
+        return `<div data-prep="${k}" ${k === tab ? "" : "hidden"}>${body}</div>`;
+      })
       .join("")}
     ${area("feedback", "回答问题，或输入修改意见…", 2)}
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
@@ -1571,6 +1724,32 @@ function workCardHtml(n, band, grip) {
   return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
 }
 
+// Inline prompt state lives on the linked text node when there is one,
+// otherwise on the generation node's own prompt parameter.
+function inlinePromptSource(n) {
+  const linked = (n.links || []).map(get).find((a) => a?.k === "text");
+  return linked ? { node: linked, value: linked.text || "" } : { node: null, value: n.p.prompt || "" };
+}
+
+// Validation feedback stays on the card until the node's inputs change.
+const validationIssues = new Map();
+
+function clearValidation(id) {
+  if (!validationIssues.delete(id)) return;
+  const card = document.getElementById(id);
+  if (!card) return;
+  card.classList.remove("invalid");
+  card.querySelector(".port.in")?.classList.remove("missing");
+  card.querySelector(".validationHint")?.remove();
+  card.querySelector(".inlinePrompt")?.classList.remove("invalid");
+}
+
+function markValidation(n, message, field = "") {
+  validationIssues.set(n.id, { message, field });
+  draw();
+  toast(message);
+}
+
 function kindLabel(n) {
   const p = n.p || {};
   if (n.k === "text") return "PROMPT";
@@ -1580,7 +1759,7 @@ function kindLabel(n) {
     if (/\.(mp3|wav|flac|ogg|m4a)$/i.test(n.path)) return "REFERENCE · AUDIO";
     return "REFERENCE · IMAGE";
   }
-  if (n.k === "video") return `GENERATE · ${p.video_submode || "ref2va"}`;
+  if (n.k === "video") return `GENERATE · ${workflowForNode(n)?.value || ""}`;
   if (n.k === "image") return "GENERATE · image";
   if (n.k === "mie") return "GENERATE · preview";
   if (n.k === "hd") return `UPSCALE · ${p.target_mp || 2}MP`;
@@ -1590,8 +1769,8 @@ function kindLabel(n) {
   return String(n.k || "").toUpperCase();
 }
 
-function nodeTitle(text, type, id, menu, kind = menu) {
-  return `<div class="title">${icon(glyph[kind] || "box")}<div class="titles" title="${esc(text)} · ${esc(type)}"><b>${esc(text)}</b><span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${
+function nodeTitle(text, type, id, menu, kind = menu, hint = "", extra = "") {
+  return `<div class="title">${icon(glyph[kind] || "box")}<div class="titles" title="${esc(text)} · ${esc(type)}"><b>${esc(text)}</b>${hint ? `<span class="nodeRefs">${esc(hint)}</span>` : ""}<span class="nodeType">${esc(type)}</span></div><div class="sp"></div>${extra}${
     menu === "gen"
       ? actionBtn("details", "细节", "sliders-horizontal", { node: id })
       : `<button title="节点操作" data-action="node-actions" data-node="${id}">${icon("ellipsis")}</button>`
@@ -1615,12 +1794,17 @@ function cardHtml(n, band, pictures) {
       : DEFAULT_VIDEO_SIZE_KEYS),
     "custom",
   ];
-  const emptyMedia = `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
-    k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
-  }</div>`;
+  const issue = validationIssues.get(id);
+  const promptInvalid = issue?.field === "prompt" ? " invalid" : "";
+  const inlineKinds = ["video", "image", "mie", "swap"];
+  const emptyMedia = inlineKinds.includes(k)
+    ? `<div class="drop empty composer"><textarea class="inlinePrompt${promptInvalid}" rows="2" placeholder="写一句提示词…" aria-label="提示词" data-input="inline-prompt" data-node="${esc(id)}">${esc(inlinePromptSource(n).value)}</textarea><div class="emptyRow"><button data-action="pick" data-node="${esc(id)}">${icon("image-plus")}导入参考</button><small>生成结果将在这里显示</small></div></div>`
+    : `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
+        k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
+      }</div>`;
   const versions = g ? takeCount(n) : 0;
   const foot = g
-    ? `<div class="status"></div><div class="nodeActions">${
+    ? `<div class="status">${issue ? `<div class="validationHint" role="alert">${esc(issue.message)}</div>` : ""}</div><div class="nodeActions">${
         n.url
           ? `<div class="resultActions"><button data-action="open-result" data-node="${esc(id)}" aria-label="查看结果" title="查看结果">${icon("external-link")}</button></div>`
           : ""
@@ -1652,12 +1836,12 @@ function cardHtml(n, band, pictures) {
               : "",
           )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
 
-  const titleText = n.shot || names[k];
-  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k)}${body}${
+  const titleText = n.shot || workflowTitle(n) || names[k];
+  return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}${issue ? " invalid" : ""}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k, workflowHint(n))}${body}${
     k === "file" ? fileNumberHtml(n, pictures) : ""
   }${
     g
-      ? '<div class="port in"></div>'
+      ? `<div class="port in${issue ? " missing" : ""}"></div>`
       : n.shot && n.links.includes(n.owner)
         ? '<div class="port in" style="pointer-events:none"></div>'
         : ""
@@ -2539,6 +2723,8 @@ const jobs = createJobController({
   locks: navigator.locks,
   confirm: (message) => confirm(message),
   toast,
+  markValidation,
+  clearValidation,
   draw,
   lines,
   renderStatus: status,
@@ -3554,22 +3740,23 @@ async function restoreTakeBoard(i) {
       (p.prompt != null && typeof p.prompt !== "string")) {
     return toast("任务参数不完整，未创建画布");
   }
-  if (!["fl2va", "multiref", "standard"].includes(p.video_submode || "standard")) {
+  const workflow = workflowForRestore(p.video_submode || "");
+  if (!workflow) {
     return toast("这类任务请在原版 Studio 中复用");
   }
   const b = createBoard("video", uid, names);
   const [txt, file, v] = b.nodes;
   txt.text = p.prompt || r.text || "";
-  const refs = (
-    p.video_submode === "fl2va" ? [p.first_frame, p.last_frame] : p.ref_items || []
-  ).filter(Boolean);
+  const refFields = workflowPayloadFields(workflow);
+  const refs = refFields.flatMap((k) => [p[k]].flat()).filter(Boolean);
   if (refs.some((x) => typeof x !== "string" || !x.replaceAll("\\", "/").includes("/outputs/"))) {
     return toast("包含外部参考，请在原版 Studio 中复用");
   }
-  if (p.video_submode === "fl2va" && p.last_frame && !p.first_frame) {
-    return toast("仅尾帧任务请在 Studio 中复用");
+  const guard = workflow.restoreGuard;
+  if (guard && p[guard.when] && !p[guard.requires]) {
+    return toast(guard.message);
   }
-  for (const k of ["first_frame", "last_frame", "ref_items", "prompt", "out_name", "batch_count"]) {
+  for (const k of [...workflowRestoreStripFields(), "prompt", "out_name", "batch_count"]) {
     delete p[k];
   }
   v.p = p;
@@ -4270,6 +4457,17 @@ document.addEventListener("click", (e) => {
       store.notify("unref");
       return draw();
     }
+    case "unref-text-file": {
+      const n = get(nodeId);
+      if (!n) return;
+      const index = Number(String(ref).replace("text-file-", ""));
+      if (!Number.isInteger(index) || !(n.textFiles || [])[index]) return;
+      snapshot();
+      n.textFiles = n.textFiles.filter((_, i) => i !== index);
+      if (n.notes) delete n.notes[ref];
+      store.notify("unref-text");
+      return draw();
+    }
     case "prioritize": {
       const n = get(nodeId);
       const i = Number(idx);
@@ -4330,6 +4528,28 @@ document.addEventListener("change", async (e) => {
 
   switch (change) {
     case "set-val": return setVal(nodeId, fieldKey, target.value);
+    case "ref-text": {
+      const n = get(nodeId);
+      const file = target.files?.[0];
+      if (!n || !file) return;
+      if (file.size > 60000) return toast("文本素材请小于 60 KB");
+      const text = await file.text();
+      if (get(nodeId) !== n) return;
+      snapshot();
+      n.textFiles = [...(n.textFiles || []).filter((f) => f.name !== file.name), { name: file.name, text }].slice(-6);
+      store.notify("ref-text");
+      draw();
+      return toast("已加入已有素材 · " + file.name);
+    }
+    case "shot-mode":
+    case "shot-status": {
+      const n = get(nodeId);
+      if (!n) return;
+      patchShot(n, target.dataset.idx, {
+        [prop || (change === "shot-mode" ? "mode" : "status")]: target.value,
+      });
+      return;
+    }
     case "switch-kind": return switchKind(nodeId, target.value);
     case "order-pic": {
       snapshot();
@@ -4497,12 +4717,39 @@ document.addEventListener("input", (e) => {
   const { input: kind, node: nodeId, prop, ref, unit } = target.dataset;
 
   switch (kind) {
+    case "inline-prompt": {
+      const n = get(nodeId);
+      if (!n) return;
+      const source = inlinePromptSource(n);
+      if (source.node) source.node.text = target.value;
+      else n.p.prompt = target.value;
+      clearValidation(n.id);
+      save();
+      return;
+    }
     case "node-prop": {
       const n = get(nodeId);
       if (n) {
         n[prop] = target.value;
+        // Editing the raw Markdown refreshes the shot table without a redraw,
+        // so the textarea keeps focus while the table follows along.
+        if (prop === "md") {
+          const body = el(n)?.querySelector(".shotTable tbody");
+          if (body) body.innerHTML = shotRowsHtml(n);
+        }
         save();
       }
+      return;
+    }
+    case "shot-field": {
+      const n = get(nodeId);
+      if (n) patchShot(n, target.dataset.idx, { [prop]: target.value });
+      return;
+    }
+    case "shot-ref": {
+      const n = get(nodeId);
+      const refKind = target.dataset.kind;
+      if (n) patchShot(n, target.dataset.idx, { refs: { [refKind]: refInputValue(refKind, target.value) } });
       return;
     }
     case "ref-note": {

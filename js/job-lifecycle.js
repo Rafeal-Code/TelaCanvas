@@ -1,6 +1,8 @@
 // Unified JobLifecycle deep module: submission receipts, polling supervision,
 // cancellation guard, feedback derivation, and node execution / auto-chaining.
 
+import { workflowForPayload, workflowMissingField } from "./workflows.js";
+
 export const pendingMessage = "提交结果待确认 · 请先核对队列，避免重复生成";
 
 export function startSubmission(node, payload, persist, send, token = crypto.randomUUID()) {
@@ -356,6 +358,8 @@ export function jobFeedback(node) {
  * @property {any} locks
  * @property {(msg: string) => boolean} confirm
  * @property {(msg: string) => void} toast
+ * @property {(node: any, message: string, field?: string) => void} markValidation
+ * @property {(id: string) => void} clearValidation
  * @property {() => void} draw
  * @property {() => void} lines
  * @property {(node: any) => void} renderStatus
@@ -412,10 +416,18 @@ export function createJobController(ports) {
 
     const adapter = ports.getAdapter(n.k);
     const payload = structuredClone(adapter.buildInput(n, findNode));
+    ports.clearValidation(id);
     const upstreamErr = ports.validateUpstreamReady(n, findNode);
     if (upstreamErr) return ports.toast(upstreamErr);
     const validationErr = adapter.validate(n, payload, findNode);
-    if (validationErr) return ports.toast(validationErr);
+    if (validationErr) {
+      // Point at the exact missing input, so the card can highlight it instead
+      // of only showing a message.
+      const field = /提示词/.test(validationErr)
+        ? "prompt"
+        : workflowMissingField(workflowForPayload(n.k, payload), payload) || "";
+      return ports.markValidation(n, validationErr, field);
+    }
 
     if (adapter.id !== "studio" && !ports.allowPressure(n, ports.estimateLocalPressure(n))) return;
 

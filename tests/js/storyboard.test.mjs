@@ -1,7 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import { createNode } from "../../js/board-graph.js";
+import { prepRequest, referenceList } from "../../js/director.js";
 import {
   DEFAULT_SHOT_MODE,
   DEFAULT_SHOT_STATUS,
@@ -201,4 +203,45 @@ test("契约可回挂已有镜头节点并补出产物路径", () => {
   assert.equal(linked.output, "D:/out/shot-1.mp4");
   // 契约本身不被污染（纯函数，返回新对象）。
   assert.deepEqual(shots[0].nodes, []);
+});
+
+test("已有素材列表接收画布节点与文本文件并标注类型", () => {
+  const story = createNode("story", 0, 0);
+  const image = createNode("file", 0, 0);
+  image.path = "S:/media/hero.png";
+  image.url = "/media/hero.png";
+  const video = createNode("file", 0, 0);
+  video.path = "S:/media/clip.mp4";
+  const audio = createNode("file", 0, 0);
+  audio.path = "S:/media/line.wav";
+  const text = createNode("text", 0, 0);
+  text.text = "旁白";
+  story.links = [image.id, video.id, audio.id, text.id];
+  story.textFiles = [{ name: "notes.md", text: "角色参考笔记" }];
+  story.notes = { [audio.id]: "轻快钢琴" };
+  const map = new Map([image, video, audio, text].map((node) => [node.id, node]));
+  const refs = referenceList(story, (id) => map.get(id));
+  assert.deepEqual(
+    refs.map((ref) => ref.kind),
+    ["图片", "视频", "音频", "文本", "文本文件"],
+  );
+  assert.equal(refs.at(-1).name, "notes.md");
+
+  const request = prepRequest(story, (id) => map.get(id));
+  assert.equal(request.refs.length, 3);
+  assert.match(request.extra, /notes\.md/);
+  assert.match(request.extra, /角色参考笔记/);
+  assert.match(request.extra, /旁白/);
+  // 文本文件不算画面数。
+  assert.equal(request.count, 4);
+});
+
+test("分镜卡把表格、卡内提示词与素材列表渲染进同一张卡", () => {
+  const app = readFileSync(new URL("../../js/app.js", import.meta.url), "utf8");
+  assert.match(app, /class="shotTable"/);
+  assert.match(app, /data-input="shot-field"/);
+  assert.match(app, /data-change="shot-status"/);
+  assert.match(app, /class="materialTable"/);
+  assert.match(app, /class="inlinePrompt/);
+  assert.match(app, /validationHint/);
 });

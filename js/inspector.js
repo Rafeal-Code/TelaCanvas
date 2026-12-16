@@ -1,6 +1,7 @@
 // Node inspector: unified parameter schema, grouping, formatting, layout adaptation, and editor panel controller.
 
 import { DEFAULT_VIDEO_SIZE_KEYS, fileTitle, isGen, isMie, isSpecial } from "./board-graph.js";
+import { workflowValues } from "./workflows.js";
 import {
   currentTakeIndex,
   resolveTake,
@@ -220,7 +221,7 @@ export function controlHtml(n, k, d, ctx) {
               "custom",
             ]
           : null,
-      video_submode: ["standard", "multiref", "fl2va", "inpaint", "shots"],
+      video_submode: workflowValues("video_submode"),
       audio_mode: ["generate", "forced", "custom_file", "none"],
       first_frame_mode: ["none", "ref", "first"],
       aspect: ["16:9", "9:16", "1:1", "4:3", "3:4"],

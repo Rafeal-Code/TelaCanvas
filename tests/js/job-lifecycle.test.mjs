@@ -733,6 +733,8 @@ test("createJobController stopTracking clears miss and current alongside job fie
     writePref: () => true,
     confirm: () => true,
     toast: () => {},
+    markValidation: () => {},
+    clearValidation: () => {},
     draw: () => {
       drawn++;
     },
@@ -816,6 +818,8 @@ test("createJobController pollNode completes parent and auto-chains single downs
     locks: { request: async (_key, fn) => fn() },
     confirm: () => true,
     toast: (m) => toasts.push(m),
+    markValidation: (n, m) => toasts.push(m),
+    clearValidation: () => {},
     draw: () => {},
     lines: () => {},
     renderStatus: () => {},

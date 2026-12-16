@@ -403,8 +403,10 @@ export function decodeOutline(n, rawText) {
   return parsed;
 }
 
+// Materials already on the canvas (linked nodes) plus text files dropped into
+// the story card. Every entry carries a type label for the 已有素材 list.
 export function referenceList(n, getNode) {
-  return (n.links || [])
+  const linked = (n.links || [])
     .map((id) => getNode(id))
     .filter(Boolean)
     .map((a) => ({
@@ -424,11 +426,21 @@ export function referenceList(n, getNode) {
       text: a.k === "text" ? a.text : "",
       url: a.url,
     }));
+  const files = (n.textFiles || []).map((file, i) => ({
+    id: `text-file-${i}`,
+    path: file.name,
+    name: file.name,
+    note: n.notes?.[`text-file-${i}`] || file.note || "",
+    kind: "文本文件",
+    text: file.text || "",
+    url: "",
+  }));
+  return [...linked, ...files];
 }
 
 export function prepRequest(n, getNode) {
   const refs = referenceList(n, getNode);
-  const mediaRefs = refs.filter((r) => r.kind !== "文本");
+  const mediaRefs = refs.filter((r) => r.kind !== "文本" && r.kind !== "文本文件");
   if (mediaRefs.some((r) => !r.path)) {
     throw Error("有参考节点未就绪，请先添加素材或断开连接");
   }
@@ -445,7 +457,11 @@ export function prepRequest(n, getNode) {
       note: `画布参考 ${refs.indexOf(r) + 1} · ${r.note || "综合参考"}`,
     })),
     extra: refs
-      .map((r, i) => (r.kind === "文本" ? `参考 ${i + 1} 文本 · ${r.note}\n${r.text || ""}` : ""))
+      .map((r, i) =>
+        r.kind === "文本" || r.kind === "文本文件"
+          ? `参考 ${i + 1} ${r.kind}${r.name ? " · " + r.name : ""}${r.note ? " · " + r.note : ""}\n${r.text || ""}`
+          : "",
+      )
       .filter(Boolean)
       .join("\n"),
     count: frameCount,

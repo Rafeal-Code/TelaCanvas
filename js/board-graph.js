@@ -31,6 +31,17 @@ export const NODE_GLYPHS = {
   upscale: "expand",
 };
 
+// Official Studio and Mie workflows live in js/workflows.js so titles, capacity
+// copy, payload mapping, reference gates and persistence fields share one source.
+export {
+  WORKFLOW_GROUPS,
+  workflowForKind,
+  workflowForNode,
+  workflowGroup,
+  workflowHint,
+  workflowTitle,
+} from "./workflows.js";
+
 export const DEFAULT_VIDEO_SIZE_KEYS = ["0.38", "0.5", "0.98", "1.5", "2.0"];
 
 export const BASE_SCENE_BOXES = [
@@ -131,8 +142,8 @@ export function createNode(k, x, y, links = [], idGen = defaultUid) {
       input_noise_scale: 0,
       latent_noise_scale: 0,
     },
-    video: { aspect: "16:9", mp: "0.5", seconds: 5 },
-    image: { aspect: "16:9", megapixels: "4mp" },
+    video: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" },
+    image: { aspect: "16:9", megapixels: "4mp", image_submode: "standard" },
     mie: {
       aspect: "16:9",
       frames: 107,

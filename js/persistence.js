@@ -4,6 +4,8 @@
 // 存档安全层：加载结果分级（EMPTY / VALID / INVALID_JSON / INVALID_STRUCTURE / READ_FAILED），
 // 损坏时进入粘性写入保护，所有写入入口都不再触碰原始键，原始字符串可逐字节导出。
 
+import { workflowMediaFields } from "./workflows.js";
+
 export const STORAGE_KEY = "telaBoards";
 export const RECOVERY_KEY = "telaBoards.recovery";
 // 存档版本元数据放在独立键：画布数据本身保持原结构，旧版页面读到的仍是纯 db。
@@ -88,19 +90,15 @@ export function readConflictCopy(storage, key = CONFLICT_KEY) {
 }
 
 // Include nested takes, audio and cut references without embedding media.
+// Workflow-owned fields come from the same workflow table the payload uses, so
+// a new official workflow cannot forget to stage its own media.
 export const MEDIA_FIELDS = Object.freeze([
-    "ref_items",
-    "ref_images",
-    "ref_image",
-    "first_frame",
-    "last_frame",
+    ...workflowMediaFields(),
     "audio_file",
     "control_media",
     "guide_video",
     "role_image",
     "extra_ref_images",
-    "canvas_path",
-    "mask_path",
     "input_path",
     "ref_mask",
   ]);

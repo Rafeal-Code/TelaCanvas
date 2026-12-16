@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
+import { createNode } from "../../js/board-graph.js";
+import { MEDIA_FIELDS } from "../../js/persistence.js";
+import { studioAdapter } from "../../js/engines.js";
 import {
   WORKFLOW_GROUPS,
   applyWorkflowRefs,
@@ -19,8 +23,10 @@ import {
   workflowValues,
 } from "../../js/workflows.js";
 
+const sourceOf = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+
 function videoNode(p = {}, links = []) {
-  return { id: "v", k: "video", links, p };
+  return { ...createNode("video", 0, 0, links, () => "v"), p };
 }
 
 test("official workflow labels, titles and reference capacities", () => {
@@ -164,4 +170,79 @@ test("缺字段可以定位到具体输入", () => {
   const inpaint = workflowForKind("image").workflows.find((item) => item.value === "inpaint");
   assert.equal(workflowMissingField(inpaint, {}), "canvas_path");
   assert.equal(workflowMissingField(workflowForKind("video").workflows[0], {}), null);
+});
+
+test("媒体字段白名单覆盖工作流字段，存档与暂存共用一张表", () => {
+  for (const field of workflowMediaFields()) assert.ok(MEDIA_FIELDS.includes(field), field);
+  assert.equal(MEDIA_FIELDS.length, 16);
+  assert.equal(new Set(MEDIA_FIELDS).size, 16);
+});
+
+test("Studio payload maps linked media to each video workflow", () => {
+  const nodes = {
+    clip: { id: "clip", k: "file", path: "E:/out/clip.mp4" },
+    pic: { id: "pic", k: "file", path: "E:/out/frame.png" },
+  };
+  const get = (id) => nodes[id];
+  const extend = videoNode({ video_submode: "extend", prompt: "续写" }, ["clip"]);
+  assert.equal(studioAdapter.buildInput(extend, get).extend_clip, "E:/out/clip.mp4");
+  const dub = videoNode({ video_submode: "dub", prompt: "配音" }, ["clip"]);
+  assert.equal(studioAdapter.buildInput(dub, get).dub_video, "E:/out/clip.mp4");
+  const single = videoNode({ video_submode: "standard", prompt: "文生" }, ["pic"]);
+  const payload = studioAdapter.buildInput(single, get);
+  assert.equal(payload.ref_image, "E:/out/frame.png");
+  assert.equal(payload.video_submode, "standard");
+  assert.equal(payload.ref_items, undefined);
+  const multi = videoNode({ video_submode: "multiref", prompt: "多参" }, ["pic"]);
+  assert.equal(studioAdapter.buildInput(multi, get).video_submode, "multiref");
+  // 没有写入工作流字段的旧卡：显示什么就提交什么
+  const legacy = videoNode({ prompt: "旧卡" }, ["pic"]);
+  const legacyPayload = studioAdapter.buildInput(legacy, get);
+  assert.equal(legacyPayload.video_submode, "standard");
+  assert.equal(legacyPayload.ref_image, "E:/out/frame.png");
+});
+
+test("dub/extend and image inpaint validate their required inputs", () => {
+  const empty = { id: "v", k: "video", links: [], p: { video_submode: "dub", prompt: "x" } };
+  assert.match(studioAdapter.validate(empty, { prompt: "x", video_submode: "dub" }, () => undefined), /待配音/);
+  const extend = { id: "v", k: "video", links: [], p: { video_submode: "extend", prompt: "x" } };
+  assert.match(studioAdapter.validate(extend, { prompt: "x", video_submode: "extend" }, () => undefined), /续写/);
+  const image = { id: "i", k: "image", links: [], p: { image_submode: "inpaint", prompt: "x" } };
+  assert.match(studioAdapter.validate(image, { prompt: "x", image_submode: "inpaint" }, () => undefined), /原图/);
+  const twoImages = {
+    id: "v",
+    k: "video",
+    links: ["a", "b"],
+    p: { video_submode: "standard", prompt: "x" },
+  };
+  const nodes = { a: { id: "a", k: "file", path: "a.png" }, b: { id: "b", k: "file", path: "b.png" } };
+  assert.match(
+    studioAdapter.validate(twoImages, { prompt: "x", video_submode: "standard" }, (id) => nodes[id]),
+    /只接受 1 张/,
+  );
+});
+
+test("新建生成节点写入默认工作流，缺字段可以定位", () => {
+  assert.equal(createNode("video", 0, 0).p.video_submode, "standard");
+  assert.equal(createNode("image", 0, 0).p.image_submode, "standard");
+  const fl2va = workflowForKind("video").workflows.find((item) => item.value === "fl2va");
+  assert.equal(workflowMissingField(fl2va, {}), "first_frame");
+  assert.equal(workflowMissingField(fl2va, { first_frame: "a.png" }), null);
+  const inpaint = workflowForKind("image").workflows.find((item) => item.value === "inpaint");
+  assert.equal(workflowMissingField(inpaint, {}), "canvas_path");
+  assert.equal(workflowMissingField(workflowForKind("video").workflows[0], {}), null);
+});
+
+test("画布、引擎、存档、属性栏与编辑卡都从单一来源读取工作流", () => {
+  for (const file of ["js/board-graph.js", "js/engines.js", "js/persistence.js", "js/inspector.js", "js/app.js", "js/job-lifecycle.js"]) {
+    assert.match(sourceOf(file), /from "\.\/workflows\.js"/, file);
+  }
+  assert.match(sourceOf("js/inspector.js"), /workflowValues\("video_submode"\)/);
+  assert.match(sourceOf("js/engines.js"), /applyWorkflowRefs/);
+  assert.match(sourceOf("js/engines.js"), /validateWorkflowRefs/);
+  assert.match(sourceOf("js/persistence.js"), /workflowMediaFields/);
+  const app = sourceOf("js/app.js");
+  assert.match(app, /workflowTitle\(n\)/);
+  assert.match(app, /workflowRestore/);
+  assert.match(app, /markValidation/);
 });
