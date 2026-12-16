@@ -30,6 +30,8 @@ class SystemProbe:
         disk_usage_fn: Callable[[Path | str], object] | None = None,
         port_open_fn: Callable[[int], bool] | None = None,
         time_fn: Callable[[], float] | None = None,
+        virtual_memory_fn: Callable[[], object] | None = None,
+        cpu_percent_fn: Callable[[float], float] | None = None,
     ) -> None:
         self.here = Path(here).resolve()
         self._check_output = check_output_fn or subprocess.check_output
@@ -37,6 +39,8 @@ class SystemProbe:
         self._disk_usage = disk_usage_fn or shutil.disk_usage
         self._port_open = port_open_fn
         self._time = time_fn or time.time
+        self._virtual_memory = virtual_memory_fn or psutil.virtual_memory
+        self._cpu_percent = cpu_percent_fn or psutil.cpu_percent
 
     def which(self, name: str) -> str | None:
         return self._which(name)
@@ -146,14 +150,17 @@ class SystemProbe:
             pass
         return None
 
+    def available_memory_bytes(self) -> int:
+        return int(self._virtual_memory().available)
+
     def system_metrics(self) -> dict[str, object]:
         try:
             (self.here / "active.txt").touch()
         except OSError:
             pass
         data: dict[str, object] = {
-            "cpu": psutil.cpu_percent(0.15),
-            "ram": psutil.virtual_memory().percent,
+            "cpu": self._cpu_percent(0.15),
+            "ram": self._virtual_memory().percent,
             "disk": self.available_gb(self.here),
         }
         data.update(self.gpu_metrics())
@@ -163,7 +170,7 @@ class SystemProbe:
         return data
 
     def platform_info(self, root: Path) -> dict[str, object]:
-        vm = psutil.virtual_memory()
+        vm = self._virtual_memory()
         return {
             "os": platform.platform(),
             "arch": platform.machine(),

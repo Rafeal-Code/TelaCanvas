@@ -5,14 +5,13 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-import os
-import shutil
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote
 
-from media_cli import CHECK_NAMES, MediaCLI
-from media_workspace import MediaWorkspace
+from backend.atomic_io import atomic_copy_file, atomic_write_text, atomic_write_via
+from backend.defect_inspector import DefectInspector
+from backend.media_cli import MediaCLI
+from backend.media_workspace import MediaWorkspace
 
 MIX_DUCKING_DEFAULTS = {"threshold": 0.02, "ratio": 10.0, "attack": 20.0, "release": 400.0}
 MIX_LOUDNORM_DEFAULTS = {"I": -16.0, "TP": -1.5, "LRA": 11.0}
@@ -74,11 +73,18 @@ def _render_ass(cues: list[dict[str, Any]], width: int = 1920, height: int = 108
 
 
 class MediaProduction:
-    """Prepare voice tracks, subtitles, mixes and frame exports in one workspace."""
+    """Prepare voice tracks, subtitles, mixes, checks and frame exports in one workspace."""
 
-    def __init__(self, workspace: MediaWorkspace, cli: MediaCLI) -> None:
+    def __init__(
+        self,
+        workspace: MediaWorkspace,
+        cli: MediaCLI,
+        *,
+        inspector: DefectInspector | None = None,
+    ) -> None:
         self.workspace = workspace
         self.cli = cli
+        self.inspector = inspector or DefectInspector(cli)
 
     def frame(self, payload: dict[str, Any]) -> dict[str, str]:
         src = self.workspace.resolve_generated_source(str(payload.get("path") or ""), exists=True)
@@ -90,57 +96,10 @@ class MediaProduction:
         dst = self.workspace.frame_dest(src, at, payload.get("name"))
         if not dst.is_file():
             self.cli.export_frame(src, at, dst)
-        return {"path": str(dst), "url": "/prod/frame/" + quote(dst.name, safe="")}
+        return {"path": str(dst), "url": self.workspace.frame_url(dst.name)}
 
     def check(self, payload: dict[str, Any]) -> dict[str, Any]:
-        src = self.workspace.resolve_generated_source(
-            str(payload.get("path") or ""), exists=True
-        )
-        raw_checks = payload.get("checks")
-        if raw_checks is None:
-            checks = list(CHECK_NAMES)
-        else:
-            if not isinstance(raw_checks, list) or not raw_checks:
-                raise ValueError("检查项必须为非空数组")
-            checks = []
-            for item in raw_checks:
-                name = str(item or "").strip().lower()
-                if name not in CHECK_NAMES:
-                    raise ValueError(f"未知检查项：{name}")
-                if name not in checks:
-                    checks.append(name)
-        raw_expect = payload.get("expect")
-        if raw_expect is None:
-            expect: dict[str, Any] = {}
-        elif isinstance(raw_expect, dict):
-            expect = dict(raw_expect)
-        else:
-            raise ValueError("expect 必须为 JSON 对象")
-        raw_cuts = expect.get("cuts")
-        cuts: list[float] = []
-        if raw_cuts is not None:
-            if not isinstance(raw_cuts, list):
-                raise ValueError("预期切点必须递增")
-            previous: float | None = None
-            for item in raw_cuts:
-                try:
-                    cut = float(item)
-                except (TypeError, ValueError):
-                    raise ValueError("预期切点必须递增")
-                if not math.isfinite(cut) or cut < 0 or (previous is not None and cut <= previous):
-                    raise ValueError("预期切点必须递增")
-                previous = cut
-                cuts.append(round(cut, 3))
-        expect["cuts"] = cuts
-        raw_fps = expect.get("fps", 24)
-        try:
-            fps = int(raw_fps)
-        except (TypeError, ValueError):
-            raise ValueError("帧率无效")
-        if fps <= 0 or fps > 240:
-            raise ValueError("帧率无效")
-        expect["fps"] = fps
-        return self.cli.scan_defects(src, checks=checks, expect=expect, fps=fps)
+        return self.inspector.validate_and_scan(self.workspace, payload)
 
     def import_voice(self, payload: dict[str, Any]) -> dict[str, Any]:
         engine = str(payload.get("engine") or "external").strip().lower()
@@ -159,19 +118,13 @@ class MediaProduction:
                 digest = hashlib.file_digest(handle, "sha1").hexdigest()
             dest = self.workspace.audio_dest(digest, src.suffix.lower().lstrip("."))
             if not dest.is_file() or dest.stat().st_size != src.stat().st_size:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                tmp = dest.with_name("." + dest.name + ".tmp")
-                try:
-                    shutil.copyfile(src, tmp)
-                    os.replace(tmp, dest)
-                finally:
-                    tmp.unlink(missing_ok=True)
+                atomic_copy_file(src, dest)
             info = self.cli.probe_audio(dest)
             items.append(
                 {
                     "id": str(line.get("id") or f"v{index}"),
                     "path": str(dest),
-                    "url": "/prod/audio/" + quote(dest.name, safe=""),
+                    "url": self.workspace.audio_url(dest.name),
                     "duration": round(float(info.duration), 3),
                     "sample_rate": int(info.sample_rate),
                     "channels": int(info.channels),
@@ -211,14 +164,8 @@ class MediaProduction:
         digest = hashlib.sha1(body.encode("utf8")).hexdigest()
         dest = self.workspace.subtitle_dest(digest, fmt, payload.get("name"))
         if not dest.is_file():
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name("." + dest.name + ".tmp")
-            try:
-                tmp.write_text(body, encoding="utf-8", newline="\n")
-                os.replace(tmp, dest)
-            finally:
-                tmp.unlink(missing_ok=True)
-        return {"path": str(dest), "url": "/prod/subtitle/" + quote(dest.name, safe="")}
+            atomic_write_text(dest, body, encoding="utf-8")
+        return {"path": str(dest), "url": self.workspace.subtitle_url(dest.name)}
 
     def mix(self, payload: dict[str, Any]) -> dict[str, str]:
         if payload.get("burn"):
@@ -234,7 +181,7 @@ class MediaProduction:
             raise ValueError("成片时长无效")
         narration = self._mix_narration(payload.get("narration"))
         bgm = self._mix_bgm(payload.get("bgm"))
-        subtitle = self._mix_subtitle(payload.get("subtitle"))
+        subtitle = self.workspace.resolve_subtitle_input(payload.get("subtitle"))
         ducking = self._mix_ducking(payload.get("ducking"))
         loudnorm = self._mix_loudnorm(payload.get("loudnorm"))
         signature = {
@@ -275,17 +222,15 @@ class MediaProduction:
             args = self._mix_command(
                 video, duration, narration, bgm, subtitle, ducking, loudnorm
             )
-            self.workspace.exports_dir.mkdir(parents=True, exist_ok=True)
-            tmp = dest.with_name("." + dest.name)
-            try:
+
+            def produce(tmp: Path) -> None:
                 self.cli.run_ffmpeg(args + [str(tmp)], timeout=3600.0)
                 self.cli.probe_video(tmp)
-                tmp.rename(dest)
-            finally:
-                tmp.unlink(missing_ok=True)
+
+            atomic_write_via(dest, produce)
         return {
             "path": str(dest),
-            "url": "/prod/movie/剪辑成片/" + quote(dest.name, safe=""),
+            "url": self.workspace.movie_url(dest.name),
         }
 
     @staticmethod
@@ -366,17 +311,6 @@ class MediaProduction:
             "gain": self._mix_gain(raw.get("gain"), 1.0),
             "loop": bool(raw.get("loop")),
         }
-
-    def _mix_subtitle(self, raw: object) -> Path | None:
-        text = str(raw or "").strip()
-        if not text:
-            return None
-        candidate = Path(text)
-        if candidate.is_absolute():
-            if candidate.parent.resolve() != self.workspace.subtitles_dir.resolve():
-                raise ValueError("字幕不在允许目录")
-            return self.workspace.resolve_subtitle_file(candidate.name)
-        return self.workspace.resolve_subtitle_file(text)
 
     @staticmethod
     def _mix_ducking(raw: object) -> dict[str, float] | None:

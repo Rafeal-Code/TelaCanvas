@@ -1,10 +1,11 @@
-"""Pure timeline render planning (ffmpeg filter_complex) and 3D scene validation."""
+"""Pure timeline render planning (ffmpeg filter_complex)."""
 
 from __future__ import annotations
 
 import hashlib
 import json
 import math
+import os
 import shutil
 import uuid
 from dataclasses import dataclass
@@ -12,8 +13,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable, Iterable, Sequence
 
-from media_cli import MediaCLI, VideoInfo
-from media_workspace import MediaWorkspace, media_digest
+from backend.atomic_io import atomic_write_json, atomic_write_via
+from backend.media_cli import MediaCLI, VideoInfo
+from backend.media_workspace import MediaWorkspace, media_digest
 
 MIN_FREE_BYTES = 1024**3
 FRAME_RATE = 24
@@ -189,25 +191,44 @@ def _content_class(content_bpp: float | None) -> str:
     return "ai"
 
 
+def _validated_trim(
+    clip: dict[str, object],
+    source_duration: float | None,
+    index: int,
+    *,
+    strict_source: bool = False,
+) -> tuple[float, float]:
+    """Validate and frame-snap a clip's [start, end] against optional source duration."""
+    label = f"第 {index + 1} 段"
+    start = _parse_trim_time(clip.get("start"), 0.0, f"{label}入点")
+    end = _parse_trim_time(
+        clip.get("end"),
+        source_duration if source_duration is not None else ASSUMED_SECONDS_PER_CLIP,
+        f"{label}出点",
+    )
+    if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
+        if strict_source and source_duration is not None:
+            raise ValueError(f"{label}入出点无效，原长 {source_duration:.2f} 秒")
+        raise ValueError(f"{label}入出点无效")
+    if source_duration is not None and end > source_duration + 0.04:
+        if strict_source:
+            raise ValueError(f"{label}入出点无效，原长 {source_duration:.2f} 秒")
+        raise ValueError(f"{label}入出点超出片长")
+    duration = snap_duration(end - start)
+    if source_duration is not None and start + duration > source_duration + 0.04:
+        raise ValueError(f"{label}入出点太短或超出片长")
+    return start, duration
+
+
 def _clip_span(clip: dict, index: int) -> float:
-    """返回吸附到整帧后的片段时长；end 缺省取源片时长或 ASSUMED_SECONDS_PER_CLIP。"""
+    """Return frame-snapped segment duration; defaults end to source duration or ASSUMED_SECONDS_PER_CLIP."""
     label = f"第 {index + 1} 段"
     source: float | None = None
     if clip.get("duration") is not None:
         source = _num(clip.get("duration"), f"{label}时长")
         if source <= 0:
             raise ValueError(f"{label}时长无效")
-    start = _parse_trim_time(clip.get("start"), 0.0, f"{label}入点")
-    end = _parse_trim_time(
-        clip.get("end"), source if source is not None else ASSUMED_SECONDS_PER_CLIP, f"{label}出点"
-    )
-    if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end):
-        raise ValueError(f"{label}入出点无效")
-    if source is not None and end > source + 0.04:
-        raise ValueError(f"{label}入出点超出片长")
-    duration = snap_duration(end - start)
-    if source is not None and start + duration > source + 0.04:
-        raise ValueError(f"{label}入出点太短或超出片长")
+    _, duration = _validated_trim(clip, source, index)
     return duration
 
 
@@ -330,28 +351,6 @@ def estimate_cost(
     }
 
 
-def validate_scene_boxes(boxes: object) -> list[list[float]]:
-    if not isinstance(boxes, list) or not 1 <= len(boxes) <= 50:
-        raise ValueError("场景坐标无效")
-    validated: list[list[float]] = []
-    for b in boxes:
-        if (
-            not isinstance(b, (list, tuple))
-            or len(b) != 6
-            or not all(
-                isinstance(v, (int, float))
-                and not isinstance(v, bool)
-                and math.isfinite(v)
-                and abs(v) <= 100
-                for v in b
-            )
-            or min(b[3:]) <= 0
-        ):
-            raise ValueError("场景坐标无效")
-        validated.append([float(v) for v in b])
-    return validated
-
-
 def _parse_trim_time(raw: object, default: float, label: str) -> float:
     if raw is None or raw == "":
         return default
@@ -394,13 +393,7 @@ def build_render_plan(
                 width, height = int(size[0]), int(size[1])
             if width <= 0 or height <= 0:
                 raise ValueError("视频分辨率无效")
-        start = _parse_trim_time(clip.get("start"), 0.0, f"第 {i + 1} 段入点")
-        end = _parse_trim_time(clip.get("end"), info.duration, f"第 {i + 1} 段出点")
-        if not (math.isfinite(start) and math.isfinite(end) and 0 <= start < end <= info.duration + 0.04):
-            raise ValueError(f"第 {i + 1} 段入出点无效，原长 {info.duration:.2f} 秒")
-        duration = snap_duration(end - start)
-        if start + duration > info.duration + 0.04:
-            raise ValueError(f"第 {i + 1} 段入出点太短或超出片长")
+        start, duration = _validated_trim(clip, info.duration, i, strict_source=True)
         total += duration
         args += ["-ss", str(start), "-t", str(duration), "-i", str(src)]
         graphs.append(
@@ -436,7 +429,7 @@ def build_render_plan(
 
 
 class RenderPlanner:
-    """Coordinates timeline rendering and Blender scene export via injected MediaWorkspace & MediaCLI."""
+    """Coordinates timeline rendering and cost estimation via injected MediaWorkspace & MediaCLI."""
 
     def __init__(
         self,
@@ -444,10 +437,12 @@ class RenderPlanner:
         cli: MediaCLI,
         *,
         free_bytes_fn: Callable[[Path], int] | None = None,
+        available_bytes_fn: Callable[[], int] | None = None,
     ) -> None:
         self.workspace = workspace
         self.cli = cli
         self._free_bytes = free_bytes_fn
+        self._available_bytes = available_bytes_fn
 
     def _get_free_bytes(self, folder: Path) -> int:
         if self._free_bytes is not None:
@@ -475,7 +470,7 @@ class RenderPlanner:
             shutil.rmtree(session, ignore_errors=True)
         return {
             "path": str(dest),
-            "url": "/prod/movie/剪辑成片/" + dest.name,
+            "url": self.workspace.movie_url(dest.name),
         }
 
     # -- budget ---------------------------------------------------------------
@@ -644,9 +639,12 @@ class RenderPlanner:
     def _batch_size(self) -> int:
         size = BATCH_SEGMENTS
         try:
-            import psutil
+            if self._available_bytes is not None:
+                available = int(self._available_bytes())
+            else:
+                import psutil
 
-            available = int(psutil.virtual_memory().available)
+                available = int(psutil.virtual_memory().available)
         except Exception:
             return size
         while (
@@ -670,8 +668,8 @@ class RenderPlanner:
             resolve_source=self._resolve_source,
             probe_video=probe or self.cli.probe_video,
         )
-        tmp = dest.with_name("." + dest.name)
-        try:
+
+        def produce(tmp: Path) -> None:
             self.cli.run_ffmpeg(
                 plan.args
                 + [
@@ -687,9 +685,8 @@ class RenderPlanner:
                 timeout=3600.0,
             )
             self.cli.probe_video(tmp)
-            tmp.rename(dest)
-        finally:
-            tmp.unlink(missing_ok=True)
+
+        atomic_write_via(dest, produce)
 
     # -- batched path (>32 clips) ---------------------------------------------
 
@@ -756,10 +753,7 @@ class RenderPlanner:
 
     @staticmethod
     def _save_manifest(path: Path, manifest: dict[str, object]) -> None:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
-        tmp.write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding="utf8")
-        tmp.replace(path)
+        atomic_write_json(path, manifest, indent=2)
 
     def _render_batches(
         self,
@@ -892,7 +886,7 @@ class RenderPlanner:
                     )
                     raise ValueError(f"第 {i + 1} 批参数不一致（{diff}）")
                 check_sources({sources[str(clip["path"])] for clip in batch})
-                tmp.replace(target)
+                os.replace(tmp, target)
             finally:
                 tmp.unlink(missing_ok=True)
             entries[i].update(
@@ -912,8 +906,8 @@ class RenderPlanner:
         lines = ["ffconcat version 1.0"]
         lines += [f"file '{self._ffconcat_path(p)}'" for p in segments]
         listing.write_text("\n".join(lines) + "\n", encoding="utf8")
-        tmp = dest.with_name("." + dest.name)
-        try:
+
+        def produce(tmp: Path) -> None:
             self.cli.run_ffmpeg(
                 [
                     "ffmpeg",
@@ -937,15 +931,9 @@ class RenderPlanner:
                 timeout=3600.0,
             )
             self.cli.probe_video(tmp)
-            tmp.rename(dest)
-        finally:
-            tmp.unlink(missing_ok=True)
+
+        atomic_write_via(dest, produce)
 
     @staticmethod
     def _ffconcat_path(path: Path) -> str:
         return str(path.resolve()).replace("'", "'\\''")
-
-    def export_scene(self, boxes: object) -> dict[str, str]:
-        valid = validate_scene_boxes(boxes)
-        blend_file = self.cli.build_blender_scene(valid, self.workspace.scenes_dir)
-        return {"file": str(blend_file)}

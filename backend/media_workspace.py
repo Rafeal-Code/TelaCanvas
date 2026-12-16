@@ -20,9 +20,10 @@ from pathlib import Path, PureWindowsPath
 from typing import Callable, Iterable
 from urllib.parse import quote
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageOps, UnidentifiedImageError
 
-from media_cli import MediaCLI
+from backend.atomic_io import atomic_copy_file, sha256_file
+from backend.media_cli import MediaCLI
 
 MEDIA_TYPES: dict[str, str] = {
     ext: kind
@@ -41,6 +42,16 @@ GENERATED_SUFFIXES = frozenset(
 FRAME_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.png")
 AUDIO_SUFFIXES = frozenset({"wav", "mp3", "m4a", "flac", "ogg"})
 SUBTITLE_SUFFIXES = frozenset({"srt", "ass"})
+AUDIO_CONTENT_TYPES: dict[str, str] = {
+    "wav": "audio/wav",
+    "mp3": "audio/mpeg",
+    "m4a": "audio/mp4",
+    "flac": "audio/flac",
+    "ogg": "audio/ogg",
+}
+SUBTITLE_CONTENT_TYPES: dict[str, str] = {"srt": "text/plain", "ass": "text/x-ssa"}
+EXPORT_MOVIE_BUCKET = "剪辑成片"
+SEED_MOVIE_BUCKET = "SeedVR2"
 AUDIO_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.(?:wav|mp3|m4a|flac|ogg)", re.IGNORECASE)
 SUBTITLE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.(?:srt|ass)", re.IGNORECASE)
 
@@ -86,7 +97,7 @@ def _is_reserved_name(name: str) -> bool:
 
 def resolve_tela_dir(base_root: Path | str | None = None) -> Path:
     """Resolve the active Tela Studio directory, preferring Tela/ then tela-cu134/."""
-    r = Path(base_root).resolve() if base_root else Path(__file__).resolve().parent.parent
+    r = Path(base_root).resolve() if base_root else Path(__file__).resolve().parents[2]
     for name in ("Tela", "tela-cu134"):
         cand = r / name
         if (cand / "studio" / "app.py").is_file() and (cand / "bin" / "tela.exe").is_file():
@@ -100,8 +111,7 @@ def path_key(path: Path | str) -> str:
 
 def media_digest(path: Path) -> str:
     """A re-export can preserve both size and timestamps, so hash the actual bytes."""
-    with path.open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+    return sha256_file(path)
 
 
 def _default_choose_folder() -> str:
@@ -424,7 +434,10 @@ class MediaWorkspace:
         raise ResourceNotFoundError("素材未找到")
 
     def thumbnail(self, path: Path) -> bytes:
-        return encode_jpeg_white(path, (360, 260), quality=85)
+        try:
+            return encode_jpeg_white(path, (360, 260), quality=85)
+        except UnidentifiedImageError as exc:
+            raise ValueError("图片文件损坏或无法生成缩略图") from exc
 
     # ---------- Vault Tree, Browse, Mkdir, Move & Move Repair ----------
 
@@ -598,14 +611,7 @@ class MediaWorkspace:
             digest = media_digest(src)
             dest = self.outputs_dir / "uploads" / ("canvas_" + digest[:32] + src.suffix.lower())
             if not dest.exists() or dest.stat().st_size != src.stat().st_size:
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                with tempfile.NamedTemporaryFile(dir=dest.parent, delete=False) as temp:
-                    tmp = Path(temp.name)
-                try:
-                    shutil.copyfile(src, tmp)
-                    os.replace(tmp, dest)
-                finally:
-                    tmp.unlink(missing_ok=True)
+                atomic_copy_file(src, dest)
         if not self.cli.probe_has_stream(dest):
             raise ValueError("无法解码参考素材，请检查文件：" + src.name)
         return str(dest)
@@ -652,9 +658,9 @@ class MediaWorkspace:
         return path
 
     def resolve_movie_file(self, bucket: str, filename: str) -> Path:
-        if bucket == "SeedVR2":
+        if bucket == SEED_MOVIE_BUCKET:
             folder = self.seed_output_dir
-        elif bucket == "剪辑成片":
+        elif bucket == EXPORT_MOVIE_BUCKET:
             folder = self.exports_dir
         else:
             raise ValueError("无效视频")
@@ -669,11 +675,54 @@ class MediaWorkspace:
         return path
 
     @staticmethod
-    def _frame_name(name: object) -> str:
+    def movie_url(filename: str, *, bucket: str = EXPORT_MOVIE_BUCKET) -> str:
+        return f"/prod/movie/{bucket}/{quote(filename, safe='')}"
+
+    @staticmethod
+    def frame_url(filename: str) -> str:
+        return "/prod/frame/" + quote(filename, safe="")
+
+    @staticmethod
+    def audio_url(filename: str) -> str:
+        return "/prod/audio/" + quote(filename, safe="")
+
+    @staticmethod
+    def subtitle_url(filename: str) -> str:
+        return "/prod/subtitle/" + quote(filename, safe="")
+
+    @staticmethod
+    def seed_output_url(filename: str) -> str:
+        return "/seed/output/" + quote(filename, safe="")
+
+    @staticmethod
+    def audio_content_type(path: Path) -> str:
+        return AUDIO_CONTENT_TYPES.get(path.suffix.lower().lstrip("."), "application/octet-stream")
+
+    @staticmethod
+    def subtitle_content_type(path: Path) -> str:
+        return SUBTITLE_CONTENT_TYPES.get(path.suffix.lower().lstrip("."), "text/plain")
+
+    def resolve_subtitle_input(self, raw: object) -> Path | None:
+        text = str(raw or "").strip()
+        if not text:
+            return None
+        candidate = Path(text)
+        if candidate.is_absolute():
+            if candidate.parent.resolve() != self.subtitles_dir.resolve():
+                raise ValueError("字幕不在允许目录")
+            return self.resolve_subtitle_file(candidate.name)
+        return self.resolve_subtitle_file(text)
+
+    @staticmethod
+    def _safe_artifact_name(pattern: re.Pattern[str], name: object, error_message: str) -> str:
         clean = str(name or "")
-        if not FRAME_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean or _is_reserved_name(clean):
-            raise ValueError("无效帧文件名")
+        if not pattern.fullmatch(clean) or Path(clean).name != clean or _is_reserved_name(clean):
+            raise ValueError(error_message)
         return clean
+
+    @classmethod
+    def _frame_name(cls, name: object) -> str:
+        return cls._safe_artifact_name(FRAME_NAME_PATTERN, name, "无效帧文件名")
 
     def frame_dest(self, src: Path, at: float, name: str | None = None) -> Path:
         """Deterministic PNG path under frames_dir, reused for the same source and ratio."""
@@ -691,19 +740,13 @@ class MediaWorkspace:
             raise ResourceNotFoundError("帧文件不存在")
         return resolved
 
-    @staticmethod
-    def _audio_name(name: object) -> str:
-        clean = str(name or "")
-        if not AUDIO_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean or _is_reserved_name(clean):
-            raise ValueError("无效音频文件名")
-        return clean
+    @classmethod
+    def _audio_name(cls, name: object) -> str:
+        return cls._safe_artifact_name(AUDIO_NAME_PATTERN, name, "无效音频文件名")
 
-    @staticmethod
-    def _subtitle_name(name: object) -> str:
-        clean = str(name or "")
-        if not SUBTITLE_NAME_PATTERN.fullmatch(clean) or Path(clean).name != clean or _is_reserved_name(clean):
-            raise ValueError("无效字幕文件名")
-        return clean
+    @classmethod
+    def _subtitle_name(cls, name: object) -> str:
+        return cls._safe_artifact_name(SUBTITLE_NAME_PATTERN, name, "无效字幕文件名")
 
     def resolve_audio_source(self, raw: str | Path) -> Path:
         """Validate an existing audio file inside the allowed media roots (no staging copy)."""
@@ -780,7 +823,7 @@ class MediaWorkspace:
 
     def production_catalog(self) -> dict[str, object]:
         items: list[dict[str, str]] = []
-        for folder, label in ((self.seed_output_dir, "SeedVR2"), (self.exports_dir, "剪辑成片")):
+        for folder, label in ((self.seed_output_dir, SEED_MOVIE_BUCKET), (self.exports_dir, EXPORT_MOVIE_BUCKET)):
             if not folder.exists():
                 continue
             for p in folder.glob("*.mp4"):
@@ -790,7 +833,7 @@ class MediaWorkspace:
                             "path": str(p),
                             "time": datetime.fromtimestamp(p.stat().st_mtime).isoformat(),
                             "label": f"{label} · {p.stem}",
-                            "url": f"/prod/movie/{label}/{quote(p.name, safe='')}",
+                            "url": self.movie_url(p.name, bucket=label),
                         }
                     )
         trash_items = [

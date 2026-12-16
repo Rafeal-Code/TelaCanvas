@@ -8,9 +8,9 @@ from tempfile import TemporaryDirectory
 from aiohttp.test_utils import TestClient, TestServer
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from media_cli import MediaCLI
-from media_workspace import MediaWorkspace
-from server import CanvasHost
+from backend.media_cli import MediaCLI
+from backend.media_workspace import MediaWorkspace
+from backend.server import CanvasHost
 
 
 async def run():

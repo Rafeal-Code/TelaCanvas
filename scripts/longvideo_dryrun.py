@@ -22,11 +22,16 @@ from dataclasses import asdict, dataclass, replace
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
-from llm_deepseek import DeepSeekClient, DeepSeekConfig, DeepSeekError, redact
-from media_cli import MediaCLI
-from media_production import MediaProduction
-from media_workspace import MediaWorkspace
-from render_planner import FRAME_RATE, RenderPlanner, snap_duration
+_ROOT = Path(__file__).resolve().parents[1]
+if str(_ROOT) not in sys.path:
+    sys.path.insert(0, str(_ROOT))
+
+from backend.atomic_io import atomic_write_json, atomic_write_via, sha256_file
+from backend.llm_deepseek import DeepSeekClient, DeepSeekConfig, DeepSeekError, redact
+from backend.media_cli import MediaCLI
+from backend.media_production import MediaProduction
+from backend.media_workspace import MediaWorkspace
+from backend.render_planner import FRAME_RATE, RenderPlanner, snap_duration
 
 SHOT_COUNT = 8
 LONG_FORM_SECONDS = 180.0
@@ -179,25 +184,8 @@ def _mock_reply(_messages: Sequence[Mapping[str, str]]) -> str:
     return MOCK_SCRIPT
 
 
-def _sha256(path: Path) -> str:
-    with path.open("rb") as handle:
-        return hashlib.file_digest(handle, "sha256").hexdigest()
-
-
-def _task(kind: str, **fields: Any) -> dict[str, Any]:
-    return {"kind": kind, "status": "succeeded", "attempts": 1, **fields}
-
-
 def _write_json(path: Path, data: object) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name("." + path.name + ".tmp")
-    try:
-        tmp.write_text(
-            json.dumps(data, ensure_ascii=False, indent=2, sort_keys=False), encoding="utf8"
-        )
-        tmp.replace(path)
-    finally:
-        tmp.unlink(missing_ok=True)
+    atomic_write_json(path, data, indent=2)
 
 
 def _validate_size(size: Sequence[int]) -> tuple[int, int]:
@@ -208,6 +196,10 @@ def _validate_size(size: Sequence[int]) -> tuple[int, int]:
         if not SIZE_MIN <= value <= SIZE_MAX or value % 2:
             raise ValueError("分辨率需为 16–3840 之间的偶数")
     return width, height
+
+
+def _task(kind: str, **fields: Any) -> dict[str, Any]:
+    return {"kind": kind, "status": "succeeded", "attempts": 1, **fields}
 
 
 def _generate_shot(
@@ -224,9 +216,9 @@ def _generate_shot(
     started = time.monotonic()
     reused = dest.is_file() and dest.stat().st_size > 0
     if not reused:
-        tmp = dest.with_name("." + dest.name)
-        try:
-            cli.run_ffmpeg(
+        atomic_write_via(
+            dest,
+            lambda tmp: cli.run_ffmpeg(
                 [
                     "ffmpeg",
                     "-v",
@@ -249,10 +241,8 @@ def _generate_shot(
                     str(tmp),
                 ],
                 timeout=600.0,
-            )
-            tmp.replace(dest)
-        finally:
-            tmp.unlink(missing_ok=True)
+            ),
+        )
     info = cli.probe_video(dest)
     tasks.append(
         _task(
@@ -267,7 +257,7 @@ def _generate_shot(
             width=int(info.width),
             height=int(info.height),
             bytes=dest.stat().st_size,
-            sha256=_sha256(dest)[:16],
+            sha256=sha256_file(dest)[:16],
             path=str(dest),
             elapsed_ms=int((time.monotonic() - started) * 1000),
         )
@@ -287,9 +277,9 @@ def _generate_narration(
     for shot in shots:
         dest = raw_dir / f"{shot.id}.wav"
         if not dest.is_file():
-            tmp = dest.with_name("." + dest.name)
-            try:
-                cli.run_ffmpeg(
+            atomic_write_via(
+                dest,
+                lambda tmp, s=shot: cli.run_ffmpeg(
                     [
                         "ffmpeg",
                         "-v",
@@ -299,7 +289,7 @@ def _generate_narration(
                         "-f",
                         "lavfi",
                         "-i",
-                        f"sine=frequency={220 + shot.index * 30}:duration=1.200:"
+                        f"sine=frequency={220 + s.index * 30}:duration=1.200:"
                         "sample_rate=48000",
                         "-ac",
                         "2",
@@ -308,10 +298,8 @@ def _generate_narration(
                         str(tmp),
                     ],
                     timeout=120.0,
-                )
-                tmp.replace(dest)
-            finally:
-                tmp.unlink(missing_ok=True)
+                ),
+            )
         lines.append({"id": shot.id, "path": str(dest)})
     return {"engine": "external", "lines": lines}
 

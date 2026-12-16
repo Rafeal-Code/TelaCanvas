@@ -1,5 +1,5 @@
 import { MIE_ORIGIN, STUDIO_ORIGIN } from "./api.js";
-import { jobFeedback } from "./job-feedback.js";
+import { jobFeedback } from "./job-lifecycle.js";
 
 export function historyDate(record) {
   const time = record.time;

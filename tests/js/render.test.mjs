@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { wirePath } from "../../js/wires.js";
-import { visiblePoll } from "../../js/visible-poll.js";
+import { visiblePoll } from "../../js/api.js";
 
 test("wire geometry keeps horizontal tangents and a minimum bend", () => {
   assert.equal(wirePath(10,20,150,40), "M10 20 C80 20 80 40 150 40");

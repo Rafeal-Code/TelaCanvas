@@ -1,6 +1,6 @@
-// Story preparation and user commands. Batch phases live in director-batch.js.
+// Story planning, preparation, and user commands. Batch phases live in director-batch.js.
 
-import { createNode, isPic, validateSceneBoxes } from "./board-graph.js";
+import { clipList, createNode, isPic, validateClipEdits, validateSceneBoxes } from "./board-graph.js";
 import { advanceOutput, runBatch, shotRecord, startBatch } from "./director-batch.js";
 export { childrenOf, shotRecord } from "./director-batch.js";
 import {
@@ -16,7 +16,111 @@ import {
   refBudget,
   shotAnchorLine,
 } from "./consistency.js";
-import { planLongVideo, storyboardBriefing, storyboardBudgetClause } from "./story-plan.js";
+import { currentTakeIndex, setTakeVerdict } from "./takes.js";
+
+export const SHOT_SECONDS = { min: 2, max: 10, default: 5 };
+
+// McKee three-act split (25% / 60% / 15%), cross-checked against the 3:7:2 retelling.
+export const ACT_RATIO = [0.25, 0.6, 0.15];
+export const ACT_NAMES = ["建置", "对抗", "结局"];
+
+// Hard limits taken from the current code, not from taste:
+// rememberStoryboard (8), createShotNodes (32), build_render_plan (32).
+export const STORYBOARD_SHOT_LIMIT = 8;
+export const MANUAL_SHOT_LIMIT = 32;
+export const RENDER_CLIP_LIMIT = 32;
+
+export const MIN_TARGET_SECONDS = 60;
+export const MAX_TARGET_SECONDS = 4 * 60 * 60;
+
+function toNumber(value) {
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value === "string" && value.trim()) {
+    const n = Number(value);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
+}
+
+function splitByRatio(total, ratio) {
+  const raw = ratio.map((r) => total * r);
+  const parts = raw.map((v) => Math.floor(v));
+  let rest = total - parts.reduce((a, b) => a + b, 0);
+  const order = raw
+    .map((v, i) => [v - parts[i], i])
+    .sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+  for (let k = 0; rest > 0; k += 1, rest -= 1) parts[order[k % order.length][1]] += 1;
+  return parts;
+}
+
+function ensureAtLeastOne(parts) {
+  for (let i = 0; i < parts.length; i += 1) {
+    if (parts[i] >= 1) continue;
+    let max = 0;
+    for (let j = 1; j < parts.length; j += 1) if (parts[j] > parts[max]) max = j;
+    if (parts[max] <= 1) break;
+    parts[max] -= 1;
+    parts[i] = 1;
+  }
+  return parts;
+}
+
+/**
+ * Plan a long-form piece from a target duration.
+ * Returns null for unusable input so callers can simply hide the summary.
+ * @param {{ targetSeconds?: number, shotSeconds?: number }} [options]
+ */
+export function planLongVideo({ targetSeconds, shotSeconds = SHOT_SECONDS.default } = {}) {
+  const total = toNumber(targetSeconds);
+  const per = toNumber(shotSeconds);
+  if (total == null || total < MIN_TARGET_SECONDS || total > MAX_TARGET_SECONDS) return null;
+  if (per == null || per < SHOT_SECONDS.min || per > SHOT_SECONDS.max) return null;
+
+  const shots = Math.ceil(total / per);
+  const actSeconds = splitByRatio(Math.round(total), ACT_RATIO);
+  const actShots = ensureAtLeastOne(splitByRatio(shots, ACT_RATIO));
+  const acts = ACT_NAMES.map((name, i) => ({
+    index: i + 1,
+    name,
+    seconds: actSeconds[i],
+    shots: actShots[i],
+  }));
+
+  return {
+    seconds: total,
+    shotSeconds: per,
+    shots,
+    acts,
+    plannedSeconds: shots * per,
+    driftSeconds: +(shots * per - total).toFixed(1),
+    storyboardBatches: Math.ceil(shots / STORYBOARD_SHOT_LIMIT),
+    manualBatches: Math.ceil(shots / MANUAL_SHOT_LIMIT),
+    renderSegments: Math.ceil(shots / RENDER_CLIP_LIMIT),
+    fitsOneStoryboard: shots <= STORYBOARD_SHOT_LIMIT,
+  };
+}
+
+/** One-line Chinese briefing reused by prompts and the story node UI. */
+export function storyboardBriefing(plan) {
+  if (!plan) return "";
+  const minutes = (plan.seconds / 60).toFixed(plan.seconds % 60 ? 1 : 0);
+  const acts = plan.acts.map((a) => `${a.name} ${a.seconds} 秒/${a.shots} 镜`).join("、");
+  return (
+    `目标总时长 ${Math.round(plan.seconds)} 秒（约 ${minutes} 分钟），按 ${plan.shotSeconds} 秒/镜规划 ${plan.shots} 镜：${acts}。` +
+    `单次 AI 分镜上限 ${STORYBOARD_SHOT_LIMIT} 镜（约 ${STORYBOARD_SHOT_LIMIT * plan.shotSeconds} 秒），需 ${plan.storyboardBatches} 批；` +
+    `单次合成上限 ${RENDER_CLIP_LIMIT} 段，需 ${plan.renderSegments} 段中间片再拼接。规划总长 ${plan.plannedSeconds} 秒，与目标相差 ${plan.driftSeconds} 秒。`
+  );
+}
+
+/** Prompt clause appended to the storyboard task when a target duration exists. */
+export function storyboardBudgetClause(plan) {
+  if (!plan) return "";
+  return (
+    `\n本次输出属于长篇规划，全片：${storyboardBriefing(plan)}` +
+    `本次只交付最多 ${STORYBOARD_SHOT_LIMIT} 镜（约 ${STORYBOARD_SHOT_LIMIT * plan.shotSeconds} 秒），` +
+    "请写同一幕内相邻、可直接衔接的镜头，并在镜尾保留可续写的落点。"
+  );
+}
 
 export const STORY_SKILL = {
   core: `导演技能 · 剧本拆解 v1
@@ -522,15 +626,55 @@ function reviewInstruction(n, shotText, number = 1) {
 
 // ---------- Director actions ----------
 
+function abortableSleep(ms, signal) {
+  return new Promise((resolve) => {
+    if (signal?.aborted) return resolve();
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
+function defaultDownloadMarkdown(n, content) {
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([content], { type: "text/markdown" }));
+  a.download = `分镜-${n.id}.md`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+}
+
+function flattenPorts(raw = {}) {
+  const { board, ui, services, ...rest } = raw;
+  return {
+    ...(board || {}),
+    ...(ui || {}),
+    ...(services || {}),
+    ...rest,
+  };
+}
+
 export class DirectorEngine {
   /**
    * Coordinates manual actions and supervised batches under one interruptible lock.
-   * All side-effects (AI calls, node runs, cut rendering, confirmations, view updates)
-   * cross an explicit ports seam.
+   * Accepts grouped `{ board, ui, services }` ports or flat port overrides.
    */
   constructor(ports) {
-    this.ports = ports;
+    this.ports = {
+      sleep: abortableSleep,
+      downloadMarkdown: defaultDownloadMarkdown,
+      ...flattenPorts(ports),
+    };
     this.lock = null;
+  }
+
+  setPorts(overrides = {}) {
+    Object.assign(this.ports, flattenPorts(overrides));
   }
 
   get isBusy() {
@@ -671,7 +815,14 @@ export class DirectorEngine {
         return;
       }
       if (action === "scene") {
-        p.createSceneFromBrief(brief());
+        if (p.createSceneFromBrief) {
+          p.createSceneFromBrief(brief());
+        } else {
+          p.newWork("scene");
+          board.nodes.at(-1).idea = brief();
+          p.notify?.("scene-from-brief");
+          p.draw();
+        }
         return;
       }
       if (action === "layout") {
@@ -715,7 +866,8 @@ export class DirectorEngine {
         return;
       }
       if (action === "suggest") {
-        await p.suggestCutEdits(n, ai);
+        if (p.suggestCutEdits) await p.suggestCutEdits(n, ai);
+        else await this.suggestCutEdits(n, ai);
         return;
       }
       if (action === "render") {
@@ -762,6 +914,96 @@ export class DirectorEngine {
     } finally {
       if (this.lock === lock) this.lock = null;
       p.monitorBatch();
+      p.lines();
+    }
+  }
+
+  async suggestCutEdits(n, aiFn) {
+    const p = this.ports;
+    const board = p.getBoard();
+    const getNode = (x) => board.nodes.find((o) => o.id === x);
+    const list = clipList(n).map((c, i) => ({
+      index: i + 1,
+      start: c.start,
+      end: c.end || null,
+      description: getNode(c.id)?.last?.prompt || getNode(c.id)?.shot || "",
+    }));
+    const edits = jsonAnswer(
+      await aiFn(
+        '根据剪辑指令重排和裁切。只返回 JSON 数组 [{"index":1,"start":0,"end":null}]，索引从1开始，单位秒，end 为 null 表示片尾。不得重复。',
+        `${JSON.stringify(list)}\n${n.feedback || ""}`,
+      ),
+    );
+    if (!validateClipEdits(list, edits)) throw Error("无效剪辑方案，已保留原时间线");
+    p.snapshot?.();
+    n.links = edits.map((e) => n.links[e.index - 1]);
+    n.trims = Object.fromEntries(edits.map(({ start, end }, i) => [n.links[i], { start, end }]));
+    p.setNote(n, "已按建议更新，可预览或 Ctrl+Z 撤销");
+    p.draw();
+  }
+
+  adoptExistingVideos() {
+    const p = this.ports;
+    const B = p.getBoard();
+    const getNode = (x) => B.nodes.find((o) => o.id === x);
+    const nodes = B.nodes.filter(
+      (n) => n.k === "video" && n.links.some((i) => getNode(i)?.k === "text"),
+    );
+    if (!nodes.length) return p.toast("请先连接提示词和 Tela 视频节点");
+    p.snapshot?.();
+    p.newWork("story");
+    const host = B.nodes.at(-1);
+    host.shots = [];
+    for (const [i, v] of nodes.entries()) {
+      const promptNode = v.links.map(getNode).find((m) => m?.k === "text");
+      const item = {
+        id: p.uid(),
+        video: v.id,
+        shot: promptNode.shot || "镜头 " + (i + 1),
+        source: promptNode.id,
+      };
+      host.targets ??= [];
+      host.targets.push(item);
+      host.shots.push(item.id);
+    }
+    host.note = "已接入已有视频节点。勾选后会重新生成，请先检查参数。";
+    p.notify?.("existing-videos");
+    p.draw();
+    p.jump(host);
+  }
+
+  async reviewNode(id) {
+    const p = this.ports;
+    p.dismissChoices?.();
+    const B = p.getBoard();
+    const getNode = (x) => B.nodes.find((o) => o.id === x);
+    const n = getNode(id);
+    const path = n?.path;
+    if (!path || n.job || n.submissionId || !n.url) return p.toast("请等待视频完成");
+    if (this.isBusy || p.hasRunningJobs()) return p.toast("请等待当前任务完成");
+    const goal = (p.prompt || globalThis.prompt)?.(
+      "审片要求 · 将检查三张抽帧",
+      n.last?.prompt || "核对主体、画面质量和构图",
+    );
+    if (!goal) return;
+    try {
+      n.msg = "AI 抽帧审片中…";
+      p.updateNodeStatus(n);
+      const report = await p.askDirector(
+        "根据三张按时间排序的抽帧给出通过、复用、返工或待审意见和理由。用中文，在一百字内。",
+        goal,
+        path,
+      );
+      if (getNode(id) !== n || path !== n.path) return;
+      n.audit = report;
+      setTakeVerdict(n, currentTakeIndex(n), report);
+      n.msg = report;
+      p.save();
+    } catch (e) {
+      n.msg = "请人工审核 · " + e.message;
+    }
+    if (getNode(id) === n) {
+      p.updateNodeStatus(n);
       p.lines();
     }
   }

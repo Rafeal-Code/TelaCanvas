@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from media_cli import MediaCLI, VideoInfo
-from media_workspace import (
+from backend.media_cli import MediaCLI, VideoInfo
+from backend.media_workspace import (
     MediaWorkspace,
     PathSecurityError,
     ResourceNotFoundError,
@@ -108,7 +108,7 @@ class MediaWorkspaceTests(unittest.TestCase):
         sub.mkdir()
         target = sub / "photo.png"
         make_rgba_png(target)
-        with mock.patch("media_workspace._is_junction", side_effect=lambda p: p.name == "linkdir"):
+        with mock.patch("backend.media_workspace._is_junction", side_effect=lambda p: p.name == "linkdir"):
             with self.assertRaises(PathSecurityError):
                 self.ws.assert_inside_root(self.lib_root, target)
             # Also blocked through stage_media and resolve_generated_source!
@@ -355,7 +355,7 @@ class MediaWorkspaceTests(unittest.TestCase):
 
         junc_dir = self.root / "fake_junc"
         junc_dir.mkdir()
-        with mock.patch("media_workspace._is_junction", side_effect=lambda p: p.name == "fake_junc"):
+        with mock.patch("backend.media_workspace._is_junction", side_effect=lambda p: p.name == "fake_junc"):
             with self.assertRaises(PathSecurityError):
                 self.ws.add_root(junc_dir)
             child = junc_dir / "nested"

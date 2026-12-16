@@ -2,20 +2,9 @@
 // 生成节点的 takes 记录每一版产物，path/url 始终镜像当前 take；
 // 旧画布只有 path/url 时按「单 take」兜底，既有读取方无需改动。
 
-const text = (v) => typeof v === "string" && v !== "";
+import { REUSABLE_CONTROLS } from "./inspector.js";
 
-// Version metadata is visible in exported boards. Keep only reusable model
-// controls, never prompts, source media, session payloads, paths or credentials.
-const controls = new Set((
-  "aspect mp megapixels size width height seconds frames steps sampler cfg shift seed denoise " +
-  "checkpoint text_encoder image_vae controlnet dwd_adapter video_submode audio_mode " +
-  "lora lora_strength lora2 lora2_strength extra_lora extra_lora_strength " +
-  "latent_upscaler latent_upscaler_mode latent_upscaler_scale latent_upscaler_size " +
-  "latent_upscaler_s1 latent_upscaler_s2 latent_upscaler_denoise latent_upscaler_split_sigma " +
-  "upscaler upscaler_scale upscaler_quant upscaler_tile target_mp first_frame_mode no_upscale " +
-  "attention_mode vram_budget gpu_limit resolution max_resolution batch_size temporal_overlap " +
-  "color_correction input_noise_scale latent_noise_scale"
-).split(" "));
+const text = (v) => typeof v === "string" && v !== "";
 
 function validSeed(value) {
   if (typeof value === "string" && /^\d+$/.test(value)) value = Number(value);
@@ -31,7 +20,7 @@ function safeControl(value) {
 export function takeSettings(entry) {
   const params = {};
   for (const [key, value] of Object.entries(entry?.params || {})) {
-    if (controls.has(key) && safeControl(value)) params[key] = value;
+    if (REUSABLE_CONTROLS.has(key) && safeControl(value)) params[key] = value;
     if (key === "extra_loras" && Array.isArray(value)) {
       params.extra_loras = value.filter(item => text(item?.file) && safeControl(item.file) &&
         Number.isFinite(item.strength)).map(item => ({

@@ -22,11 +22,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from media_cli import CHECK_NAMES, CHECK_VERSION, MediaCLI, VideoInfo
-from media_workspace import MediaWorkspace
-from render_planner import RenderPlanner
-from server import CanvasHost
-from system_probe import GIB, SystemProbe
+from backend.defect_inspector import CHECK_NAMES, CHECK_VERSION
+from backend.media_cli import MediaCLI, VideoInfo
+from backend.media_workspace import MediaWorkspace
+from backend.render_planner import RenderPlanner
+from backend.server import CanvasHost
+from backend.system_probe import GIB, SystemProbe
 
 
 class ContractCLI(MediaCLI):
@@ -69,6 +70,14 @@ class ContractCLI(MediaCLI):
     def exec_capture(self, args, timeout=60.0):
         text = " ".join(str(a) for a in args)
         self.filter_calls.append(text)
+        if "scale=320:-2" in text:
+            if "hash" in self.timeouts:
+                raise subprocess.TimeoutExpired(cmd="ffmpeg", timeout=timeout)
+            from PIL import Image
+            out_dir = Path(str(args[-1])).parent
+            Image.new("RGB", (32, 32), (10, 10, 10)).save(out_dir / "f_0001.png")
+            Image.new("RGB", (32, 32), (240, 240, 240)).save(out_dir / "f_0002.png")
+            return 0, b"", b""
         if "blackdetect" in text and "black" in self.timeouts:
             raise subprocess.TimeoutExpired(cmd="ffmpeg", timeout=timeout)
         if "freezedetect" in text and "freeze" in self.timeouts:
@@ -79,17 +88,12 @@ class ContractCLI(MediaCLI):
             raise subprocess.TimeoutExpired(cmd="ffmpeg", timeout=timeout)
         return 0, b"", b""
 
-    def count_frames(self, path):
+    def count_frames(self, path, timeout=600.0):
         if self.frames_error is not None:
             raise self.frames_error
         if "frames" in self.timeouts:
-            raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=600)
+            raise subprocess.TimeoutExpired(cmd="ffprobe", timeout=timeout)
         return self.frames
-
-    def hash_probe(self, path, fps=2.0):
-        if "hash" in self.timeouts:
-            raise subprocess.TimeoutExpired(cmd="ffmpeg", timeout=300)
-        return dict(self.hash_result)
 
     def run_ffmpeg(self, args, timeout=3600.0):
         self.render_calls.append([str(a) for a in args])
@@ -127,7 +131,9 @@ class ProdContractTests(unittest.IsolatedAsyncioTestCase):
         )
         self.cli = ContractCLI()
         ws = MediaWorkspace(self.here, self.root, tela_dir=self.tela, cli=self.cli)
-        planner = RenderPlanner(ws, self.cli, free_bytes_fn=lambda _: 8 * GIB)
+        planner = RenderPlanner(
+            ws, self.cli, free_bytes_fn=lambda _: 8 * GIB, available_bytes_fn=lambda: 64 * GIB
+        )
         self.host = CanvasHost(
             self.here,
             self.root,
@@ -428,11 +434,7 @@ class ProdContractTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_render_long_timeline_batches_and_cleans_session(self) -> None:
         self._enable_render_media()
-        with mock.patch(
-            "psutil.virtual_memory",
-            return_value=SimpleNamespace(available=64 * GIB),
-        ):
-            resp = await self._post("/prod/render", {"clips": self._clips(33)})
+        resp = await self._post("/prod/render", {"clips": self._clips(33)})
         self.assertEqual(resp.status, 200)
         body = await resp.json()
         self.assertTrue(Path(body["path"]).is_file())
@@ -486,11 +488,7 @@ class ProdContractTests(unittest.IsolatedAsyncioTestCase):
     async def test_render_partial_batch_failure_keeps_finished_segment(self) -> None:
         self._enable_render_media()
         self.cli.fail_on_call = 2
-        with mock.patch(
-            "psutil.virtual_memory",
-            return_value=SimpleNamespace(available=64 * GIB),
-        ):
-            resp = await self._post("/prod/render", {"clips": self._clips(33)})
+        resp = await self._post("/prod/render", {"clips": self._clips(33)})
         self.assertEqual(resp.status, 400)
         self.assertEqual(list(self.edits.glob("cut_*.mp4")), [])
         sessions = [

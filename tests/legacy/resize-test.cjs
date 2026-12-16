@@ -16,7 +16,7 @@ const { chromium } = require("playwright-core"),
     });
     let base = "http://127.0.0.1:17888";
     if (process.argv.includes("--mock")) {
-      const { createMockHost } = await import("./tests/e2e/mock-host.mjs");
+      const { createMockHost } = await import("../e2e/mock-host.mjs");
       host = createMockHost();
       const server = await host.listen(0);
       base = "http://127.0.0.1:" + server.address().port;
@@ -47,7 +47,7 @@ const { chromium } = require("playwright-core"),
         );
         assert.equal(columns, 2, "AI 创作节点默认应并排显示参考区和剧本区");
         if (host) {
-          const { artifactPath } = await import("./tests/e2e/artifacts.mjs");
+          const { artifactPath } = await import("../e2e/artifacts.mjs");
           const path = artifactPath("screenshots/story.png");
           await box.screenshot({ path });
           console.log(path);

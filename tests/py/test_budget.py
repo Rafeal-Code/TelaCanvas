@@ -15,9 +15,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from media_cli import MediaCLI, VideoInfo
-from media_workspace import MediaWorkspace
-from render_planner import (
+from backend.media_cli import MediaCLI, VideoInfo
+from backend.media_workspace import MediaWorkspace
+from backend.render_planner import (
     ASSEMBLE_REENCODE_PER_SECOND,
     BUDGET_MODEL_VERSION,
     RenderPlanner,
@@ -25,8 +25,8 @@ from render_planner import (
     measure_content_bpp,
     source_bytes_of,
 )
-from server import CanvasHost
-from system_probe import GIB, SystemProbe
+from backend.server import CanvasHost
+from backend.system_probe import GIB, SystemProbe
 
 GIB_BYTES = 1024**3
 
@@ -201,11 +201,6 @@ class DiskGateTests(unittest.TestCase):
         self.vids = self.tela / "outputs" / "videos"
         self.vids.mkdir(parents=True)
         self.ws = MediaWorkspace(self.here, self.root, tela_dir=self.tela)
-        mem = mock.patch(
-            "psutil.virtual_memory", return_value=SimpleNamespace(available=64 * GIB)
-        )
-        mem.start()
-        self.addCleanup(mem.stop)
 
     def _sparse(self, name: str, size: int) -> Path:
         path = self.vids / name
@@ -216,7 +211,9 @@ class DiskGateTests(unittest.TestCase):
     def test_gate_counts_measured_source_bytes(self) -> None:
         big = self._sparse("big.mp4", 2 * GIB_BYTES)
         clips = [{"path": str(big), "start": 0, "end": 5}]
-        planner = RenderPlanner(self.ws, CountingCLI(), free_bytes_fn=lambda _: 1_500 * 1024**2)
+        planner = RenderPlanner(
+            self.ws, CountingCLI(), free_bytes_fn=lambda _: 1_500 * 1024**2, available_bytes_fn=lambda: 64 * GIB
+        )
         needed = planner._required_disk_bytes(clips)
         self.assertGreater(needed, 2 * GIB_BYTES)
         self.assertLess(needed, 3 * GIB_BYTES)
@@ -227,20 +224,24 @@ class DiskGateTests(unittest.TestCase):
         src = self._sparse("small.mp4", 1_000_000)
         clips = [{"path": str(src), "start": 0, "end": 2}]
         needed = RenderPlanner(
-            self.ws, CountingCLI(), free_bytes_fn=lambda _: 8 * GIB
+            self.ws, CountingCLI(), free_bytes_fn=lambda _: 8 * GIB, available_bytes_fn=lambda: 64 * GIB
         )._required_disk_bytes(clips)
         self.assertLess(needed, GIB_BYTES)
-        planner = RenderPlanner(self.ws, CountingCLI(), free_bytes_fn=lambda _: 8 * GIB)
+        planner = RenderPlanner(
+            self.ws, CountingCLI(), free_bytes_fn=lambda _: 8 * GIB, available_bytes_fn=lambda: 64 * GIB
+        )
         planner.render(clips)  # 1 GB 保底，8 GB 空闲盘放行
         with self.assertRaisesRegex(ValueError, r"磁盘不足，需要约 1\.0 GB"):
             RenderPlanner(
-                self.ws, CountingCLI(), free_bytes_fn=lambda _: 512 * 1024**2
+                self.ws, CountingCLI(), free_bytes_fn=lambda _: 512 * 1024**2, available_bytes_fn=lambda: 64 * GIB
             ).render(clips)
 
     def test_final_clip_missing_stops_before_first_batch(self) -> None:
         src = self._sparse("a.mp4", 1_000_000)
         cli = CountingCLI()
-        planner = RenderPlanner(self.ws, cli, free_bytes_fn=lambda _: 8 * GIB)
+        planner = RenderPlanner(
+            self.ws, cli, free_bytes_fn=lambda _: 8 * GIB, available_bytes_fn=lambda: 64 * GIB
+        )
         clips = [{"path": str(src)} for _ in range(40)]
         clips[-1]["path"] = str(self.vids / "missing.mp4")
         with self.assertRaisesRegex(ValueError, "第 40 段.*文件不存在"):
@@ -280,7 +281,9 @@ class DiskGateTests(unittest.TestCase):
         src = self._sparse("a.mp4", 1_000_000)
         clips = [{"path": str(src), "start": 0, "end": 2} for _ in range(6)]
         cli = CountingCLI()
-        planner = RenderPlanner(self.ws, cli, free_bytes_fn=lambda _: 8 * GIB)
+        planner = RenderPlanner(
+            self.ws, cli, free_bytes_fn=lambda _: 8 * GIB, available_bytes_fn=lambda: 64 * GIB
+        )
         planner.render(clips)
         # 闸门 6 段共用同一路径只 probe 一次，build_render_plan 命中缓存；再加成片 1 次
         self.assertEqual(len(cli.probes), 2)
@@ -309,7 +312,9 @@ class BudgetRouteTests(unittest.IsolatedAsyncioTestCase):
         )
         self.cli = CountingCLI()
         ws = MediaWorkspace(self.here, self.root, tela_dir=self.tela, cli=self.cli)
-        planner = RenderPlanner(ws, self.cli, free_bytes_fn=probe.free_bytes)
+        planner = RenderPlanner(
+            ws, self.cli, free_bytes_fn=probe.free_bytes, available_bytes_fn=lambda: 64 * GIB
+        )
         self.host = CanvasHost(
             self.here,
             self.root,

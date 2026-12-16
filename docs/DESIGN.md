@@ -336,18 +336,18 @@ Escape
 
 | 内容 | 实际路径 |
 | --- | --- |
-| 全局语义变量、经典配色、布局与响应式 | `style.css` |
-| 主题皮肤（蓝图 21、活版手记、录音棚）与 `data-swatch` | `skins.css` |
-| 节点头部、主体、端口、状态行、剪辑片段行 | `nodes.css` |
-| 顶栏、四边浮动工具栏、缩放条与窄屏避让 | `shell-ui.css` |
-| 生成属性、版本缩略图、参数展开与视口适配 | `inspector.css`、`js/inspector.js`、`js/app.js` |
-| 外观设置、环境安装与模型面板 | `setup-ui.css` |
-| 节点渲染、状态文案、参数面板、主题切换 | `js/app.js` |
+| 全局语义变量、经典配色、布局与响应式 | `styles/style.css` |
+| 主题皮肤（蓝图 21、活版手记、录音棚）与 `data-swatch` | `styles/skins.css` |
+| 节点头部、主体、端口、状态行、剪辑片段行 | `styles/nodes.css` |
+| 顶栏、四边浮动工具栏、缩放条与窄屏避让 | `styles/shell-ui.css` |
+| 生成属性、版本缩略图、参数展开与视口适配 | `styles/inspector.css`、`js/inspector.js` |
+| 外观设置、环境安装与模型面板 | `styles/setup-ui.css` |
+| 节点渲染、状态文案、工作台面板与主题切换 | `js/app.js`、`js/panel-controllers.js`、`js/post-production.js`、`js/job-lifecycle.js` |
 | 主题 ID、`PALETTES`、节点尺寸与像素推导 | `js/board-graph.js` |
 | 页面骨架与顶栏、底栏 | `index.html` |
 
 现有主题 ID 与用户自定义颜色的兼容要求以
-`js/board-graph.js` 的 `PALETTES` 与 `style.css` 的变量为准，
+`js/board-graph.js` 的 `PALETTES` 与 `styles/style.css` 的变量为准，
 不得在未验收时批量替换。
 
 ### 当前画布布局
@@ -388,9 +388,9 @@ Escape
 
 ```bash
 npm install --no-save playwright-core
-node appearance-test.cjs
-node controls-test.cjs
-TEMP=/tmp/tela-visual node resize-test.cjs
+node tests/legacy/appearance-test.cjs
+node tests/legacy/controls-test.cjs
+TEMP=/tmp/tela-visual node tests/legacy/resize-test.cjs
 ```
 
 以上为 Linux 审计环境写法；Windows 请在 PowerShell 中设置

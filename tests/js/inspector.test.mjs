@@ -1,6 +1,21 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { quickValue, insertionPoint, inspectorPan, overviewScale, takeTray, takeWindow } from "../../js/inspector.js";
+import {
+  GROUP_NAMES,
+  IMAGE_RESOLUTIONS,
+  PARAM_LABELS,
+  REUSABLE_CONTROLS,
+  buildGroups,
+  controlHtml,
+  editUIHtml,
+  formatParamValue,
+  groupOf,
+  inspectorPan,
+  overviewScale,
+  quickValue,
+  takeTray,
+  takeWindow,
+} from "../../js/inspector.js";
 
 test("卡片摘要保留画幅、秒数和自定义像素，空值不伪造时长", () => {
   assert.equal(quickValue("mp", "1.25 MP（自定 · 约 1.5K）"), "1.25 MP");
@@ -9,18 +24,6 @@ test("卡片摘要保留画幅、秒数和自定义像素，空值不伪造时�
   assert.equal(quickValue("seconds", 2.5), "2.5 秒");
   assert.equal(quickValue("seconds", ""), "默认");
   assert.equal(quickValue("seconds", 0), "0 秒");
-});
-
-test("就近添加避开卡片，连接时保持下游方向，超高节点优先露出标题", () => {
-  const area = { left: 100, right: 1200, top: 80, bottom: 680 };
-  const card = { width: 320, height: 240 };
-  const target = { x: 0, y: 200 };
-  const source = { left: 100, right: 980, top: 80, bottom: 320 };
-  assert.deepEqual(insertionPoint(area, card, target, [], 20), { x: 100, y: 80, panX: 0, panY: 0 });
-  assert.deepEqual(insertionPoint(area, card, target, [source], 20), { x: 100, y: 340, panX: 0, panY: 0 });
-  assert.deepEqual(insertionPoint(area, card, target, [source], 20, source),
-    { x: 1000, y: 80, panX: -120, panY: 0 });
-  assert.equal(insertionPoint(area, { ...card, height: 900 }, target, [], 20).y, 80);
 });
 
 test("参数侧栏只平移被遮住的节点，保留缩放并优先显示右侧操作", () => {
@@ -50,4 +53,119 @@ test("任意版本数量只加载当前版和邻近一版，旧版无预览也�
   assert.match(tray, /preload="metadata"/);
   assert.doesNotMatch(tray, /new.png/);
   assert.equal(tray.match(/data-action="select-take"/g).length, 2);
+});
+
+const schema = [
+  ["aspect", { type: "string" }],
+  ["mp", { type: "string" }],
+  ["seconds", { type: "number" }],
+  ["frames", { type: "integer" }],
+  ["video_submode", { type: "string" }],
+  ["first_frame_mode", { type: "string" }],
+  ["prompt_neg", { type: "string" }],
+  ["steps", { type: "integer" }],
+  ["seed", { type: "integer" }],
+  ["cfg", { type: "number" }],
+  ["sampler", { type: "string" }],
+  ["shift", { type: "number" }],
+  ["denoise", { type: "number" }],
+  ["checkpoint", { type: "string" }],
+  ["lora", { type: "string" }],
+  ["text_encoder", { type: "string" }],
+  ["reference_mode", { type: "string" }],
+  ["audio_mode", { type: "string" }],
+  ["vram_budget", { type: "number" }],
+  ["resolution", { type: "integer" }],
+  ["target_mp", { type: "number" }],
+  ["batch_size", { type: "integer" }],
+  ["out_name", { type: "string" }],
+];
+
+test("基础页签只保留高频字段，采样与模型参数移到各自页签", () => {
+  assert.equal(GROUP_NAMES[groupOf("aspect")], "基础");
+  assert.equal(GROUP_NAMES[groupOf("seconds")], "基础");
+  assert.equal(GROUP_NAMES[groupOf("prompt_neg")], "生成");
+  for (const key of ["steps", "seed", "cfg", "sampler", "shift", "denoise"]) {
+    assert.equal(GROUP_NAMES[groupOf(key)], "生成", key);
+  }
+  for (const key of ["checkpoint", "lora", "text_encoder"]) {
+    assert.equal(GROUP_NAMES[groupOf(key)], "模型", key);
+  }
+  assert.equal(GROUP_NAMES[groupOf("reference_mode")], "媒体");
+  assert.equal(GROUP_NAMES[groupOf("audio_mode")], "音频");
+  assert.equal(GROUP_NAMES[groupOf("vram_budget")], "性能");
+  for (const key of ["resolution", "target_mp", "batch_size", "out_name"]) {
+    assert.equal(GROUP_NAMES[groupOf(key)], "输出", key);
+  }
+});
+
+test("buildGroups 将每个参数放入且仅放入一个组，不隐藏必需字段", () => {
+  const groups = buildGroups(schema);
+  const keys = groups.flatMap((group) => group.items.map(([key]) => key));
+  assert.deepEqual(keys.slice().sort(), schema.map(([key]) => key).sort());
+  assert.equal(new Set(keys).size, schema.length);
+  assert.equal(groups.every((group) => group.items.length > 0), true);
+  assert.equal(groups.some((group) => group.label === "基础"), true);
+  assert.equal(groups.some((group) => group.label === "生成"), true);
+  assert.equal(groups.some((group) => group.label === "媒体"), true);
+});
+
+test("1586 视口的常用页签控制在八项以内，避免整列滚动", () => {
+  const groups = buildGroups(schema);
+  const basic = groups.find((group) => group.label === "基础");
+  assert.ok(basic.items.length <= 8, `基础参数 ${basic.items.length} 项`);
+  assert.equal(basic.items.some(([key]) => ["steps", "seed", "sampler"].includes(key)), false);
+});
+
+test("latent_upscaler 参数进入生成页签，不挤占基础页签", () => {
+  assert.equal(GROUP_NAMES[groupOf("latent_upscaler")], "生成");
+  assert.equal(GROUP_NAMES[groupOf("latent_upscaler_scale")], "生成");
+  assert.equal(GROUP_NAMES[groupOf("size")], "基础");
+});
+
+test("空参数列表返回空分组，未知字段归入其他", () => {
+  assert.deepEqual(buildGroups([]), []);
+  assert.equal(GROUP_NAMES[groupOf("mystery_switch")], "其他");
+});
+
+test("统一参数 schema：中文标签、可复用控制集、值格式化与面板 HTML 生成保持一致", () => {
+  assert.equal(PARAM_LABELS.aspect, "画幅");
+  assert.equal(PARAM_LABELS.seed, "随机种子");
+  assert.equal(REUSABLE_CONTROLS.has("seed"), true);
+  assert.equal(REUSABLE_CONTROLS.has("prompt"), false);
+  assert.deepEqual(IMAGE_RESOLUTIONS, ["4mp", "8mp", "16mp"]);
+  assert.equal(formatParamValue("seed", undefined), "未记录");
+  assert.equal(formatParamValue("seed", ""), "空值");
+  assert.equal(formatParamValue("seed", -1), "随机");
+  assert.equal(formatParamValue("no_upscale", true), "是");
+  assert.equal(formatParamValue("extra_loras", [{ file: "a.safetensors", strength: 0.8, mode: "auto" }]), "a.safetensors × 0.8 · auto");
+
+  const node = { id: "v1", k: "video", p: { aspect: "16:9", steps: 20, prompt: "skip me" } };
+  const html = editUIHtml(node, {
+    schema: {
+      video: {
+        prompt: { type: "string" },
+        aspect: { type: "string", default: "16:9" },
+        steps: { type: "integer", default: 20 },
+      },
+    },
+    studio: {},
+    esc: String,
+    icon: (n) => `<i data-lucide="${n}"></i>`,
+    optionsHtml: (obj, val) => Object.entries(obj).map(([k, v]) => `<option value="${k}" ${k == val ? "selected" : ""}>${v}</option>`).join(""),
+    actionBtn: (action, txt) => `<button data-action="${action}">${txt}</button>`,
+    pixelOption: (_n, _k, x) => String(x),
+    pixelNote: () => "",
+  });
+  assert.doesNotMatch(html, /skip me/);
+  assert.match(html, /data-key="aspect"/);
+  assert.match(html, /data-key="steps"/);
+  assert.match(controlHtml(node, "aspect", { type: "string" }, {
+    studio: {},
+    esc: String,
+    optionsHtml: () => "",
+    actionBtn: () => "",
+    pixelOption: (_n, _k, x) => String(x),
+    pixelNote: () => "",
+  }), /16:9/);
 });

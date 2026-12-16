@@ -17,9 +17,10 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Callable, Sequence
 
-from media_workspace import resolve_tela_dir
-from process_supervisor import ProcessSupervisor, clean_child_env
-from system_probe import HIDDEN_FLAGS, SystemProbe
+from backend.atomic_io import sha256_file
+from backend.media_workspace import resolve_tela_dir
+from backend.process_supervisor import ProcessSupervisor, clean_child_env
+from backend.system_probe import HIDDEN_FLAGS, SystemProbe
 
 PACKAGES: dict[str, tuple[str, str]] = {
     "engine": (
@@ -47,9 +48,7 @@ SOURCES: dict[str, tuple[str, str]] = {
 MODEL_SOURCES = frozenset({"auto", "huggingface", "hf_mirror", "modelscope"})
 
 
-def sha256_file(path: Path) -> str:
-    with path.open("rb") as f:
-        return hashlib.file_digest(f, "sha256").hexdigest()
+# Re-exported from atomic_io for compatibility; prefer backend.atomic_io.sha256_file.
 
 
 def safe_unpack_zip(zip_path: Path, dest: Path) -> None:
@@ -231,7 +230,7 @@ class SetupManager:
         if not directory:
             raise ValueError("请打开 Studio 原生设置，先选择模型目录")
         models_dir = Path(str(directory))
-        if source not in MODEL_SOURCES:
+        if not isinstance(source, str) or source not in MODEL_SOURCES:
             raise ValueError("未知模型源")
         catalog_list = (studio_status.get("models") or {}).get("catalog") or []
         catalog = {entry["id"]: entry for entry in catalog_list if isinstance(entry, dict) and "id" in entry}
@@ -489,8 +488,13 @@ class SetupManager:
         except Exception as exc:
             return self._update_state(message=str(exc), success=False, running=False)
 
-    def begin(self, kind: str, source: str, models: Path | None) -> dict[str, object]:
-        if kind not in FOLDERS or source not in SOURCES:
+    def begin(self, kind: object, source: object, models: Path | None) -> dict[str, object]:
+        if (
+            not isinstance(kind, str)
+            or not isinstance(source, str)
+            or kind not in FOLDERS
+            or source not in SOURCES
+        ):
             raise ValueError("未知组件或来源")
         with self._lock:
             if self._state.get("running"):

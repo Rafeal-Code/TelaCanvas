@@ -15,8 +15,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from llm_deepseek import DeepSeekClient, DeepSeekConfig
-from longvideo_dryrun import (
+from backend.llm_deepseek import DeepSeekClient, DeepSeekConfig
+from scripts.longvideo_dryrun import (
     LONG_FORM_SECONDS,
     MOCK_MODEL,
     SHOT_COUNT,
@@ -24,10 +24,10 @@ from longvideo_dryrun import (
     plan_shots,
     run_dry_run,
 )
-from media_cli import AudioInfo, MediaCLI, VideoInfo
-from media_production import MediaProduction
-from media_workspace import MediaWorkspace
-from render_planner import RenderPlanner
+from backend.media_cli import AudioInfo, MediaCLI, VideoInfo
+from backend.media_production import MediaProduction
+from backend.media_workspace import MediaWorkspace
+from backend.render_planner import RenderPlanner
 
 GIB = 1024**3
 SCRIPT = "\n".join(f"镜头 {i} ｜ 第 {i} 个动作描述。" for i in range(1, 9))
@@ -105,12 +105,9 @@ class LongFormDryRunTests(unittest.TestCase):
         self.cli = DryRunFakeCLI()
         self.ws = MediaWorkspace(self.here, self.root, tela_dir=self.root / "Tela", cli=self.cli)
         self.production = MediaProduction(self.ws, self.cli)
-        self.planner = RenderPlanner(self.ws, self.cli, free_bytes_fn=lambda _: 8 * GIB)
-        mem = mock.patch(
-            "psutil.virtual_memory", return_value=SimpleNamespace(available=64 * GIB)
+        self.planner = RenderPlanner(
+            self.ws, self.cli, free_bytes_fn=lambda _: 8 * GIB, available_bytes_fn=lambda: 64 * GIB
         )
-        mem.start()
-        self.addCleanup(mem.stop)
 
     def tearDown(self) -> None:
         self._tmp.cleanup()
@@ -252,6 +249,22 @@ class LongFormDryRunTests(unittest.TestCase):
         # 注入 FakeCLI 后该用例不依赖本机 ffmpeg，也不产生真实编码。
         self.assertGreaterEqual(len(cli.calls), 4)
         self.assertTrue((self.out / "mock-run" / "dryrun.json").is_file())
+
+    def test_atomic_write_via_ignores_stale_dotfile_and_preserves_suffix(self) -> None:
+        from backend.atomic_io import atomic_write_via
+
+        dest = self.out / "shot-01.mp4"
+        dest.with_name("." + dest.name).write_bytes(b"stale")
+        seen_suffix = []
+
+        def produce(tmp: Path) -> None:
+            seen_suffix.append(tmp.suffix)
+            self.assertFalse(tmp.exists())
+            tmp.write_bytes(b"fresh")
+
+        atomic_write_via(dest, produce)
+        self.assertEqual(seen_suffix, [".mp4"])
+        self.assertEqual(dest.read_bytes(), b"fresh")
 
 
 @unittest.skipUnless(shutil.which("ffmpeg") and shutil.which("ffprobe"), "需要本机 ffmpeg/ffprobe")

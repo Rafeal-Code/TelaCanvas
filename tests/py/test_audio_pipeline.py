@@ -12,10 +12,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from media_cli import AudioInfo, MediaCLI, VideoInfo
-from media_workspace import MediaWorkspace, ResourceNotFoundError
-from media_production import MediaProduction, _ass_timecode, _srt_timecode
-from server import CanvasHost
+from backend.media_cli import AudioInfo, MediaCLI, VideoInfo
+from backend.media_workspace import MediaWorkspace, ResourceNotFoundError
+from backend.media_production import MediaProduction, _ass_timecode, _srt_timecode
+from backend.server import CanvasHost
 
 
 class FakeProbeRunner:
@@ -573,6 +573,36 @@ class AudioRoutesTests(unittest.IsolatedAsyncioTestCase):
     async def test_mix_uses_its_own_gate(self) -> None:
         self.assertIsNot(self.host.mix_gate, self.host.studio.ai_gate)
         self.assertFalse(self.host.mix_gate.locked())
+
+    async def test_probe_missing_duration_or_dimensions_raises_value_error_400(self) -> None:
+        bad_audio_cli = MediaCLI(
+            runner=FakeProbeRunner({"streams": [{"codec_type": "audio"}], "format": {}}),
+            which_fn=lambda _: "ffprobe",
+        )
+        with self.assertRaises(ValueError):
+            bad_audio_cli.probe_audio(self.uploads / "missing_dur.wav")
+
+        bad_video_cli = MediaCLI(
+            runner=FakeProbeRunner({"streams": [{"codec_type": "video"}], "format": {"duration": "2.0"}}),
+            which_fn=lambda _: "ffprobe",
+        )
+        with self.assertRaises(ValueError):
+            bad_video_cli.probe_video(self.uploads / "missing_dims.mp4")
+
+        # Directly invoking /prod/tts on malformed audio turns ValueError into 400 (never 500 KeyError)
+        wav = self.uploads / "no_dur.wav"
+        wav.write_bytes(b"RIFF")
+        orig_probe = self.cli.probe_audio
+        self.cli.probe_audio = bad_audio_cli.probe_audio
+        try:
+            r = await self.client.post(
+                "/prod/tts",
+                json={"engine": "external", "lines": [{"id": "l1", "path": str(wav)}]},
+                headers=self._headers(),
+            )
+            self.assertEqual(r.status, 400)
+        finally:
+            self.cli.probe_audio = orig_probe
 
 
 if __name__ == "__main__":

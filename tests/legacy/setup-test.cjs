@@ -19,8 +19,8 @@ const { chromium } = require("playwright-core"),
       const url = new URL(r.request().url()),
         path = url.pathname;
       const file = path === "/" ? "index.html" : path.slice(1);
-      if (/^(?:js\/)?[a-z0-9-]+\.(js|css|html)$/.test(file))
-        return r.fulfill({ path: require("node:path").join(__dirname, file) });
+      if (/^(?:(?:js|styles|vendor)\/)?[a-z0-9-]+\.(js|css|html)$/.test(file))
+        return r.fulfill({ path: require("node:path").join(__dirname, "../..", file) });
       if (path === "/t/api/status")
         return r.fulfill({
           json: {

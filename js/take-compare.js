@@ -1,7 +1,8 @@
+import { PARAM_LABELS, formatParamValue } from "./inspector.js";
 import { currentTakeIndex, takeList, takeSettings } from "./takes.js";
 
 // A dialog only mounts the selected pair, even for a long stack of videos.
-export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
+export function compareTakes(node, { mediaHtml, esc, labels = PARAM_LABELS, apply, blocked, onOpen = undefined, onClose = undefined }) {
   const list = takeList(node);
   if (!list.length) return;
   const current = currentTakeIndex(node);
@@ -35,17 +36,9 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
   function compareControls() {
     const params = selected.map(i => takeSettings(list[i]));
     const keys = new Set(params.flatMap(p => Object.keys(p)));
-    const value = (key, v) => {
-      if (v === undefined) return "未记录";
-      if (v === "") return "空值";
-      if (key === "seed" && v === -1) return "随机";
-      if (typeof v === "boolean") return v ? "是" : "否";
-      if (Array.isArray(v)) return v.map(x => x.file + " × " + x.strength + " · " + x.mode).join("、") || "无";
-      return String(v);
-    };
     let differences = 0;
     const rows = [...keys].map(k => {
-      const cells = params.map(p => value(k, p[k]));
+      const cells = params.map(p => formatParamValue(k, p[k]));
       const different = cells.length > 1 && cells[0] !== cells[1];
       if (different) differences++;
       return '<tr' + (different ? ' class="changed"' : "") + '><th scope="row">' +
@@ -112,6 +105,10 @@ export function compareTakes(node, { mediaHtml, esc, labels, apply, blocked }) {
   pane(current);
   if (list.length > 1) pane(current > 0 ? current - 1 : 1);
   document.body.append(dialog);
-  dialog.addEventListener("close", () => dialog.remove(), { once: true });
+  onOpen?.(dialog);
+  dialog.addEventListener("close", () => {
+    onClose?.(dialog);
+    dialog.remove();
+  }, { once: true });
   dialog.showModal();
 }

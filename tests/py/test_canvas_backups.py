@@ -5,7 +5,7 @@ import unittest
 
 from aiohttp.test_utils import TestClient, TestServer
 
-from server import CanvasHost
+from backend.server import CanvasHost
 
 
 def sample(title="中文🎞"):

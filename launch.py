@@ -7,8 +7,8 @@ import sys
 import webbrowser
 from pathlib import Path
 
-from host_identity import APP_VERSION, identity, verify_host
-from process_supervisor import ProcessSupervisor
+from backend.host_identity import APP_VERSION, identity, verify_host
+from backend.process_supervisor import ProcessSupervisor
 
 HERE = Path(__file__).resolve().parent
 

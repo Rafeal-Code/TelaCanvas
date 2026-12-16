@@ -14,16 +14,20 @@ ROOT = Path(__file__).resolve().parents[1]
 # No directory globs. Never copy the checkout, including .venv, keys or local media.
 RUNTIME = frozenset("""
 启动画布.cmd 开启CPU温度.cmd bootstrap.ps1 sensor.ps1 requirements.txt requirements-win.lock
-launch.py server.py host_identity.py process_supervisor.py setup_manager.py system_probe.py
-canvas_backups.py job_receipts.py engine_adapters.py media_cli.py media_workspace.py
-media_production.py render_planner.py assets/scene_build.py seed.json 托管工作手册.md
-liquid.js liquid.css LIQUID-GLASS-LICENSE.txt UI-LICENSES.txt
-index.html style.css skins.css nodes.css setup-ui.css shell-ui.css inspector.css icons.js LUCIDE-LICENSE.txt
-js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js js/board-writer.js
+launch.py server.py
+backend/__init__.py backend/atomic_io.py backend/server.py backend/host_identity.py backend/process_supervisor.py
+backend/setup_manager.py backend/system_probe.py backend/canvas_backups.py backend/job_receipts.py
+backend/engine_adapters.py backend/media_cli.py backend/defect_inspector.py backend/media_workspace.py
+backend/media_production.py backend/render_planner.py backend/scene_export.py
+assets/scene_build.py seed.json 托管工作手册.md
+vendor/liquid.js vendor/icons.js vendor/LIQUID-GLASS-LICENSE.txt vendor/UI-LICENSES.txt vendor/LUCIDE-LICENSE.txt
+index.html
+styles/style.css styles/skins.css styles/nodes.css styles/setup-ui.css styles/shell-ui.css styles/inspector.css styles/liquid.css
+js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js
 js/card-renderer.js js/consistency.js js/director-batch.js js/director.js js/engines.js
-js/export-check.js js/history.js js/inspector-groups.js js/inspector.js js/job-feedback.js js/job-tracker.js js/media-import.js
-js/persistence.js js/review.js js/setup-view.js js/snapshots.js js/story-plan.js js/submission.js
-js/take-compare.js js/takes.js js/visible-poll.js js/voice.js js/wires.js
+js/history.js js/inspector.js js/job-lifecycle.js js/media-import.js
+js/panel-controllers.js js/persistence.js js/post-production.js js/review.js js/setup-view.js js/snapshots.js
+js/take-compare.js js/takes.js js/voice.js js/wires.js
 mie-template/app/server.py
 mie-template/custom_nodes/MieTela-H3Upscale/LICENSE
 mie-template/custom_nodes/MieTela-H3Upscale/__init__.py
@@ -45,6 +49,7 @@ def runtime_at(commit: str) -> frozenset[str]:
 
 
 def parse_runtime(source: str) -> frozenset[str]:
+    source = source.replace("\r\n", "\n")
     match = re.search(r'^RUNTIME = frozenset\("""(.*?)"""\.split\(\)\)$', source, re.M | re.S)
     if not match:
         raise ValueError("无法读取该提交的运行文件清单")
@@ -89,7 +94,10 @@ def sources(commit: str) -> dict[str, bytes]:
 
 def version(files: dict[str, bytes]) -> str:
     # Don't execute historical code to read its version.
-    for node in ast.parse(files["host_identity.py"]).body:
+    source = files.get("backend/host_identity.py") or files.get("host_identity.py")
+    if source is None:
+        raise ValueError("缺少 host_identity.py")
+    for node in ast.parse(source).body:
         if not isinstance(node, ast.Assign):
             continue
         if not any(isinstance(t, ast.Name) and t.id == "APP_VERSION" for t in node.targets):

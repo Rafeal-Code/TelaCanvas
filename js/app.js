@@ -2,9 +2,8 @@
 // Zero inline event handlers, zero global window function leaks.
 // All pure graph math, engine adapters, and director batch logic live in deep modules.
 
-import * as glass from "../liquid.js";
+import * as glass from "../vendor/liquid.js";
 import {
-  DEEPSEEK_BASE,
   MIE_ORIGIN,
   modelIssue,
   NATIVE_ORIGIN,
@@ -12,9 +11,8 @@ import {
   api,
   callTool,
   isLocalUrl,
-  libApi,
   prod,
-  vaultApi,
+  visiblePoll,
 } from "./api.js";
 import {
   BASE_SCENE_BOXES,
@@ -40,36 +38,35 @@ import {
   createRefBoard,
   defaultUid,
   duplicateBoard,
-  fileTitle,
   formatPixels,
   imagesForNode,
+  insertionPoint,
   pictureIndex,
   isAllowedConnection,
   isGen,
-  isMie,
   isSpecial,
   normalizePromptTags,
   reorderPicture,
   repairLegacyBoard,
   toggleConnection,
-  validateClipEdits,
 } from "./board-graph.js";
-import { buildGroups } from "./inspector-groups.js";
 import {
   DirectorEngine,
   PREP_TABS,
+  SHOT_SECONDS,
   STORY_SKILL,
   childrenOf,
   createShotNodes,
-  jsonAnswer,
   parseMarkdownImport,
   parseShots,
   placeShotPairs,
+  planLongVideo,
   prepRequest,
   referenceList,
   rememberStoryboard,
   shotRecord,
   shotSource,
+  storyboardBriefing,
 } from "./director.js";
 import {
   auditLine,
@@ -78,17 +75,13 @@ import {
   parseCast,
   parseScenes,
 } from "./consistency.js";
-import { describeBudget, exportClips } from "./export-check.js";
-import { planLongVideo, SHOT_SECONDS, storyboardBriefing } from "./story-plan.js";
+import { createPostProduction } from "./post-production.js";
 import {
   clipListWithTakes,
   completedTake,
   currentTakeIndex,
   pushTake,
   resolveTake,
-  setTake,
-  takeSettings,
-  setTakeVerdict,
   switchTakeStack,
   takeCount,
   takeList,
@@ -96,24 +89,7 @@ import {
   takeVerdict,
 } from "./takes.js";
 import { compareTakes } from "./take-compare.js";
-import {
-  checkRows,
-  defectRows,
-  describeProbe,
-  expectedCuts,
-  locateTime,
-  reviewSummary,
-  seamSummary,
-  timecode,
-} from "./review.js";
-import { quickValue, insertionPoint, inspectorPan, overviewScale, takeTray } from "./inspector.js";
-import {
-  applyVoiceDurations,
-  cuesFromTimeline,
-  parseVoiceLines,
-  shotNumberOf,
-  voiceTimeline,
-} from "./voice.js";
+import { IMAGE_RESOLUTIONS, PARAM_LABELS, createInspectorController, quickValue } from "./inspector.js";
 import {
   EngineStatusStore,
   estimateLocalPressure,
@@ -121,26 +97,27 @@ import {
   validateUpstreamReady,
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
-import { acceptSubmission, pendingMessage, recoverSubmission, startSubmission } from "./submission.js";
-import { BoardArchive, MEDIA_FIELDS, LOAD_STATUS, createBackup, mediaPaths, parseBackup, saveLabel } from "./persistence.js";
+import {
+  BoardArchive,
+  LOAD_STATUS,
+  MEDIA_FIELDS,
+  acquireBoardWriter,
+  createBlockedStorage,
+  createBoardSession,
+  createBackup,
+  mediaPaths,
+  parseBackup,
+  pauseMessages,
+  saveLabel,
+} from "./persistence.js";
 import { createWireRenderer } from "./wires.js";
 import { createMediaImports, linkImportedFile, replaceFileMedia } from "./media-import.js";
 import { activeHistoryJobs, createHistoryActions, historyDate as dateOf, historyPath, loadHistory } from "./history.js";
-import { jobFeedback } from "./job-feedback.js";
-import { visiblePoll } from "./visible-poll.js";
+import { createJobController, jobFeedback } from "./job-lifecycle.js";
 import { createCardRenderer, createIconRenderer } from "./card-renderer.js";
+import { createLibraryController, createProviderController } from "./panel-controllers.js";
 import { createSnapshotPanel } from "./snapshots.js";
-import { acquireBoardWriter, pauseMessages } from "./board-writer.js";
 import { mountRecoveryUI } from "./board-recovery-ui.js";
-import {
-  claimNotice,
-  createCancellationGuard,
-  createJobLoop,
-  markSyncError,
-  markSyncGone,
-  markSyncOk,
-  markSyncUnknown,
-} from "./job-tracker.js";
 
 const $ = (s) => document.querySelector(s);
 const panel = $("aside");
@@ -223,13 +200,6 @@ function getSafeStorage() {
   }
 }
 
-function createBlockedStorage() {
-  const blocked = () => {
-    throw new DOMException("localStorage is not available", "SecurityError");
-  };
-  return { getItem: blocked, setItem: blocked, removeItem: blocked };
-}
-
 const safeStorage = getSafeStorage();
 
 // 偏好读写统一走安全通道：读失败退回默认值，写失败只影响本次会话。
@@ -252,11 +222,8 @@ function writePref(key, value) {
 
 const boardStorage = safeStorage || createBlockedStorage();
 const writer = await acquireBoardWriter(navigator.locks);
-let paused = writer.reason;
 const archive = new BoardArchive(boardStorage);
-let loadResult = archive.result;
-let loadStatus = archive.status;
-const initialDb = loadStatus === LOAD_STATUS.VALID ? archive.db : null;
+const initialDb = archive.status === LOAD_STATUS.VALID ? archive.db : null;
 const store = new BoardStore(initialDb);
 const needsInitialFit = new WeakSet(initialDb ? [] : store.db.boards);
 const get = (id) => store.getNode(id);
@@ -270,70 +237,73 @@ let temp = null;
 let pendingMenu = null;
 let gestureId = null;
 
-// Decoupled persistence & pressure preflight via BoardStore change subscription.
-// 所有写入口（fit / zoom / 拖动 / 增删 / 改参 / 异步回调 / pagehide / 启动修复）都汇聚到这里。
-let saveFailed = false;
-let saveBlocked = Boolean(archive.protected);
-let blockedWrites = 0;
-let lastSavedAt = 0;
-let saveWarnedAt = 0;
-let reloading = false;
 let recoveryUI = null;
-let conflictInfo = null;
-let booted = false;
 const snapshots = createSnapshotPanel({
-  api, modalStart, actionBtn, toast, appendBackup, isBoardWriter,
-  getDb: archivePayload,
+  api,
+  modalStart,
+  actionBtn,
+  toast,
+  appendBackup,
+  isBoardWriter: () => session.isWriter(),
+  getDb: () => session.payload(),
 });
 
 const currentIsTemp = () => Boolean(store.current?.temp);
 
-// 临时画布不进存档：序列化前剔除，index 钳制到剩余画布范围。
-function archivePayload() {
-  const db = store.db;
-  if (!db.boards.some((b) => b.temp)) return db;
-  const boards = db.boards.filter((b) => !b.temp);
-  return { ...db, index: Math.max(0, Math.min(db.index, boards.length - 1)), boards };
-}
+const session = createBoardSession({
+  storage: boardStorage,
+  safeStorage,
+  writer,
+  archive,
+  getDb: () => store.db,
+  isCurrentTemp: currentIsTemp,
+  onBeforeSave: () => updateHistoryJobs(),
+  onRenderState: (error) => renderSaveState(error),
+  onPause: () => showWritePause(),
+  onScheduleSnapshot: () => snapshots.schedule(),
+  onWarn: (message) => toast(message),
+});
+
+const archivePayload = () => session.payload();
+const isBoardWriter = () => session.isWriter();
+const persistBoard = () => session.save();
 
 function renderSaveState(error) {
   const box = $("#saved");
   if (!box) return;
-  if (paused && !archive.protected) {
+  const st = session.state;
+  if (st.paused && !archive.protected) {
     box.dataset.state = "paused";
     box.textContent = "本页未保存";
-    box.title = pauseMessages[paused][0] + " · 点击查看选项";
+    box.title = pauseMessages[st.paused][0] + " · 点击查看选项";
     return;
   }
   const onTemp = currentIsTemp();
-  box.dataset.state = saveBlocked ? "blocked" : onTemp ? "temp" : saveFailed ? "failed" : "saved";
-  const text = saveBlocked
+  box.dataset.state = st.saveBlocked ? "blocked" : onTemp ? "temp" : st.saveFailed ? "failed" : "saved";
+  const text = st.saveBlocked
     ? "保护模式 · 未写入"
     : onTemp
       ? "临时画布 · 未写入"
-      : saveFailed
+      : st.saveFailed
         ? "未保存 · 重试"
-        : saveLabel(lastSavedAt);
+        : saveLabel(st.lastSavedAt);
   if (box.textContent !== text) box.textContent = text;
-  box.title = saveBlocked
+  box.title = st.saveBlocked
     ? "本地存档无法读取，已暂停自动保存以保护原始数据；点此打开恢复选项"
-    : saveFailed
+    : st.saveFailed
       ? `本地保存失败${error?.message ? "：" + error.message : ""}。编辑仍在当前页面，可重试或在画板菜单导出 JSON 备份。`
       : "画布保存在当前浏览器，导出备份不包含媒体文件";
   syncRecovery();
 }
 
-function isBoardWriter() {
-  return !paused && !archive.protected && !reloading && !currentIsTemp();
-}
-
 function showWritePause() {
-  const [title, message] = pauseMessages[paused];
-  const conflict = conflictInfo
-    ? '<p>本页读取的是第 ' + (conflictInfo.revision || 0) + ' 版，本地存档已推进到第 ' +
-      (conflictInfo.latestRevision || 0) + ' 版' +
-      (conflictInfo.behind ? '（本页版本落后）' : '（本地存档不是本页读取的版本）') +
-      (conflictInfo.preserved
+  const st = session.state;
+  const [title, message] = pauseMessages[st.paused];
+  const conflict = st.conflictInfo
+    ? '<p>本页读取的是第 ' + (st.conflictInfo.revision || 0) + ' 版，本地存档已推进到第 ' +
+      (st.conflictInfo.latestRevision || 0) + ' 版' +
+      (st.conflictInfo.behind ? '（本页版本落后）' : '（本地存档不是本页读取的版本）') +
+      (st.conflictInfo.preserved
         ? '。本页内容已另存为冲突副本，关闭本页也不会丢；建议先导出本页，再重新载入最新画布。'
         : '。本页内容只在内存中，建议先导出本页，再重新载入最新画布的版本。') +
       '</p>'
@@ -345,60 +315,12 @@ function showWritePause() {
     actionBtn("reload-boards", "重新载入", "refresh-cw") + '</div>');
 }
 
-function pauseWrites() {
-  if (paused || archive.protected) return;
-  paused = "stale";
-  writer.release?.();
-  renderSaveState();
-  showWritePause();
-}
-
-window.addEventListener("storage", (event) => {
-  if (event.storageArea !== safeStorage || (event.key && event.key !== archive.key)) return;
-  if (event.key === null || event.newValue !== archive.raw) pauseWrites();
-});
-
-function persistBoard() {
-  updateHistoryJobs();
-  if (reloading || paused) return false;
-  const result = archive.save(archivePayload());
-  if (result.ok) {
-    saveFailed = false;
-    saveBlocked = false;
-    lastSavedAt = Date.now();
-    if (booted && isBoardWriter()) snapshots.schedule();
-  } else if (result.reason === "CONFLICT") {
-    // 先保留本页快照再弹提示：即使旧标签页随后关闭，双方数据都还在。
-    const kept = archive.preserveConflictCopy(archivePayload(), result);
-    conflictInfo = {
-      revision: result.revision ?? 0,
-      latestRevision: result.latestRevision ?? 0,
-      behind: Boolean(result.behind),
-      preserved: kept.ok,
-      key: kept.ok ? kept.key : "",
-    };
-    pauseWrites();
-    return false;
-  } else if (result.reason === "PROTECTED") {
-    saveFailed = false;
-    saveBlocked = true;
-    blockedWrites += 1;
-    loadStatus = archive.status;
-  } else {
-    saveFailed = true;
-    saveBlocked = false;
-  }
-  renderSaveState(result.error);
-  if (!result.ok && !saveBlocked && Date.now() - saveWarnedAt > 15000) {
-    saveWarnedAt = Date.now();
-    toast("本地保存失败，画布仍在当前页面 · 点顶栏「未保存」重试，或在画板菜单导出备份");
-  }
-  return result.ok;
-}
+window.addEventListener("storage", (event) => session.handleStorageEvent(event));
 
 function retrySave() {
-  if (paused && !archive.protected) return showWritePause();
-  if (saveBlocked || archive.protected) {
+  const st = session.state;
+  if (st.paused && !archive.protected) return showWritePause();
+  if (st.saveBlocked || archive.protected) {
     destroyRecovery();
     ensureRecovery();
     toast("本地存档暂不可写 · 请先在恢复面板导出备份或打开临时画布");
@@ -448,20 +370,21 @@ const PROTECTION_TEXT = {
 };
 
 function recoveryState() {
-  const copy = PROTECTION_TEXT[loadStatus] || {
+  const st = session.state;
+  const copy = PROTECTION_TEXT[st.loadStatus] || {
     title: "存档状态异常",
     message: "本地存档当前不可写，请先导出备份。",
   };
   const raw = archive.exportRaw();
   return {
-    status: loadStatus,
+    status: st.loadStatus,
     protected: Boolean(archive.protected),
-    saveState: currentIsTemp() ? "temp" : saveBlocked ? "blocked" : saveFailed ? "quota" : "saved",
+    saveState: currentIsTemp() ? "temp" : st.saveBlocked ? "blocked" : st.saveFailed ? "quota" : "saved",
     title: copy.title,
     message: copy.message,
-    detail: loadResult?.error || (loadResult?.issues || []).join(" / "),
+    detail: st.loadResult?.error || (st.loadResult?.issues || []).join(" / "),
     rawBytes: raw ? raw.length : 0,
-    attempts: blockedWrites,
+    attempts: st.blockedWrites,
     tempBoards: store.db.boards.filter((b) => b.temp).length,
     canRetryRead: true,
     canExportRaw: Boolean(raw),
@@ -542,7 +465,7 @@ function openTempCanvas() {
 }
 
 function swapBoardDb(db) {
-  reloading = true;
+  session.state.reloading = true;
   const fresh = new BoardStore(db);
   for (const b of fresh.db.boards) repairLegacyBoard(b);
   mediaImports.clear();
@@ -553,27 +476,21 @@ function swapBoardDb(db) {
   panel.hidden = true;
   draw();
   if (!db?.boards?.length) fit();
-  reloading = false;
+  session.state.reloading = false;
   lines();
 }
 
 async function reloadArchive() {
-  loadResult = archive.load();
-  loadStatus = archive.status;
-  if (archive.protected) {
+  const reloaded = session.reload();
+  if (!reloaded.ok) {
     syncRecovery(true);
     throw new Error("本地存档仍然无法读取");
   }
-  swapBoardDb(archive.db);
-  saveFailed = false;
-  saveBlocked = false;
-  lastSavedAt = 0;
-  blockedWrites = 0;
-  conflictInfo = null;
+  swapBoardDb(reloaded.db);
   renderSaveState();
   destroyRecovery();
   toast(
-    loadStatus === LOAD_STATUS.EMPTY ? "本地没有存档 · 已从空白画布继续" : "已重新载入本地存档",
+    reloaded.status === LOAD_STATUS.EMPTY ? "本地没有存档 · 已从空白画布继续" : "已重新载入本地存档",
   );
 }
 
@@ -1085,7 +1002,7 @@ function appendBackup(text) {
   const start = store.db.boards.length;
   store.db.boards.push(...boards);
   changeBoard(start + parsed.index);
-  if (!isBoardWriter() || saveFailed) {
+  if (!isBoardWriter() || session.state.saveFailed) {
     return toast("已在本页打开备份，尚未保存。关闭前请导出画布。");
   }
   const running = boards.reduce(
@@ -1365,8 +1282,6 @@ function reloadFile(id) {
   }
 }
 
-const IMAGE_RESOLUTIONS = ["4mp", "8mp", "16mp"];
-
 function fieldHtml(n, k, label, values) {
   const v = n.p[k] ?? statusStore.schema[n.k]?.[k]?.default ?? "";
   const fieldId = esc(`quick-${k}-${n.id}`);
@@ -1483,445 +1398,42 @@ function castPanelHtml(n, id) {
   </details>`;
 }
 
-// ---------- Voice Table & Subtitle/Mix Panels ----------
+// ---------- Voice Table, Subtitle, Mix, Review & Export ----------
 
-const fmtSec = (v) => `${Number(Number(v).toFixed(2))} 秒`;
-const gainOf = (raw, fallback) => {
-  const n = Number(raw);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
-};
+const postProduction = createPostProduction({
+  getNode: get,
+  getNodes: () => store.current.nodes,
+  el,
+  prod,
+  callTool,
+  setNodeNote,
+  toast,
+  draw,
+  esc,
+  icon,
+  icons,
+  actionBtn,
+  mediaHtml,
+  shotSeconds: SHOT_SECONDS,
+});
 
-// Measured durations live on the story node keyed by lineId; text edits invalidate them.
-function voiceLinesFor(n) {
-  const stale = Boolean(n.voiceSource) && n.voiceSource !== String(n.voiceLines ?? "");
-  const parsed = parseVoiceLines(n.voiceLines ?? "");
-  const lines = parsed.lines.map((line) => {
-    const item = stale ? null : n.voiceItems?.[line.lineId];
-    return {
-      ...line,
-      sourcePath: line.path,
-      path: String(item?.path || ""),
-      duration: Number(item?.duration) || 0,
-    };
-  });
-  return { lines, errors: parsed.errors, stale };
-}
-
-const voiceTotal = (lines) =>
-  lines.reduce((sum, line) => sum + (Number(line.duration) || 0), 0);
-
-function voicePanelHtml(n, id) {
-  const { lines, errors, stale } = voiceLinesFor(n);
-  const measured = lines.filter((line) => line.duration > 0);
-  const head = !measured.length
-    ? ""
-    : measured.length === lines.length
-      ? ` · ${fmtSec(voiceTotal(measured))}`
-      : ` · 已测 ${measured.length}/${lines.length} 句 · ${fmtSec(voiceTotal(measured))}`;
-  const rows = lines
-    .map(
-      (line) =>
-        `<div class="voiceRow"><b>第 ${line.index} 句</b><span>镜头 ${line.shot}${line.speaker ? " · " + esc(line.speaker) : ""}</span><div class="sp"></div><span>${line.duration > 0 ? fmtSec(line.duration) : line.sourcePath ? "未测" : "缺音频"}</span></div>`,
-    )
-    .join("");
-  return `<details class="castPanel voicePanel" ${n.voiceLines ? "open" : ""}><summary>配音表${lines.length ? ` · ${lines.length} 句` : ""}${head}</summary>
-    <label>配音表<textarea rows="4" placeholder="镜头 1｜林默｜列车进站了。｜男声·低沉｜0｜D:\\audio\\line1.wav" data-input="node-prop" data-node="${id}" data-prop="voiceLines"></textarea></label>
-    <div class="workBtns">${actionBtn("voice-measure", "测时长", "timer", { node: id })}</div>
-    <small>每行「镜号｜说话人｜台词｜音色｜语速｜音频路径」。语速写 -5% 或 5；路径留空的行不计时长。仅读取已有音频，不合成、不上传。</small>
-    ${stale ? '<small class="voiceWarn">配音表已修改，旧时长不再写镜，请重新「测时长」。</small>' : ""}
-    ${errors.length ? `<ul class="voiceErrors">${errors.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>` : ""}
-    ${rows ? `<div class="voiceRows">${rows}</div>` : ""}
-  </details>`;
-}
-
-// /tools/stage copies out-of-root audio into outputs/uploads; already-staged files are returned as-is.
-async function stageAudio(paths) {
-  try {
-    const map = await callTool("stage", { files: [...new Set(paths.filter(Boolean))] });
-    const out = {};
-    for (const [key, value] of Object.entries(map || {})) {
-      if (typeof value === "string" && value) out[key] = value;
-    }
-    return out;
-  } catch {
-    return {};
-  }
-}
-
-async function measureVoice(n) {
-  const { lines } = voiceLinesFor(n);
-  if (!lines.length) throw Error("配音表为空，请按「镜号｜说话人｜台词」写至少一行");
-  const usable = lines.filter((line) => line.sourcePath);
-  const missing = lines.filter((line) => !line.sourcePath).map((line) => line.index);
-  if (!usable.length) throw Error("没有填写音频路径的行，无法测时长");
-  const request = (staged) =>
-    prod("tts", {
-      engine: "external",
-      lines: usable.map((line) => ({
-        id: line.lineId,
-        path: staged[line.sourcePath] || line.sourcePath,
-      })),
-    });
-  // Never keep old numbers once a new measurement starts.
-  delete n.voiceItems;
-  n.voiceSource = "";
-  let result;
-  try {
-    result = await request({});
-  } catch (e) {
-    if (!/不在允许目录|不在已接入的目录|素材不存在/.test(e.message)) throw e;
-    const staged = await stageAudio(usable.map((line) => line.sourcePath));
-    if (!Object.keys(staged).length) throw e;
-    result = await request(staged);
-  }
-  n.voiceItems = Object.fromEntries(
-    (result.items || []).map((item) => [
-      String(item.id),
-      { path: item.path, url: item.url, duration: Number(item.duration) || 0 },
-    ]),
-  );
-  n.voiceSource = String(n.voiceLines ?? "");
-  const total = Number(result.total) || 0;
-  const skipped = missing.length ? `；第 ${missing.join("、")} 句未提供音频，已跳过` : "";
-  setNodeNote(n, `已测 ${(result.items || []).length} 句 · 合计 ${fmtSec(total)}${skipped}`);
-  toast(`配音时长已更新 · ${fmtSec(total)}`);
-  draw();
-}
-
-function applyStoryVoice(n, pairs) {
-  const { lines, stale } = voiceLinesFor(n);
-  if (!lines.length) return null;
-  if (stale) return { note: "配音表已修改，未写镜；请重新测时长后再拆分。" };
-  if (!lines.some((line) => line.duration > 0)) return null;
-  const timeline = voiceTimeline(lines);
-  const entries = pairs.map(([s, v]) => ({ shot: shotNumberOf(s.shot), target: s, video: v }));
-  try {
-    const { applied, skipped } = applyVoiceDurations(entries, timeline, {
-      min: SHOT_SECONDS.min,
-      max: SHOT_SECONDS.max,
-    });
-    const parts = [];
-    if (applied.length) parts.push(`已按配音时长写 ${applied.length} 镜（合计 ${fmtSec(timeline.total)}）`);
-    if (skipped.length) parts.push(`${skipped.length} 镜未测时长，保持默认 ${SHOT_SECONDS.default} 秒`);
-    return { applied, skipped, note: parts.length ? `${parts.join("；")}。` : "" };
-  } catch (e) {
-    toast(e.message);
-    return { error: e.message, note: `配音未写镜：${e.message}` };
-  }
-}
-
-function storyForCut(n) {
-  for (const id of n.links || []) {
-    const clip = get(id);
-    const shot = (clip?.links || []).map(get).find((x) => x?.owner);
-    const story = shot ? get(shot.owner) : null;
-    if (story?.k === "story") return story;
-  }
-  return null;
-}
-
-function cutTimeline(n) {
-  const story = storyForCut(n);
-  if (!story) return null;
-  const { lines, stale } = voiceLinesFor(story);
-  if (stale || !lines.some((line) => line.duration > 0)) return null;
-  return { story, timeline: voiceTimeline(lines) };
-}
-
-function cutCues(n) {
-  if (Array.isArray(n.subCues)) return n.subCues;
-  const found = cutTimeline(n);
-  return found ? cuesFromTimeline(found.timeline) : [];
-}
-
-function subtitlePanelHtml(n, id) {
-  const cues = cutCues(n);
-  const audio = store.current.nodes.filter(
-    (x) => x.k === "file" && /\.(mp3|wav|m4a|flac|ogg)$/i.test(x.path || ""),
-  );
-  const rows = cues
-    .map(
-      (cue, i) =>
-        `<div class="subRow"><b>${i + 1}</b><input type="number" min="0" step="0.1" title="开始（秒）" value="${esc(cue.start)}" data-change="sub-cue" data-node="${id}" data-idx="${i}" data-prop="start"><input type="number" min="0" step="0.1" title="结束（秒）" value="${esc(cue.end)}" data-change="sub-cue" data-node="${id}" data-idx="${i}" data-prop="end"><input class="subText" maxlength="200" title="字幕文本" value="${esc(cue.text)}" data-change="sub-cue" data-node="${id}" data-idx="${i}" data-prop="text"><button title="删除此条" data-action="sub-cue-remove" data-node="${id}" data-idx="${i}">${icon("x")}</button></div>`,
-    )
-    .join("");
-  const bgmOptions = audio
-    .map((a) => {
-      const name = String(a.path).split(/[\\/]/).at(-1);
-      return `<option value="${esc(a.path)}" ${a.path === n.bgmPath ? "selected" : ""}>${esc(name || a.path)}</option>`;
-    })
-    .join("");
-  return `<details class="subPanel" ${cues.length ? "open" : ""}><summary>字幕与混音 · ${cues.length} 条</summary>
-    <div class="workBtns">${actionBtn("subtitle-gen", "从配音表生成", "captions", { node: id })}${actionBtn("subtitle-export", "导出 SRT", "download", { node: id })}</div>
-    <div class="subTable">${rows || "<small>还没有字幕。先在上游创作节点的「配音表」测时长，再点「从配音表生成」。</small>"}</div>
-    <small>时间按配音表句序累计（含句间停顿），需与剪辑顺序一致；改动 start / end / text 会写回本节点。</small>
-    <div class="mixRow"><label>BGM<select data-change="mix-bgm" data-node="${id}"><option value="">不使用</option>${bgmOptions}</select></label><input placeholder="或手填 BGM 路径" value="${esc(n.bgmPath)}" data-input="node-prop" data-node="${id}" data-prop="bgmPath"></div>
-    <div class="mixRow"><label>旁白<input type="number" min="0" max="2" step="0.05" value="${esc(n.narrationGain ?? 0.8)}" data-input="node-prop" data-node="${id}" data-prop="narrationGain"></label><label>BGM<input type="number" min="0" max="2" step="0.05" value="${esc(n.bgmGain ?? 0.25)}" data-input="node-prop" data-node="${id}" data-prop="bgmGain"></label><label><input type="checkbox" ${n.ducking ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="ducking"> ducking</label></div>
-    <div class="workBtns">${actionBtn("mix-export", "混音导出", "audio-lines", { node: id })}</div>
-    <small>混音读取已导出的 MP4，另存为 mix_*.mp4，不改动本节点成片路径。硬字幕未启用；旁白与 BGM 都不填时不会提交。</small>
-    ${n.subPath ? `<small>字幕 · ${esc(n.subPath)}${n.subUrl ? ` · ${esc(n.subUrl)}` : ""}</small>` : ""}
-    ${n.mixPath ? `<small>混音 · ${esc(n.mixPath)}</small>` : ""}${n.mixUrl ? mediaHtml(n.mixUrl) : ""}
-  </details>`;
-}
-
-// 审片结果只留在内存：报告与成片路径、时间线绑定，写入画布会随改动变成假结论。
-const reviews = new Map();
-
-function reviewSignature(n) {
-  const clips = clipListWithTakes(n, get).map(({ id, start, end }) => [id, start ?? "", end ?? ""]);
-  return JSON.stringify([n.path || "", clips]);
-}
-
-function reviewState(n) {
-  const found = reviews.get(n.id);
-  if (!found) return { phase: "idle" };
-  return found.signature && found.signature !== reviewSignature(n)
-    ? { ...found, stale: true }
-    : found;
-}
-
-function reviewHeadline(n, st) {
-  if (st.phase === "running") return "全片审片 · 检查中";
-  if (st.phase === "error") return "全片审片 · 检查失败";
-  if (st.report) {
-    const summary = reviewSummary(st.report);
-    const total = summary.errors + summary.notes;
-    return `全片审片 · ${summary.verdict}${total ? ` · ${total} 条` : ""}${st.stale ? "（旧）" : ""}`;
-  }
-  return "全片审片 · 未检查";
-}
-
-function reviewStatusText(n, st, cuts, clips) {
-  if (st.phase === "running") return "正在检查成片，长片可能需要数十秒；期间可以继续编辑，结果只读。";
-  if (st.phase === "error") return `检查失败 · ${st.error || "请稍后重试"}`;
-  if (st.stale) return "成片或时间线已变更，下面是上一次检查的结果，请重新检查。";
-  if (!n.path) return "先点「导出 MP4」，再检查成片。";
-  if (!clips.length) return "先把已生成的视频连入左侧端口。";
-  if (cuts.missing.length) {
-    const list = cuts.missing.map((i) => i + 1).join("、");
-    return `第 ${list} 段没有出点，服务端会按源片时长补足；本次不推算切点，接缝与帧数只报告不对账。`;
-  }
-  if (st.located) {
-    const where =
-      st.located.segment === null
-        ? timecode(st.located.t)
-        : `${timecode(st.located.t)} · 片段 ${st.located.segment + 1} · 片段内 ${st.located.offset.toFixed(2)} 秒`;
-    return `已定位 · ${where}`;
-  }
-  return "";
-}
-
-function reviewInnerHtml(n, id, st) {
-  const clips = clipListWithTakes(n, get);
-  const cuts = expectedCuts(clips);
-  const busy = st.phase === "running";
-  const canRun = Boolean(n.path) && clips.length && !busy;
-  const report = st.report;
-  const summary = report ? reviewSummary(report) : null;
-  const rows = report ? checkRows(report) : [];
-  const defects = report ? defectRows(report) : [];
-  const seam = report ? seamSummary(report) : null;
-  const status = reviewStatusText(n, st, cuts, clips);
-  const meta = report
-    ? [describeProbe(report), Number.isFinite(st.elapsed) ? `检查用时 ${st.elapsed} 秒` : ""]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
-  const counts = summary
-    ? [
-        summary.checked ? `${summary.passed}/${summary.checked} 项通过` : "无可判定项",
-        summary.errors ? `硬缺陷 ${summary.errors}` : "",
-        summary.notes ? `提示 ${summary.notes}` : "",
-      ]
-        .filter(Boolean)
-        .join(" · ")
-    : "";
-  const meter =
-    summary?.ratio === null || summary?.ratio === undefined
-      ? ""
-      : `<span class="reviewMeter" role="img" aria-label="${esc(counts)}"><i style="width:${Math.round(summary.ratio * 100)}%"></i></span>`;
-  const seamText = seam
-    ? seam.checked
-      ? `接缝 · 对账 ${seam.checked} 个切点 · 缺 ${seam.missing} / 多 ${seam.extra}`
-      : "接缝 · 本次未提交预期切点"
-    : "";
-  const checkList = rows.length
-    ? `<dl class="reviewChecks">${rows
-        .map(
-          (row) =>
-            `<div class="reviewRow ${row.state}"><dt>${esc(row.label)}</dt><dd><b>${esc(row.word)}</b><span>${esc(row.value)}</span>${row.note ? `<small>${esc(row.note)}</small>` : ""}</dd></div>`,
-        )
-        .join("")}</dl>`
-    : "";
-  const defectList = report
-    ? defects.length
-      ? `<ul class="reviewDefects">${defects
-          .map(
-            (row) =>
-              `<li class="reviewDefect ${row.severity}"><b>${esc(row.range)}</b><span>${esc(row.text)}</span>${
-                row.start === null
-                  ? ""
-                  : `<button title="在成片预览中定位 ${esc(row.range)}" aria-label="定位到 ${esc(row.range)}" data-action="review-locate" data-node="${id}" data-arg="${row.start}">${icon("crosshair")}定位</button>`
-              }</li>`,
-          )
-          .join("")}</ul>`
-      : `<p class="reviewHint">未发现黑场、冻帧、帧数或音画异常。</p>`
-    : "";
-  return `<div class="reviewHead"><button class="reviewRun" data-action="review-run" data-node="${id}" ${
-    canRun ? "" : "disabled"
-  }>${icon("scan-search")}${report ? "重新检查" : "检查成片"}</button>${
-    meta ? `<small>${esc(meta)}</small>` : ""
-  }</div><p class="reviewStatus" role="status">${esc(status)}</p>${
-    summary
-      ? `<div class="reviewCard ${summary.state}"><div class="reviewHero"><b>${esc(summary.verdict)}</b>${meter}<small>${esc(counts)}</small></div>${checkList}${seamText ? `<small class="reviewSeam">${esc(seamText)}</small>` : ""}</div>`
-      : ""
-  }${defectList}`;
-}
-
-function reviewPanelHtml(n, id) {
-  const st = reviewState(n);
-  return `<details class="reviewPanel" ${st.phase === "idle" ? "" : "open"}><summary>${esc(reviewHeadline(n, st))}</summary><div class="reviewBody" data-review="${id}" aria-busy="${st.phase === "running"}">${reviewInnerHtml(n, id, st)}</div></details>`;
-}
-
-// 局部重绘：不重建整张卡片，避免检查前后丢失焦点与展开状态。
-function paintReview(id, focus) {
-  const n = get(id);
-  const card = n && el(n);
-  const body = card?.querySelector(`[data-review="${id}"]`);
-  if (!body) return;
-  const st = reviewState(n);
-  body.innerHTML = reviewInnerHtml(n, id, st);
-  body.setAttribute("aria-busy", String(st.phase === "running"));
-  const details = body.closest("details");
-  const summary = details?.querySelector("summary");
-  if (summary) summary.textContent = reviewHeadline(n, st);
-  if (details && st.phase !== "idle") details.open = true;
-  icons();
-  const target = focus
-    ? focus === "summary"
-      ? summary
-      : body.querySelector(focus)
-    : null;
-  if (target instanceof HTMLElement) target.focus({ preventScroll: true });
-}
-
-async function runReview(id) {
-  const n = get(id);
-  if (!n) return;
-  if (!n.path) return toast("请先「导出 MP4」，再检查成片");
-  const clips = clipListWithTakes(n, get);
-  if (!clips.length) return toast("请先连接视频片段");
-  if (reviewState(n).phase === "running") return;
-  const expect = expectedCuts(clips);
-  const draft = {
-    phase: "running",
-    signature: reviewSignature(n),
-    startedAt: Date.now(),
-    report: null,
-    elapsed: null,
-    error: "",
-    located: null,
-  };
-  reviews.set(id, draft);
-  paintReview(id, "summary");
-  const payload = { path: n.path, expect: { fps: 24 } };
-  if (expect.cuts.length) {
-    payload.expect.cuts = expect.cuts;
-    payload.expect.duration = expect.total;
-  }
-  try {
-    const report = await prod("check", payload);
-    if (get(id) !== n) return;
-    reviews.set(id, {
-      ...draft,
-      phase: "done",
-      report,
-      elapsed: Number(report?.elapsed) || null,
-    });
-  } catch (error) {
-    if (get(id) !== n) return;
-    reviews.set(id, { ...draft, phase: "error", error: error?.message || "检查失败" });
-  }
-  paintReview(id, '[data-action="review-run"]');
-}
-
-function locateReview(id, seconds) {
-  const n = get(id);
-  if (!n) return;
-  if (!reviewState(n).report) return;
-  const at = Math.max(0, Number(seconds) || 0);
-  const found = locateTime(at, expectedCuts(clipListWithTakes(n, get)).cuts, null);
-  reviews.set(id, {
-    ...(reviews.get(id) || {}),
-    located: { t: at, segment: found ? found.index : null, offset: found ? found.offset : 0 },
-  });
-  paintReview(id, `[data-action="review-locate"][data-arg="${seconds}"]`);
-  const video = el(n)?.querySelector("video");
-  if (!(video instanceof HTMLVideoElement)) return toast("没有成片预览，请重新导出后再定位");
-  try {
-    video.currentTime = at;
-    const playing = video.play();
-    if (playing?.catch) playing.catch(() => {});
-  } catch {
-    toast("该成片暂不能定位，请检查文件是否可播放");
-  }
-}
-
-function subtitleCues(n) {
-  const cues = cutCues(n).filter((cue) => String(cue.text ?? "").trim());
-  cues.forEach((cue, i) => {
-    if (!(Number(cue.end) > Number(cue.start)))
-      throw Error(`第 ${i + 1} 条字幕时间无效（结束需大于开始）`);
-  });
-  return cues.map((cue) => ({
-    start: Number(cue.start),
-    end: Number(cue.end),
-    text: String(cue.text).trim(),
-    speaker: String(cue.speaker ?? "").trim() || undefined,
-  }));
-}
-
-async function exportSubtitle(n, quiet = false) {
-  const cues = subtitleCues(n);
-  if (!cues.length) throw Error("字幕为空，请先生成或填写");
-  const result = await prod("subtitle", { cues, format: "srt" });
-  n.subPath = result.path;
-  n.subUrl = result.url;
-  if (!quiet) {
-    setNodeNote(n, "已导出字幕 · " + result.path);
-    draw();
-    toast("字幕已写入 " + result.path);
-  }
-  return result;
-}
-
-async function mixCut(n) {
-  if (!n.path) throw Error("请先「导出 MP4」，混音需要生成目录内的成片");
-  const found = cutTimeline(n);
-  const narration = found
-    ? cuesFromTimeline(found.timeline)
-        .filter((cue) => cue.path)
-        .map((cue) => ({ path: cue.path, start: cue.start }))
-    : [];
-  const bgm = String(n.bgmPath || "").trim();
-  if (!narration.length && !bgm) throw Error("没有旁白音频或 BGM，混音没有内容");
-  const payload = { video: n.path };
-  if (narration.length) payload.narration = { cues: narration, gain: gainOf(n.narrationGain, 0.8) };
-  if (bgm) payload.bgm = { path: bgm, gain: gainOf(n.bgmGain, 0.25), loop: true };
-  if (n.ducking) payload.ducking = { threshold: 0.02, ratio: 10, attack: 20, release: 400 };
-  if (cutCues(n).some((cue) => String(cue.text ?? "").trim())) {
-    const sub = await exportSubtitle(n, true);
-    // HEAD 服务端 _mix_subtitle 只接受字幕文件名或绝对路径字符串；burn 固定不传（默认 false）。
-    payload.subtitle = sub.path;
-  }
-  setNodeNote(n, "正在混音…");
-  const result = await prod("mix", payload);
-  n.mixPath = result.path;
-  n.mixUrl = result.url;
-  setNodeNote(n, "已混音 · " + result.path);
-  draw();
-  toast("混音完成 · " + (result.url || result.path));
-}
+const {
+  voicePanelHtml,
+  measureVoice,
+  applyStoryVoice,
+  cutTimeline,
+  cutCues,
+  generateCuesFromTimeline: cuesFromTimeline,
+  subtitlePanelHtml,
+  reviewPanelHtml,
+  runReview,
+  locateReview,
+  exportSubtitle,
+  mixCut,
+  syncExportCheck,
+  checkExport,
+  renderCut,
+} = postProduction;
 
 async function withNote(n, label, fn) {
   try {
@@ -1984,15 +1496,8 @@ function prepWorkspaceHtml(n, b, area) {
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
 }
 
-// A number field commits on blur, between pointerdown and click or during Tab.
-// Keep its row mounted so the browser can deliver the gesture to the next control.
-const inspectedClips = new WeakMap();
 function syncClipTrims(card, cut) {
-  const report = card.querySelector(".exportCheck");
-  if (inspectedClips.has(report) && inspectedClips.get(report) !== JSON.stringify(clipListWithTakes(cut, get))) {
-    report.textContent = "";
-    inspectedClips.delete(report);
-  }
+  syncExportCheck(card, cut);
   const buttons = card.querySelectorAll(".timeline button");
   const rows = card.querySelectorAll(".clipList .shotRow");
   for (const [i, clip] of clipList(cut).entries()) {
@@ -2269,9 +1774,9 @@ function draw() {
     if (node.k === "cut") syncClipTrims(card, node);
     if (node.k === "story") {
       const note = card.querySelector(".modelHint span");
-      const label = modelLabel || "读取模型设置中…";
+      const label = provider.getModelLabel() || "读取模型设置中…";
       if (note.textContent !== label) note.textContent = label;
-      if (!modelRead) checkModel();
+      provider.ensureChecked();
     }
     for (const field of card.querySelectorAll('textarea[data-input="node-prop"]')) {
       if (!(field instanceof HTMLTextAreaElement)) continue;
@@ -2417,10 +1922,10 @@ function fitNodes(nodes, readingAnchor = null) {
 
 let zoomTimer = null;
 window.addEventListener("pagehide", () => {
-  jobLoop.stop();
+  jobs.stop();
   if (zoomTimer) persistBoard();
-  paused = "stale";
-  writer.release?.();
+  session.state.paused = "stale";
+  session.release();
 });
 window.addEventListener("pageshow", (event) => {
   if (event.persisted && !archive.protected) {
@@ -2637,17 +2142,7 @@ function reflectSelection() {
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
 
   // Copy, import and node creation can change the selection directly before draw().
-  if (!editorOpen()) return;
-  const n = get(selected);
-  if (!n || !isGen(n)) {
-    // Don't return focus to the previous card while the user is selecting or typing.
-    inspectorView = undefined;
-    panel.hidden = true;
-    panel.querySelector(".takeTray")?.replaceChildren();
-    delete panel.dataset.node;
-  } else if (panel.dataset.node !== n.id) {
-    details(n.id);
-  }
+  inspector.syncSelection(get(selected));
 }
 
 function selectNodes(ids) {
@@ -3008,165 +2503,8 @@ async function prepareMedia(p) {
   return p;
 }
 
-// Only a direct user click may cancel an existing job.
-function toggleNode(id) {
-  if (!isBoardWriter()) return toast("本页无法保存，请在原标签页管理任务");
-  const n = get(id);
-  if (!n || n.busy) return;
-  if (n.submissionId) return recheckJob(id);
-  if (n.job) return n.syncUnknown ? stopTracking(n) : cancelNode(n);
-  return runNode(id);
-}
-
-async function runNode(id, owner = store.current, chainKey = "", checkBatch) {
-  const findNode = (x) => owner.nodes.find((o) => o.id === x);
-  const n = findNode(id);
-  if (!n || n.job || n.submissionId || n.busy) return;
-  if (owner.temp || !isBoardWriter()) return toast("请先在可保存的画布中生成");
-  if (!director.lock?.n?.batch) delete n.managed;
-  if (!checkBatch && director.lock?.n?.batch) {
-    return toast("托管运行中，请等待审核点或结束托管");
-  }
-  if (store.hasRunningJobs()) {
-    return toast("已有任务在运行，请等待完成后再生成，避免抢占显存");
-  }
-
-  const adapter = getAdapter(n.k);
-  const payload = structuredClone(adapter.buildInput(n, findNode));
-  const upstreamErr = validateUpstreamReady(n, findNode);
-  if (upstreamErr) return toast(upstreamErr);
-  const validationErr = adapter.validate(n, payload, findNode);
-  if (validationErr) return toast(validationErr);
-
-  if (adapter.id !== "studio" && !allowPressure(n, estimateLocalPressure(n))) return;
-
-  n.busy = true;
-  n.msg = "正在检查…";
-  updateHistoryJobs();
-  if (owner === store.current) status(n);
-  lines();
-  try {
-    const res = await adapter.submit(n, payload, {
-      api,
-      ensureSessionWrite: () => {
-        checkBatch?.();
-        if (!isBoardWriter() || !store.db.boards.includes(owner) || findNode(id) !== n || !persistBoard()) {
-          throw Error("当前画布无法保存，未创建 Mie 会话");
-        }
-      },
-      submitJob: (url, data) => {
-        // Staging and preflight may outlive the batch, even after switching back.
-        checkBatch?.();
-        if (!store.db.boards.includes(owner) || findNode(id) !== n) throw Error("画布已更改，未提交");
-        if (chainKey && (readPref(chainKey) || !writePref(chainKey, "1"))) {
-          throw Error("自动任务已暂停 · 请核对生成记录");
-        }
-        return startSubmission(n, payload, persistBoard, (token) => {
-          store.clearHistory(owner);
-          return api(url, data, "POST", (path, init) =>
-            fetch(path, { ...init, headers: { ...init.headers, "X-Tela-Submission": token } }),
-          );
-        });
-      },
-      getNode: findNode,
-      statusStore,
-      prepareMedia,
-      confirmPressure: allowPressure,
-      onStatus: (msg) => {
-        n.msg = msg;
-        if (owner === store.current) status(n);
-      },
-      onPreviewReport: (report) => {
-        if (owner === store.current) showPressure(n, report);
-      },
-    });
-    acceptSubmission(n, res.job, res.current);
-    if (res.started) n.started = res.started;
-  } catch (e) {
-    n.msg = n.submissionId ? pendingMessage : e.message;
-    toast(n.msg);
-  } finally {
-    delete n.busy;
-    if (checkBatch && !n.job && !n.submissionId) delete n.managed;
-    if (owner === store.current) status(n);
-    lines();
-    persistAndCheck();
-  }
-}
-
-const cancellations = createCancellationGuard();
-
-async function cancelNode(n) {
-  const job = n.job;
-  const canCancel = () => isBoardWriter() && get(n.id) === n && n.job === job;
-  try {
-    await cancellations.cancel(getAdapter(n.k), n, { api, canCancel });
-  } catch {
-    if (canCancel()) toast("未能确认任务已停止，画布仍在追踪。请检查服务连接后重试");
-  }
-}
-
-function stopTracking(n) {
-  if (!isBoardWriter()) return toast("请在可保存的画布中管理任务");
-  if ((!n?.job && !n?.submissionId) || n.busy) return;
-  if (
-    !confirm(
-      "停止追踪这个任务？只清除画布上的任务标记，不会删除节点、结果或服务端记录。",
-    )
-  ) {
-    return;
-  }
-  store.clearHistory();
-  cancellations.forget(getAdapter(n.k), n.job);
-  delete n.submissionId;
-  delete n.job;
-  delete n.queued;
-  delete n.pct;
-  delete n.syncUnknown;
-  delete n.syncFail;
-  n.msg = "已停止追踪 · 任务可能仍在服务端运行";
-  save();
-  draw();
-}
-
-async function recheckJob(id) {
-  if (!isBoardWriter()) return toast("请在可保存的画布中管理任务");
-  const n = get(id);
-  if (!n?.job && !n?.submissionId) return toast("任务标记已清除，可重新开始生成");
-  const board = store.current;
-  toast("正在重新查询任务…");
-  try {
-    await pollNode(n, board);
-  } catch (error) {
-    markSyncError(n, error);
-  }
-  persistAndCheck();
-  if (board !== store.current || get(id) !== n) return;
-  status(n);
-  lines();
-  if (n.job || n.submissionId) toast(n.msg || "仍无法确认任务状态");
-}
-
-// ---------- Completion notices: in-page toast, or tab title while hidden ----------
-
 const BASE_TITLE = document.title;
-const notifiedJobs = new Set();
 let titleNotice = "";
-
-function notifyJobResult(n, ok, jobId) {
-  if (!claimNotice(notifiedJobs, jobId)) return;
-  const label = String(n.note || n.shot || names[n.k] || "任务").slice(0, 20);
-  if (document.hidden) {
-    titleNotice = ok ? `✓ 已完成 · ${label}` : n.cancelled ? `已取消 · ${label}` : `! 失败 · ${label}`;
-    document.title = `${titleNotice} — Tela`;
-    return;
-  }
-  toast(
-    ok
-      ? `${label} 已完成 · 节点上可查看结果`
-      : n.cancelled ? `${label} 已取消` : `${label} 生成失败，请查看节点提示`,
-  );
-}
 
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && titleNotice) {
@@ -3175,122 +2513,57 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-async function pollNode(n, board) {
-  store.clearHistory(board);
-  if (!n.job && n.submissionId) return recoverSubmission(n, api);
-  const original = n.job;
-  if (!original) return;
-  const adapter = getAdapter(n.k);
-  let res;
-  try {
-    res = await cancellations.poll(adapter, n, { api, statusStore });
-  } catch (error) {
-    if (n.job !== original) return;
-    throw error;
-  }
-  if (n.job !== original || !store.db.boards.includes(board)) return;
-  if (res.status === "missing") {
-    if (res.confirmed) markSyncGone(n);
-    else markSyncUnknown(n, res.reason);
-    return;
-  }
-  if (res.status === "unknown") {
-    markSyncUnknown(n, res.reason);
-    return;
-  }
-  if (res.status === "running") {
-    markSyncOk(n);
-    if (res.queued) n.queued = true;
-    n.pct = res.pct;
-    n.msg =
-      res.text +
-      (res.elapsedSec > 0 ? ` · 已用 ${Math.round(res.elapsedSec)} 秒` : "");
-    return;
-  }
-  if (res.status === "error") {
-    const jobId = n.job;
-    delete n.job;
-    delete n.pct;
-    markSyncOk(n);
-    n.completed = false;
-    n.finishedAt = Date.now();
-    if (res.cancelled) {
-      n.cancelled = true;
-      delete n.failed;
-      n.msg = res.error && res.error !== "已取消" ? "已取消 · " + res.error : "已取消";
-    } else {
-      delete n.cancelled;
-      n.failed = res.error || "生成失败";
-      n.msg = "失败 · " + n.failed;
-    }
-    notifyJobResult(n, false, jobId);
-    return;
-  }
-  if (res.status === "done") {
-    const jobId = n.job;
-    markSyncOk(n);
-    if (res.path || res.url) {
-      pushTake(n, completedTake(n, res));
-      if (board === store.current && editorOpen(n.id)) refreshTakeTray(n);
-    } else {
-      n.url = res.url;
-      n.path = res.path;
-    }
-    if (res.result) n.result = res.result;
-    delete n.job;
-    delete n.pct;
-    delete n.jobLost;
-    // Explicit event seam: poll() reports completion; DirectorEngine owns batch.phase!
-    director.onNodeCompleted(board, n);
-    n.completed = true;
-    delete n.cancelled;
-    n.failed = null;
-    n.finishedAt = Date.now();
-    n.msg = `已完成 · ${Math.round(res.elapsedSec || 0)} 秒`;
-    if (board === store.current) draw();
-    const children = board.nodes.filter(
-      (x) => x.links.includes(n.id) && ["seedvr", "hd", "upscale"].includes(x.k),
-    );
-    for (const child of children) {
-      if (child.job || child.busy || child.submissionId) continue;
-      child.review = true;
-      child.msg = "等待审核 · 查看上游视频后手动启动";
-      if (board === store.current) status(child);
-    }
-    notifyJobResult(n, true, jobId);
-    const automatic =
-      n.managed || n.gate || director.isNodeInActiveBatch(board, n.id)
-        ? []
-        : children.filter((x) => x.auto);
-    delete n.managed;
-    queuePressure();
-    if (automatic.length === 1 && n.url && navigator.locks) {
-      const child = automatic[0];
-      const key = `tela-chain-${jobId}-${child.id}`;
-      // Only an automatic handoff needs a checkpoint before pollNode returns.
-      if (child.job || child.busy || child.submissionId || readPref(key) || !persistBoard()) return;
-      await navigator.locks.request(key, async () => {
-        if (readPref(key) || !child.auto || !child.links.includes(n.id) || child.job || child.busy || child.submissionId) return;
-        await runNode(child.id, board, key);
-      });
-    } else if (automatic.length > 1) {
-      toast("多个自动分支，请手动选择一个启动");
-    }
-  }
-}
-
-// Scheduling, storage failures, and transient service errors stay inside the loop.
-const jobLoop = createJobLoop({
-  getBoards: () => isBoardWriter() ? store.db.boards : [],
-  poll: pollNode,
-  persist: persistBoard,
-  onNode: (board, node) => {
-    if (board === store.current) {
-      status(node);
-      if (!drag) lines();
-    }
+const jobs = createJobController({
+  getBoards: () => store.db.boards,
+  getCurrentBoard: () => store.current,
+  getNode: get,
+  hasRunningJobs: () => store.hasRunningJobs(),
+  isBoardWriter,
+  persistBoard,
+  persistAndCheck,
+  save,
+  clearHistory: (board) => store.clearHistory(board),
+  isManagedLocked: () => Boolean(director.lock?.n?.batch),
+  isInActiveBatch: (board, nodeId) => director.isNodeInActiveBatch(board, nodeId),
+  onNodeCompleted: (board, node) => director.onNodeCompleted(board, node),
+  getAdapter,
+  validateUpstreamReady,
+  estimateLocalPressure,
+  allowPressure,
+  showPressure,
+  prepareMedia,
+  api,
+  statusStore,
+  readPref,
+  writePref,
+  locks: navigator.locks,
+  confirm: (message) => confirm(message),
+  toast,
+  draw,
+  lines,
+  renderStatus: status,
+  updateHistoryJobs,
+  refreshTakeTray: (node) => {
+    if (editorOpen(node.id)) refreshTakeTray(node);
+  },
+  queuePressure,
+  pushTake,
+  completedTake,
+  getNodeLabel: (n) => n.note || n.shot || names[n.k] || "任务",
+  isHidden: () => document.hidden,
+  onTitleNotice: (notice) => {
+    titleNotice = notice;
+    document.title = `${notice} — Tela`;
+  },
+  onLoopNode: () => {
+    if (!drag) lines();
   },
 });
+
+const toggleNode = (id) => jobs.toggleNode(id);
+const runNode = (id, owner, chainKey, checkBatch) => jobs.runNode(id, owner, chainKey, checkBatch);
+const stopTracking = (n) => jobs.stopTracking(n);
+const recheckJob = (id) => jobs.recheckJob(id);
 
 // ---------- Appearance & Theme Editor ----------
 
@@ -3567,7 +2840,7 @@ function preferences() {
     `<div class="prefTabs" role="tablist" aria-label="设置分类">${["外观", "提示词模型", "Tela Studio", "环境安装"]
       .map((label, i) => `<button role="tab" id="settingsTab${i}" data-action="pref-tab" data-arg="${i}">${label}</button>`)
       .join("")}</div>
-    <section id="appearance"><div class="prefOptions"><div><label for="scheme">明暗模式</label><select id="scheme" data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select></div><div><label for="prefGlass">液态玻璃</label><select id="prefGlass" data-change="liquid-glass">${optionsHtml({ off: "关闭（默认）", on: "开启" }, isLiquidGlassEnabled() ? "on" : "off")}</select></div></div>
+    <section id="appearance"><div class="prefOptions"><div><label for="scheme">明暗模式</label><select id="scheme" data-glass-field data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select></div><div><label for="prefGlass">液态玻璃</label><select id="prefGlass" data-glass-field data-change="liquid-glass">${optionsHtml({ off: "关闭（默认）", on: "开启" }, isLiquidGlassEnabled() ? "on" : "off")}</select></div></div>
     <label>主题皮肤</label><div class="swatches skins">${Object.entries(PALETTES)
       .slice(4)
       .map(
@@ -3586,9 +2859,9 @@ function preferences() {
     <details id="paintEditor"><summary>自定义配色与动效 <small id="paintLabel"></small></summary><div id="paintContent"></div></details>
     <div class="prefOptions">
     <div><label for="prefSize">界面字号　<b id="fontNum">${readPref("telaSize", 16)} px</b></label><input id="prefSize" type="range" min="14" max="22" value="${readPref("telaSize", 16)}" data-input="font-size"></div>
-    <div><label for="prefDock">工具栏位置</label><select id="prefDock" data-change="dock-side">${optionsHtml({ top: "上方", bottom: "下方", left: "左侧", right: "右侧" }, toolbar.dataset.side)}</select></div>
-    <div><label for="prefGrab">拖动节点</label><select id="prefGrab" data-change="grab-mode">${optionsHtml({ band: "顶部专用拖动条", title: "整个标题栏（原方式）" }, readPref("grabMode", "band"))}</select></div>
-    <div><label for="prefBackground">画布背景</label><select id="prefBackground" data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, readPref("background") || "dots")}</select></div>
+    <div><label for="prefDock">工具栏位置</label><select id="prefDock" data-glass-field data-change="dock-side">${optionsHtml({ top: "上方", bottom: "下方", left: "左侧", right: "右侧" }, toolbar.dataset.side)}</select></div>
+    <div><label for="prefGrab">拖动节点</label><select id="prefGrab" data-glass-field data-change="grab-mode">${optionsHtml({ band: "顶部专用拖动条", title: "整个标题栏（原方式）" }, readPref("grabMode", "band"))}</select></div>
+    <div><label for="prefBackground">画布背景</label><select id="prefBackground" data-glass-field data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, readPref("background") || "dots")}</select></div>
     </div>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
@@ -3657,191 +2930,19 @@ function prefTab(i) {
   if (i === 3) setupView.inspectSystem();
 }
 
-let modelLabel = "";
-let modelRead = 0;
+const provider = createProviderController({
+  getBox: () => $("#provider"),
+  focusTab: () => $("#settingsTab1")?.focus(),
+  getModelNoteEls: () => document.querySelectorAll(".modelHint span, #writerInfo"),
+  callTool,
+  esc,
+  optionsHtml,
+  actionBtn,
+  glass,
+  icons,
+});
 
-function displayModel(config) {
-  modelRead++;
-  modelLabel = config ? modelIssue(config) ||
-    (isLocalUrl(config.base) ? "本地 · " : "云端 · ") + config.model : "无法读取模型设置";
-  for (const note of document.querySelectorAll(".modelHint span, #writerInfo")) {
-    note.textContent = modelLabel;
-  }
-}
-
-async function checkModel() {
-  const turn = ++modelRead;
-  const config = await callTool("config").catch(() => null);
-  if (modelRead === turn) displayModel(config);
-}
-
-const DEEPSEEK_MODELS = {
-  "deepseek-flash": "DeepSeek · Flash",
-  "deepseek-v4-pro": "DeepSeek · V4 Pro",
-};
-let configNow = {};
-let lastProviderSave;
-let foundLocal = [];
-let savingProvider = false;
-
-function setProviderSaving(saving) {
-  savingProvider = saving;
-  for (const button of document.querySelectorAll("#provider .modelActions button")) {
-    if (button instanceof HTMLButtonElement) button.disabled = saving;
-  }
-}
-
-function providerType(cfg) {
-  if (isLocalUrl(cfg.base)) return "local";
-  if (
-    !cfg.base ||
-    (cfg.base.replace(/\/+$/, "") === DEEPSEEK_BASE && Object.hasOwn(DEEPSEEK_MODELS, cfg.model))
-  ) {
-    return "deepseek";
-  }
-  return "cloud";
-}
-
-async function loadProvider() {
-  const box = $("#provider");
-  if (box.contains(document.activeElement)) $("#settingsTab1").focus();
-  glass.disposeControls(box);
-  box.textContent = "读取中…";
-  try {
-    // A reopened dialog can read the previous config while its save is in flight.
-    const before = lastProviderSave;
-    const config = await callTool("config");
-    if (!box.isConnected) return;
-    configNow = before === lastProviderSave ? config : lastProviderSave;
-    displayModel(configNow);
-  } catch (error) {
-    box.innerHTML = `<div class="prefError"><b>无法读取模型设置</b><p role="alert">${esc(error.message)}</p><button>重试</button></div>`;
-    box.querySelector("button").addEventListener("click", loadProvider);
-    return;
-  }
-  box.innerHTML = `<label for="sourceType">剧本、分镜与提示词服务</label><select id="sourceType" data-change="source-changed"><option value="local">本地模型</option><option value="deepseek">DeepSeek 官方</option><option value="cloud">云端 · OpenAI 兼容接口</option></select>
-    <div id="localArea">${actionBtn("scan-local", "自动查找本地模型", "search")}<div id="modelResults"></div></div>
-    <div id="dsArea"><label for="dsModel">选择模型</label><select id="dsModel">${optionsHtml(DEEPSEEK_MODELS, "deepseek-flash")}</select><small>使用 DeepSeek 官方接口，按用量计费。<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener noreferrer">获取 API Key ↗</a></small></div>
-    <div id="customArea"><label for="modelURL">接口地址</label><input id="modelURL" autocomplete="off">
-    <label for="modelName">模型名称</label><input id="modelName"></div>
-    <div id="cloudArea"><label for="secret">API Key</label><input id="secret" type="password" autocomplete="new-password"><small>密钥由 Tela Studio 保存。更换接口会清除旧密钥，发送内容前会单独确认。</small></div>
-    <div class="row modelActions"><button class="dark" data-action="save-provider">保存配置</button><button data-action="save-provider-test">保存并测试</button></div><small id="providerMsg" role="status"></small>`;
-  box.addEventListener("input", () => { box.dataset.edited = "1"; }, { once: true });
-  $("#sourceType").value = providerType(configNow);
-  sourceChanged();
-  setProviderSaving(savingProvider);
-  glass.enhanceFields(box);
-  icons();
-}
-
-function sourceChanged() {
-  const type = $("#sourceType").value;
-  const local = type === "local";
-  const ds = type === "deepseek";
-  const same = !!configNow.base && type === providerType(configNow);
-  $("#dsArea").hidden = !ds;
-  $("#customArea").hidden = ds;
-  $("#dsModel").value = ds && same ? configNow.model : "deepseek-flash";
-  $("#providerMsg").textContent = "";
-  $("#modelURL").value = same ? configNow.base : local ? "http://127.0.0.1:11435/v1" : "";
-  $("#modelName").value = same ? configNow.model : "";
-  $("#secret").value = "";
-  $("#secret").placeholder = same && configNow.hasKey ? "已保存，留空保留" : "输入 API Key";
-  $("#cloudArea").hidden = local;
-  $("#localArea").hidden = !local;
-}
-
-async function scanLocal() {
-  const h = $("#modelResults");
-  h.textContent = "正在检查 Ollama 和本地接口…";
-  foundLocal = await callTool("discover");
-  h.innerHTML = foundLocal.length
-    ? foundLocal
-        .map((x, i) =>
-          actionBtn(
-            "use-local",
-            `${x.model} · ${x.online ? "在线" : "已安装"} · ${new URL(x.base).port}`,
-            "box",
-            { idx: i },
-          ),
-        )
-        .join("")
-    : "未发现本地服务。可以手动填写接口地址。";
-  icons();
-}
-
-async function saveProvider(test = false) {
-  if (savingProvider) return;
-  const source = $("#sourceType");
-  const ds = source.value === "deepseek";
-  const url = $("#modelURL");
-  const model = ds ? $("#dsModel") : $("#modelName");
-  const secret = $("#secret");
-  const base = ds ? DEEPSEEK_BASE : url.value.trim();
-  const local = source.value === "local";
-  const msg = $("#providerMsg");
-  if (
-    ds &&
-    !secret.value.trim() &&
-    !(configNow.hasKey && configNow.base?.replace(/\/+$/, "") === DEEPSEEK_BASE)
-  ) {
-    msg.textContent = "请填写 DeepSeek API Key";
-    return;
-  }
-  if (isLocalUrl(base) !== local) {
-    msg.textContent = "接口地址与本地或云端选择不匹配";
-    return;
-  }
-  const selection = source.value;
-  const submittedModel = model.value;
-  let editedKey = false;
-  const onKeyInput = () => { editedKey = true; };
-  secret.addEventListener("input", onKeyInput);
-  const report = text => {
-    const changed = editedKey || source.value !== selection || model.value !== submittedModel ||
-      (!ds && url.value.trim() !== base);
-    msg.textContent = changed ? text + " · 后续修改尚未保存" : text;
-  };
-  setProviderSaving(true);
-  msg.textContent = "保存中…";
-  try {
-    const saved = await callTool("save", {
-      base,
-      model: submittedModel,
-      key: secret.value.trim(),
-      clear: local,
-    });
-    lastProviderSave = saved;
-    displayModel(saved);
-    // The dialog may have reopened with an entirely different draft.
-    if (secret.isConnected) {
-      configNow = saved;
-      if (!editedKey) secret.value = "";
-      if (source.value === selection && (ds || url.value.trim() === base)) {
-        secret.placeholder = saved.hasKey ? "已保存，留空保留" : "输入 API Key";
-      }
-    } else if ($("#sourceType")) {
-      if ($("#provider").dataset.edited) {
-        $("#providerMsg").textContent = "上次配置已保存 · 当前草稿尚未保存";
-      } else {
-        configNow = saved;
-        $("#sourceType").value = providerType(configNow);
-        sourceChanged();
-      }
-    }
-    report("已保存到 Tela Studio");
-    if (test) {
-      report("正在测试，首次启动可能需要一分钟…");
-      await callTool("test", { ...saved, consent: true });
-      report("已保存，连接成功");
-    }
-  } catch (e) {
-    report(e.message);
-  } finally {
-    secret.removeEventListener("input", onKeyInput);
-    setProviderSaving(false);
-  }
-}
+const { checkModel, loadProvider, sourceChanged, scanLocal, saveProvider } = provider;
 
 function memoryPanel() {
   modalStart(
@@ -3913,7 +3014,7 @@ function writePrompt(id, method) {
   const d = modalStart(
     "writer",
     method === "write" ? "AI 扩写" : "六段结构化提示词",
-    `<div class="row"><select id="writingTarget">${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
+    `<div class="row"><select id="writingTarget" data-glass-field>${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
     <button data-action="writer-model-settings">模型设置</button></div>
     <label id="writerInfo"></label>
     <textarea id="draft" rows="11"></textarea>
@@ -4168,809 +3269,109 @@ const pollMetrics = visiblePoll(async () => {
   if ($("#device")) $("#device").textContent = latestDevice;
 }, 2200);
 
-// ---------- Library & Vault Sidebar (Same-Origin /lib & /vault) ----------
-
-let roots = [];
-let assets = [];
-let assetRev = 0;
-let branch = [];
-let folder = "";
-let allFiles = false;
-let treeRun = 0;
-let rootsRun = 0;
-let treeReady = false;
-let activeRoot = "";
-
-const joinWinPath = (a, b) => (a ? `${a}\\${b}` : b);
-
-async function repairPaths() {
-  const map = await vaultApi("moves");
-  let changed = false;
-  for (const b of store.db.boards) {
-    for (const n of b.nodes) {
-      const hit = map[n.path];
-      if (n.k === "file" && hit) {
-        store.clearHistory(b);
-        n.path = hit[0];
-        n.url = hit[1];
-        changed = true;
-      }
-    }
-  }
-  if (changed) {
-    persistAndCheck();
-    draw();
-  }
-}
-
-function closeLib(restoreFocus = true) {
-  rootsRun++;
-  treeRun++;
-  assetRev++;
-  treeReady = false;
-  vault.hidden = true;
-  if (restoreFocus) $('header [data-action="open-lib"]').focus({ preventScroll: true });
-}
-
-vault.addEventListener("keydown", e => {
-  // A focused asset action must not forward Delete / Undo to the selected canvas node.
-  e.stopPropagation();
-  if (e.key !== "Escape" || e.isComposing || e.defaultPrevented) return;
-  e.preventDefault();
-  const query = $("#query");
-  if (query?.value) {
-    query.value = "";
-    query.focus();
-    listAssets();
-  } else closeLib();
-});
-
-function focusLibrary() {
-  vault.querySelector("#query, .libraryEmpty button")?.focus();
-}
-
-function setTreeReady(ready) {
-  treeReady = ready;
-  for (const control of vault.querySelectorAll('#kind, #flat, [data-action="new-folder"]')) {
-    control.disabled = !ready;
-  }
-}
-
-async function openLib(action, retry = false) {
-  if (!panel.hidden && (panel.classList.contains("boards") || panel.classList.contains("historyView"))) closePanel();
-  if (!action && !vault.hidden && !retry) return focusLibrary();
-  const seq = ++rootsRun;
-  const title = tools => `<div class="title">${icon("folders")}素材库<div class="sp"></div>${tools}<button title="关闭素材库" data-action="close-vault">${icon("x")}</button></div>`;
-  let items;
-  try {
-    items = await libApi("roots", action);
-  } catch {
-    if (seq !== rootsRun) return;
-    treeRun++;
-    assetRev++;
-    treeReady = false;
-    vault.hidden = false;
-    vault.innerHTML = title("") +
-      `<div class="libraryEmpty">${icon("folder-open")}<b role="alert">无法读取素材库</b><p>请检查画布服务，重新读取已接入的目录。</p>${actionBtn("lib-read", "重新读取", "refresh-cw")}</div>`;
-    icons();
-    focusLibrary();
-    return;
-  }
-  if (seq !== rootsRun) return;
-  roots = items;
-  if (action?.pick || !items.includes(localStorage.activeRoot)) {
-    localStorage.activeRoot = items.at(-1) || "";
-  }
-  activeRoot = localStorage.activeRoot;
-  vault.hidden = false;
-  const tools = items.length
-    ? '<button title="接入文件夹" data-action="lib-pick">' + icon("folder-plus") + '接入</button><button title="刷新" data-action="lib-refresh">' + icon("refresh-cw") + "</button>"
-    : "";
-  vault.innerHTML = title(tools) +
-    (items.length
-      ? `<div class="row"><input id="query" type="search" aria-label="搜索当前素材库" placeholder="搜索文件名或路径" data-input="lib-query"><select id="kind" aria-label="素材类型" data-change="lib-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></div><div id="tree"></div><div class="row" id="breadcrumb"></div><div class="row" id="vaultTools"><small id="count" role="status">正在读取…</small><button title="在当前目录新建文件夹" data-action="new-folder">${icon("folder-plus")}</button><button id="flat" data-action="toggle-flat">含子目录</button></div><div id="results"><div id="assets"></div><div class="row" id="pages"></div></div>`
-      : `<div class="libraryEmpty">${icon("folder-open")}<b>还没有接入文件夹</b><p>从本机浏览图片、视频和音频，<br>拖到画布即可使用。</p>${actionBtn("lib-pick", "接入文件夹", "folder-plus")}</div>`);
-  icons();
-  focusLibrary();
-  if (items.length) await loadTree(true);
-}
-
-async function loadTree(refresh = false) {
-  if (vault.hidden || !$("#tree")) return;
-  const seq = ++treeRun;
-  assetRev++;
-  assets = [];
-  setTreeReady(false);
-  folder = "";
-  branch = [];
-  if (vault.contains(document.activeElement)) $("#query").focus();
-  $("#breadcrumb").replaceChildren();
-  $("#results").inert = false;
-  $("#assets").replaceChildren();
-  $("#pages").replaceChildren();
-  $("#count").textContent = "正在读取…";
-  const root = activeRoot;
-  const tree = $("#tree");
-  tree.innerHTML = "";
-  for (const [i, r] of roots.entries()) {
-    const line = document.createElement("div");
-    line.className = "root row";
-    line.innerHTML =
-      actionBtn("activate-root", r, r === root ? "folder-open" : "folder", { idx: i }) +
-      actionBtn("detach-root", "", "unlink", { idx: i });
-    if (line.lastElementChild instanceof HTMLElement) line.lastElementChild.title = "断开目录，不删除文件";
-    line.firstElementChild.setAttribute("title", r);
-    tree.append(line);
-    if (r === root) {
-      line.classList.add("active");
-      line.insertAdjacentHTML("afterend", '<div id="branches">读取目录…</div>');
-      wireFolder(line.firstElementChild, "");
-    }
-  }
-  icons();
-  let paths;
-  try {
-    [paths] = await Promise.all([
-      vaultApi("tree?" + new URLSearchParams({ root })),
-      refresh ? libApi("search?" + new URLSearchParams({ root, refresh: "1" })) : null,
-    ]);
-  } catch {
-    if (seq !== treeRun || !$("#branches")) return;
-    $("#branches").replaceChildren();
-    $("#count").textContent = "读取失败";
-    $("#assets").innerHTML = `<p class="libraryEmpty">请检查文件夹是否可用。${actionBtn("lib-refresh", "重新读取", "refresh-cw")}</p>`;
-    icons();
-    return;
-  }
-  if (seq !== treeRun || !$("#branches")) return;
-  folder = localStorage["folder:" + root] || "";
-  if (!paths.includes(folder)) folder = "";
-  branch = paths.sort((a, b) => a.localeCompare(b, "zh-CN", { numeric: true }));
-  setTreeReady(true);
-  paintTree();
-  await listAssets();
-}
-
-function activateRoot(i) {
-  if (roots[i] === activeRoot && treeReady) return browse("");
-  activeRoot = localStorage.activeRoot = roots[i];
-  allFiles = false;
-  $("#query").value = "";
-  loadTree(true);
-}
-
-function detachRoot(i) {
-  if (confirm(`断开目录？不会删除本地文件。\n${roots[i]}`)) {
-    openLib({ remove: roots[i] });
-  }
-}
-
-function paintTree() {
-  const host = $("#branches");
-  const dirs = new Map([["", host]]);
-  host.replaceChildren();
-  for (const path of [...branch].sort((a, b) => a.split("\\").length - b.split("\\").length)) {
-    const parts = path.split("\\");
-    const name = parts.pop();
-    const parent = parts.join("\\");
-    const wrap = document.createElement("details");
-    const row = document.createElement("summary");
-    row.innerHTML = `${icon("folder")}<span>${esc(name)}</span>`;
-    row.title = path;
-    row.addEventListener("click", (e) => {
-      e.preventDefault();
-      const open = !wrap.open || folder !== path;
-      browse(path);
-      wrap.open = open;
-    });
-    wireFolder(row, path);
-    wrap.open = path === folder || folder.startsWith(path + "\\");
-    wrap.append(row);
-    (dirs.get(parent) || host).append(wrap);
-    dirs.set(path, wrap);
-  }
-  icons();
-  const active = dirs.get(folder)?.querySelector("summary");
-  if (folder && active) {
-    active.classList.add("current");
-    active.scrollIntoView({ block: "nearest" });
-  }
-}
-
-function browse(path) {
-  if (!treeReady) return;
-  folder = path;
-  localStorage["folder:" + activeRoot] = path;
-  allFiles = false;
-  if ($("#query")) $("#query").value = "";
-  for (const s of document.querySelectorAll("#branches summary")) {
-    if (!(s instanceof HTMLElement)) continue;
-    s.classList.toggle("current", s.title === path);
-    if ((path === s.title || path.startsWith(s.title + "\\")) && s.parentNode instanceof HTMLDetailsElement) {
-      s.parentNode.open = true;
-    }
-  }
-  listAssets();
-}
-
-function wireFolder(row, path) {
-  row.addEventListener("dragover", (e) => {
-    if (e.dataTransfer.types.includes("application/x-tela")) {
-      e.preventDefault();
-      row.classList.add("hover");
-    }
-  });
-  row.addEventListener("dragleave", () => row.classList.remove("hover"));
-  row.addEventListener("drop", async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    row.classList.remove("hover");
-    const key = e.dataTransfer.getData("application/x-tela");
-    if (!key) return;
-    const a = assets[+key];
-    const root = activeRoot;
-    if (!a || a.rel === joinWinPath(path, a.name)) return;
-    if (
-      !confirm(
-        `将移动原文件，外部工程可能需要重新链接。\n\n${a.path}\n→ ${joinWinPath(root, joinWinPath(path, a.name))}`,
-      )
-    ) {
-      return;
-    }
-    await vaultApi("move", { root, folder: path, file: a.rel });
-    if (root === activeRoot) await loadTree(true);
-    await repairPaths();
-    toast("已移动 " + a.name);
-  });
-}
-
-async function newFolder() {
-  if (!treeReady) return;
-  const root = activeRoot;
-  const current = folder;
-  const name = prompt(`在 ${current || root} 下新建文件夹`)?.trim();
-  if (!name) return;
-  await vaultApi("mkdir", { root, folder: current, name });
-  if (!treeReady || root !== activeRoot || current !== folder) return;
-  localStorage["folder:" + root] = joinWinPath(current, name);
-  $("#query").value = "";
-  allFiles = false;
-  await loadTree();
-}
-
-async function listAssets(skip = 0) {
-  if (!treeReady || !$("#tree")) return;
-  const seq = ++assetRev;
-  const root = activeRoot;
-  const q = $("#query").value.trim();
-  const kind = $("#kind").value;
-  const deep = allFiles || !!q;
-  $("#flat").textContent = allFiles ? "按目录" : "全库平铺";
-  $("#flat").setAttribute("aria-pressed", String(allFiles));
-  if ($("#results").contains(document.activeElement) || $("#breadcrumb").contains(document.activeElement)) $("#query").focus();
-  $("#breadcrumb").innerHTML =
-    `<button data-action="browse-root" title="返回根目录">${icon("home")}</button>` +
-    `<span title="${esc(folder)}">${esc(q ? "全库搜索" : allFiles ? "全部素材" : folder || "根目录")}</span>` +
-    (folder ? `<button data-action="browse-up" title="上一级">${icon("arrow-up")}</button>` : "");
-  icons();
-  const params = new URLSearchParams({ root, folder, q, kind, skip: String(skip) });
-  $("#count").textContent = "正在读取…";
-  $("#results").inert = true;
-  let r;
-  try {
-    r = await (deep ? libApi("search?" + params) : vaultApi("browse?" + params));
-  } catch {
-    if (seq !== assetRev || !$("#assets")) return;
-    assets = [];
-    $("#count").textContent = "素材读取失败";
-    $("#pages").replaceChildren();
-    $("#assets").innerHTML = actionBtn("list-assets", "重新读取", "refresh-cw", { skip });
-    icons();
-    return;
-  } finally {
-    if (seq === assetRev && $("#results")) $("#results").inert = false;
-  }
-  if (seq !== assetRev || !$("#assets")) return;
-  assets = r.items;
-  const children = deep
-    ? []
-    : branch.filter((p) => p.split("\\").slice(0, -1).join("\\") === folder);
-  $("#count").textContent = `${children.length ? children.length + " 个目录 · " : ""}${r.total} 个素材`;
-  $("#results").scrollTop = 0;
-  $("#assets").innerHTML =
-    assets
-      .map(
-        (a, i) => `<div class="asset" draggable="true" title="${esc(a.rel)}" data-drag-asset="${i}">
-          ${a.kind === "image" ? `<img loading="lazy" draggable="false" src="${esc(a.url)}?thumb=1">` : a.kind === "video" ? `<video muted preload="metadata" data-hover-play="1" src="${esc(a.url)}"></video>` : icon("music")}
-          <button data-action="put-asset" data-idx="${i}" title="添加到画布 · ${esc(a.name)}"><span>${esc(a.name)}</span>${icon("plus")}</button>
-          <a target="_blank" href="${esc(a.url)}" title="预览" aria-label="预览 ${esc(a.name)}">${icon("expand")}</a></div>`,
-      )
-      .join("") || `<p role="status">${q || kind ? "没有匹配的素材，试试其他关键词或类型。" : "这里还没有图片、视频或音频。"}</p>`;
-
-  if (children.length && !skip) {
-    if (!assets.length) $("#assets").innerHTML = "";
-    for (const path of [...children].reverse()) {
-      const item = document.createElement("button");
-      item.className = "folderTile";
-      item.innerHTML = `${icon("folder")}<span>${esc(path.split("\\").pop())}</span>`;
-      item.addEventListener("click", () => browse(path));
-      item.title = path;
-      wireFolder(item, path);
-      $("#assets").prepend(item);
-    }
-  }
-  $("#pages").innerHTML =
-    (skip ? actionBtn("list-assets", "上一页", "chevron-left", { skip: skip - 36 }) : "") +
-    (skip + 36 < r.total ? actionBtn("list-assets", "下一页", "chevron-right", { skip: skip + 36 }) : "");
-  icons();
-}
-
-function putAsset(i, e) {
-  const a = assets[i];
-  if (!a) return;
-  const B = store.current;
-  snapshot();
-  if (!e && !panel.hidden && !editorOpen()) closePanel();
-  const dest = e && get(e.target.closest("article")?.id);
-  const point = boardPoint(e ? viewPoint(e) : { x: view.clientWidth * 0.65, y: view.clientHeight * 0.45 });
-  const n =
-    dest?.k === "file" && (!dest.path || el(dest)?.querySelector(".fileUnavailable:not([hidden])"))
-      ? dest
-      : createNode("file", point.x - 140, point.y - 70, [], uid);
-  if (n !== dest) {
-    if (!e) {
-      while (B.nodes.some((o) => Math.abs(o.x - n.x) < 300 && Math.abs(o.y - n.y) < 200)) n.y += 250;
-    }
-    if (dest && (isGen(dest) || dest.k === "story")) {
-      n.x = dest.x - 395;
-      n.y = dest.y;
-      while (B.nodes.some((o) => Math.abs(o.x - n.x) < 300 && Math.abs(o.y - n.y) < 200)) n.y += 250;
-      dest.links.push(n.id);
-    }
-    B.nodes.push(n);
-  }
-  if (n === dest) mediaImports.supersede(dest);
-  replaceFileMedia(n, a);
-  selected = n.id;
-  store.notify("put-asset");
-  draw();
-  if (!e) {
-    if (innerWidth <= 760) {
-      closeLib();
-      fit();
-    } else {
-      const tile = vault.querySelector('[data-action="put-asset"][data-idx="' + i + '"]').getBoundingClientRect();
-      placeNearControl(n, { x: tile.right, y: tile.top }, null);
-    }
-  }
-  toast((n === dest ? "已重新关联 · " : "已添加到画布 · ") + a.name);
-}
-
 // ---------- Node Details & Parameter Editor ----------
 
-const PARAM_LABELS = {
-  size: "自定义尺寸 · 宽x高",
-  extra_loras: "附加 LoRA",
-  latent_upscaler: "原生潜空间放大模型",
-  latent_upscaler_scale: "放大倍数",
-  latent_upscaler_mode: "潜空间二采方式",
-  latent_upscaler_size: "指定输出尺寸 · 宽x高",
-  latent_upscaler_s1: "低分采样步数",
-  latent_upscaler_s2: "放大后采样步数",
-  latent_upscaler_denoise: "精修降噪强度",
-  latent_upscaler_split_sigma: "分界噪声（可留空）",
-  controlnet: "ControlNet 模型",
-  control_media: "控制素材",
-  shots: "多镜头 JSON",
-  aspect: "画幅",
-  mp: "像素 MP",
-  megapixels: "分辨率",
-  seconds: "时长（秒）",
-  resolution: "输出短边（像素）",
-  max_resolution: "最长边上限（0 不限）",
-  batch_size: "每批帧数",
-  temporal_overlap: "重叠帧",
-  color_correction: "色彩校正",
-  input_noise_scale: "输入噪声",
-  latent_noise_scale: "潜空间噪声",
-  lora: "LoRA 模型",
-  cfg: "引导强度",
-  target_mp: "目标 MP",
-  out_name: "输出名称",
-  shift: "偏移",
-  no_upscale: "保持尺寸",
-  checkpoint: "模型",
-  sampler: "采样器",
-  steps: "步数",
-  seed: "随机种子",
-  prompt_neg: "负面提示词",
-  lora_strength: "LoRA 强度",
-  vram_budget: "显存预算",
-  frames: "帧数",
-  first_frame_mode: "首帧模式",
-  denoise: "降噪",
-  video_submode: "视频模式",
-  audio_mode: "音频模式",
-  text_encoder: "文本编码器",
-  gpu_limit: "显存限制",
-  batch_count: "批量数量",
-  extra_lora: "附加 LoRA",
-};
+const inspector = createInspectorController({
+  panel,
+  view,
+  vault,
+  toolbar,
+  names,
+  getNode: get,
+  getBoard: () => store.current,
+  getNodes: () => store.current.nodes,
+  el,
+  store,
+  statusStore,
+  isDirectorBusy: () => director.isBusy,
+  api,
+  getAdapter,
+  prepareMedia,
+  esc,
+  icon,
+  icons,
+  actionBtn,
+  optionsHtml,
+  pixelOption,
+  pixelNote,
+  originalLink,
+  show,
+  toast,
+  snapshot,
+  draw,
+  lines,
+  transform,
+  selectNodes,
+  onClosePanel: () => {
+    historyRequest?.abort();
+    glass.disposeControls(panel);
+  },
+  getHistoryOpener: () => historyOpener,
+  focusEl: (sel) => $(sel),
+});
 
-function extraLoraPanelHtml(n) {
-  const files = ["", ...(statusStore.studio.models?.available_loras || []).map((a) => a.filename)];
-  return `<div class="wide multiLora" data-find="extra_loras 附加 LoRA"><label>附加 LoRA</label>${(n.p.extra_loras || [])
-    .map(
-      (a, i) =>
-        `<select data-change="edit-lora" data-node="${n.id}" data-idx="${i}" data-prop="file">${optionsHtml(Object.fromEntries([...new Set([...files, a.file])].map((f) => [f, f || "选择模型"])), a.file)}</select><div class="row"><input aria-label="强度" type="number" step=".05" min="0" max="2" value="${esc(a.strength)}" data-change="edit-lora" data-node="${n.id}" data-idx="${i}" data-prop="strength"><select data-change="edit-lora" data-node="${n.id}" data-idx="${i}" data-prop="mode">${optionsHtml({ auto: "自动", branch: "分支", fold: "合并", ref: "参考" }, a.mode)}</select>${actionBtn("edit-lora-remove", "移除", "x", { node: n.id, idx: i })}</div>`,
-    )
-    .join("")}${actionBtn("edit-lora-add", "添加 LoRA", "plus", { node: n.id })}</div>`;
-}
+const {
+  editorOpen,
+  canvasLane,
+  selectGroup,
+  filterFields,
+  expandParams,
+  editLora,
+  refreshTakeTray,
+  takeBlocked,
+  applyVersion,
+  closePanel,
+  details,
+  openDetails,
+  inspectNode,
+} = inspector;
 
-function editLora(id, i, field, value) {
-  const n = get(id);
-  if (!n) return;
-  n.p.extra_loras ??= [];
-  const a = n.p.extra_loras;
-  if (field === "add") a.push({ file: "", strength: 1, mode: "auto" });
-  else if (field === "remove") a.splice(i, 1);
-  else a[i][field] = field === "strength" ? Math.min(2, Math.max(0, Number(value))) : value;
-  store.notify("edit-lora");
-  if (["add", "remove"].includes(field)) {
-    const box = panel.querySelector(".multiLora");
-    if (box) {
-      box.outerHTML = extraLoraPanelHtml(n);
-      icons();
+// ---------- Library & Vault Sidebar (Same-Origin /lib & /vault) ----------
+
+const library = createLibraryController({
+  vault,
+  view,
+  store,
+  getNode: get,
+  el,
+  esc,
+  icon,
+  icons,
+  actionBtn,
+  uid,
+  snapshot,
+  draw,
+  persistAndCheck,
+  toast,
+  boardPoint,
+  viewPoint,
+  placeNearControl,
+  fit,
+  mediaImports,
+  isPanelBlocking: () => !panel.hidden && !editorOpen(),
+  closePanel,
+  onSelectNode: (id) => { selected = id; },
+  onBeforeOpen: () => {
+    if (!panel.hidden && (panel.classList.contains("boards") || panel.classList.contains("historyView"))) {
+      closePanel();
     }
-  }
-}
+  },
+  focusOpenBtn: () => $('header [data-action="open-lib"]')?.focus({ preventScroll: true }),
+  storage: safeStorage || {},
+});
 
-function controlHtml(n, k, d) {
-  if (k === "extra_loras") return extraLoraPanelHtml(n);
-  const v = n.p[k] ?? d?.default ?? "";
-  const type = d?.type || d?.anyOf?.[0]?.type || typeof v;
-  const listKey = {
-    checkpoint: "dit",
-    lora: "loras",
-    lora2: "loras",
-    extra_lora: "loras",
-    text_encoder: "text_encoders",
-    image_vae: "image_vaes",
-    dwd_adapter: "dwd_adapters",
-    upscaler: "upscalers",
-    latent_upscaler: "latent_upscalers",
-    controlnet: "controlnets",
-  }[k];
-  const list = (listKey && statusStore.studio.models?.["available_" + listKey]) || [];
-  let opts =
-    d?.enum ||
-    {
-      latent_upscaler_mode: ["split", "refine", "upscale_only"],
-      megapixels: n.k === "image" ? IMAGE_RESOLUTIONS : null,
-      mp:
-        n.k === "video"
-          ? [
-              ...(Object.keys(statusStore.studio.video_size_map || {}).length
-                ? Object.keys(statusStore.studio.video_size_map)
-                : DEFAULT_VIDEO_SIZE_KEYS),
-              "custom",
-            ]
-          : null,
-      video_submode: ["standard", "multiref", "fl2va", "inpaint", "shots"],
-      audio_mode: ["generate", "forced", "custom_file", "none"],
-      first_frame_mode: ["none", "ref", "first"],
-      aspect: ["16:9", "9:16", "1:1", "4:3", "3:4"],
-      color_correction: ["lab", "none", "wavelet", "wavelet_adaptive", "hsv", "adain"],
-    }[k];
-  if (type === "boolean") opts = ["true", "false"];
-  if (
-    ["checkpoint", "lora", "lora2", "extra_lora", "text_encoder", "image_vae", "dwd_adapter"].includes(k) ||
-    (["upscaler", "latent_upscaler", "controlnet"].includes(k) && list.length)
-  ) {
-    let defaults =
-      {
-        checkpoint: ["auto"],
-        lora: ["auto", "none"],
-        lora2: [""],
-        extra_lora: ["none"],
-        image_vae: ["auto", "off"],
-        upscaler: ["off"],
-        latent_upscaler: ["off"],
-        controlnet: ["off"],
-      }[k] || [""];
-    if (isMie(n) && ["extra_lora", "lora"].includes(k)) defaults = ["none"];
-    opts = [...defaults, ...list.map((x) => x.filename)];
-  }
-  const attrs = `aria-label="${esc(PARAM_LABELS[k] || k)}" data-key="${esc(k)}" data-change="set-val" data-node="${n.id}" data-field-key="${esc(k)}"`;
-  return `<div data-find="${esc(k + " " + (PARAM_LABELS[k] || ""))}" class="${list.length || k.includes("prompt") ? "wide" : ""}"><label title="${esc(k)}">${esc(PARAM_LABELS[k] || k)}</label>${
-    opts
-      ? `<select ${attrs}>${["mp", "megapixels"].includes(k) ? "<button><selectedcontent></selectedcontent></button>" : ""}${[...new Set([v, ...opts])].map(x => `<option value="${esc(x)}" ${x == v ? "selected" : ""}>${pixelOption(n, k, x)}</option>`).join("")}</select>`
-      : `<input ${attrs} type="${["integer", "number"].includes(type) ? "number" : "text"}" step="any" list="list-${k}" value="${esc(typeof v === "object" ? JSON.stringify(v) : v)}"><datalist id="list-${k}">${list.map((x) => `<option value="${esc(x.filename)}">`).join("")}</datalist>`
-  }${pixelNote(n, k)}</div>`;
-}
-
-function editUIHtml(n) {
-  const data = Object.entries(statusStore.schema[n.k] || n.p).filter(
-    ([k]) => !["batch_count", "prompt", "ref_items", "ref_images"].includes(k),
-  );
-  const groups = buildGroups(data);
-  return `<div class="parambar"><input id="paramSearch" type="search" aria-label="查找参数" placeholder="查找参数 · 中文或英文" data-input="filter-fields"><button title="在画布展开参数组" data-action="expand-params">${icon("panels-top-left")}全部参数</button></div>
-    <div class="tabs" role="group" aria-label="参数分类">${groups.map((g, i) => `<button data-action="select-group" data-idx="${i}">${g.label}</button>`).join("")}</div>
-    <p id="noFields" role="status" hidden>没有匹配的参数，请换个关键词。</p>
-    <div id="fields">${groups.map((g) => `<section><h3>${g.label}</h3><div class="params">${g.items.map(([k, d]) => controlHtml(n, k, d)).join("")}</div></section>`).join("")}</div>`;
-}
-
-function selectGroup(i) {
-  const inp = $(".parambar input");
-  if (inp) inp.value = "";
-  $("#noFields").hidden = true;
-  panel.querySelectorAll(".tabs button").forEach((x, j) => {
-    x.classList.toggle("active", i === j);
-    x.setAttribute("aria-pressed", String(i === j));
-  });
-  document.querySelectorAll("#fields section").forEach((x, j) => {
-    if (!(x instanceof HTMLElement)) return;
-    x.hidden = !panel.classList.contains("expanded") && i !== j;
-    x.querySelectorAll("[data-find]").forEach((f) => {
-      if (f instanceof HTMLElement) f.hidden = false;
-    });
-  });
-  if ($("#fields")) $("#fields").scrollTop = 0;
-}
-
-function filterFields(v) {
-  const query = v.trim().toLowerCase();
-  if (!query) return selectGroup(0);
-  panel.querySelectorAll(".tabs button").forEach(x => {
-    x.classList.remove("active");
-    x.setAttribute("aria-pressed", "false");
-  });
-  document.querySelectorAll("#fields section").forEach((s) => {
-    s.querySelectorAll("[data-find]").forEach((f) => {
-      if (f instanceof HTMLElement) {
-        f.hidden = !(f.dataset.find || "").toLowerCase().includes(query);
-      }
-    });
-    if (s instanceof HTMLElement) s.hidden = !s.querySelector("[data-find]:not([hidden])");
-  });
-  $("#noFields").hidden = !!panel.querySelector("#fields section:not([hidden])");
-  $("#fields").scrollTop = 0;
-}
-
-function expandParams() {
-  const on = panel.classList.toggle("expanded");
-  panel.querySelector(".pathway")?.remove();
-  if (on) {
-    const n = get(panel.dataset.node);
-    const blocks = (arr, empty) =>
-      arr.length
-        ? arr
-            .map((o) =>
-              o.id === n.id
-                ? `<b>${esc(names[o.k])}</b>`
-                : `<button data-action="details-pathway" data-node="${o.id}" data-expand="${isGen(o) ? "1" : ""}">${esc(o.k === "file" ? fileTitle(o) : names[o.k])}</button>`,
-            )
-            .join("")
-        : esc(empty);
-    $(".parambar").insertAdjacentHTML(
-      "afterend",
-      `<div class="pathway"><div>${blocks(n.links.map((id) => get(id)).filter(Boolean), "输入")}</div>${icon("arrow-right")}${blocks([n])}${icon("arrow-right")}<div>${blocks(store.current.nodes.filter((o) => o.links.includes(n.id)), "生成结果")}</div></div>`,
-    );
-  }
-  $(".parambar button").title = on ? "收回侧栏" : "在画布展开参数组";
-  $(".parambar button").innerHTML = `${icon(on ? "panel-right" : "panels-top-left")}${on ? "收回侧栏" : "全部参数"}`;
-  const query = $("#paramSearch").value;
-  if (query) filterFields(query);
-  else selectGroup(0);
-  panel.scrollTop = 0;
-  if (!on) revealNode(get(panel.dataset.node));
-  icons();
-}
-
-function editorOpen(id = panel.dataset.node) {
-  return !panel.hidden && panel.classList.contains("editor") && panel.dataset.node === id;
-}
-
-function canvasLane() {
-  const gap = parseFloat(getComputedStyle(document.body).getPropertyValue("--space-5"));
-  const tool = document.querySelector("nav");
-  const toolbar = tool?.getBoundingClientRect();
-  const vertical = toolbar && toolbar.height > toolbar.width;
-  const left = Math.max(vault.hidden ? 0 : vault.getBoundingClientRect().right,
-    vertical && tool.getAttribute("data-side") === "left" ? toolbar.right : 0) + gap;
-  const right = Math.min(panel.hidden ? innerWidth : panel.getBoundingClientRect().left,
-    vertical && tool.getAttribute("data-side") === "right" ? toolbar.left : innerWidth) - gap;
-  return right > left ? { left, right } : { left: gap, right: innerWidth - gap };
-}
-
-let inspectorView;
-function revealNode(n) {
-  const card = el(n);
-  if (!card || innerWidth <= 600) return;
-  const { left, right } = canvasLane();
-  const dx = inspectorPan(card.getBoundingClientRect(), left, right);
-  if (!dx) return;
-
-  const board = store.current;
-  const { x, y, z } = board;
-  const rects = board.nodes.map(item => el(item).getBoundingClientRect());
-  const start = Math.min(...rects.map(r => r.left));
-  const end = Math.max(...rects.map(r => r.right));
-  const ratio = overviewScale(start, end, left, right, innerWidth);
-  if (ratio < 1 && z * ratio >= 0.12) {
-    board.x = left + (x - start) * ratio;
-    board.y = y * ratio + view.clientHeight * (1 - ratio) / 2;
-    board.z = z * ratio;
-  } else {
-    board.x += dx;
-  }
-  inspectorView = { board, x, y, z, shownX: board.x, shownY: board.y, shownZ: board.z };
-  transform();
-  lines();
-}
-
-function restoreInspectorView() {
-  const saved = inspectorView;
-  inspectorView = undefined;
-  const board = store.current;
-  if (!saved || saved.board !== board || board.x !== saved.shownX ||
-      board.y !== saved.shownY || board.z !== saved.shownZ) return;
-  Object.assign(board, { x: saved.x, y: saved.y, z: saved.z });
-  transform();
-  lines();
-}
-
-function openDetails(id, expanded = false) {
-  const n = get(id);
-  if (!n) return;
-  details(id);
-  if (isGen(n)) {
-    selectNodes([id]);
-    if (expanded) expandParams();
-    else revealNode(n);
-  }
-  const close = panel.querySelector('[data-action="close-panel"]');
-  if (close instanceof HTMLButtonElement) close.focus({ preventScroll: true });
-}
-
-function refreshTakeTray(n, first = currentTakeIndex(n) - 1) {
-  const tray = panel.querySelector(".takeTray");
-  if (!tray) return;
-  const actions = panel.querySelector(".nodeTools .actions");
-  const original = actions?.querySelector("a");
-  if (!n.url) original?.remove();
-  else if (original) original.setAttribute("href", n.url);
-  else actions?.insertAdjacentHTML("afterbegin", originalLink(n));
-  panel.querySelector(".takeFeedback").textContent = "";
-  tray.innerHTML = takeTray(n, takeList(n), currentTakeIndex(n), { esc, icon }, first);
-  icons();
-}
-
-panel.addEventListener("error", event => {
-  const media = event.target;
-  if (!(media instanceof Element) || !media.matches(".takeTray :is(img,video)")) return;
-  media.replaceWith("无法预览");
-}, true);
-
-function takeBlocked(n) {
-  return get(n.id) !== n || store.current.nodes.some(x => x.busy || x.job || x.submissionId || x.batch) || director.isBusy;
-}
-
-function applyVersion(n, index, reuse, fromPanel, first = undefined) {
-  const feedback = message => {
-    const status = fromPanel && editorOpen(n.id) && panel.querySelector(".takeFeedback");
-    if (!status) return toast(message);
-    status.textContent = message;
-    status.scrollIntoView({ block: "nearest" });
-  };
-  if (takeBlocked(n)) return feedback("任务进行中，结束后可切换版本或复用参数");
-  if (index < 0 || index >= takeCount(n) || !Number.isInteger(index)) return;
-  if (!reuse && currentTakeIndex(n) === index) return;
-  snapshot();
-  if (reuse) Object.assign(n.p, takeSettings(resolveTake(n, index)));
-  else {
-    setTake(n, index);
-    n.audit = takeVerdict(n, index);
-    if (!n.failed && !n.cancelled) n.msg = n.audit || "当前版本 · " + (index + 1);
-  }
-  store.notify(reuse ? "reuse-take" : "select-take");
-  draw();
-  if (editorOpen(n.id)) {
-    if (reuse) details(n.id);
-    else refreshTakeTray(n, first);
-  }
-  const root = fromPanel && editorOpen(n.id) ? panel : el(n);
-  const selector = first === undefined ? '[data-action="compare-takes"]' : '[data-action="select-take"][aria-pressed="true"]';
-  const opener = root?.querySelector(selector);
-  if (opener instanceof HTMLButtonElement) opener.focus({ preventScroll: !fromPanel });
-  feedback((reuse ? "已复用第 " : "已切换到第 ") + (index + 1) + " 版" + (reuse ? "参数" : "") + " · 可撤销");
-}
-
-function closePanel() {
-  historyRequest?.abort();
-  glass.disposeControls(panel);
-  panel.hidden = true;
-  if (panel.querySelector(".serviceCheck")) $("#health").focus({ preventScroll: true });
-  if (panel.classList.contains("boards")) $("#boards").focus({ preventScroll: true });
-  if (panel.classList.contains("historyView")) historyOpener.focus({ preventScroll: true });
-  if (panel.classList.contains("editor")) {
-    restoreInspectorView();
-    panel.querySelector(".takeTray")?.replaceChildren();
-    const node = get(panel.dataset.node);
-    const opener = el(node)?.querySelector('[data-action="details"]');
-    if (opener instanceof HTMLButtonElement) opener.focus({ preventScroll: true });
-  }
-}
-
-function details(id) {
-  const n = get(id);
-  if (!n) return;
-  if (!editorOpen()) inspectorView = undefined;
-  const k = n.k;
-  show(
-    isGen(n) ? "生成属性" : `${names[k]} · 细节`,
-    (isGen(n)
-      ? `<label class="workflow">工作流<select data-change="switch-kind" data-node="${id}">${optionsHtml(
-          Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
-          k,
-        )}</select></label>`
-      : "") +
-      (isGen(n) ? editUIHtml(n) +
-        '<section class="takeTray" aria-label="生成版本"></section>' +
-        '<small class="takeFeedback" role="status"></small>' +
-        '<details class="nodeTools"><summary>节点操作</summary>' : "") +
-      '<div class="actions">' +
-      (isGen(n) ? "" : originalLink(n)) +
-      (k === "file" ? actionBtn("pick", "更换素材", "upload", { node: id }) : "") +
-      (isGen(n)
-        ? actionBtn("inspect", "查看当前请求与工作流", "braces", { node: id }) +
-          `<details><summary>输入连接 · ${n.links.length}</summary>${n.links
-            .map((x) => actionBtn("unlink", names[get(x)?.k] || x, "unlink", { node: id, ref: x }))
-            .join("")}</details>` +
-          (n.last ? `<details><summary>上次提交参数</summary><pre>${esc(JSON.stringify(n.last, null, 2))}</pre></details>` : "")
-        : "") +
-      (isGen(n) ? actionBtn("toggle-gate", "切换托管审核点", "user", { node: id }) : "") +
-      actionBtn("remove", "删除节点", "trash-2", { node: id }) +
-      "</div>" + (isGen(n) ? "</details>" : ""),
-  );
-  if (isGen(n)) {
-    panel.dataset.node = id;
-    panel.classList.add("editor");
-    panel.querySelector(".title .sp").after(panel.querySelector(".workflow"));
-    selectGroup(0);
-    refreshTakeTray(n);
-  }
-}
-
-async function inspectNode(id) {
-  const n = get(id);
-  const adapter = getAdapter(n.k);
-  const payload = adapter.buildInput(n, get);
-  const button = panel.querySelector('[data-action="inspect"]');
-  if (!(button instanceof HTMLButtonElement) || button.disabled) return;
-  const signature = JSON.stringify(payload);
-  const current = () => button.isConnected && editorOpen(id) && get(id) === n;
-  button.disabled = true;
-  let res;
-  try {
-    res = await adapter.inspect(n, payload, { api, statusStore, prepareMedia });
-  } catch (error) {
-    if (current()) toast("暂时无法查看工作流，请检查服务后重试 · " + error.message);
-    return;
-  } finally {
-    button.disabled = false;
-  }
-  if (!current()) return;
-  if (JSON.stringify(adapter.buildInput(n, get)) !== signature) {
-    return toast("参数已改变，请重新查看工作流");
-  }
-  show(
-    "工作流详情",
-    actionBtn("details", "返回参数", "arrow-left", { node: id }) +
-      `<label>当前输入</label><pre>${esc(JSON.stringify(payload, null, 2))}</pre>` +
-      `<label>${esc(res.title)}</label><pre>${esc(JSON.stringify(res.data, null, 2))}</pre>`,
-  );
-}
+const {
+  repairPaths,
+  closeLib,
+  openLib,
+  loadTree,
+  activateRoot,
+  detachRoot,
+  browse,
+  newFolder,
+  listAssets,
+  putAsset,
+} = library;
 
 // ---------- History, Trash & Services ----------
 
@@ -5222,7 +3623,7 @@ function reuseRecord(i, asText = false) {
 async function dropAsset(i) {
   const r = records[i];
   const path = r?.path;
-  if (!isBoardWriter() || saveFailed) return toast("请在已保存最新修改的画布页中管理文件");
+  if (!isBoardWriter() || session.state.saveFailed) return toast("请在已保存最新修改的画布页中管理文件");
   if (!path || typeof path !== "string") return toast("未找到原文件");
   if (deletedItems === null || historyActions.busy(r)) return;
   if (mediaPaths(store.db.boards).some(p => historyPath(p) === historyPath(path))) {
@@ -5252,7 +3653,7 @@ async function moveHistoryAsset(payload) {
 
 const refreshAll = visiblePoll(async () => {
   const { studio, health } = await statusStore.refreshAll();
-  if (modelLabel && $(".modelHint") && !savingProvider) checkModel();
+  provider.refreshOnReconnect(Boolean($(".modelHint")));
   store.current.nodes.forEach(syncPixels);
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
   queuePressure(source !== pressureSource);
@@ -5467,36 +3868,6 @@ async function askDirector(instruction, text, path, story, split = false, signal
   return answer.text;
 }
 
-async function checkExport(cut, button) {
-  const report = el(cut).querySelector(".exportCheck");
-  const before = JSON.stringify(clipListWithTakes(cut, get));
-  inspectedClips.set(report, before);
-  report.textContent = "正在检查片段和可用空间…";
-  button.disabled = true;
-  try {
-    const budget = await prod("budget", { clips: exportClips(cut, get) });
-    if (report.isConnected && inspectedClips.get(report) === before) report.textContent = describeBudget(budget);
-  } catch (error) {
-    if (inspectedClips.get(report) === before) report.textContent = error.message;
-  } finally {
-    button.disabled = false;
-  }
-}
-
-async function renderCut(n, check) {
-  const clips = exportClips(n, get);
-  const original = JSON.stringify(clipListWithTakes(n, get));
-  setNodeNote(n, "正在合成…");
-  const result = await prod("render", { clips });
-  check();
-  if (original !== JSON.stringify(clipListWithTakes(n, get))) {
-    throw Error("时间线已变更，原剪辑已另存至 " + result.path + "，请按当前剪辑重新导出");
-  }
-  Object.assign(n, result);
-  setNodeNote(n, "已导出 · 24 fps · MP4");
-  draw();
-}
-
 function splitShotsOnCanvas(n) {
   const audit = storyAudit(n);
   if (audit.summary.errors) {
@@ -5539,80 +3910,46 @@ function splitShotsOnCanvas(n) {
 }
 
 const director = new DirectorEngine({
-  getBoard: () => store.current,
-  uid,
-  hasAnyBatchOrJob: () => store.db.boards.some((b) => b.nodes.some((a) => a.batch || a.job || a.submissionId || a.busy)),
-  hasRunningJobs: () => store.hasRunningJobs(),
-  confirm: (msg) => confirm(msg),
-  toast,
-  setNote: setNodeNote,
-  draw,
-  save,
-  lines,
-  jump,
-  monitorBatch,
-  updateNodeStatus: status,
-  askDirector,
-  extractFrame: (path, at) => prod("frame", { path, at }),
-  runNode: async (id, checkBatch) => {
-    const node = get(id);
-    await runNode(id, store.current, "", checkBatch);
-    // An older completed take can still be present when preflight failed.
-    if (checkBatch && !node?.job) throw Error(node?.msg || "任务未提交");
+  board: {
+    getBoard: () => store.current,
+    uid,
+    snapshot,
+    hasAnyBatchOrJob: () =>
+      store.db.boards.some((b) => b.nodes.some((a) => a.batch || a.job || a.submissionId || a.busy)),
+    hasRunningJobs: () => store.hasRunningJobs(),
+    newWork,
+    splitShots: splitShotsOnCanvas,
+    notify: (reason) => store.notify(reason),
+    save,
   },
-  renderCut,
-  splitShots: splitShotsOnCanvas,
-  focusNodes: (selectIds, fitList) => {
-    selectNodes(selectIds);
-    fitNodes(fitList);
+  ui: {
+    confirm: (msg) => confirm(msg),
+    prompt: (msg, def) => prompt(msg, def),
+    dismissChoices,
+    toast,
+    setNote: setNodeNote,
+    draw,
+    lines,
+    jump,
+    focusNodes: (selectIds, fitList) => {
+      selectNodes(selectIds);
+      fitNodes(fitList);
+    },
+    monitorBatch,
+    updateNodeStatus: status,
   },
-  downloadMarkdown: (n, content) => {
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob([content], { type: "text/markdown" }));
-    a.download = `分镜-${n.id}.md`;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  services: {
+    askDirector,
+    extractFrame: (path, at) => prod("frame", { path, at }),
+    runNode: async (id, checkBatch) => {
+      const node = get(id);
+      await runNode(id, store.current, "", checkBatch);
+      // An older completed take can still be present when preflight failed.
+      if (checkBatch && !node?.job) throw Error(node?.msg || "任务未提交");
+    },
+    renderCut,
+    exportScene: (n) => prod("scene", { boxes: n.boxes || BASE_SCENE_BOXES }),
   },
-  createSceneFromBrief: (briefText) => {
-    newWork("scene");
-    store.current.nodes.at(-1).idea = briefText;
-    store.notify("scene-from-brief");
-    draw();
-  },
-  exportScene: (n) => prod("scene", { boxes: n.boxes || BASE_SCENE_BOXES }),
-  suggestCutEdits: async (n, aiFn) => {
-    const list = clipList(n).map((c, i) => ({
-      index: i + 1,
-      start: c.start,
-      end: c.end || null,
-      description: get(c.id)?.last?.prompt || get(c.id)?.shot || "",
-    }));
-    const edits = jsonAnswer(
-      await aiFn(
-        '根据剪辑指令重排和裁切。只返回 JSON 数组 [{"index":1,"start":0,"end":null}]，索引从1开始，单位秒，end 为 null 表示片尾。不得重复。',
-        `${JSON.stringify(list)}\n${n.feedback || ""}`,
-      ),
-    );
-    if (!validateClipEdits(list, edits)) throw Error("无效剪辑方案，已保留原时间线");
-    snapshot();
-    n.links = edits.map((e) => n.links[e.index - 1]);
-    n.trims = Object.fromEntries(edits.map(({ start, end }, i) => [n.links[i], { start, end }]));
-    setNodeNote(n, "已按建议更新，可预览或 Ctrl+Z 撤销");
-    draw();
-  },
-  sleep: (ms, signal) =>
-    new Promise((resolve) => {
-      if (signal?.aborted) return resolve();
-      const onAbort = () => {
-        clearTimeout(timer);
-        resolve();
-      };
-      const timer = setTimeout(() => {
-        signal?.removeEventListener("abort", onAbort);
-        resolve();
-      }, ms);
-      signal?.addEventListener("abort", onAbort, { once: true });
-    }),
 });
 
 function newWork(k) {
@@ -5626,70 +3963,12 @@ function newWork(k) {
   jump(n);
 }
 
-function existingVideos() {
-  const B = store.current;
-  const nodes = B.nodes.filter(
-    (n) => n.k === "video" && n.links.some((i) => get(i)?.k === "text"),
-  );
-  if (!nodes.length) return toast("请先连接提示词和 Tela 视频节点");
-  snapshot();
-  newWork("story");
-  const host = B.nodes.at(-1);
-  host.shots = [];
-  for (const [i, v] of nodes.entries()) {
-    const promptNode = v.links.map((id) => get(id)).find((m) => m?.k === "text");
-    const item = {
-      id: uid(),
-      video: v.id,
-      shot: promptNode.shot || "镜头 " + (i + 1),
-      source: promptNode.id,
-    };
-    host.targets ??= [];
-    host.targets.push(item);
-    host.shots.push(item.id);
-  }
-  host.note = "已接入已有视频节点。勾选后会重新生成，请先检查参数。";
-  store.notify("existing-videos");
-  draw();
-  jump(host);
-}
-
 function directorHome() {
   const list = store.current.nodes.filter((n) => isSpecial(n.k));
   show(
     "导演台",
     `<div class="workBtns">${actionBtn("new-work", "新建创作", "plus", { arg: "story" })}${actionBtn("existing-videos", "接管已有视频", "workflow")}${actionBtn("new-work", "剪辑台", "scissors", { arg: "cut" })}${actionBtn("new-work", "场景", "box", { arg: "scene" })}</div><p>创作 → 分镜 → 生成 → 审片 → 剪辑</p>${list.map((n) => actionBtn("jump", `${names[n.k]} · ${(n.note || n.idea || n.id).slice(0, 26)}`, glyph[n.k], { node: n.id })).join("")}${actionBtn("open-provider-tab", "共用提示词模型", "settings")}${actionBtn("read-book", "托管工作手册", "book-open")}<p>托管只运行本次勾选的镜头。右键生成节点顶部可单独设审核点。运行期间保持当前画布打开。</p>`,
   );
-}
-
-async function reviewOne(id) {
-  dismissChoices();
-  const n = get(id);
-  const path = n?.path;
-  if (!path || n.job || n.submissionId || !n.url) return toast("请等待视频完成");
-  if (director.isBusy || store.hasRunningJobs()) return toast("请等待当前任务完成");
-  const goal = prompt("审片要求 · 将检查三张抽帧", n.last?.prompt || "核对主体、画面质量和构图");
-  if (!goal) return;
-  try {
-    n.msg = "AI 抽帧审片中…";
-    status(n);
-    const report = await director.ports.askDirector(
-      "根据三张按时间排序的抽帧给出通过、复用、返工或待审意见和理由。用中文，在一百字内。",
-      goal,
-      path,
-    );
-    if (get(id) !== n || path !== n.path) return;
-    n.audit = report;
-    setTakeVerdict(n, currentTakeIndex(n), report);
-    n.msg = report;
-    save();
-  } catch (e) {
-    n.msg = "请人工审核 · " + e.message;
-  }
-  if (get(id) === n) {
-    status(n);
-    lines();
-  }
 }
 
 function focusClip(cut, index, selector) {
@@ -5800,6 +4079,8 @@ document.addEventListener("click", (e) => {
         mediaHtml, esc, labels: PARAM_LABELS,
         blocked: () => takeBlocked(n),
         apply: (index, reuse) => applyVersion(n, index, reuse, fromPanel),
+        onOpen: (dialog) => glass.enhanceDialog(dialog),
+        onClose: (dialog) => glass.disposeControls(dialog),
       });
     }
     case "open-result": {
@@ -5842,7 +4123,7 @@ document.addEventListener("click", (e) => {
       toast(n.gate ? "该节点完成后等待审核" : "已关闭此节点审核");
       return;
     }
-    case "review-one": return reviewOne(nodeId);
+    case "review-one": return director.reviewNode(nodeId);
     case "write-prompt": return writePrompt(nodeId, method);
     case "writer-model-settings": btn.closest("dialog")?.close(); preferences(); prefTab(1); return;
     case "branch-seedvr": selected = nodeId; return addNode("seedvr");
@@ -5876,15 +4157,7 @@ document.addEventListener("click", (e) => {
     case "prefs-services": closePrefs(); return servicesPanel();
     case "open-setup-tab": return prefTab(3);
     case "scan-local": return scanLocal();
-    case "use-local": {
-      const item = foundLocal[Number(idx)];
-      if (item) {
-        $("#provider").dataset.edited = "1";
-        $("#modelURL").value = item.base;
-        $("#modelName").value = item.model;
-      }
-      return;
-    }
+    case "use-local": return provider.useLocal(Number(idx));
     case "save-provider": return saveProvider(false);
     case "save-provider-test": return saveProvider(true);
     case "memory-panel": return memoryPanel();
@@ -5898,9 +4171,9 @@ document.addEventListener("click", (e) => {
     case "activate-root": return activateRoot(Number(idx));
     case "detach-root": return detachRoot(Number(idx));
     case "new-folder": return newFolder();
-    case "toggle-flat": allFiles = !allFiles; return listAssets();
+    case "toggle-flat": return library.toggleFlat();
     case "browse-root": return browse("");
-    case "browse-up": return browse(folder.split("\\").slice(0, -1).join("\\"));
+    case "browse-up": return library.browseUp();
     case "put-asset": return putAsset(Number(idx));
     case "list-assets": return listAssets(Number(skip));
     case "sync-services": {
@@ -5921,7 +4194,7 @@ document.addEventListener("click", (e) => {
     case "drop-asset": return dropAsset(Number(idx));
     case "restore-asset": return restoreAsset(Number(idx));
     case "new-work": return newWork(arg);
-    case "existing-videos": return existingVideos();
+    case "existing-videos": return director.adoptExistingVideos();
     case "read-book":
       prod("book").then((r) => show("托管工作手册", `<pre>${esc(r.text)}</pre>`));
       return;
@@ -6303,7 +4576,7 @@ for (const b of store.db.boards) {
 if (repairedLegacy) persistBoard();
 // 读档损坏：先挂恢复面板，界面照常渲染但写入一律被保护拦截。
 if (archive.protected) ensureRecovery();
-else if (paused) showWritePause();
+else if (session.state.paused) showWritePause();
 
 const workObserver = new ResizeObserver((entries) => {
   if (view.classList.contains("navigating")) return;
@@ -6343,25 +4616,15 @@ const renderCards = createCardRenderer($("#cards"), workObserver);
   sampleColors,
   preferences,
   prefTab,
-  existingVideos,
+  existingVideos: () => director.adoptExistingVideos(),
   parseShots,
   remember: rememberStoryboard,
   work: (id, action, arg) => director.execute(id, action, arg),
-  setDirectorPorts: (overrides) => Object.assign(director.ports, overrides),
+  setDirectorPorts: (overrides) => director.setPorts(overrides),
   getElement: (n) => el(n),
   statusStore,
   storage: {
-    status: () => ({
-      load: loadStatus,
-      protected: Boolean(archive.protected),
-      blocked: saveBlocked || Boolean(paused),
-      paused,
-      failed: saveFailed,
-      blockedWrites,
-      revision: archive.revision,
-      conflict: conflictInfo,
-      tempBoards: store.db.boards.filter((b) => b.temp).length,
-    }),
+    status: () => session.statusSnapshot(store.db.boards),
     retry: retrySave,
     reload: reloadArchive,
     tempBoard: openTempCanvas,
@@ -6372,11 +4635,10 @@ const renderCards = createCardRenderer($("#cards"), workObserver);
 draw();
 if (needsInitialFit.delete(store.current)) fit();
 // 启动期默认适配不算用户改动，避免保护态误报「有改动尚未写入」。
-blockedWrites = 0;
-booted = true;
+session.markBooted();
 refreshAll();
 pollMetrics();
-jobLoop.start();
+jobs.start();
 repairPaths().catch(() => toast("目录服务未连接，请重新双击启动画布"));
 if (readPref("telaPendingModels")) setupView.pollModels();
 renderSaveState();

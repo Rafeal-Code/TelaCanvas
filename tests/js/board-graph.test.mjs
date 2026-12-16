@@ -18,6 +18,7 @@ import {
   createRefBoard,
   duplicateBoard,
   formatPixels,
+  insertionPoint,
   normalizeLegacyUrl,
   normalizePromptTags,
   paintContrast,
@@ -381,4 +382,16 @@ test("recent boards keep stable indices through repeated titles, undo and legacy
   assert.deepEqual(store.recentBoards(), [2, 5, 4, 3, 1]);
   assert.equal(boards[5], store.db.boards[5]);
   assert.equal(store.current.title, "未命名项目");
+});
+
+test("就近添加避开卡片，连接时保持下游方向，超高节点优先露出标题", () => {
+  const area = { left: 100, right: 1200, top: 80, bottom: 680 };
+  const card = { width: 320, height: 240 };
+  const target = { x: 0, y: 200 };
+  const source = { left: 100, right: 980, top: 80, bottom: 320 };
+  assert.deepEqual(insertionPoint(area, card, target, [], 20), { x: 100, y: 80, panX: 0, panY: 0 });
+  assert.deepEqual(insertionPoint(area, card, target, [source], 20), { x: 100, y: 340, panX: 0, panY: 0 });
+  assert.deepEqual(insertionPoint(area, card, target, [source], 20, source),
+    { x: 1000, y: 80, panX: -120, panY: 0 });
+  assert.equal(insertionPoint(area, { ...card, height: 900 }, target, [], 20).y, 80);
 });

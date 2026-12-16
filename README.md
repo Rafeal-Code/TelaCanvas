@@ -100,7 +100,7 @@ workspace/
 
 ## 开发
 
-页面使用原生 HTML、CSS 与浏览器原生 ES Modules（`js/*.js`），画布服务由单一 Python 宿主进程（`server.py`）同进程承载主接口（17888）与 Studio 原生设置 iframe 代理（17891）。已包含 Lucide 图标及其授权声明，见 [LUCIDE-LICENSE.txt](LUCIDE-LICENSE.txt)。
+页面使用原生 HTML、CSS（`styles/*.css`）与浏览器原生 ES Modules（`js/*.js`），画布服务由 `backend/server.py` 宿主进程同进程承载主接口（17888）与 Studio 原生设置 iframe 代理（17891）（根目录保留兼容入口 `server.py`）。已包含 Lucide 图标及其授权声明，见 [vendor/LUCIDE-LICENSE.txt](vendor/LUCIDE-LICENSE.txt)。
 
 本地可离线运行 Python 与 Node.js 自动化测试套件：
 
@@ -127,7 +127,7 @@ node scripts/bench-jobs.mjs 1b4aa67
 
 ```powershell
 npm ci
-node controls-test.cjs
+node tests/legacy/controls-test.cjs
 ```
 
 测试使用独立的浏览器上下文，不提交渲染任务。
@@ -156,12 +156,12 @@ Windows 首装使用 `requirements-win.lock`，生成命令在锁文件开头。
 
 | 位置 | 修改内容 |
 | --- | --- |
-| [skins.css](skins.css) | 在 `:root[data-palette="frontier"]`、`press`、`studio` 中分别调整蓝图 21、活版手记、录音棚。文件开头的 `data-swatch` 控制设置里的缩略图 |
-| [style.css](style.css) | 搜索 `Shared canvas surfaces` 查看经典配色和继承关系 |
+| [styles/skins.css](styles/skins.css) | 在 `:root[data-palette="frontier"]`、`press`、`studio` 中分别调整蓝图 21、活版手记、录音棚。文件开头的 `data-swatch` 控制设置里的缩略图 |
+| [styles/style.css](styles/style.css) | 搜索 `Shared canvas surfaces` 查看经典配色和继承关系 |
 | [js/board-graph.js](js/board-graph.js) | `PALETTES` 控制主题名和顺序。前四项是经典色，新皮肤加到末尾。保留旧 ID，避免用户自定义颜色失效 |
-| [shell-ui.css](shell-ui.css) 与 [inspector.css](inspector.css) | 顶栏、浮动工具、缩放条、参数面板与版本缩略图 |
-| [nodes.css](nodes.css) 与 [setup-ui.css](setup-ui.css) | 节点尺寸、按钮换行、模型与安装面板。优先复用主题变量 |
+| [styles/shell-ui.css](styles/shell-ui.css) 与 [styles/inspector.css](styles/inspector.css) | 顶栏、浮动工具、缩放条、参数面板与版本缩略图 |
+| [styles/nodes.css](styles/nodes.css) 与 [styles/setup-ui.css](styles/setup-ui.css) | 节点尺寸、按钮换行、模型与安装面板。优先复用主题变量 |
 
 `light-dark(浅色值, 深色值)` 的第一项用于白天。先调 `--canvas`、`--sheet`、`--input` 与 `--ink`，再配对检查 `--action` 和 `--actionText`。强调色用 `--key`，连线和端口用 `--wire`、`--port`。完整变量名见 `PAINT_GROUPS`。
 
-本机自定义色会覆盖 CSS 默认值。验收时用新浏览器配置或恢复当前主题默认色，检查明暗两版、选中节点、连线、下载按钮和风险提示。安装 playwright-core 后运行 `node appearance-test.cjs` 检查主题切换。
+本机自定义色会覆盖 CSS 默认值。验收时用新浏览器配置或恢复当前主题默认色，检查明暗两版、选中节点、连线、下载按钮和风险提示。安装 playwright-core 后运行 `node tests/legacy/appearance-test.cjs` 检查主题切换。

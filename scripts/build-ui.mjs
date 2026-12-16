@@ -1,6 +1,6 @@
 import { build } from "vite";
 import tailwind from "@tailwindcss/vite";
-import { copyFile } from "node:fs/promises";
+import { copyFile, mkdir } from "node:fs/promises";
 
 const outDir = ".packages/ui";
 await build({
@@ -20,4 +20,8 @@ await build({
     minify: "oxc",
   },
 });
-for (const file of ["liquid.js", "liquid.css", "UI-LICENSES.txt"]) await copyFile(outDir + "/" + file, file);
+await mkdir("vendor", { recursive: true });
+await mkdir("styles", { recursive: true });
+await copyFile(outDir + "/liquid.js", "vendor/liquid.js");
+await copyFile(outDir + "/UI-LICENSES.txt", "vendor/UI-LICENSES.txt");
+await copyFile(outDir + "/liquid.css", "styles/liquid.css");

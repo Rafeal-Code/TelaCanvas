@@ -18,9 +18,14 @@ async def exercise(mode):
         raise RuntimeError("只允许在临时解压的测试目录运行")
     sys.path.insert(0, str(here))
     from aiohttp.test_utils import TestServer
-    from host_identity import verify_host
-    from job_receipts import JobReceipts
-    from server import CanvasHost
+    try:
+        from backend.host_identity import verify_host
+        from backend.job_receipts import JobReceipts
+        from backend.server import CanvasHost
+    except ImportError:
+        from host_identity import verify_host
+        from job_receipts import JobReceipts
+        from server import CanvasHost
 
     host = CanvasHost(here=here, expected_host=None, native_host=None)
     async with TestServer(host.create_main_app()) as main, TestServer(host.create_native_app()) as native:

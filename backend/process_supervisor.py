@@ -13,8 +13,8 @@ from typing import BinaryIO, Callable, Sequence
 
 import psutil
 
-from media_workspace import resolve_tela_dir
-from system_probe import HIDDEN_FLAGS, SystemProbe
+from backend.media_workspace import resolve_tela_dir
+from backend.system_probe import HIDDEN_FLAGS, SystemProbe
 
 STRIPPED_ENV_KEYS = frozenset(
     {"PYTHONHOME", "UV_INTERNAL__PYTHONHOME", "VIRTUAL_ENV", "PYTHONPATH"}

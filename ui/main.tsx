@@ -13,10 +13,10 @@ const SHELL_EXCEPT =
 // idle pointermove redraws and expensive drawAround DOM walks.
 const STATIC_OPTICS = { cursorLight: false, mirror: 0 } as const;
 
-const FIELD_SELECTOR =
-  "select:is(#scheme,#prefGlass,#prefDock,#prefGrab,#prefBackground,#sourceType,#dsModel,#writingTarget), input#secret";
+const FIELD_SELECTOR = "select[data-glass-field], input[data-glass-field]";
 
 const roots = new WeakMap<Element, Root>();
+const trackedDialogs = new WeakSet<Element>();
 let enabled = false;
 let gesturing = false;
 let stateVersion = 0;
@@ -214,13 +214,21 @@ export function enhancePanel(panel: Element) {
   enhanceCloseButton(panel);
 }
 
+function trackDialogClose(dialog: Element) {
+  if (trackedDialogs.has(dialog)) return;
+  trackedDialogs.add(dialog);
+  dialog.addEventListener("close", () => disposeControls(dialog));
+}
+
 export function enhanceDialog(dialog: Element) {
+  trackDialogClose(dialog);
   if (!enabled) return;
   enhanceCloseButton(dialog);
   enhanceFields(dialog);
 }
 
 export function enhancePreferences(dialog: Element) {
+  trackDialogClose(dialog);
   if (!enabled) return;
   enhanceCloseButton(dialog);
   for (const tab of dialog.querySelectorAll(".prefTabs > button")) {

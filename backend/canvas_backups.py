@@ -7,9 +7,9 @@ import os
 import re
 from datetime import datetime
 from pathlib import Path
-from tempfile import NamedTemporaryFile
-
 from aiohttp import web
+
+from backend.atomic_io import atomic_write_bytes
 
 NAME = re.compile(r"(\d{8}-\d{6}-\d{6})-(auto|manual)-(\w{16})\.json")
 STAMP = "%Y%m%d-%H%M%S-%f"
@@ -75,16 +75,7 @@ class CanvasBackups:
         digest = hashlib.sha256(body).hexdigest()[:16]
         name = f"{now.strftime(STAMP)}-{'auto' if auto else 'manual'}-{digest}.json"
         # An interrupted write must never be offered for restore.
-        with NamedTemporaryFile(dir=self.directory, suffix=".tmp", delete=False) as tmp:
-            try:
-                tmp.write(body)
-                tmp.flush()
-                os.fsync(tmp.fileno())
-                tmp.close()
-                os.rename(tmp.name, self.directory / name)
-            finally:
-                tmp.close()
-                Path(tmp.name).unlink(missing_ok=True)
+        atomic_write_bytes(self.directory / name, body, fsync=True)
         return {"created": True, "id": name}
 
     def _read(self, name):

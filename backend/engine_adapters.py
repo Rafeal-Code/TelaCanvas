@@ -1,4 +1,4 @@
-"""Symmetric backend engine gateways: StudioGateway, MieGateway, and SeedVR2Gateway."""
+"""Engine adapters, shared WorkGate, symmetric EngineRouter, and SeedVR2Gateway."""
 
 from __future__ import annotations
 
@@ -11,17 +11,17 @@ import re
 import shutil
 import time
 import uuid
+from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.parse import unquote, urlsplit
 
-import psutil
 from aiohttp import ClientError, ClientSession, ClientTimeout, WSMsgType, web
 
-from media_cli import MediaCLI
-from media_workspace import MediaWorkspace, path_key
-from process_supervisor import ProcessSupervisor
-from system_probe import SystemProbe
+from backend.media_cli import MediaCLI
+from backend.media_workspace import MediaWorkspace, path_key
+from backend.process_supervisor import ProcessSupervisor
+from backend.system_probe import SystemProbe
 
 CANVAS_ORIGIN = "http://127.0.0.1:17888"
 NATIVE_ORIGIN = "http://127.0.0.1:17891"
@@ -74,6 +74,29 @@ async def _get_json(session: ClientSession, url: str, timeout: float = 2.0) -> d
     return {}
 
 
+class WorkGate:
+    """Coordinated execution gate separating AI/render/scene from mix while letting memory release see both."""
+
+    def __init__(self) -> None:
+        self.ai = asyncio.Lock()
+        self.mix = asyncio.Lock()
+        self._releasing = False
+
+    def is_busy(self) -> bool:
+        return self._releasing or self.ai.locked() or self.mix.locked()
+
+    @asynccontextmanager
+    async def acquire_exclusive(self):
+        if self.is_busy():
+            raise ValueError("任务运行中或服务未就绪，请稍后再释放")
+        self._releasing = True
+        try:
+            async with self.ai, self.mix:
+                yield
+        finally:
+            self._releasing = False
+
+
 class StudioGateway:
     """Single owner of Studio HTTP proxy, LLM config/key seam, AI writer/director calls & memory release."""
 
@@ -84,6 +107,9 @@ class StudioGateway:
         supervisor: ProcessSupervisor,
         cli: MediaCLI,
         *,
+        work_gate: WorkGate | None = None,
+        available_bytes_fn: Callable[[], int] | None = None,
+        release_delay: float | None = None,
         studio_url: str = "http://127.0.0.1:17860",
         comfy_mie_url: str = "http://127.0.0.1:8191",
         comfy_seed_url: str = "http://127.0.0.1:8192",
@@ -94,13 +120,16 @@ class StudioGateway:
         self.probe = probe
         self.supervisor = supervisor
         self.cli = cli
+        self.work_gate = work_gate or WorkGate()
+        self.ai_gate = self.work_gate.ai
+        self._available_bytes = available_bytes_fn or self.probe.available_memory_bytes
+        self._release_delay = release_delay
         self.studio_url = studio_url.rstrip("/")
         self.comfy_mie_url = comfy_mie_url.rstrip("/")
         self.comfy_seed_url = comfy_seed_url.rstrip("/")
         self.ollama_local_url = ollama_local_url.rstrip("/")
         self.ollama_writer_chat_url = ollama_writer_chat_url.rstrip("/")
         self.active_writers = 0
-        self.ai_gate = asyncio.Lock()
         self._ensure_lock = asyncio.Lock()
 
     @property
@@ -390,58 +419,63 @@ class StudioGateway:
             self.active_writers -= 1
 
     async def release_memory(self, session: ClientSession) -> dict[str, Any]:
-        task = await _get_json(session, f"{self.studio_url}/api/task", timeout=6.0)
-        if (
-            not task
-            or task.get("running")
-            or (task.get("queue") or {}).get("pending_count")
-            or self.active_writers > 0
-            or self.ai_gate.locked()
-        ):
-            raise ValueError("任务运行中或服务未就绪，请稍后再释放")
-        before = psutil.virtual_memory().available
-        actions: list[str] = []
-        for label, base in (("Mie", self.comfy_mie_url), ("SeedVR2", self.comfy_seed_url)):
-            q = await _get_json(session, base + "/queue")
-            if q and not q.get("queue_running") and not q.get("queue_pending"):
+        async with self.work_gate.acquire_exclusive():
+            task = await _get_json(session, f"{self.studio_url}/api/task", timeout=6.0)
+            if (
+                not task
+                or task.get("running")
+                or (task.get("queue") or {}).get("pending_count")
+                or self.active_writers > 0
+            ):
+                raise ValueError("任务运行中或服务未就绪，请稍后再释放")
+            before = int(self._available_bytes())
+            actions: list[str] = []
+            for label, base in (("Mie", self.comfy_mie_url), ("SeedVR2", self.comfy_seed_url)):
+                q = await _get_json(session, base + "/queue")
+                if q and not q.get("queue_running") and not q.get("queue_pending"):
+                    try:
+                        async with session.post(
+                            base + "/free",
+                            json={"unload_models": True, "free_memory": True},
+                            allow_redirects=False,
+                        ) as resp:
+                            if resp.ok:
+                                actions.append(label)
+                    except Exception:
+                        pass
+            cfg = self.read_llm_config()
+            if cfg["model"] and is_local_url(cfg["base"]) and urlsplit(cfg["base"]).port == 11434:
+                model_name = cfg["model"]
+                ps_data = await _get_json(session, self.ollama_local_url + "/api/ps")
+                if any(item.get("name") == model_name for item in ps_data.get("models", [])):
+                    try:
+                        async with session.post(
+                            self.ollama_local_url + "/api/generate",
+                            json={"model": model_name, "keep_alive": 0},
+                            allow_redirects=False,
+                        ) as resp:
+                            if resp.ok:
+                                actions.append(model_name)
+                    except Exception:
+                        pass
+            gc.collect()
+            psapi = getattr(getattr(ctypes, "windll", None), "psapi", None)
+            if psapi is not None:
                 try:
-                    async with session.post(
-                        base + "/free",
-                        json={"unload_models": True, "free_memory": True},
-                        allow_redirects=False,
-                    ) as resp:
-                        if resp.ok:
-                            actions.append(label)
+                    psapi.EmptyWorkingSet(ctypes.c_void_p(-1))
                 except Exception:
                     pass
-        cfg = self.read_llm_config()
-        if cfg["model"] and is_local_url(cfg["base"]) and urlsplit(cfg["base"]).port == 11434:
-            model_name = cfg["model"]
-            ps_data = await _get_json(session, self.ollama_local_url + "/api/ps")
-            if any(item.get("name") == model_name for item in ps_data.get("models", [])):
-                try:
-                    async with session.post(
-                        self.ollama_local_url + "/api/generate",
-                        json={"model": model_name, "keep_alive": 0},
-                        allow_redirects=False,
-                    ) as resp:
-                        if resp.ok:
-                            actions.append(model_name)
-                except Exception:
-                    pass
-        gc.collect()
-        psapi = getattr(getattr(ctypes, "windll", None), "psapi", None)
-        if psapi is not None:
-            try:
-                psapi.EmptyWorkingSet(ctypes.c_void_p(-1))
-            except Exception:
-                pass
-        await asyncio.sleep(0.2 if os.getenv("TELA_TEST_FAST") else 2.0)
-        return {
-            "before": round(before / 2**30, 2),
-            "after": round(psutil.virtual_memory().available / 2**30, 2),
-            "actions": actions,
-        }
+            delay = (
+                self._release_delay
+                if self._release_delay is not None
+                else (0.2 if os.getenv("TELA_TEST_FAST") else 2.0)
+            )
+            await asyncio.sleep(delay)
+            return {
+                "before": round(before / 2**30, 2),
+                "after": round(int(self._available_bytes()) / 2**30, 2),
+                "actions": actions,
+            }
 
     async def proxy_native(
         self,
@@ -520,13 +554,75 @@ class StudioGateway:
             return stream
 
 
-class MieGateway:
-    """HTTP-only gateway to MieTela workbench (eliminates cross-repo sys.path internal imports)."""
+class EngineRouter:
+    """Symmetric upstream proxy and Mie graph seam covering Studio (t), Mie (m), and ComfyUI (c)."""
 
-    def __init__(self, mie_url: str = "http://127.0.0.1:17870") -> None:
+    LABELS = {"t": "Tela Studio", "m": "Mie 工作台", "c": "ComfyUI"}
+
+    def __init__(
+        self,
+        studio: StudioGateway,
+        *,
+        mie_url: str = "http://127.0.0.1:17870",
+        comfy_url: str = "http://127.0.0.1:8191",
+    ) -> None:
+        self.studio = studio
         self.mie_url = mie_url.rstrip("/")
+        self.comfy_url = comfy_url.rstrip("/")
 
-    async def get_graph(
+    def upstream_for(self, name: str) -> str:
+        if name == "t":
+            return self.studio.studio_url
+        if name == "m":
+            return self.mie_url
+        if name == "c":
+            return self.comfy_url
+        raise web.HTTPNotFound()
+
+    async def proxy(self, session: ClientSession, request: web.Request) -> web.Response:
+        name = request.match_info["engine"]
+        tail = request.match_info["tail"]
+        if (
+            name not in PROXY_ALLOWLIST
+            or ".." in tail
+            or "\\" in tail
+            or has_unsafe_path_tokens(request.path, request.raw_path)
+        ):
+            raise web.HTTPNotFound()
+        if not PROXY_ALLOWLIST[name].fullmatch(tail):
+            raise web.HTTPNotFound()
+        if request.method == "DELETE" and not tail.startswith("api/queue/"):
+            raise web.HTTPForbidden()
+        upstream_base = self.upstream_for(name)
+        try:
+            content_type = request.headers.get("Content-Type")
+            req_body = await request.read()
+            async with session.request(
+                request.method,
+                f"{upstream_base}/{tail}",
+                params=request.query,
+                data=req_body or None,
+                headers={"Content-Type": content_type} if content_type else None,
+                timeout=ClientTimeout(total=120),
+                allow_redirects=False,
+            ) as resp:
+                body = await resp.read()
+                if name == "t" and tail == "api/status" and resp.ok:
+                    return web.json_response(self.studio.sanitize_status(json.loads(body)))
+                return web.Response(
+                    body=body, status=resp.status, content_type=resp.content_type
+                )
+        except Exception as exc:
+            label = self.LABELS[name]
+            return web.json_response(
+                {
+                    "detail": f"未连接 {label}（{upstream_base}）。"
+                    f"请在「全局设置 → 环境安装」检查或安装对应后端 · {exc}"
+                },
+                status=502,
+            )
+
+    async def get_mie_graph(
         self, session: ClientSession, sid: str, item_id: str, hd: bool
     ) -> web.Response:
         if not re.fullmatch(r"s_[\w-]+", sid or ""):
@@ -833,6 +929,6 @@ class SeedVR2Gateway:
                     return {
                         "status": "done",
                         "path": str(self.workspace.seed_output_dir / filename),
-                        "url": "/seed/output/" + filename,
+                        "url": self.workspace.seed_output_url(filename),
                     }
         return {"status": "unknown", "reason": "SeedVR2 历史中暂未找到输出视频"}

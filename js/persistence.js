@@ -637,3 +637,195 @@ export function loadBoardArchive(storage, options) {
   const archive = new BoardArchive(storage, options);
   return { ...archive.result, protected: archive.protected };
 }
+
+// Resolve before reading the archive. The browser also releases the lock if a tab crashes.
+export async function acquireBoardWriter(locks) {
+  return new Promise((resolve, reject) => {
+    if (!locks?.request) return resolve({ reason: "unavailable" });
+    locks
+      .request("telaBoards.writer", { ifAvailable: true }, (lock) => {
+        if (!lock) {
+          resolve({ reason: "occupied" });
+          return;
+        }
+        return new Promise((release) => resolve({ release }));
+      })
+      .catch(reject);
+  }).catch(() => ({ reason: "unavailable" }));
+}
+
+export const pauseMessages = {
+  occupied: [
+    "另一页正在编辑画布",
+    "本页暂不保存，也不能提交任务。请先导出本页修改，再关闭另一页，重新载入最新画布。",
+  ],
+  stale: [
+    "存档已在其他位置更改",
+    "为保留最新版本，本页已暂停保存和提交任务。请先导出本页的修改，再重新载入。",
+  ],
+  unavailable: [
+    "浏览器无法协调多个标签页",
+    "本页已暂停保存和提交任务。请先导出本页内容，再用支持 Web Locks 的浏览器打开本机画布。",
+  ],
+};
+
+export function createBlockedStorage() {
+  const blocked = () => {
+    throw new DOMException("localStorage is not available", "SecurityError");
+  };
+  return { getItem: blocked, setItem: blocked, removeItem: blocked };
+}
+
+export function stripTempBoards(db) {
+  if (!db?.boards?.some((b) => b.temp)) return db;
+  const boards = db.boards.filter((b) => !b.temp);
+  return { ...db, index: Math.max(0, Math.min(db.index || 0, boards.length - 1)), boards };
+}
+
+/**
+ * Deep board persistence & multi-tab write-authority session.
+ * @param {{
+ *   storage?: any,
+ *   safeStorage?: any,
+ *   writer?: { reason?: string, release?: () => void },
+ *   archive?: BoardArchive,
+ *   getDb?: () => any,
+ *   isCurrentTemp?: () => boolean,
+ *   now?: () => number,
+ *   onBeforeSave?: () => void,
+ *   onRenderState?: (error?: any) => void,
+ *   onPause?: () => void,
+ *   onScheduleSnapshot?: () => void,
+ *   onWarn?: (message: string) => void,
+ * }} options
+ */
+export function createBoardSession({
+  storage,
+  safeStorage = null,
+  writer = {},
+  archive = new BoardArchive(storage || createBlockedStorage()),
+  getDb = () => archive.db,
+  isCurrentTemp = () => false,
+  now = () => Date.now(),
+  onBeforeSave = () => {},
+  onRenderState = () => {},
+  onPause = () => {},
+  onScheduleSnapshot = () => {},
+  onWarn = () => {},
+} = {}) {
+  const state = {
+    paused: writer.reason || "",
+    loadResult: archive.result,
+    loadStatus: archive.status,
+    saveFailed: false,
+    saveBlocked: Boolean(archive.protected),
+    blockedWrites: 0,
+    lastSavedAt: 0,
+    saveWarnedAt: 0,
+    reloading: false,
+    conflictInfo: null,
+    booted: false,
+  };
+
+  function payload() {
+    return stripTempBoards(getDb());
+  }
+
+  function isWriter() {
+    return !state.paused && !archive.protected && !state.reloading && !isCurrentTemp();
+  }
+
+  function pauseWrites(reason = "stale") {
+    if (state.paused || archive.protected) return false;
+    state.paused = reason;
+    writer.release?.();
+    onRenderState();
+    onPause();
+    return true;
+  }
+
+  function handleStorageEvent(event) {
+    if (event.storageArea !== safeStorage || (event.key && event.key !== archive.key)) return;
+    if (event.key === null || event.newValue !== archive.raw) pauseWrites("stale");
+  }
+
+  function save() {
+    onBeforeSave();
+    if (state.reloading || state.paused) return false;
+    const result = archive.save(payload());
+    if (result.ok) {
+      state.saveFailed = false;
+      state.saveBlocked = false;
+      state.lastSavedAt = now();
+      if (state.booted && isWriter()) onScheduleSnapshot();
+    } else if (result.reason === "CONFLICT") {
+      const kept = archive.preserveConflictCopy(payload(), result);
+      state.conflictInfo = {
+        revision: result.revision ?? 0,
+        latestRevision: result.latestRevision ?? 0,
+        behind: Boolean(result.behind),
+        preserved: kept.ok,
+        key: kept.ok ? kept.key : "",
+      };
+      pauseWrites("stale");
+      return false;
+    } else if (result.reason === "PROTECTED") {
+      state.saveFailed = false;
+      state.saveBlocked = true;
+      state.blockedWrites += 1;
+      state.loadStatus = archive.status;
+    } else {
+      state.saveFailed = true;
+      state.saveBlocked = false;
+    }
+    onRenderState(result.error);
+    if (!result.ok && !state.saveBlocked && now() - state.saveWarnedAt > 15000) {
+      state.saveWarnedAt = now();
+      onWarn("本地保存失败，画布仍在当前页面 · 点顶栏「未保存」重试，或在画板菜单导出备份");
+    }
+    return result.ok;
+  }
+
+  function reload() {
+    state.loadResult = archive.load();
+    state.loadStatus = archive.status;
+    if (archive.protected) return { ok: false, protected: true };
+    state.saveFailed = false;
+    state.saveBlocked = false;
+    state.lastSavedAt = 0;
+    state.blockedWrites = 0;
+    state.conflictInfo = null;
+    return { ok: true, db: archive.db, status: state.loadStatus };
+  }
+
+  function statusSnapshot(boards = getDb()?.boards || []) {
+    return {
+      load: state.loadStatus,
+      protected: Boolean(archive.protected),
+      blocked: state.saveBlocked || Boolean(state.paused),
+      paused: state.paused,
+      failed: state.saveFailed,
+      blockedWrites: state.blockedWrites,
+      revision: archive.revision,
+      conflict: state.conflictInfo,
+      tempBoards: boards.filter((b) => b.temp).length,
+    };
+  }
+
+  return {
+    archive,
+    state,
+    payload,
+    isWriter,
+    pauseWrites,
+    handleStorageEvent,
+    save,
+    reload,
+    release: () => writer.release?.(),
+    markBooted: () => {
+      state.booted = true;
+      state.blockedWrites = 0;
+    },
+    statusSnapshot,
+  };
+}

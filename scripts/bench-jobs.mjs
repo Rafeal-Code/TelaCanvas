@@ -13,14 +13,19 @@ try {
   const page = await browser.newPage();
   await page.goto("http://127.0.0.1:" + server.address().port + "/__state");
   if (base) {
-    const body = execFileSync("git", ["show", base + ":js/job-tracker.js"], { encoding: "utf8" });
+    let body;
+    try {
+      body = execFileSync("git", ["show", base + ":js/job-lifecycle.js"], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch {
+      body = execFileSync("git", ["show", base + ":js/job-tracker.js"], { encoding: "utf8" });
+    }
     await page.route("**/js/job-baseline.js", (route) =>
       route.fulfill({ contentType: "text/javascript", body }));
   }
   console.log("Chrome", browser.version(), "200 nodes across 4 boards, 30 ticks, 7 samples");
   const results = await page.evaluate(async (compare) => {
     const { BoardArchive } = await import("/js/persistence.js");
-    const current = await import("/js/job-tracker.js");
+    const current = await import("/js/job-lifecycle.js");
     const versions = compare ? [await import("/js/job-baseline.js"), current] : [current];
     const samples = [];
     for (const jobCount of [1, 16]) {

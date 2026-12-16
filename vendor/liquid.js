@@ -847,15 +847,15 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function Se(e) {
 		return { current: e };
 	}
-	function P(e) {
+	function Ce(e) {
 		0 > xe || (e.current = be[xe], be[xe] = null, xe--);
 	}
-	function F(e, t) {
+	function P(e, t) {
 		xe++, be[xe] = e.current, e.current = t;
 	}
-	var Ce = Se(null), I = Se(null), L = Se(null), R = Se(null);
-	function we(e, t) {
-		switch (F(L, t), F(I, e), F(Ce, null), t.nodeType) {
+	var we = Se(null), F = Se(null), I = Se(null), L = Se(null);
+	function Te(e, t) {
+		switch (P(I, t), P(F, e), P(we, null), t.nodeType) {
 			case 9:
 			case 11:
 				e = (e = t.documentElement) && (e = e.namespaceURI) ? up(e) : 0;
@@ -871,34 +871,34 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 				default: e = 0;
 			}
 		}
-		P(Ce), F(Ce, e);
+		Ce(we), P(we, e);
 	}
-	function z() {
-		P(Ce), P(I), P(L);
+	function R() {
+		Ce(we), Ce(F), Ce(I);
 	}
-	function B(e) {
+	function z(e) {
 		var t = e.memoizedState;
-		t !== null && (sh._currentValue = t.memoizedState, F(R, e)), t = Ce.current;
+		t !== null && (sh._currentValue = t.memoizedState, P(L, e)), t = we.current;
 		var n = dp(t, e.type);
-		t !== n && (F(I, e), F(Ce, n));
+		t !== n && (P(F, e), P(we, n));
 	}
-	function Te(e) {
-		I.current === e && (P(Ce), P(I)), R.current === e && (P(R), sh._currentValue = ye);
+	function Ee(e) {
+		F.current === e && (Ce(we), Ce(F)), L.current === e && (Ce(L), sh._currentValue = ye);
 	}
-	var Ee, De;
-	function Oe(e) {
-		if (Ee === void 0) try {
+	var De, Oe;
+	function ke(e) {
+		if (De === void 0) try {
 			throw Error();
 		} catch (e) {
 			var t = e.stack.trim().match(/\n( *(at )?)/);
-			Ee = t && t[1] || "", De = -1 < e.stack.indexOf("\n    at") ? " (<anonymous>)" : -1 < e.stack.indexOf("@") ? "@unknown:0:0" : "";
+			De = t && t[1] || "", Oe = -1 < e.stack.indexOf("\n    at") ? " (<anonymous>)" : -1 < e.stack.indexOf("@") ? "@unknown:0:0" : "";
 		}
-		return "\n" + Ee + e + De;
+		return "\n" + De + e + Oe;
 	}
-	var ke = !1;
-	function Ae(e, t) {
-		if (!e || ke) return "";
-		ke = !0;
+	var Ae = !1;
+	function je(e, t) {
+		if (!e || Ae) return "";
+		Ae = !0;
 		var n = Error.prepareStackTrace;
 		Error.prepareStackTrace = void 0;
 		try {
@@ -969,50 +969,50 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 				}
 			}
 		} finally {
-			ke = !1, Error.prepareStackTrace = n;
+			Ae = !1, Error.prepareStackTrace = n;
 		}
-		return (n = e ? e.displayName || e.name : "") ? Oe(n) : "";
+		return (n = e ? e.displayName || e.name : "") ? ke(n) : "";
 	}
-	function V(e, t) {
+	function B(e, t) {
 		switch (e.tag) {
 			case 26:
 			case 27:
-			case 5: return Oe(e.type);
-			case 16: return Oe("Lazy");
-			case 13: return e.child !== t && t !== null ? Oe("Suspense Fallback") : Oe("Suspense");
-			case 19: return Oe("SuspenseList");
+			case 5: return ke(e.type);
+			case 16: return ke("Lazy");
+			case 13: return e.child !== t && t !== null ? ke("Suspense Fallback") : ke("Suspense");
+			case 19: return ke("SuspenseList");
 			case 0:
-			case 15: return Ae(e.type, !1);
-			case 11: return Ae(e.type.render, !1);
-			case 1: return Ae(e.type, !0);
-			case 31: return Oe("Activity");
-			case 30: return Oe("ViewTransition");
+			case 15: return je(e.type, !1);
+			case 11: return je(e.type.render, !1);
+			case 1: return je(e.type, !0);
+			case 31: return ke("Activity");
+			case 30: return ke("ViewTransition");
 			default: return "";
 		}
 	}
-	function je(e) {
+	function Me(e) {
 		try {
 			var t = "", n = null;
 			do
-				t += V(e, n), n = e, e = e.return;
+				t += B(e, n), n = e, e = e.return;
 			while (e);
 			return t;
 		} catch (e) {
 			return "\nError generating stack: " + e.message + "\n" + e.stack;
 		}
 	}
-	var Me = Object.prototype.hasOwnProperty, Ne = t.unstable_scheduleCallback, H = t.unstable_cancelCallback, Pe = t.unstable_shouldYield, Fe = t.unstable_requestPaint, U = t.unstable_now, Ie = t.unstable_getCurrentPriorityLevel, Le = t.unstable_ImmediatePriority, Re = t.unstable_UserBlockingPriority, ze = t.unstable_NormalPriority, Be = t.unstable_LowPriority, Ve = t.unstable_IdlePriority, He = t.log, Ue = t.unstable_setDisableYieldValue, We = null, Ge = null;
-	function W(e) {
-		if (typeof He == "function" && Ue(e), Ge && typeof Ge.setStrictMode == "function") try {
-			Ge.setStrictMode(We, e);
+	var Ne = Object.prototype.hasOwnProperty, Pe = t.unstable_scheduleCallback, V = t.unstable_cancelCallback, Fe = t.unstable_shouldYield, Ie = t.unstable_requestPaint, H = t.unstable_now, Le = t.unstable_getCurrentPriorityLevel, Re = t.unstable_ImmediatePriority, ze = t.unstable_UserBlockingPriority, Be = t.unstable_NormalPriority, Ve = t.unstable_LowPriority, He = t.unstable_IdlePriority, Ue = t.log, We = t.unstable_setDisableYieldValue, Ge = null, Ke = null;
+	function U(e) {
+		if (typeof Ue == "function" && We(e), Ke && typeof Ke.setStrictMode == "function") try {
+			Ke.setStrictMode(Ge, e);
 		} catch {}
 	}
-	var Ke = Math.clz32 ? Math.clz32 : Je, qe = Math.log, G = Math.LN2;
-	function Je(e) {
-		return e >>>= 0, e === 0 ? 32 : 31 - (qe(e) / G | 0) | 0;
+	var qe = Math.clz32 ? Math.clz32 : Ye, Je = Math.log, W = Math.LN2;
+	function Ye(e) {
+		return e >>>= 0, e === 0 ? 32 : 31 - (Je(e) / W | 0) | 0;
 	}
-	var Ye = 256, Xe = 262144, Ze = 4194304;
-	function Qe(e) {
+	var Xe = 256, Ze = 262144, Qe = 4194304;
+	function $e(e) {
 		var t = e & 42;
 		if (t !== 0) return t;
 		switch (e & -e) {
@@ -1050,27 +1050,27 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			default: return e;
 		}
 	}
-	function $e(e, t, n) {
+	function et(e, t, n) {
 		var r = e.pendingLanes;
 		if (r === 0) return 0;
 		var i = 0, a = e.suspendedLanes, o = e.pingedLanes;
 		e = e.warmLanes;
 		var s = r & 0x7ffffff;
-		return s === 0 ? (s = r & ~a, s === 0 ? o === 0 ? n || (n = r & ~e, n !== 0 && (i = Qe(n))) : i = Qe(o) : i = Qe(s)) : (r = s & ~a, r === 0 ? (o &= s, o === 0 ? n || (n = s & ~e, n !== 0 && (i = Qe(n))) : i = Qe(o)) : i = Qe(r)), i === 0 ? 0 : t !== 0 && t !== i && (t & a) === 0 && (a = i & -i, n = t & -t, a >= n || a === 32 && n & 4194048) ? t : i;
-	}
-	function et(e, t) {
-		return (e.pendingLanes & ~(e.suspendedLanes & ~e.pingedLanes) & t) === 0;
+		return s === 0 ? (s = r & ~a, s === 0 ? o === 0 ? n || (n = r & ~e, n !== 0 && (i = $e(n))) : i = $e(o) : i = $e(s)) : (r = s & ~a, r === 0 ? (o &= s, o === 0 ? n || (n = s & ~e, n !== 0 && (i = $e(n))) : i = $e(o)) : i = $e(r)), i === 0 ? 0 : t !== 0 && t !== i && (t & a) === 0 && (a = i & -i, n = t & -t, a >= n || a === 32 && n & 4194048) ? t : i;
 	}
 	function tt(e, t) {
+		return (e.pendingLanes & ~(e.suspendedLanes & ~e.pingedLanes) & t) === 0;
+	}
+	function nt(e, t) {
 		t & 8 && (t |= t & 32);
 		var n = e.entangledLanes;
 		if (n !== 0) for (e = e.entanglements, n &= t; 0 < n;) {
-			var r = 31 - Ke(n), i = 1 << r;
+			var r = 31 - qe(n), i = 1 << r;
 			t |= e[r], n &= ~i;
 		}
 		return t;
 	}
-	function nt(e, t) {
+	function rt(e, t) {
 		switch (e) {
 			case 1:
 			case 2:
@@ -1097,23 +1097,23 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			default: return -1;
 		}
 	}
-	function rt() {
-		var e = Ze;
-		return Ze <<= 1, !(Ze & 62914560) && (Ze = 4194304), e;
+	function it() {
+		var e = Qe;
+		return Qe <<= 1, !(Qe & 62914560) && (Qe = 4194304), e;
 	}
-	function it(e) {
+	function at(e) {
 		for (var t = [], n = 0; 31 > n; n++) t.push(e);
 		return t;
 	}
-	function at(e, t) {
+	function ot(e, t) {
 		e.pendingLanes |= t, t !== 268435456 && (e.suspendedLanes = 0, e.pingedLanes = 0, e.warmLanes = 0);
 	}
-	function ot(e, t, n, r, i, a) {
+	function st(e, t, n, r, i, a) {
 		var o = e.pendingLanes;
 		e.pendingLanes = n, e.suspendedLanes = 0, e.pingedLanes = 0, e.warmLanes = 0, e.expiredLanes &= n, e.entangledLanes &= n, e.errorRecoveryDisabledLanes &= n, e.shellSuspendCounter = 0;
 		var s = e.entanglements, c = e.expirationTimes, l = e.hiddenUpdates;
 		for (n = o & ~n; 0 < n;) {
-			var u = 31 - Ke(n), d = 1 << u;
+			var u = 31 - qe(n), d = 1 << u;
 			s[u] = 0, c[u] = -1;
 			var f = l[u];
 			if (f !== null) for (l[u] = null, u = 0; u < f.length; u++) {
@@ -1122,21 +1122,21 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			}
 			n &= ~d;
 		}
-		r !== 0 && st(e, r, 0), a !== 0 && i === 0 && e.tag !== 0 && (e.suspendedLanes |= a & ~(o & ~t));
+		r !== 0 && ct(e, r, 0), a !== 0 && i === 0 && e.tag !== 0 && (e.suspendedLanes |= a & ~(o & ~t));
 	}
-	function st(e, t, n) {
+	function ct(e, t, n) {
 		e.pendingLanes |= t, e.suspendedLanes &= ~t;
-		var r = 31 - Ke(t);
+		var r = 31 - qe(t);
 		e.entangledLanes |= t, e.entanglements[r] = e.entanglements[r] | 0x40000000 | n & 261930;
 	}
-	function ct(e, t) {
+	function lt(e, t) {
 		var n = e.entangledLanes |= t;
 		for (e = e.entanglements; n;) {
-			var r = 31 - Ke(n), i = 1 << r;
+			var r = 31 - qe(n), i = 1 << r;
 			i & t | e[r] & t && (e[r] |= t), n &= ~i;
 		}
 	}
-	function lt(e, t) {
+	function G(e, t) {
 		var n = t & -t;
 		return n = n & 42 ? 1 : ut(n), (n & (e.suspendedLanes | t)) === 0 ? n : 0;
 	}
@@ -1246,7 +1246,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	var Pt = RegExp("^[:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD][:A-Z_a-z\\u00C0-\\u00D6\\u00D8-\\u00F6\\u00F8-\\u02FF\\u0370-\\u037D\\u037F-\\u1FFF\\u200C-\\u200D\\u2070-\\u218F\\u2C00-\\u2FEF\\u3001-\\uD7FF\\uF900-\\uFDCF\\uFDF0-\\uFFFD\\-.0-9\\u00B7\\u0300-\\u036F\\u203F-\\u2040]*$"), Ft = {}, It = {};
 	function Lt(e) {
-		return Me.call(It, e) ? !0 : Me.call(Ft, e) ? !1 : Pt.test(e) ? It[e] = !0 : (Ft[e] = !0, !1);
+		return Ne.call(It, e) ? !0 : Ne.call(Ft, e) ? !1 : Pt.test(e) ? It[e] = !0 : (Ft[e] = !0, !1);
 	}
 	var q = !1;
 	function Rt() {
@@ -1937,7 +1937,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		if (n.length !== r.length) return !1;
 		for (r = 0; r < n.length; r++) {
 			var i = n[r];
-			if (!Me.call(t, i) || !Nr(e[i], t[i])) return !1;
+			if (!Ne.call(t, i) || !Nr(e[i], t[i])) return !1;
 		}
 		return !0;
 	}
@@ -2108,7 +2108,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		var r = e.alternate;
 		r !== null && (r.lanes |= n);
 		for (var i = !1, a = e.return; a !== null;) a.childLanes |= n, r = a.alternate, r !== null && (r.childLanes |= n), a.tag === 22 && (e = a.stateNode, e === null || e._visibility & 1 || (i = !0)), e = a, a = a.return;
-		return e.tag === 3 ? (a = e.stateNode, i && t !== null && (i = 31 - Ke(n), e = a.hiddenUpdates, r = e[i], r === null ? e[i] = [t] : r.push(t), t.lane = n | 536870912), a) : null;
+		return e.tag === 3 ? (a = e.stateNode, i && t !== null && (i = 31 - qe(n), e = a.hiddenUpdates, r = e[i], r === null ? e[i] = [t] : r.push(t), t.lane = n | 536870912), a) : null;
 	}
 	function xi(e) {
 		if (50 < Dd) throw Dd = 0, Od = null, Error(s(185));
@@ -2143,7 +2143,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function Oi(e, t, n, r, i, a) {
 		var o = 0;
 		if (r = e, typeof r == "function") Ti(r) && (o = 1);
-		else if (typeof r == "string") o = qm(e, n, Ce.current) ? 26 : e === "html" || e === "head" || e === "body" ? 27 : 5;
+		else if (typeof r == "string") o = qm(e, n, we.current) ? 26 : e === "html" || e === "head" || e === "body" ? 27 : 5;
 		else e: switch (r) {
 			case fe: return e = wi(31, n, t, i), e.elementType = fe, e.lanes = a, e;
 			case re: return ki(n.children, i, a, t);
@@ -2206,13 +2206,13 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			return n === void 0 ? (t = {
 				value: e,
 				source: t,
-				stack: je(t)
+				stack: Me(t)
 			}, Ni.set(e, t), t) : n;
 		}
 		return {
 			value: e,
 			source: t,
-			stack: je(t)
+			stack: Me(t)
 		};
 	}
 	var Fi = [], Ii = 0, Li = null, Ri = 0, zi = [], Bi = 0, Vi = null, Hi = 1, Ui = "";
@@ -2223,12 +2223,12 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		zi[Bi++] = Hi, zi[Bi++] = Ui, zi[Bi++] = Vi, Vi = e;
 		var r = Hi;
 		e = Ui;
-		var i = 32 - Ke(r) - 1;
+		var i = 32 - qe(r) - 1;
 		r &= ~(1 << i), n += 1;
-		var a = 32 - Ke(t) + i;
+		var a = 32 - qe(t) + i;
 		if (30 < a) {
 			var o = i - i % 5;
-			a = (r & (1 << o) - 1).toString(32), r >>= o, i -= o, Hi = 1 << 32 - Ke(t) + i | n << i | r, Ui = a + e;
+			a = (r & (1 << o) - 1).toString(32), r >>= o, i -= o, Hi = 1 << 32 - qe(t) + i | n << i | r, Ui = a + e;
 		} else Hi = 1 << a | n << i | r, Ui = e;
 	}
 	function Ki(e) {
@@ -2320,10 +2320,10 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	var sa = Se(null), ca = null, la = null;
 	function ua(e, t, n) {
-		F(sa, t._currentValue), t._currentValue = n;
+		P(sa, t._currentValue), t._currentValue = n;
 	}
 	function da(e) {
-		e._currentValue = sa.current, P(sa);
+		e._currentValue = sa.current, Ce(sa);
 	}
 	function fa(e, t, n) {
 		for (; e !== null;) {
@@ -2381,7 +2381,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 					var c = i.type;
 					Nr(i.pendingProps.value, o.value) || (e === null ? e = [c] : e.push(c));
 				}
-			} else if (i === R.current) {
+			} else if (i === L.current) {
 				if (o = i.alternate, o === null) throw Error(s(387));
 				o.memoizedState.memoizedState !== i.memoizedState.memoizedState && (e === null ? e = [sh] : e.push(sh));
 			}
@@ -2506,7 +2506,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	var Ia = M.S;
 	M.S = function(e, t) {
-		if (pd = U(), typeof t == "object" && t && typeof t.then == "function" && Na(e, t), Da !== null) for (var n = yf; n !== null;) Ea(n, Da), n = n.next;
+		if (pd = H(), typeof t == "object" && t && typeof t.then == "function" && Na(e, t), Da !== null) for (var n = yf; n !== null;) Ea(n, Da), n = n.next;
 		if (n = e.types, n !== null) {
 			for (var r = yf; r !== null;) Ea(r, n), r = r.next;
 			if (ja !== 0) {
@@ -2525,7 +2525,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		return e === null ? Xu.pooledCache : e;
 	}
 	function za(e, t) {
-		t === null ? F(La, La.current) : F(La, t.pool);
+		t === null ? P(La, La.current) : P(La, t.pool);
 	}
 	function Ba() {
 		var e = Ra();
@@ -2826,7 +2826,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function uo(e, t, n) {
 		if (t = t.updateQueue, t !== null && (t = t.shared, n & 4194048)) {
 			var r = t.lanes;
-			r &= e.pendingLanes, n |= r, t.lanes = n, ct(e, n);
+			r &= e.pendingLanes, n |= r, t.lanes = n, lt(e, n);
 		}
 	}
 	function fo(e, t) {
@@ -2933,37 +2933,37 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	var vo = Se(null), yo = Se(0);
 	function bo(e, t) {
-		e = nd, F(yo, e), F(vo, t), nd = e | t.baseLanes;
+		e = nd, P(yo, e), P(vo, t), nd = e | t.baseLanes;
 	}
 	function xo() {
-		F(yo, nd), F(vo, vo.current);
+		P(yo, nd), P(vo, vo.current);
 	}
 	function So() {
-		nd = yo.current, P(vo), P(yo);
+		nd = yo.current, Ce(vo), Ce(yo);
 	}
 	var Co = Se(null), wo = null;
 	function To(e) {
 		var t = e.alternate;
-		F(Ao, Ao.current & 1), F(Co, e), wo === null && (t === null || vo.current !== null || t.memoizedState !== null) && (wo = e);
+		P(Ao, Ao.current & 1), P(Co, e), wo === null && (t === null || vo.current !== null || t.memoizedState !== null) && (wo = e);
 	}
 	function Eo(e) {
-		F(Ao, Ao.current), F(Co, e), wo === null && (wo = e);
+		P(Ao, Ao.current), P(Co, e), wo === null && (wo = e);
 	}
 	function Do(e) {
-		e.tag === 22 ? (F(Ao, Ao.current), F(Co, e), wo === null && (wo = e)) : Oo();
+		e.tag === 22 ? (P(Ao, Ao.current), P(Co, e), wo === null && (wo = e)) : Oo();
 	}
 	function Oo() {
-		F(Ao, Ao.current), F(Co, Co.current);
+		P(Ao, Ao.current), P(Co, Co.current);
 	}
 	function ko(e) {
-		P(Co), wo === e && (wo = null), P(Ao);
+		Ce(Co), wo === e && (wo = null), Ce(Ao);
 	}
 	var Ao = Se(0);
 	function jo(e, t) {
-		F(Co, Co.current), F(Ao, t);
+		P(Co, Co.current), P(Ao, t);
 	}
 	function Mo(e) {
-		P(Ao), P(Co), wo === e && (wo = null);
+		Ce(Ao), Ce(Co), wo === e && (wo = null);
 	}
 	function No(e) {
 		for (var t = e; t !== null;) {
@@ -3228,11 +3228,11 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		if (typeof e == "function") {
 			var n = e;
 			if (e = n(), zo) {
-				W(!0);
+				U(!0);
 				try {
 					n();
 				} finally {
-					W(!1);
+					U(!1);
 				}
 			}
 		}
@@ -3469,11 +3469,11 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		var r = n.memoizedState;
 		if (t !== null && Go(t, r[1])) return r[0];
 		if (r = e(), zo) {
-			W(!0);
+			U(!0);
 			try {
 				e();
 			} finally {
-				W(!1);
+				U(!1);
 			}
 		}
 		return n.memoizedState = [r, t], r;
@@ -3628,7 +3628,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function sc(e, t, n) {
 		if (n & 4194048) {
 			var r = t.lanes;
-			r &= e.pendingLanes, n |= r, t.lanes = n, ct(e, n);
+			r &= e.pendingLanes, n |= r, t.lanes = n, lt(e, n);
 		}
 	}
 	var cc = {
@@ -3678,11 +3678,11 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			t = t === void 0 ? null : t;
 			var r = e();
 			if (zo) {
-				W(!0);
+				U(!0);
 				try {
 					e();
 				} finally {
-					W(!1);
+					U(!1);
 				}
 			}
 			return n.memoizedState = [r, t], r;
@@ -3692,11 +3692,11 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			if (n !== void 0) {
 				var i = n(t);
 				if (zo) {
-					W(!0);
+					U(!0);
 					try {
 						n(t);
 					} finally {
-						W(!1);
+						U(!1);
 					}
 				}
 			} else i = t;
@@ -3745,7 +3745,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			var e = $o(), t = Xu.identifierPrefix;
 			if (J) {
 				var n = Ui, r = Hi;
-				n = (r & ~(1 << 32 - Ke(r) - 1)).toString(32) + n, t = "_" + t + "R_" + n, n = Bo++, 0 < n && (t += "H" + n.toString(32)), t += "_";
+				n = (r & ~(1 << 32 - qe(r) - 1)).toString(32) + n, t = "_" + t + "R_" + n, n = Bo++, 0 < n && (t += "H" + n.toString(32)), t += "_";
 			} else n = Uo++, t = "_" + t + "r_" + n.toString(32) + "_";
 			return e.memoizedState = t;
 		},
@@ -4080,7 +4080,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 				else throw Error(s(558));
 			} else if (Dc || ma(e, t, n, !1), i = (n & e.childLanes) !== 0, Dc || i) {
 				if (vo.current === null) {
-					if (r = Xu, r !== null && (o = lt(r, n), o !== 0 && o !== a.retryLane)) throw a.retryLane = o, yi(e, o), Md(r, e, o), Ec;
+					if (r = Xu, r !== null && (o = G(r, n), o !== 0 && o !== a.retryLane)) throw a.retryLane = o, yi(e, o), Md(r, e, o), Ec;
 					Wd();
 				}
 				t = Ic(e, t, n);
@@ -4211,7 +4211,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		}
 		if (Dc || ma(e, t, c, !1), r = (c & e.childLanes) !== 0, Dc || r) {
 			if (vo.current !== null) return Yc(e, t, c);
-			if (r = Xu, r !== null && (i = lt(r, c), i !== 0 && i !== o.retryLane)) throw o.retryLane = i, yi(e, i), Md(r, e, i), Ec;
+			if (r = Xu, r !== null && (i = G(r, c), i !== 0 && i !== o.retryLane)) throw o.retryLane = i, yi(e, i), Md(r, e, i), Ec;
 			return om(a) || Wd(), Yc(e, t, c);
 		}
 		return om(a) ? (t.flags |= 192, t.child = e.child, null) : (e = o.treeContext, Xi = lm(a.nextSibling), Yi = t, J = !0, Zi = null, Qi = !1, e !== null && Ji(t, e), t = qc(t, i.children), t.flags |= 0x8001000, t);
@@ -4314,14 +4314,14 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function al(e, t, n) {
 		switch (t.tag) {
 			case 3:
-				we(t, t.stateNode.containerInfo), ua(t, Ca, e.memoizedState.cache), ia();
+				Te(t, t.stateNode.containerInfo), ua(t, Ca, e.memoizedState.cache), ia();
 				break;
 			case 27:
 			case 5:
-				B(t);
+				z(t);
 				break;
 			case 4:
-				we(t, t.stateNode.containerInfo);
+				Te(t, t.stateNode.containerInfo);
 				break;
 			case 10:
 				ua(t, t.type, t.memoizedProps.value);
@@ -4389,7 +4389,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			case 1: return r = t.type, i = gc(r, t.pendingProps), Vc(e, t, r, i, n);
 			case 3:
 				e: {
-					if (we(t, t.stateNode.containerInfo), e === null) throw Error(s(387));
+					if (Te(t, t.stateNode.containerInfo), e === null) throw Error(s(387));
 					r = t.pendingProps;
 					var a = t.memoizedState;
 					i = a.element, so(e, t), ho(t, r, null, n);
@@ -4418,12 +4418,12 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 					t = t.child;
 				}
 				return t;
-			case 26: return Rc(e, t), e === null ? (n = Nm(t.type, null, t.pendingProps, null)) ? t.memoizedState = n : J || (t.stateNode = fp(t.type, t.pendingProps, L.current, t)) : t.memoizedState = Nm(t.type, e.memoizedProps, t.pendingProps, e.memoizedState), null;
-			case 27: return B(t), e === null && J && (r = t.stateNode = hm(t.type, t.pendingProps, L.current), Yi = t, Qi = !0, i = Xi, Sp(t.type) ? (um = i, Xi = lm(r.firstChild)) : Xi = i), Oc(e, t, t.pendingProps.children, n), Rc(e, t), e === null && (t.flags |= 4194304), t.child;
-			case 5: return e === null && J && ((i = r = Xi) && (r = rm(r, t.type, t.pendingProps, Qi), r === null ? i = !1 : (t.stateNode = r, Yi = t, Xi = lm(r.firstChild), Qi = !1, i = !0)), i || ea(t)), B(t), i = t.type, a = t.pendingProps, o = e === null ? null : e.memoizedProps, r = a.children, pp(i, a) ? r = null : o !== null && pp(i, o) && (t.flags |= 32), t.memoizedState !== null && (i = Ko(e, t, Yo, null, null, n), sh._currentValue = i), Rc(e, t), Oc(e, t, r, n), t.child;
+			case 26: return Rc(e, t), e === null ? (n = Nm(t.type, null, t.pendingProps, null)) ? t.memoizedState = n : J || (t.stateNode = fp(t.type, t.pendingProps, I.current, t)) : t.memoizedState = Nm(t.type, e.memoizedProps, t.pendingProps, e.memoizedState), null;
+			case 27: return z(t), e === null && J && (r = t.stateNode = hm(t.type, t.pendingProps, I.current), Yi = t, Qi = !0, i = Xi, Sp(t.type) ? (um = i, Xi = lm(r.firstChild)) : Xi = i), Oc(e, t, t.pendingProps.children, n), Rc(e, t), e === null && (t.flags |= 4194304), t.child;
+			case 5: return e === null && J && ((i = r = Xi) && (r = rm(r, t.type, t.pendingProps, Qi), r === null ? i = !1 : (t.stateNode = r, Yi = t, Xi = lm(r.firstChild), Qi = !1, i = !0)), i || ea(t)), z(t), i = t.type, a = t.pendingProps, o = e === null ? null : e.memoizedProps, r = a.children, pp(i, a) ? r = null : o !== null && pp(i, o) && (t.flags |= 32), t.memoizedState !== null && (i = Ko(e, t, Yo, null, null, n), sh._currentValue = i), Rc(e, t), Oc(e, t, r, n), t.child;
 			case 6: return e === null && J && ((e = n = Xi) && (n = im(n, t.pendingProps, Qi), n === null ? e = !1 : (t.stateNode = n, Yi = t, Xi = null, e = !0)), e || ea(t)), null;
 			case 13: return Kc(e, t, n);
-			case 4: return we(t, t.stateNode.containerInfo), r = t.pendingProps, e === null ? t.child = ro(t, null, r, n) : Oc(e, t, r, n), t.child;
+			case 4: return Te(t, t.stateNode.containerInfo), r = t.pendingProps, e === null ? t.child = ro(t, null, r, n) : Oc(e, t, r, n), t.child;
 			case 11: return kc(e, t, t.type, t.pendingProps, n);
 			case 7: return r = t.pendingProps, Rc(e, t), Oc(e, t, r, n), t.child;
 			case 8:
@@ -4473,7 +4473,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		}
 	}
 	function ul(e, t) {
-		t !== null && (e.flags |= 4), e.flags & 16384 && (t = e.tag === 22 ? 536870912 : rt(), e.lanes |= t, cd |= t);
+		t !== null && (e.flags |= 4), e.flags & 16384 && (t = e.tag === 22 ? 536870912 : it(), e.lanes |= t, cd |= t);
 	}
 	function dl(e, t) {
 		if (!J) switch (e.tailMode) {
@@ -4506,30 +4506,30 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			case 9:
 			case 14:
 			case 1: return fl(t), null;
-			case 3: return n = t.stateNode, r = null, e !== null && (r = e.memoizedState.cache), t.memoizedState.cache !== r && (t.flags |= 2048), da(Ca), z(), n.pendingContext && (n.context = n.pendingContext, n.pendingContext = null), (e === null || e.child === null) && (ra(t) ? sl(t) : e === null || e.memoizedState.isDehydrated && !(t.flags & 256) || (t.flags |= 1024, aa())), fl(t), null;
+			case 3: return n = t.stateNode, r = null, e !== null && (r = e.memoizedState.cache), t.memoizedState.cache !== r && (t.flags |= 2048), da(Ca), R(), n.pendingContext && (n.context = n.pendingContext, n.pendingContext = null), (e === null || e.child === null) && (ra(t) ? sl(t) : e === null || e.memoizedState.isDehydrated && !(t.flags & 256) || (t.flags |= 1024, aa())), fl(t), null;
 			case 26:
 				var i = t.type, a = t.memoizedState;
 				return e === null ? (sl(t), a === null ? (fl(t), cl(t, i, null, r, n)) : (fl(t), ll(t, a))) : a ? a === e.memoizedState ? (fl(t), t.flags &= -16777217) : (sl(t), fl(t), ll(t, a)) : (e = e.memoizedProps, e !== r && sl(t), fl(t), cl(t, i, e, r, n)), null;
 			case 27:
-				if (Te(t), n = L.current, i = t.type, e !== null && t.stateNode != null) e.memoizedProps !== r && sl(t);
+				if (Ee(t), n = I.current, i = t.type, e !== null && t.stateNode != null) e.memoizedProps !== r && sl(t);
 				else {
 					if (!r) {
 						if (t.stateNode === null) throw Error(s(166));
 						return fl(t), t.subtreeFlags &= -33554433, null;
 					}
-					e = Ce.current, ra(t) ? ta(t, e) : (e = hm(i, r, n), t.stateNode = e, sl(t));
+					e = we.current, ra(t) ? ta(t, e) : (e = hm(i, r, n), t.stateNode = e, sl(t));
 				}
 				return fl(t), t.subtreeFlags &= -33554433, null;
 			case 5:
-				if (Te(t), i = t.type, e !== null && t.stateNode != null) e.memoizedProps !== r && sl(t);
+				if (Ee(t), i = t.type, e !== null && t.stateNode != null) e.memoizedProps !== r && sl(t);
 				else {
 					if (!r) {
 						if (t.stateNode === null) throw Error(s(166));
 						return fl(t), t.subtreeFlags &= -33554433, null;
 					}
-					if (a = Ce.current, ra(t)) ta(t, a);
+					if (a = we.current, ra(t)) ta(t, a);
 					else {
-						var o = lp(L.current);
+						var o = lp(I.current);
 						switch (a) {
 							case 1:
 								a = o.createElementNS("http://www.w3.org/2000/svg", i);
@@ -4587,7 +4587,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 				if (e && t.stateNode != null) e.memoizedProps !== r && sl(t);
 				else {
 					if (typeof r != "string" && t.stateNode === null) throw Error(s(166));
-					if (e = L.current, ra(t)) {
+					if (e = I.current, ra(t)) {
 						if (e = t.stateNode, n = t.memoizedProps, r = null, i = Yi, i !== null) switch (i.tag) {
 							case 27:
 							case 5: r = i.memoizedProps;
@@ -4623,7 +4623,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 					if (!i) return t.flags & 256 ? (ko(t), t) : (ko(t), null);
 				}
 				return ko(t), t.flags & 128 ? (t.lanes = n, t) : (n = r !== null, e = e !== null && e.memoizedState !== null, n && (r = t.child, i = null, r.alternate !== null && r.alternate.memoizedState !== null && r.alternate.memoizedState.cachePool !== null && (i = r.alternate.memoizedState.cachePool.pool), a = null, r.memoizedState !== null && r.memoizedState.cachePool !== null && (a = r.memoizedState.cachePool.pool), a !== i && (r.flags |= 2048)), n !== e && n && (t.child.flags |= 8192), ul(t, t.updateQueue), fl(t), null);
-			case 4: return z(), e === null && Uf(t.stateNode.containerInfo), t.flags |= 67108864, fl(t), null;
+			case 4: return R(), e === null && Uf(t.stateNode.containerInfo), t.flags |= 67108864, fl(t), null;
 			case 10: return da(t.type), fl(t), null;
 			case 19:
 				if (Mo(t), r = t.memoizedState, r === null) return fl(t), null;
@@ -4637,13 +4637,13 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 							}
 							e = e.sibling;
 						}
-						r.tail !== null && U() > md && (t.flags |= 128, i = !0, dl(r, !1), t.lanes = 4194304);
+						r.tail !== null && H() > md && (t.flags |= 128, i = !0, dl(r, !1), t.lanes = 4194304);
 					}
 				} else {
 					if (!i) {
 						if (e = No(a), e !== null) {
 							if (t.flags |= 128, i = !0, e = e.updateQueue, t.updateQueue = e, ul(t, e), dl(r, !0), r.tail === null && r.tailMode !== "collapsed" && r.tailMode !== "visible" && !a.alternate && !J) return fl(t), null;
-						} else 2 * U() - r.renderingStartTime > md && n !== 536870912 && (t.flags |= 128, i = !0, dl(r, !1), t.lanes = 4194304);
+						} else 2 * H() - r.renderingStartTime > md && n !== 536870912 && (t.flags |= 128, i = !0, dl(r, !1), t.lanes = 4194304);
 					}
 					r.isBackwards ? (a.sibling = t.child, t.child = a) : (e = r.last, e === null ? t.child = a : e.sibling = a, r.last = a);
 				}
@@ -4659,11 +4659,11 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 						}
 						n = !0;
 					}
-					return r.rendering = e, r.tail = e.sibling, r.renderingStartTime = U(), e.sibling = null, a = Ao.current, a = i ? a & 1 | 2 : a & 1, r.tailMode === "visible" || r.tailMode === "collapsed" || !n || J ? jo(t, a) : (n = a, F(Co, t), F(Ao, n), wo === null && (wo = t)), J && Wi(t, r.treeForkCount), e;
+					return r.rendering = e, r.tail = e.sibling, r.renderingStartTime = H(), e.sibling = null, a = Ao.current, a = i ? a & 1 | 2 : a & 1, r.tailMode === "visible" || r.tailMode === "collapsed" || !n || J ? jo(t, a) : (n = a, P(Co, t), P(Ao, n), wo === null && (wo = t)), J && Wi(t, r.treeForkCount), e;
 				}
 				return fl(t), null;
 			case 22:
-			case 23: return ko(t), So(), r = t.memoizedState !== null, e === null ? r && (t.flags |= 8192) : e.memoizedState !== null !== r && (t.flags |= 8192), r ? n & 536870912 && !(t.flags & 128) && (fl(t), t.subtreeFlags & 6 && (t.flags |= 8192)) : fl(t), n = t.updateQueue, n !== null && ul(t, n.retryQueue), n = null, e !== null && e.memoizedState !== null && e.memoizedState.cachePool !== null && (n = e.memoizedState.cachePool.pool), r = null, t.memoizedState !== null && t.memoizedState.cachePool !== null && (r = t.memoizedState.cachePool.pool), r !== n && (t.flags |= 2048), e !== null && P(La), null;
+			case 23: return ko(t), So(), r = t.memoizedState !== null, e === null ? r && (t.flags |= 8192) : e.memoizedState !== null !== r && (t.flags |= 8192), r ? n & 536870912 && !(t.flags & 128) && (fl(t), t.subtreeFlags & 6 && (t.flags |= 8192)) : fl(t), n = t.updateQueue, n !== null && ul(t, n.retryQueue), n = null, e !== null && e.memoizedState !== null && e.memoizedState.cachePool !== null && (n = e.memoizedState.cachePool.pool), r = null, t.memoizedState !== null && t.memoizedState.cachePool !== null && (r = t.memoizedState.cachePool.pool), r !== n && (t.flags |= 2048), e !== null && Ce(La), null;
 			case 24: return n = null, e !== null && (n = e.memoizedState.cache), t.memoizedState.cache !== n && (t.flags |= 2048), da(Ca), fl(t), null;
 			case 25: return null;
 			case 30: return t.flags |= 33554432, fl(t), null;
@@ -4673,10 +4673,10 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function ml(e, t) {
 		switch (qi(t), t.tag) {
 			case 1: return e = t.flags, e & 65536 ? (t.flags = e & -65537 | 128, t) : null;
-			case 3: return da(Ca), z(), e = t.flags, e & 65536 && !(e & 128) ? (t.flags = e & -65537 | 128, t) : null;
+			case 3: return da(Ca), R(), e = t.flags, e & 65536 && !(e & 128) ? (t.flags = e & -65537 | 128, t) : null;
 			case 26:
 			case 27:
-			case 5: return Te(t), null;
+			case 5: return Ee(t), null;
 			case 31:
 				if (t.memoizedState !== null) {
 					if (ko(t), t.alternate === null) throw Error(s(340));
@@ -4690,10 +4690,10 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 				}
 				return e = t.flags, e & 65536 ? (t.flags = e & -65537 | 128, t) : null;
 			case 19: return Mo(t), e = t.flags, e & 65536 ? (t.flags = e & -65537 | 128, e = t.memoizedState, e !== null && (e.rendering = null, e.tail = null), t.flags |= 4, t) : null;
-			case 4: return z(), null;
+			case 4: return R(), null;
 			case 10: return da(t.type), null;
 			case 22:
-			case 23: return ko(t), So(), e !== null && P(La), e = t.flags, e & 65536 ? (t.flags = e & -65537 | 128, t) : null;
+			case 23: return ko(t), So(), e !== null && Ce(La), e = t.flags, e & 65536 ? (t.flags = e & -65537 | 128, t) : null;
 			case 24: return da(Ca), null;
 			default: return null;
 		}
@@ -4701,15 +4701,15 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function hl(e, t) {
 		switch (qi(t), t.tag) {
 			case 3:
-				da(Ca), z();
+				da(Ca), R();
 				break;
 			case 26:
 			case 27:
 			case 5:
-				Te(t);
+				Ee(t);
 				break;
 			case 4:
-				z();
+				R();
 				break;
 			case 31:
 				t.memoizedState !== null && ko(t);
@@ -4725,7 +4725,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 				break;
 			case 22:
 			case 23:
-				ko(t), So(), e !== null && P(La);
+				ko(t), So(), e !== null && Ce(La);
 				break;
 			case 24: da(Ca);
 		}
@@ -5309,8 +5309,8 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		for (n = n.child; n !== null;) yu(e, t, n), n = n.sibling;
 	}
 	function yu(e, t, n) {
-		if (Ge && typeof Ge.onCommitFiberUnmount == "function") try {
-			Ge.onCommitFiberUnmount(We, n);
+		if (Ke && typeof Ke.onCommitFiberUnmount == "function") try {
+			Ke.onCommitFiberUnmount(Ge, n);
 		} catch {}
 		switch (n.tag) {
 			case 26:
@@ -5533,7 +5533,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 				wu(t, e, n), Du(e), i & 4 && (t = e.updateQueue, t !== null && (e.updateQueue = null, Cu(e, t)));
 				break;
 			case 13:
-				wu(t, e, n), Du(e), e.child.flags & 8192 && e.memoizedState !== null != (r !== null && r.memoizedState !== null) && (fd = U()), i & 4 && (t = e.updateQueue, t !== null && (e.updateQueue = null, Cu(e, t)));
+				wu(t, e, n), Du(e), e.child.flags & 8192 && e.memoizedState !== null != (r !== null && r.memoizedState !== null) && (fd = H()), i & 4 && (t = e.updateQueue, t !== null && (e.updateQueue = null, Cu(e, t)));
 				break;
 			case 22:
 				a = e.memoizedState !== null, o = r !== null && r.memoizedState !== null;
@@ -5992,8 +5992,8 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	function Ad() {
 		if (sd === 0) {
 			if (!(Q & 536870912) || J) {
-				var e = Xe;
-				Xe <<= 1, !(Xe & 3932160) && (Xe = 262144), sd = e;
+				var e = Ze;
+				Ze <<= 1, !(Ze & 3932160) && (Ze = 262144), sd = e;
 			} else sd = 536870912;
 		}
 		return e = Co.current, e !== null && (e.flags |= 32), sd;
@@ -6005,11 +6005,11 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		}
 	}
 	function Md(e, t, n) {
-		(e === Xu && (Zu === 2 || Zu === 9) || e.cancelPendingCommit !== null) && (zd(e, 0), Id(e, Q, sd, !1)), at(e, n), X & 2 && e === Xu || (e === Xu && (!(X & 2) && (ad |= n), rd === 4 && Id(e, Q, sd, !1)), Tf(e));
+		(e === Xu && (Zu === 2 || Zu === 9) || e.cancelPendingCommit !== null) && (zd(e, 0), Id(e, Q, sd, !1)), ot(e, n), X & 2 && e === Xu || (e === Xu && (!(X & 2) && (ad |= n), rd === 4 && Id(e, Q, sd, !1)), Tf(e));
 	}
 	function Nd(e, t, n) {
 		if (X & 6) throw Error(s(327));
-		var r = !n && !(t & 127) && (t & e.expiredLanes) === 0 || et(e, t), i = r ? qd(e, t) : Gd(e, t, !0), a = r;
+		var r = !n && !(t & 127) && (t & e.expiredLanes) === 0 || tt(e, t), i = r ? qd(e, t) : Gd(e, t, !0), a = r;
 		do {
 			if (i === 0) {
 				ed && !r && Id(e, t, 0, !1);
@@ -6057,8 +6057,8 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 						case 5: break;
 						default: throw Error(s(329));
 					}
-					if ((t & 62914560) === t && (i = fd + 300 - U(), 10 < i)) {
-						if (Id(r, t, sd, !$u), $e(r, 0, !0) !== 0) break e;
+					if ((t & 62914560) === t && (i = fd + 300 - H(), 10 < i)) {
+						if (Id(r, t, sd, !$u), et(r, 0, !0) !== 0) break e;
 						bd = t, r.timeoutHandle = gp(Pd.bind(null, r, n, ud, hd, dd, t, sd, ad, cd, $u, a, "Throttled", -0, 0), i);
 						break e;
 					}
@@ -6081,7 +6081,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			waitingForImages: !0,
 			waitingForViewTransition: !1,
 			unsuspend: un
-		}, Fl = null, Hu(t, a, d), h && (m = d, h = e.containerInfo, h = (h.nodeType === 9 ? h : h.ownerDocument).__reactViewTransition, h != null && (m.count++, m.waitingForViewTransition = !0, m = nh.bind(m), h.finished.then(m, m))), m = (a & 62914560) === a ? fd - U() : (a & 4194048) === a ? pd - U() : 0, m = eh(d, m), m !== null) ? (bd = a, e.cancelPendingCommit = m(ef.bind(null, e, t, a, n, r, i, o, s, c, l, u, d, null, f, p)), Id(e, a, o, !l)) : ef(e, t, a, n, r, i, o, s, c, l, u, d);
+		}, Fl = null, Hu(t, a, d), h && (m = d, h = e.containerInfo, h = (h.nodeType === 9 ? h : h.ownerDocument).__reactViewTransition, h != null && (m.count++, m.waitingForViewTransition = !0, m = nh.bind(m), h.finished.then(m, m))), m = (a & 62914560) === a ? fd - H() : (a & 4194048) === a ? pd - H() : 0, m = eh(d, m), m !== null) ? (bd = a, e.cancelPendingCommit = m(ef.bind(null, e, t, a, n, r, i, o, s, c, l, u, d, null, f, p)), Id(e, a, o, !l)) : ef(e, t, a, n, r, i, o, s, c, l, u, d);
 	}
 	function Fd(e) {
 		for (var t = e;;) {
@@ -6108,12 +6108,12 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		return !0;
 	}
 	function Id(e, t, n, r) {
-		t = tt(e, t), t &= ~od, t &= ~ad, e.suspendedLanes |= t, e.pingedLanes &= ~t, r && (e.warmLanes |= t), r = e.expirationTimes;
+		t = nt(e, t), t &= ~od, t &= ~ad, e.suspendedLanes |= t, e.pingedLanes &= ~t, r && (e.warmLanes |= t), r = e.expirationTimes;
 		for (var i = t; 0 < i;) {
-			var a = 31 - Ke(i), o = 1 << a;
+			var a = 31 - qe(i), o = 1 << a;
 			r[a] = -1, i &= ~o;
 		}
-		n !== 0 && st(e, n, t);
+		n !== 0 && ct(e, n, t);
 	}
 	function Ld() {
 		return X & 6 ? !0 : (Ef(0, !1), !1);
@@ -6128,7 +6128,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	function zd(e, t) {
 		var n = e.timeoutHandle;
-		return n !== -1 && (e.timeoutHandle = -1, _p(n)), n = e.cancelPendingCommit, n !== null && (e.cancelPendingCommit = null, n()), bd = 0, Rd(), Xu = e, Z = n = Ei(e.current, null), Q = t, Zu = 0, Qu = null, $u = !1, ed = et(e, t), td = !1, cd = sd = od = ad = id = rd = 0, ud = ld = null, dd = !1, nd = tt(e, t), gi(), n;
+		return n !== -1 && (e.timeoutHandle = -1, _p(n)), n = e.cancelPendingCommit, n !== null && (e.cancelPendingCommit = null, n()), bd = 0, Rd(), Xu = e, Z = n = Ei(e.current, null), Q = t, Zu = 0, Qu = null, $u = !1, ed = tt(e, t), td = !1, cd = sd = od = ad = id = rd = 0, ud = ld = null, dd = !1, nd = nt(e, t), gi(), n;
 	}
 	function Bd(e, t) {
 		Y = null, M.H = cc, t === Va || t === Ua ? (t = Ya(), Zu = 3) : t === Ha ? (t = Ya(), Zu = 4) : Zu = t === Ec ? 8 : typeof t == "object" && t && typeof t.then == "function" ? 6 : 1, Qu = t, Z === null && (rd = 1, bc(e, Pi(t, e.current)));
@@ -6191,7 +6191,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		var n = X;
 		X |= 2;
 		var r = Hd(), i = Ud();
-		Xu !== e || Q !== t ? (hd = null, md = U() + 500, zd(e, t)) : ed = et(e, t);
+		Xu !== e || Q !== t ? (hd = null, md = H() + 500, zd(e, t)) : ed = tt(e, t);
 		e: do
 			try {
 				if (Zu !== 0 && Z !== null) {
@@ -6258,7 +6258,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		return la = ca = null, M.H = r, M.A = i, X = n, Z === null ? (Xu = null, Q = 0, gi(), rd) : 0;
 	}
 	function Jd() {
-		for (; Z !== null && !Pe();) Yd(Z);
+		for (; Z !== null && !Fe();) Yd(Z);
 	}
 	function Yd(e) {
 		var t = ol(e.alternate, e, nd);
@@ -6346,7 +6346,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	function tf(e, t, n, r, i, a, o) {
 		var s = t.lanes | t.childLanes;
-		if (xd = s, s |= hi, ot(e, n, s, r, i, a), Td = null, (n & 335544064) === n ? (Ed = Oa(e), r = 10262) : (Ed = null, r = 10256), (t.subtreeFlags & r) !== 0 || (t.flags & r) !== 0 ? (e.callbackNode = null, e.callbackPriority = 0, vf(ze, function() {
+		if (xd = s, s |= hi, st(e, n, s, r, i, a), Td = null, (n & 335544064) === n ? (Ed = Oa(e), r = 10262) : (Ed = null, r = 10256), (t.subtreeFlags & r) !== 0 || (t.flags & r) !== 0 ? (e.callbackNode = null, e.callbackPriority = 0, vf(Be, function() {
 			return uf(), null;
 		})) : (e.callbackNode = null, e.callbackPriority = 0), Pl = !1, r = !!(t.flags & 13878), t.subtreeFlags & 13878 || r) {
 			r = M.T, M.T = null, i = N.p, N.p = 2, a = X, X |= 4;
@@ -6435,10 +6435,10 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		if (_d === 4 || _d === 3) {
 			_d = 0;
 			var e = wd;
-			wd = null, Fe();
+			wd = null, Ie();
 			var t = vd, n = yd, r = bd, i = Cd, a = (r & 335544064) === r ? 10262 : 10256;
-			if ((n.subtreeFlags & a) !== 0 || (n.flags & a) !== 0 ? _d = 5 : (_d = 0, yd = vd = null, cf(t, t.pendingLanes)), a = t.pendingLanes, a === 0 && (gd = null), K(r), n = n.stateNode, Ge && typeof Ge.onCommitFiberRoot == "function") try {
-				Ge.onCommitFiberRoot(We, n, void 0, (n.current.flags & 128) == 128);
+			if ((n.subtreeFlags & a) !== 0 || (n.flags & a) !== 0 ? _d = 5 : (_d = 0, yd = vd = null, cf(t, t.pendingLanes)), a = t.pendingLanes, a === 0 && (gd = null), K(r), n = n.stateNode, Ke && typeof Ke.onCommitFiberRoot == "function") try {
+				Ke.onCommitFiberRoot(Ge, n, void 0, (n.current.flags & 128) == 128);
 			} catch {}
 			if (i !== null) {
 				n = M.T, a = N.p, N.p = 2, M.T = null;
@@ -6471,8 +6471,8 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			var a = vd, o = bd;
 			if (_d = 0, yd = vd = null, bd = 0, X & 6) throw Error(s(331));
 			var c = X;
-			if (X |= 4, Gu(a.current), Lu(a, a.current, o, n), X = c, Ef(0, !1), Ge && typeof Ge.onPostCommitFiberRoot == "function") try {
-				Ge.onPostCommitFiberRoot(We, a);
+			if (X |= 4, Gu(a.current), Lu(a, a.current, o, n), X = c, Ef(0, !1), Ke && typeof Ke.onPostCommitFiberRoot == "function") try {
+				Ke.onPostCommitFiberRoot(Ge, a);
 			} catch {}
 			return !0;
 		} finally {
@@ -6480,7 +6480,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		}
 	}
 	function df(e, t, n) {
-		t = Pi(n, t), t = Sc(e.stateNode, t, 2), e = lo(e, t, 2), e !== null && (at(e, 2), Tf(e));
+		t = Pi(n, t), t = Sc(e.stateNode, t, 2), e = lo(e, t, 2), e !== null && (ot(e, 2), Tf(e));
 	}
 	function ff(e, t, n) {
 		if (e.tag === 3) df(e, e, n);
@@ -6492,7 +6492,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			if (t.tag === 1) {
 				var r = t.stateNode;
 				if (typeof t.type.getDerivedStateFromError == "function" || typeof r.componentDidCatch == "function" && (gd === null || !gd.has(r))) {
-					e = Pi(n, e), n = Cc(2), r = lo(t, n, 2), r !== null && (wc(n, r, t, e), at(r, 2), Tf(r));
+					e = Pi(n, e), n = Cc(2), r = lo(t, n, 2), r !== null && (wc(n, r, t, e), ot(r, 2), Tf(r));
 					break;
 				}
 			}
@@ -6510,10 +6510,10 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	function mf(e, t, n) {
 		var r = e.pingCache;
-		r !== null && r.delete(t), e.pingedLanes |= e.suspendedLanes & n, e.warmLanes &= ~n, Xu === e && (Q & n) === n && (rd === 4 || rd === 3 && (Q & 62914560) === Q && 300 > U() - fd ? X & 2 ? od |= n : zd(e, 0) : od |= n, cd === Q && (cd = 0)), Tf(e);
+		r !== null && r.delete(t), e.pingedLanes |= e.suspendedLanes & n, e.warmLanes &= ~n, Xu === e && (Q & n) === n && (rd === 4 || rd === 3 && (Q & 62914560) === Q && 300 > H() - fd ? X & 2 ? od |= n : zd(e, 0) : od |= n, cd === Q && (cd = 0)), Tf(e);
 	}
 	function hf(e, t) {
-		t === 0 && (t = rt()), e = yi(e, t), e !== null && (at(e, t), Tf(e));
+		t === 0 && (t = it()), e = yi(e, t), e !== null && (ot(e, t), Tf(e));
 	}
 	function gf(e) {
 		var t = e.memoizedState, n = 0;
@@ -6538,7 +6538,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		r !== null && r.delete(t), hf(e, n);
 	}
 	function vf(e, t) {
-		return Ne(e, t);
+		return Pe(e, t);
 	}
 	var yf = null, bf = null, xf = !1, Sf = !1, Cf = !1, wf = 0;
 	function Tf(e) {
@@ -6555,10 +6555,10 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 							if (i === 0) var a = 0;
 							else {
 								var o = r.suspendedLanes, s = r.pingedLanes;
-								a = (1 << 31 - Ke(42 | e) + 1) - 1, a &= i & ~(o & ~s), a = a & 0xc000095 ? a & 0xc000095 | 1 : a ? a | 2 : 0;
+								a = (1 << 31 - qe(42 | e) + 1) - 1, a &= i & ~(o & ~s), a = a & 0xc000095 ? a & 0xc000095 | 1 : a ? a | 2 : 0;
 							}
 							a !== 0 && (n = !0, jf(r, a));
-						} else a = Q, a = $e(r, r === Xu ? a : 0, r.cancelPendingCommit !== null || r.timeoutHandle !== -1), !(a & 3) || et(r, a) || (n = !0, jf(r, a));
+						} else a = Q, a = et(r, r === Xu ? a : 0, r.cancelPendingCommit !== null || r.timeoutHandle !== -1), !(a & 3) || tt(r, a) || (n = !0, jf(r, a));
 					}
 					r = r.next;
 				}
@@ -6573,7 +6573,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		Sf = xf = !1;
 		var e = 0;
 		wf !== 0 && hp() && (e = wf);
-		for (var t = U(), n = null, r = yf; r !== null;) {
+		for (var t = H(), n = null, r = yf; r !== null;) {
 			var i = r.next, a = kf(r, t);
 			a === 0 ? (r.next = null, n === null ? yf = i : n.next = i, i === null && (bf = n)) : (n = r, (e !== 0 || a & 3) && (Sf = !0)), r = i;
 		}
@@ -6581,35 +6581,35 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	function kf(e, t) {
 		for (var n = e.suspendedLanes, r = e.pingedLanes, i = e.expirationTimes, a = e.pendingLanes & -62914561; 0 < a;) {
-			var o = 31 - Ke(a), s = 1 << o, c = i[o];
-			c === -1 ? ((s & n) === 0 || (s & r) !== 0) && (i[o] = nt(s, t)) : c <= t && (e.expiredLanes |= s), a &= ~s;
+			var o = 31 - qe(a), s = 1 << o, c = i[o];
+			c === -1 ? ((s & n) === 0 || (s & r) !== 0) && (i[o] = rt(s, t)) : c <= t && (e.expiredLanes |= s), a &= ~s;
 		}
-		if (t = Xu, n = Q, n = $e(e, e === t ? n : 0, e.cancelPendingCommit !== null || e.timeoutHandle !== -1), r = e.callbackNode, n === 0 || e === t && (Zu === 2 || Zu === 9) || e.cancelPendingCommit !== null) return r !== null && r !== null && H(r), e.callbackNode = null, e.callbackPriority = 0;
-		if (!(n & 3) || et(e, n)) {
+		if (t = Xu, n = Q, n = et(e, e === t ? n : 0, e.cancelPendingCommit !== null || e.timeoutHandle !== -1), r = e.callbackNode, n === 0 || e === t && (Zu === 2 || Zu === 9) || e.cancelPendingCommit !== null) return r !== null && r !== null && V(r), e.callbackNode = null, e.callbackPriority = 0;
+		if (!(n & 3) || tt(e, n)) {
 			if (t = n & -n, t === e.callbackPriority) return t;
-			switch (r !== null && H(r), K(n)) {
+			switch (r !== null && V(r), K(n)) {
 				case 2:
 				case 8:
-					n = Re;
-					break;
-				case 32:
 					n = ze;
 					break;
-				case 268435456:
-					n = Ve;
+				case 32:
+					n = Be;
 					break;
-				default: n = ze;
+				case 268435456:
+					n = He;
+					break;
+				default: n = Be;
 			}
-			return r = Af.bind(null, e), n = Ne(n, r), e.callbackPriority = t, e.callbackNode = n, t;
+			return r = Af.bind(null, e), n = Pe(n, r), e.callbackPriority = t, e.callbackNode = n, t;
 		}
-		return r !== null && r !== null && H(r), e.callbackPriority = 2, e.callbackNode = null, 2;
+		return r !== null && r !== null && V(r), e.callbackPriority = 2, e.callbackNode = null, 2;
 	}
 	function Af(e, t) {
 		if (_d !== 0 && _d !== 5) return e.callbackNode = null, e.callbackPriority = 0, null;
 		var n = e.callbackNode;
 		if (lf() && e.callbackNode !== n) return null;
 		var r = Q;
-		return r = $e(e, e === Xu ? r : 0, e.cancelPendingCommit !== null || e.timeoutHandle !== -1), r === 0 ? null : (Nd(e, r, t), kf(e, U()), e.callbackNode != null && e.callbackNode === n ? Af.bind(null, e) : null);
+		return r = et(e, e === Xu ? r : 0, e.cancelPendingCommit !== null || e.timeoutHandle !== -1), r === 0 ? null : (Nd(e, r, t), kf(e, H()), e.callbackNode != null && e.callbackNode === n ? Af.bind(null, e) : null);
 	}
 	function jf(e, t) {
 		if (lf()) return null;
@@ -6617,13 +6617,13 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	}
 	function Mf() {
 		bp(function() {
-			X & 6 ? Ne(Le, Df) : Of();
+			X & 6 ? Pe(Re, Df) : Of();
 		});
 	}
 	function Nf() {
 		if (wf === 0) {
 			var e = ja;
-			e === 0 && (e = Ye, Ye <<= 1, !(Ye & 261888) && (Ye = 256)), wf = e;
+			e === 0 && (e = Xe, Xe <<= 1, !(Xe & 261888) && (Xe = 256)), wf = e;
 		}
 		return wf;
 	}
@@ -8292,7 +8292,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		}
 	}
 	function Nm(e, t, n, r) {
-		var i = (i = L.current) ? bm(i) : null;
+		var i = (i = I.current) ? bm(i) : null;
 		if (!i) throw Error(s(446));
 		switch (e) {
 			case "meta":
@@ -8550,7 +8550,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 		_threadCount: 0
 	};
 	function ch(e, t, n, r, i, a, o, s, c) {
-		this.tag = 1, this.containerInfo = e, this.pingCache = this.current = this.pendingChildren = null, this.timeoutHandle = -1, this.callbackNode = this.next = this.pendingContext = this.context = this.cancelPendingCommit = null, this.callbackPriority = 0, this.expirationTimes = it(-1), this.entangledLanes = this.shellSuspendCounter = this.errorRecoveryDisabledLanes = this.expiredLanes = this.warmLanes = this.pingedLanes = this.suspendedLanes = this.pendingLanes = 0, this.entanglements = it(0), this.hiddenUpdates = it(null), this.identifierPrefix = r, this.onUncaughtError = i, this.onCaughtError = a, this.onRecoverableError = o, this.pooledCache = null, this.pooledCacheLanes = 0, this.formState = c, this.transitionTypes = null, this.incompleteTransitions = /* @__PURE__ */ new Map();
+		this.tag = 1, this.containerInfo = e, this.pingCache = this.current = this.pendingChildren = null, this.timeoutHandle = -1, this.callbackNode = this.next = this.pendingContext = this.context = this.cancelPendingCommit = null, this.callbackPriority = 0, this.expirationTimes = at(-1), this.entangledLanes = this.shellSuspendCounter = this.errorRecoveryDisabledLanes = this.expiredLanes = this.warmLanes = this.pingedLanes = this.suspendedLanes = this.pendingLanes = 0, this.entanglements = at(0), this.hiddenUpdates = at(null), this.identifierPrefix = r, this.onUncaughtError = i, this.onCaughtError = a, this.onRecoverableError = o, this.pooledCache = null, this.pooledCacheLanes = 0, this.formState = c, this.transitionTypes = null, this.incompleteTransitions = /* @__PURE__ */ new Map();
 	}
 	function lh(e, t, n, r, i, a, o, s, c, l, u, d) {
 		return e = new ch(e, t, n, o, c, l, u, d, s), t = 1, !0 === a && (t |= 24), a = wi(3, null, null, t), e.current = a, a.stateNode = e, t = wa(), t.refCount++, e.pooledCache = t, t.refCount++, a.memoizedState = {
@@ -8620,14 +8620,14 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 					if (a !== null) switch (a.tag) {
 						case 3:
 							if (a = a.stateNode, a.current.memoizedState.isDehydrated) {
-								var o = Qe(a.pendingLanes);
+								var o = $e(a.pendingLanes);
 								if (o !== 0) {
 									var s = a;
 									for (s.pendingLanes |= 2, s.entangledLanes |= 2; o;) {
-										var c = 1 << 31 - Ke(o);
+										var c = 1 << 31 - qe(o);
 										s.entanglements[1] |= c, o &= ~c;
 									}
-									Tf(a), !(X & 6) && (md = U() + 500, Ef(0, !1));
+									Tf(a), !(X & 6) && (md = H() + 500, Ef(0, !1));
 								}
 							}
 							break;
@@ -8739,12 +8739,12 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 			case "mouseleave":
 			case "pointerenter":
 			case "pointerleave": return 8;
-			case "message": switch (Ie()) {
-				case Le: return 2;
-				case Re: return 8;
-				case ze:
-				case Be: return 32;
-				case Ve: return 268435456;
+			case "message": switch (Le()) {
+				case Re: return 2;
+				case ze: return 8;
+				case Be:
+				case Ve: return 32;
+				case He: return 268435456;
 				default: return 32;
 			}
 			default: return 32;
@@ -8965,7 +8965,7 @@ var e = (e, t) => () => (t || (e((t = { exports: {} }).exports, t, t.exports), e
 	if (typeof __REACT_DEVTOOLS_GLOBAL_HOOK__ < "u") {
 		var Jh = __REACT_DEVTOOLS_GLOBAL_HOOK__;
 		if (!Jh.isDisabled && Jh.supportsFiber) try {
-			We = Jh.inject(qh), Ge = Jh;
+			Ge = Jh.inject(qh), Ke = Jh;
 		} catch {}
 	}
 	e.createRoot = function(e, t) {
@@ -9530,7 +9530,7 @@ function Se(e, t, { omega: n, zeta: r }, i) {
 	let o = Math.max(1, Math.abs(t)), s = Math.abs(e.x - t) < 5e-4 * o && Math.abs(e.v) < .005 * o;
 	return s && (e.x = t, e.v = 0), !s;
 }
-var P = {
+var Ce = {
 	amount: 3.55,
 	stack: 3,
 	select: .45,
@@ -9547,7 +9547,7 @@ var P = {
 	coverUntil: .1,
 	coverFadeSpeed: 10,
 	halo: .35
-}, F = {
+}, P = {
 	line: 1,
 	band: .7,
 	depth: .58,
@@ -9566,24 +9566,24 @@ var P = {
 	bounce: .6,
 	tint: 1,
 	fade: 600
-}, Ce = {
-	...P,
+}, we = {
+	...Ce,
 	reach: .7,
 	spread: .7,
 	riseSpeed: 24,
 	coverUntil: .5
-}, I = {
+}, F = {
 	hold: .05,
 	riseSpeed: 90,
 	fadeSpeed: 11,
 	spreadSpeed: 10
-}, L = {
-	...P,
+}, I = {
+	...Ce,
 	stack: 3.5,
 	hold: .5
 };
-({ ...Ce }), L.stack, L.hold;
-var R = {
+({ ...we }), I.stack, I.hold;
+var L = {
 	on: !0,
 	strength: .3,
 	strengthDark: .16,
@@ -9594,7 +9594,7 @@ var R = {
 	rise: .24,
 	riseBounce: .2,
 	fade: .42
-}, we = {
+}, Te = {
 	press: {
 		omega: 16,
 		zeta: .6
@@ -9635,7 +9635,7 @@ var R = {
 		omega: 40,
 		zeta: .999
 	}
-}, z = {
+}, R = {
 	on: !0,
 	smallUntil: 72,
 	smallReach: 4,
@@ -9655,7 +9655,7 @@ var R = {
 	stretchMax: .12,
 	driftIn: 12,
 	driftOut: 10
-}, B = {
+}, z = {
 	on: !0,
 	reach: 1.2,
 	reachMin: 2,
@@ -9663,10 +9663,10 @@ var R = {
 	light: .07,
 	lightFade: 1
 };
-function Te(e) {
-	return B.on ? Math.min(Math.max(B.reach * e, B.reachMin), Math.max(B.reachMin, B.reachMax)) : 0;
+function Ee(e) {
+	return z.on ? Math.min(Math.max(z.reach * e, z.reachMin), Math.max(z.reachMin, z.reachMax)) : 0;
 }
-var Ee = {
+var De = {
 	wait: .117,
 	lead: .05,
 	stagger: .02,
@@ -9676,32 +9676,32 @@ var Ee = {
 	grownStep: .05,
 	overshoot: .06,
 	softness: .26
-}, De = /* @__PURE__ */ new WeakSet(), Oe = "[data-glass-tempo=quick]{--glass-swap-time:.25s;--glass-swap-ease:cubic-bezier(0.23,1,0.32,1);--glass-letter-time:.25s;--glass-letter-ease:cubic-bezier(0.23,1,0.32,1)}\n[data-glass-tempo=default]{--glass-swap-time:.38s;--glass-swap-ease:cubic-bezier(.2,.8,.2,1);--glass-letter-time:.4s;--glass-letter-ease:ease-out}";
-function ke(e, t, n = .55) {
+}, Oe = /* @__PURE__ */ new WeakSet(), ke = "[data-glass-tempo=quick]{--glass-swap-time:.25s;--glass-swap-ease:cubic-bezier(0.23,1,0.32,1);--glass-letter-time:.25s;--glass-letter-ease:cubic-bezier(0.23,1,0.32,1)}\n[data-glass-tempo=default]{--glass-swap-time:.38s;--glass-swap-ease:cubic-bezier(.2,.8,.2,1);--glass-letter-time:.4s;--glass-letter-ease:ease-out}";
+function Ae(e, t, n = .55) {
 	return t > 0 ? Math.sign(e) * t * (1 - 1 / (Math.abs(e) * n / t + 1)) : 0;
 }
-var Ae = (e, t, n) => e + (t - e) * n, V = (e, t = 0, n = 1) => Math.max(t, Math.min(n, e)), je = (e, t, n) => {
-	let r = V((n - e) / (t - e));
+var je = (e, t, n) => e + (t - e) * n, B = (e, t = 0, n = 1) => Math.max(t, Math.min(n, e)), Me = (e, t, n) => {
+	let r = B((n - e) / (t - e));
 	return r * r * (3 - 2 * r);
-}, Me = (e, t, n) => [
-	Ae(e[0], t[0], n),
-	Ae(e[1], t[1], n),
-	Ae(e[2], t[2], n)
-], Ne = (e) => `rgb(${Math.round(e[0] * 255)} ${Math.round(e[1] * 255)} ${Math.round(e[2] * 255)})`, H = (e) => !!e && e !== "transparent" && !/rgba\(.*,\s*0\)$/.test(e) && !/\/\s*0\)$/.test(e);
-function Pe(e) {
+}, Ne = (e, t, n) => [
+	je(e[0], t[0], n),
+	je(e[1], t[1], n),
+	je(e[2], t[2], n)
+], Pe = (e) => `rgb(${Math.round(e[0] * 255)} ${Math.round(e[1] * 255)} ${Math.round(e[2] * 255)})`, V = (e) => !!e && e !== "transparent" && !/rgba\(.*,\s*0\)$/.test(e) && !/\/\s*0\)$/.test(e);
+function Fe(e) {
 	for (let t = e; t; t = t.parentElement) {
 		let e = getComputedStyle(t).backgroundColor;
-		if (H(e)) return e;
+		if (V(e)) return e;
 	}
 	return getComputedStyle(document.documentElement).colorScheme.includes("dark") ? "black" : "white";
 }
-var Fe = [
+var Ie = [
 	"uDrops[0]",
 	"uDrops[1]",
 	"uDrops[2]",
 	"uDrops[3]"
-], U = "#version 300 es\nin vec2 a;\nvoid main() { gl_Position = vec4(a, 0.0, 1.0); }\n", Ie = "#version 300 es\nprecision highp float;\nuniform sampler2D uWas, uNext;\nuniform vec4 uMix;\nout vec4 o;\nvoid main() {\n  vec2 st = gl_FragCoord.xy / vec2(textureSize(uNext, 0)) + uMix.xy;\n  o = mix(textureLod(uWas, st, 0.0), texelFetch(uNext, ivec2(gl_FragCoord.xy), 0), uMix.z);\n}\n", Le = "#version 300 es\nprecision highp float;\nuniform vec2 uSize, uCenter, uHalf, uLightDir, uRoom;\nuniform float uUnit, uDevicePx, uRadius, uBevel, uBodyX, uBand, uFieldRadius;\n// The body's four corners, where they differ (GlassLens.corners): top left, top right, bottom\n// right, bottom left. uCorners is their radius, uFieldCorners the radius the bend follows at each\n// (as uRadius and uFieldRadius, which all four equal on every other glass).\nuniform vec4 uCorners, uFieldCorners;\nuniform vec3 uDrop;\n// More droplets (GlassLens.droplets), four at most: centre, radius, bridge softness.\nuniform vec4 uDrops[4];\nuniform float uDropCount;\nuniform vec4 uBlob;\nuniform vec2 uBlobShape, uBlobNeck, uBlobFade;\nuniform float uRim, uCaustic, uInner, uTopRefl, uTopBase, uRimWidth, uFresnel;\nuniform float uShadow, uShadowSoft, uShadowOffset, uShadowFlush;\nuniform float uLightMix, uEdgeClear;\nuniform vec3 uSurface, uColor, uBorder;\nuniform float uBorderWidth, uBorderAlpha;\n// An outline (GlassLens.outline): its colour and opacity, and its width.\nuniform vec4 uOutline;\nuniform float uOutlineWidth;\nuniform sampler2D uBack, uFront;\nuniform float uTextured, uRefract, uMag, uDisp, uBlurCenter, uBlurEdge, uBlurShift, uFrost, uFrostBlur, uFrostMix;\nuniform float uFrostEdge, uSaturation, uBendCurve, uEdgeBand;\nuniform vec2 uRadial;\nuniform vec4 uBezel;\nuniform float uBezelShine;\nuniform vec4 uGlow;\nuniform vec2 uGlowHalo;\nuniform float uGlowBlob;\nuniform vec4 uLight;\nuniform vec4 uBlobMat;\nuniform vec4 uBlobLine;\nuniform vec4 uBlobLook;\n// The frost of large glass, worked out beforehand at a fraction of the size (FROST_PASS in the\n// engine). uFrostPass.x: 0 = no such picture, the frost is worked out here as ever; 1 = this draw\n// is that picture; 2 = this draw reads it. Then how many pixels one of its texels covers each\n// way, and 1 / (that x the picture's size), to find a pixel in it.\nuniform sampler2D uFrostPic;\nuniform vec4 uFrostPass;\n// How many halvings smaller the picture of the page was painted (BACK_SKIP in the engine): its\n// mip levels are read that many lower.\nuniform float uBackSkip;\nuniform float uCssPx;\nuniform sampler2D uAround;\nuniform vec4 uAroundBox;\nuniform float uAroundScale, uReach;\nuniform vec4 uMirror, uSeen;\nuniform vec2 uBounce;\nuniform float uFall, uSoft;\nuniform vec2 uUnder;\n// The glass this one melts into (COHESION), up to four, in this glass's design units. uNear: centre\n// (from the lens centre) and half size. uNearShape: corner radius, the radius its bend follows (as\n// uFieldRadius), the bridge's softness, bevel. What the two share across the bridge: uNearTint\n// (tint colour and how much of it covers clear glass, or the colour of tinted glass), uNearLine\n// (rim line colour and opacity), uNearLook (bend, 1 = clear, rim line width, cursor light angle),\n// uNearShade (shadow, its softness and offset, its design unit in this glass's), uNearMirror (as\n// uMirror.z, uReach and uSoft, and how much it mirrors, × this glass's) and the light of a press,\n// uNearGlow and uNearLight (as uGlow and uLight).\n// uNearPair: 1 = that glass's canvas lies over this one's; how joined the two are (0 = apart, 1 =\n// the bridge between them has some body: the light of a press on either fills both).\nuniform float uNearCount;\nuniform vec4 uNear[4], uNearShape[4], uNearTint[4], uNearLine[4], uNearLook[4], uNearShade[4], uNearMirror[4], uNearGlow[4], uNearLight[4];\nuniform vec2 uNearPair[4];\n// How far the light of a press runs into the glass it reaches before it has faded (× its half height).\nuniform float uNearFade;\nout vec4 outColor;\n\n// design units -> texture uv (textures are uploaded flipped: top row at v = 1)\nvec2 toUv(vec2 d) {\n  vec2 q = d * uUnit;\n  return clamp(vec2(q.x / uSize.x, 1.0 - q.y / uSize.y), vec2(0.0005), vec2(0.9995));\n}\nvec3 backdrop(vec2 st, float lod) {\n  vec4 c = textureLod(uBack, st, max(lod - uBackSkip, 0.0));\n  return c.rgb + (1.0 - c.a) * uSurface;\n}\n// What surrounds the glass (GlassLens.reflection), at a point of the canvas in design units and\n// blurred over spread. Where the picture is empty, or there is none, it is the surface colour.\nvec3 around(vec2 d, float spread) {\n  vec2 st = clamp((d - uAroundBox.xy) / uAroundBox.zw, vec2(0.002), vec2(0.998));\n  vec4 c = textureLod(uAround, vec2(st.x, 1.0 - st.y), log2(max(spread * uAroundScale, 1.0)));\n  return c.rgb + (1.0 - c.a) * uSurface;\n}\n// Frosted glass: the backdrop under a gaussian blur of deviation sigma (design units),\n// gathered from 32 taps on a golden-angle spiral out to 2.5 deviations. Each tap reads a\n// mip about as wide as the gap between taps, so the frost stays smooth while the backdrop moves.\nvec3 frosted(vec2 p, float sigma) {\n  float lod = max(log2(sigma * 0.8 * uUnit) - 0.5, 0.0);\n  vec3 sum = vec3(0.0);\n  float total = 0.0;\n  for (int i = 0; i < 32; i++) {\n    float f = float(i) + 0.5;\n    float r = sqrt(f / 32.0) * 2.5 * sigma;\n    float a = f * 2.39996323;\n    float w = exp(-0.5 * r * r / (sigma * sigma));\n    sum += backdrop(toUv(p + r * vec2(cos(a), sin(a))), lod) * w;\n    total += w;\n  }\n  return sum / total;\n}\n// The sharp bend: the backdrop at p pushed by bend, its colours split slightly.\nvec3 bent(vec2 p, vec2 bend, float split, float lod) {\n  return vec3(\n    backdrop(toUv(p + bend * (1.0 + split)), lod).r,\n    backdrop(toUv(p + bend), lod).g,\n    backdrop(toUv(p + bend * (1.0 - split)), lod).b);\n}\nfloat roundRect(vec2 p, vec2 b, float r) {\n  vec2 q = abs(p) - b + r;\n  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n}\n// The body: a rounded box with a radius of its own in each corner. (The four distances agree\n// where the quadrants meet: away from a corner, a rounded box does not depend on its radius.)\nfloat bodyRect(vec2 p, vec4 r) {\n  return roundRect(p, uHalf, p.x < 0.0 ? (p.y < 0.0 ? r.x : r.w) : (p.y < 0.0 ? r.y : r.z));\n}\nfloat melt(float a, float b, float k) {\n  float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);\n  return mix(a, b, h) - k * h * (1.0 - h);\n}\n// The glass shape: a pill body, smoothly unioned with a separating droplet.\nfloat bodyShape(vec2 p) {\n  float body = bodyRect(p - vec2(uBodyX, 0.0), uCorners);\n  if (uDrop.y > 0.0) {\n    float d = length(p - vec2(uDrop.x, 0.0)) - uDrop.y;\n    float k = max(uDrop.z, 1e-3);\n    float h = clamp(0.5 + 0.5 * (d - body) / k, 0.0, 1.0);\n    body = mix(d, body, h) - k * h * (1.0 - h);\n  }\n  // A row of droplets: each melts into the body and the droplets before it, so they leave as a chain.\n  for (int i = 0; i < 4; i++) {\n    if (float(i) >= uDropCount) break;\n    body = melt(length(p - uDrops[i].xy) - uDrops[i].z, body, max(uDrops[i].w, 1e-3));\n  }\n  return body;\n}\n// ...and with the optional second box (uBlobShape.y = its bridge softness, 0 = none).\nfloat blobSoft(vec2 p) {\n  float k = uBlobShape.y;\n  if (uBlobNeck.y > 0.0) {\n    float n = (p.x - uBlobNeck.x) / uBlobNeck.y;\n    // A peaked falloff: as the softness drops, the bridge thins into a thread before it breaks.\n    k *= exp(0.2 - sqrt(n * n + 0.04));\n  }\n  // On a small body the bridge belongs to the side that faces the second box: towards the far\n  // edge the softness fades out (uBlobFade: how much, and how far in), or it raises a ridge there.\n  if (uBlobFade.x > 0.0) {\n    float back = smoothstep(-uHalf.y, -uHalf.y + 2.0 * uHalf.y * max(uBlobFade.y, 0.01), p.y * sign(uBlob.y));\n    k *= mix(1.0, back, uBlobFade.x);\n  }\n  return max(k, 1e-3);\n}\n// The glass's own shape: the body, its droplet and its blob.\nfloat selfShape(vec2 p) {\n  float s = bodyShape(p);\n  if (uBlobShape.y <= 0.0) return s;\n  return melt(roundRect(p - uBlob.xy, uBlob.zw, uBlobShape.x), s, blobSoft(p));\n}\n// A glass this one melts into (COHESION): a rounded box.\nfloat nearBox(int i, vec2 p) {\n  return roundRect(p - uNear[i].xy, uNear[i].zw, uNearShape[i].x);\n}\n// The shape: its own, melted into every glass within reach.\nfloat shape(vec2 p) {\n  float s = selfShape(p);\n  for (int i = 0; i < 4; i++) {\n    if (float(i) >= uNearCount) break;\n    s = melt(nearBox(i, p), s, max(uNearShape[i].z, 1e-3));\n  }\n  return s;\n}\n// What casts the drop shadow: the body alone once a blob has a glass of its own.\nfloat caster(vec2 p) {\n  return uBlobShape.y > 0.0 && uBlobLine.z > 0.5 ? bodyShape(p) : shape(p);\n}\n// The body with corners at least as round as the bend is deep (see uBand in main).\nfloat field(vec2 p) {\n  float f = bodyRect(p - vec2(uBodyX, 0.0), uFieldCorners);\n  if (uBlobShape.y > 0.0) f = melt(roundRect(p - uBlob.xy, uBlob.zw, uBlobShape.x), f, blobSoft(p));\n  for (int i = 0; i < 4; i++) {\n    if (float(i) >= uNearCount) break;\n    f = melt(roundRect(p - uNear[i].xy, uNear[i].zw, uNearShape[i].y), f, max(uNearShape[i].z, 1e-3));\n  }\n  return f;\n}\n// The reference darkens linear colour; on sRGB values the same factor is k^(1/2.2).\nfloat dim(float k) { return pow(clamp(k, 0.0, 1.0), 1.0 / 2.2); }\nvec3 dim(vec3 k) { return pow(clamp(k, 0.0, 1.0), vec3(1.0 / 2.2)); }\nfloat height(vec2 p, float bevel) {\n  float t = pow(clamp(-shape(p) / bevel, 0.0, 1.0), 1.0 / 1.4);\n  return sqrt(1.0 - (1.0 - t) * (1.0 - t));\n}\n// Radial bend (the SVG card's): towards the centre, strongest at the rim, fading over the\n// half size. uRadial is the full bend per axis (design units); uEdgeBand / 0.35 = bendDepth.\nfloat radialRatio(float d) {\n  return clamp(1.0 - abs(d) / (min(uHalf.x, uHalf.y) * uEdgeBand / 0.35), 0.0, 1.0);\n}\n// d = shape(q): the caller has it already.\nvec2 radialBend(vec2 q, float d) {\n  vec2 c = q - vec2(uBodyX, 0.0);\n  float k = pow(radialRatio(d), uBendCurve) * smoothstep(1.5 * uCssPx, -0.5 * uCssPx, d);\n  return -c / max(length(c), 1e-4) * k * uRadial;\n}\n// Frost after the bend: every tap is bent on its own, and taps outside the glass are left\n// out (the SVG filter saw nothing beyond the card), so the rim keeps its colour.\nvec3 frostedRadial(vec2 q, float dq, float sigma) {\n  float lod = max(log2(sigma * 0.8 * uUnit) - 0.5, 0.0);\n  vec3 sum = vec3(0.0);\n  float total = 0.0;\n  for (int i = 0; i < 32; i++) {\n    float f = float(i) + 0.5;\n    float r = sqrt(f / 32.0) * 2.5 * sigma;\n    float a = f * 2.39996323;\n    vec2 t = q + r * vec2(cos(a), sin(a));\n    // One shape per tap: it masks the tap and bends it.\n    float dt = shape(t);\n    float w = exp(-0.5 * r * r / (sigma * sigma)) * step(dt, 0.0);\n    sum += backdrop(toUv(uCenter + t + radialBend(t, dt)), lod) * w;\n    total += w;\n  }\n  return total > 1e-4 ? sum / total : backdrop(toUv(uCenter + q + radialBend(q, dq)), lod);\n}\n// How much of the frost this deep in the glass is read from the picture (0 = worked out here).\n// Within four of the picture's texels of the rim it is worked out in full: it changes too fast\n// there for a smaller picture. The picture fades in over the inner half of that band.\nfloat frostDeep(float d) {\n  if (uFrostPass.x < 1.5) return 0.0;\n  float band = 4.0 * uFrostPass.y * uDevicePx;\n  return 1.0 - smoothstep(-band, -0.5 * band, d);\n}\nvec3 frostPicture() {\n  return texture(uFrostPic, gl_FragCoord.xy * uFrostPass.zw).rgb;\n}\n\nvoid main() {\n  // The frost's own pass draws one texel for every uFrostPass.y pixels each way, and a little\n  // past the rim, so that a pixel on the rim finds its neighbours in the picture.\n  bool pre = uFrostPass.x > 0.5 && uFrostPass.x < 1.5;\n  vec2 fc = pre ? gl_FragCoord.xy * uFrostPass.y : gl_FragCoord.xy;\n  float frostReach = pre ? 1.0 + 2.0 * uFrostPass.y * uDevicePx : 1.0;\n  vec2 px = vec2(fc.x, uSize.y - fc.y);\n  vec2 local = px / uUnit - uCenter;\n  float dist = shape(local);\n\n  // Melted into other glass (COHESION), both canvases draw one body: each its own side of the line\n  // where the two glasses are as near (side: how much nearer the nearest neighbour is here). What\n  // the look depends on is shared across the bridge: a neighbour takes r / (1 + Σ r) of it, none\n  // deep in this glass, half on that line, all of it deep in its own glass. Both canvases work out\n  // the same values on the line, so it does not show. Without neighbours, each is this glass's own.\n  float side = -1.0;\n  float share = 1.0;\n  float mine = dist;\n  float nearTotal = 1.0;\n  float nearT[4] = float[4](0.0, 0.0, 0.0, 0.0);\n  float nearD[4] = float[4](0.0, 0.0, 0.0, 0.0);\n  float scale = 1.0;\n  float bevel = uBevel;\n  float refract = uRefract;\n  float blurShift = uBlurShift;\n  float shadowAmount = uShadow;\n  float shadowSoft = uShadowSoft;\n  float shadowOffset = uShadowOffset;\n  float ny = local.y / uHalf.y;\n  float nx = (local.x - uBodyX) / uHalf.x;\n  float ly = local.y;\n  vec2 lightDir = uLightDir;\n  vec3 lineColor = uBorder;\n  float lineAlpha = step(1e-4, uBorderWidth) * uBorderAlpha;\n  float lineWidth = uBorderWidth;\n  vec3 mirrorShape = vec3(uMirror.z, uReach, uSoft);\n  float glowNear = 0.0;\n  float lightNear = 0.0;\n  float ownLight = 1.0;\n  if (uNearCount > 0.0) {\n    mine = selfShape(local);\n    float nearest = 1e9;\n    float sumScale = 1.0;\n    float sumBevel = uBevel;\n    float sumRefract = uRefract;\n    vec3 sumShadow = vec3(uShadow, uShadowSoft, uShadowOffset);\n    vec3 sumPlace = vec3(ny, nx, ly);\n    vec2 sumDir = uLightDir;\n    vec3 sumLine = uBorder * lineAlpha;\n    float sumAlpha = lineAlpha;\n    float sumWidth = uBorderWidth * lineAlpha;\n    vec3 sumMirror = mirrorShape;\n    float apartAll = 0.0;\n    float glowJoined = 0.0;\n    float lightJoined = 0.0;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      float d = nearBox(i, local);\n      nearD[i] = d;\n      nearest = min(nearest, d);\n      // How far this point has gone over to the neighbour: 0 to 1 across the bridge's softness.\n      float t = clamp(0.5 + (mine - d) / max(uNearShape[i].z, 1e-3), 0.0, 1.0);\n      nearT[i] = t;\n      float r = t / max(1.0 - t, 1e-4);\n      nearTotal += r;\n      vec4 n = uNear[i];\n      sumScale += r * uNearShade[i].w;\n      sumBevel += r * uNearShape[i].w;\n      sumRefract += r * uNearLook[i].x;\n      sumShadow += r * uNearShade[i].xyz;\n      sumPlace += r * vec3((local.y - n.y) / n.w, (local.x - n.x) / n.z, local.y - n.y);\n      sumDir += r * vec2(cos(uNearLook[i].w), sin(uNearLook[i].w));\n      float a = uNearLine[i].w;\n      sumLine += r * a * uNearLine[i].rgb;\n      sumAlpha += r * a;\n      sumWidth += r * a * uNearLook[i].z;\n      sumMirror += r * uNearMirror[i].xyz;\n      // The light of a press on either glass: shared like the rest while they are apart, and all of\n      // it everywhere once they are joined, so it runs on through the whole body.\n      // ...fading as it goes deeper into this glass from the line between them, as a reflection would.\n      float join = uNearPair[i].y * exp(-max(d - mine, 0.0) / max(uHalf.y * uNearFade, 0.5));\n      float apart = r * (1.0 - join);\n      apartAll += apart;\n      vec2 gd = (local - uNearGlow[i].xy) / max(uNearGlow[i].z, 1.0);\n      float glow = uNearGlow[i].w * exp(-dot(gd, gd));\n      float light = uNearLight[i].w * max(1.0 - length(local - uNearLight[i].xy) / max(uNearLight[i].z, 1e-3), 0.0);\n      glowNear += apart * glow;\n      lightNear += apart * light;\n      glowJoined += join * glow;\n      lightJoined += join * light;\n    }\n    side = mine - nearest;\n    share = clamp(0.5 - side / (4.0 * uDevicePx), 0.0, 1.0);\n    // Lengths built into the look (in design units) follow the shared design unit.\n    scale = sumScale / nearTotal;\n    bevel = sumBevel / nearTotal;\n    refract = sumRefract / nearTotal;\n    blurShift = uBlurShift + log2(max(scale, 1e-3));\n    shadowAmount = sumShadow.x / nearTotal;\n    shadowSoft = sumShadow.y / nearTotal;\n    shadowOffset = sumShadow.z / nearTotal;\n    ny = sumPlace.x / nearTotal;\n    nx = sumPlace.y / nearTotal;\n    ly = sumPlace.z / nearTotal;\n    if (dot(sumDir, sumDir) > 1e-6) lightDir = normalize(sumDir);\n    lineAlpha = sumAlpha / nearTotal;\n    if (sumAlpha > 1e-4) {\n      lineColor = sumLine / sumAlpha;\n      lineWidth = sumWidth / sumAlpha;\n    }\n    mirrorShape = sumMirror / nearTotal;\n    glowNear = glowNear / nearTotal + glowJoined;\n    lightNear = lightNear / nearTotal + lightJoined;\n    ownLight = 1.0 - apartAll / nearTotal;\n  }\n\n  // Drop shadow: tight + ambient, kept near the glass, faded before the canvas edge.\n  float vFade = smoothstep(-0.1, 0.9, ny) * 0.92 + 0.08;\n  // (uShadowFlush: the shadow is whole from the edge on, with no lighter band between it and the glass.)\n  float outside = mix(smoothstep(-4.0 * scale, 14.0 * scale, dist), 1.0, uShadowFlush);\n  float near = 1.0 - smoothstep(-6.0 * scale, shadowSoft, caster(local - vec2(0.0, shadowOffset)));\n  float far = 1.0 - smoothstep(-10.0 * scale, shadowSoft * 1.5, caster(local - vec2(0.0, shadowOffset * 1.6)));\n  // (uRoom: what the canvas keeps at its sides and top for the glass alone. The shadow ends before it.)\n  float border = min(min(px.x - uRoom.x, px.y - uRoom.y), min(uSize.x - px.x - uRoom.x, uSize.y - px.y));\n  float sh = clamp((near + far) * shadowAmount * vFade * outside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);\n  // One glass over the other, the upper one's shadow falls across the line between the two, onto\n  // the lower one's side, and the shared place (ny) there says \"above my middle: no shadow\": the\n  // shadow would stop at the line. So stacked glasses each cast their own shadow whole, on both\n  // sides of the line, as two that have not melted do (see share below). stacked: 0 for glasses\n  // side by side, where nothing of this is done, to 1 for one right over the other.\n  float stacked = 0.0;\n  if (uNearCount > 0.0) {\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      vec4 n = uNear[i];\n      float gapX = abs(n.x - uBodyX) - uHalf.x - n.z;\n      float gapY = abs(n.y) - uHalf.y - n.w;\n      stacked = max(stacked, smoothstep(0.0, 1.0, (gapY - gapX) / max(min(uHalf.y, n.w), 1e-3)));\n    }\n    if (stacked > 0.0) {\n      bool alone = uBlobShape.y > 0.0 && uBlobLine.z > 0.5;\n      vec2 nearAt = local - vec2(0.0, uShadowOffset);\n      vec2 farAt = local - vec2(0.0, uShadowOffset * 1.6);\n      float ownNear = 1.0 - smoothstep(-6.0, uShadowSoft, alone ? bodyShape(nearAt) : selfShape(nearAt));\n      float ownFar = 1.0 - smoothstep(-10.0, uShadowSoft * 1.5, alone ? bodyShape(farAt) : selfShape(farAt));\n      float ownFade = smoothstep(-0.1, 0.9, local.y / uHalf.y) * 0.92 + 0.08;\n      float ownOutside = mix(smoothstep(-4.0, 14.0, mine), 1.0, uShadowFlush);\n      float own = clamp((ownNear + ownFar) * uShadow * ownFade * ownOutside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);\n      sh = mix(sh, own, stacked);\n    }\n  }\n  vec4 outsideCol = vec4(0.0, 0.0, 0.0, 1.0 - dim(1.0 - sh));\n\n  // Glow (see below): its strength here. It stays inside the glass unless a halo is asked for\n  // (uGlowHalo: 1 = around the body, 2 = around the blob; and how much).\n  float glowAt = 0.0;\n  if (uGlow.w > 0.0) {\n    vec2 gd = (local - uGlow.xy) / max(uGlow.z, 1.0);\n    glowAt = uGlow.w * exp(-dot(gd, gd));\n    if (uGlowHalo.x > 0.5) {\n      // Past that edge it brightens the page the same way: the page's own colour at its\n      // brightest, laid over just thick enough to lift the surface colour to L^(1 / (1 + halo)).\n      float edgeDist = uGlowHalo.x > 1.5 ? roundRect(local - uBlob.xy, uBlob.zw, uBlobShape.x) : bodyRect(local - vec2(uBodyX, 0.0), uCorners);\n      float halo = glowAt * uGlowHalo.y * exp(-max(edgeDist, 0.0) / 28.0) * smoothstep(0.0, 14.0, border);\n      float pageL = max(dot(uSurface, vec3(0.2126, 0.7152, 0.0722)), 1e-4);\n      float pageMax = max(max(uSurface.r, uSurface.g), uSurface.b);\n      float cover = clamp((pow(pageL, 1.0 / (1.0 + halo)) / pageL - 1.0) * pageMax / max(1.0 - pageMax, 1e-3), 0.0, 1.0);\n      outsideCol = vec4(uSurface / max(pageMax, 1e-3) * cover, cover + outsideCol.a * (1.0 - cover));\n    }\n  }\n\n  // Outside the glass the shadow (and the halo) is the whole pixel: about half of every canvas\n  // stops here, before the bevel, the bend and the light are worked out.\n  float aa = max(fwidth(dist), 1e-4);\n  float mask = 1.0 - smoothstep(-aa, aa, dist);\n  // Past the line, the neighbour's own canvas draws the body: here only this glass's share of the\n  // shadow the two cast together. Along the line the two canvases cross-fade over a few px: the\n  // one beneath draws its glass a little past the line, and the one above fades in over it, so\n  // what little the two pictures differ by (each blurs its own picture of the page) does not show\n  // as a line. cover: how much of the glass this canvas draws here.\n  float cover = 1.0;\n  if (uNearCount > 0.0) {\n    // (Stacked, each casts its own shadow on both sides: see stacked above.)\n    outsideCol *= stacked > 0.0 ? mix(share, 1.0, stacked) : share;\n    float fade = 4.0 * uCssPx;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      float s = mine - nearD[i];\n      if (uNearPair[i].x > 0.5) cover *= step(s, fade + 2.0 * uDevicePx);\n      else cover *= smoothstep(fade, -fade, s);\n    }\n    if (cover <= 0.0 && !pre) {\n      outColor = outsideCol * (1.0 - mask);\n      return;\n    }\n  }\n  if (mask <= 0.0 && !pre) {\n    outColor = outsideCol;\n    return;\n  }\n\n  // The lighting belongs to the body. A melted blob takes none of it (no reflection, inner\n  // shading, rim light or caustic): its face stays flat, and the light fades out where it begins.\n  float lit = 1.0;\n  if (uBlobShape.y > 0.0) lit = 1.0 - smoothstep(-2.0, 8.0, bodyRect(local - vec2(uBodyX, 0.0), uCorners));\n  // A blob with a glass of its own: its tint, frost and bend take over where the light leaves.\n  float own = (1.0 - lit) * uBlobLine.z;\n  float frostCover = mix(uFrost, uBlobMat.x, own);\n  float frostBlur = mix(uFrostBlur, uBlobMat.y, own);\n  float bendCurve = mix(uBendCurve, uBlobMat.z, own);\n  float edgeBand = mix(uEdgeBand, uBlobMat.w, own);\n\n  // Surface normal from the bevel height field.\n  float e = 1.25 * scale;\n  float h = height(local, bevel);\n  vec2 grad = vec2(height(local + vec2(e, 0.0), bevel) - h, height(local + vec2(0.0, e), bevel) - h) / e;\n  vec3 normal = normalize(vec3(-grad * 42.0 * scale, 1.0));\n  float depth = clamp(1.0 - h, 0.0, 1.0);\n  float edge = 1.0 - smoothstep(0.0, bevel * edgeBand, -dist);\n  vec2 dir = normalize(vec2(shape(local + vec2(e, 0.0)) - dist, shape(local + vec2(0.0, e)) - dist) + 1e-6);\n\n  vec3 glass;\n  if (uTextured > 0.5 && uBezel.x > 0.0) {\n    // Bezel bend (Glisse's optics, MIT). uBezel: the bevel's width, the pull at the very edge\n    // (design units), the zoom, and how far apart the colours are read along the pull.\n    // The way in from the rim turns smoothly round each corner: that of a shape whose corners\n    // are at least as round as the bevel is wide (the field; see uFieldRadius).\n    float fd = field(local);\n    vec2 way = normalize(vec2(field(local + vec2(e, 0.0)) - fd, field(local + vec2(0.0, e)) - fd) + 1e-6);\n    float x = clamp(-dist / uBezel.x, 0.0, 1.0);\n    float pull = uBezel.y * (1.0 - sqrt((2.0 - x) * x));\n    vec2 middle = uCenter + vec2(uBodyX, 0.0);\n    vec2 base = middle + (local - vec2(uBodyX, 0.0)) / uBezel.z - way * pull;\n    vec2 spread = way * pull * uBezel.w;\n    // (Read apart by under a fifth of a device px, the colours are one reading.)\n    bool split = dot(spread, spread) * uUnit * uUnit >= 0.04;\n    if (frostBlur > 0.0 && dist < frostReach) {\n      // Frosted: each colour gathers its own patch, where the weight of its readings lies.\n      // (Deep in large glass it is read from the frost's own picture, as on every other bend.)\n      float deep = frostDeep(dist);\n      vec3 frost = deep > 0.0 ? frostPicture() : vec3(0.0);\n      if (deep < 1.0) {\n        vec3 here = split\n          ? vec3(frosted(base + spread * 0.7778, frostBlur).r, frosted(base, frostBlur).g, frosted(base - spread * 0.7778, frostBlur).b)\n          : frosted(base, frostBlur);\n        frost = mix(here, frost, deep);\n      }\n      if (pre) {\n        outColor = vec4(frost, 1.0);\n        return;\n      }\n      glass = frost;\n    } else if (split) {\n      // Seven readings along the bend: red weighted to the far end, blue to the near, green\n      // between, each as soft as the readings are apart, so the colours run into each other.\n      float wide = max(log2(max(length(spread) * uUnit / 3.0, 1.0)), 0.0);\n      vec3 a = backdrop(toUv(base + spread), wide);\n      vec3 b = backdrop(toUv(base + spread * 0.6667), wide);\n      vec3 c = backdrop(toUv(base + spread * 0.3333), wide);\n      vec3 d = backdrop(toUv(base), wide);\n      vec3 f = backdrop(toUv(base - spread * 0.3333), wide);\n      vec3 g = backdrop(toUv(base - spread * 0.6667), wide);\n      vec3 k = backdrop(toUv(base - spread), wide);\n      glass = vec3(\n        (a.r + b.r * 0.6667 + c.r * 0.3333) * 0.5,\n        (b.g * 0.3333 + c.g * 0.6667 + d.g + f.g * 0.6667 + g.g * 0.3333) / 3.0,\n        (f.b * 0.3333 + g.b * 0.6667 + k.b) * 0.5);\n    } else {\n      glass = backdrop(toUv(base), 0.0);\n    }\n    if (uSaturation != 1.0) glass = max(mix(vec3(dot(glass, vec3(0.2126, 0.7152, 0.0722))), glass, uSaturation), 0.0);\n  } else if (uTextured > 0.5 && (uRadial.x > 0.0 || uRadial.y > 0.0)) {\n    // Radial bend, then frost: the old SVG card's rim.\n    float ratio = radialRatio(dist);\n    float sharpLod = max(uBlurShift, 0.0);\n    if (uFrostBlur > 0.0 && dist < frostReach) {\n      float deep = frostDeep(dist);\n      vec3 frost = deep > 0.0 ? frostPicture() : vec3(0.0);\n      if (deep < 1.0) frost = mix(frostedRadial(local, dist, uFrostBlur * mix(1.0, uFrostEdge, pow(ratio, 1.3))), frost, deep);\n      if (pre) {\n        outColor = vec4(frost, 1.0);\n        return;\n      }\n      glass = uFrostMix < 1.0 ? mix(bent(uCenter + local, radialBend(local, dist), uDisp * 0.35, sharpLod), frost, uFrostMix) : frost;\n    } else {\n      glass = bent(uCenter + local, radialBend(local, dist), uDisp * 0.35, sharpLod);\n    }\n    if (uSaturation != 1.0) glass = max(mix(vec3(dot(glass, vec3(0.2126, 0.7152, 0.0722))), glass, uSaturation), 0.0);\n  } else if (uTextured > 0.5) {\n    // Refraction: magnify the middle, bend inwards at the rim, split colours slightly.\n    // A lens with square corners (uBand > 0) bends deeper than its corner radius. The\n    // bend then follows a shape whose corners are at least that round: on the real\n    // shape its direction would break along the diagonals. Mask and light keep the real shape.\n    float bendEdge = edge;\n    vec2 bendDir = dir;\n    if (uBand > 0.0) {\n      float fd = field(local);\n      bendDir = normalize(vec2(field(local + vec2(e, 0.0)) - fd, field(local + vec2(0.0, e)) - fd) + 1e-6);\n      bendEdge = 1.0 - smoothstep(0.0, uBand, -fd);\n    }\n    vec2 magnified = local / (uMag * h + 1.0);\n    vec2 bend = -bendDir * refract * pow(bendEdge, bendCurve);\n    float split = uDisp * 0.35 * (1.0 - own);\n    float lod = max(mix(uBlurCenter, uBlurEdge, pow(bendEdge, 1.3)) + blurShift, 0.0);\n    vec2 at = uCenter + magnified;\n    if (frostBlur > 0.0 && dist < frostReach) {\n      // Frosted (inside the glass only: outside, nothing of it shows). The frost hides the\n      // colour split, so one bent point is enough; uFrostMix lets the sharp bend show through.\n      float deep = frostDeep(dist);\n      vec3 frost = deep > 0.0 ? frostPicture() : vec3(0.0);\n      if (deep < 1.0) frost = mix(frosted(at + bend, frostBlur * mix(1.0, uFrostEdge, pow(bendEdge, 1.3))), frost, deep);\n      if (pre) {\n        outColor = vec4(frost, 1.0);\n        return;\n      }\n      glass = uFrostMix < 1.0 ? mix(bent(at, bend, split, lod), frost, uFrostMix) : frost;\n    } else {\n      glass = bent(at, bend, split, lod);\n    }\n    // Vibrancy: what shows through, more (or less) saturated; a blob's own glass has its own.\n    float vivid = mix(uSaturation, uBlobLook.w, own);\n    if (vivid != 1.0) glass = max(mix(vec3(dot(glass, vec3(0.2126, 0.7152, 0.0722))), glass, vivid), 0.0);\n  } else {\n    // Tinted glass: its own colour in the middle, thinning towards the rim.\n    glass = mix(uSurface, uColor, 1.0 - edge * uEdgeClear);\n  }\n\n  // (The frost's own pass ends here: where there is no frost, its picture is empty.)\n  if (pre) {\n    outColor = vec4(0.0);\n    return;\n  }\n\n  // Top reflection.\n  float top = ((1.0 - smoothstep(-0.05, 0.75, ny)) * (1.0 - nx * 0.12) * uTopRefl * 0.6 + uTopBase) * lit;\n  vec3 topDim = dim(1.0 - vec3(1.0, 1.0, 0.72) * top);\n  glass *= topDim;\n  vec3 seenThrough = glass;\n\n  // Frosted resting state: a still lens is the flat highlight colour.\n  glass = mix(glass, mix(uColor, uBlobLook.rgb, own), frostCover * step(0.5, uTextured));\n  // Melted into a neighbour (COHESION), the glass turns into that one's tint or colour across the\n  // bridge. Clear glass beside tinted turns all the way by the line, for the tinted side cannot\n  // draw what lies behind: that one keeps its own look, and the clear side meets it there.\n  float mirrorShare = 1.0;\n  if (uNearCount > 0.0) {\n    vec3 sumLook = glass;\n    float sumW = 1.0;\n    float sumMirrors = 1.0;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      bool clearNear = uNearLook[i].y > 0.5;\n      float t = clearNear == (uTextured > 0.5) ? nearT[i] : (clearNear ? 0.0 : min(1.0, 2.0 * nearT[i]));\n      float w = t / max(1.0 - t, 1e-4);\n      vec3 look = clearNear ? mix(seenThrough, uNearTint[i].rgb, uNearTint[i].a) : mix(uSurface, uNearTint[i].rgb, 1.0 - edge * uEdgeClear) * topDim;\n      sumLook += w * look;\n      sumW += w;\n      sumMirrors += w * uNearMirror[i].w;\n    }\n    glass = sumLook / sumW;\n    // What it mirrors is shared the same way: towards tinted glass, which mirrors nothing, it fades\n    // out. Each canvas mirrors its own picture of the surroundings, so the mirror fades out across\n    // the bridge too, to nothing on the line: the middle of one body mirrors nothing anyway.\n    mirrorShare = sumMirrors / sumW;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      mirrorShare *= 1.0 - 4.0 * nearT[i] * (1.0 - nearT[i]);\n    }\n  }\n\n  // Inner shading: just inside the rim, a wide band on the left, a deep ring.\n  float up = clamp(-dir.y, 0.0, 1.0);\n  float right = clamp(dir.x, 0.0, 1.0);\n  float left = clamp(-dir.x, 0.0, 1.0);\n  float down = clamp(dir.y, 0.0, 1.0);\n  float inner = uInner * lit;\n  float innerBand = smoothstep(bevel * -0.19, bevel * -0.024, dist);\n  glass *= dim(1.0 - innerBand * (up + left * 0.6 + right * 0.3 + down * 0.15) * inner * 2.2);\n  float deepBand = smoothstep(bevel * -0.73, bevel * -0.13, dist);\n  glass *= dim(1.0 - deepBand * left * inner * 2.0);\n  float hx = (dist + bevel * 0.45) / (bevel * 0.26);\n  float ring = exp(-hx * hx);\n  glass *= dim(1.0 - ring * (right * 0.9 + up * 0.5 + left * 0.4 + down * 0.3) * inner * 1.5);\n\n  // Rim light + fresnel; leans a little towards the cursor when there is one.\n  float fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 6.0);\n  float rimW = max(uDevicePx * 1.1, scale) * uRimWidth;\n  float rimLine = 1.0 - smoothstep(0.0, rimW * 1.6, abs(dist + rimW * 1.8));\n  float fall = exp(-(ly / (30.0 * scale)) * (ly / (30.0 * scale)));\n  float studio = right * right * fall * 0.9 + down * down * 0.2 + left * left * 0.55;\n  float lightCos = dot(dir, lightDir);\n  float facing = clamp(lightCos, 0.0, 1.0);\n  float away = clamp(-lightCos, 0.0, 1.0);\n  float aimed = facing * facing * 0.9 + away * away * 0.55;\n  float lean = uLightMix * 0.4;\n  float rimDir = mix(studio, aimed, lean);\n  float front = mix(right, facing, lean);\n  float back = mix(left, away, lean);\n  // What this point of the glass mirrors. The bevel is a curved mirror: its very edge looks far\n  // out, the way the rim faces there, and the look shortens with depth, down to nothing at the\n  // band's inner end (uMirror.z). So a neighbour's picture is squeezed into the rim, deepest\n  // where it is nearest and thinner as the rim turns away from it: a crescent on a round glass,\n  // on a pill a band that tapers round the ends. Each point gathers a soft patch of the\n  // surroundings (uSoft wide) at three places along its look, so the picture has no hard edge.\n  // What the glass lies on is gathered the same way on the rim's inner side, as far in as the\n  // look goes out (no further than the glass's shorter half): the mirror shows what differs from\n  // that, so a picture the glass lies on is not taken for a neighbour. It counts once it differs\n  // from the page's surface by more than a neighbour's colour can reach in through those soft\n  // patches (uUnder: from where, and where in full): on a plain page it is the surface itself.\n  float into = clamp(-dist / mirrorShape.x, 0.0, 1.0);\n  float look = mirrorShape.y * (1.0 - into);\n  vec2 rimAt = uCenter + local - dir * dist;\n  vec2 across = vec2(-dir.y, dir.x) * mirrorShape.z * 0.7;\n  bool mirrors = uMirror.x + uMirror.y > 0.0 && into < 1.0;\n  float inside = min(uHalf.x, uHalf.y);\n  vec3 seen = vec3(0.0);\n  vec3 under = mirrors ? vec3(0.0) : uSurface;\n  for (int i = 0; i < 3; i++) {\n    float ahead = look * (0.4 + 0.3 * float(i));\n    vec2 at = rimAt + dir * ahead;\n    seen += (around(at, mirrorShape.z) * 0.4 + around(at + across, mirrorShape.z) * 0.3 + around(at - across, mirrorShape.z) * 0.3) * uSeen[i];\n    if (mirrors) {\n      vec2 below = rimAt - dir * min(ahead, inside);\n      under += (around(below, mirrorShape.z) * 0.4 + around(below + across, mirrorShape.z) * 0.3 + around(below - across, mirrorShape.z) * 0.3) * uSeen[i];\n    }\n  }\n  vec3 lies = abs(under - uSurface);\n  under = mix(uSurface, under, smoothstep(uUnder.x, uUnder.y, max(max(lies.r, lies.g), lies.b)));\n  // The light is white where it lands; the far side and the bottom are lit by what bounces back\n  // from the surroundings, and take their colour (white from anything dark or grey).\n  float seenMax = max(max(seen.r, seen.g), seen.b);\n  vec3 bounce = mix(vec3(1.0), seen / max(seenMax, 1e-3), smoothstep(0.08, 0.5, seenMax) * uBounce.y);\n  vec3 rimCol = mix(vec3(1.0), bounce, down * 0.6);\n  rimCol = mix(rimCol, bounce * uBounce.x, back * 0.85);\n  glass += rimCol * (rimLine * rimDir * uRim + fresnel * front * uFresnel * step(0.001, uRim)) * lit;\n\n  // Reflection: the rim mirrors what differs from what the glass lies on (the page's surface, or\n  // the picture under it). A neighbour of another colour shows on the rim that faces it; a darker\n  // one dims it a little. What lies under the glass itself shows through it and is mirrored\n  // nowhere: the tint covers the glass to its edge.\n  // (uMirror: on the line, in the band inside it, that band's depth, the dimming. uSeen.w: the gain.)\n  // much: how far what is seen differs from what is under; hue: that difference at full strength.\n  vec3 differs = (seen - under) * uSeen.w;\n  float much = max(max(abs(differs.r), abs(differs.g)), abs(differs.b));\n  vec3 hue = differs / max(much, 1e-4);\n  much = min(much, 1.0);\n  // On the rim it is the rim light's own line, no thicker; the band begins inside that line.\n  float band = pow(1.0 - into, uFall) * uMirror.y * smoothstep(0.0, rimW * 1.8, -dist);\n  float mirror = min(lit * max(rimLine * uMirror.x, band), 1.0) * much * mirrorShare;\n  // What it lacks of the colour under the glass is taken out of the glass; then the glass is\n  // lifted towards the neighbour's colour: dark glass mirrors it on any page.\n  glass *= 1.0 - max(-hue, 0.0) * mirror * uMirror.w;\n  glass += max(clamp(under + hue, 0.0, 1.0) - glass, 0.0) * mirror;\n\n  // Glow: light let in at one point, fading smoothly with distance. It brightens whatever glass\n  // is near, evenly from the middle to the rim, a melted blob included (the halo is above),\n  // unless the light is kept to the body (uGlowBlob: how much of it the blob takes).\n  // Melted, the light of a press on a neighbour runs on into this side of the bridge.\n  float glassL = max(dot(glass, vec3(0.2126, 0.7152, 0.0722)), 1e-4);\n  float glowHere = glowAt * mix(uGlowBlob, 1.0, lit);\n  if (uNearCount > 0.0) glowHere = glowHere * ownLight + glowNear;\n  glass *= pow(glassL, 1.0 / (1.0 + glowHere)) / glassL;\n\n  // Pointer light (LIGHT): white laid over the glass, strongest where the press landed and falling\n  // off evenly to nothing at its radius. (uLight: its centre, its radius, how white.)\n  float white = uLight.w > 0.0 ? uLight.w * max(1.0 - length(local - uLight.xy) / max(uLight.z, 1e-3), 0.0) : 0.0;\n  if (uNearCount > 0.0) white = white * ownLight + lightNear;\n  if (white > 0.0) glass = mix(glass, vec3(1.0), min(white, 1.0));\n\n  // Caustic: warm light gathering inside the bottom edge.\n  glass += vec3(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, depth) * down * uCaustic * lit;\n\n  // Bordered body (outline buttons): a flat line just inside the edge.\n  glass = mix(glass, lineColor, smoothstep(-lineWidth - aa, -lineWidth + aa, dist) * lineAlpha);\n  // An outline on the very edge, over that line: what is left of the line shows just inside it.\n  if (uOutlineWidth > 0.0) glass = mix(glass, uOutline.rgb, smoothstep(-uOutlineWidth - aa, -uOutlineWidth + aa, dist) * uOutline.a);\n  // The light on a bezel's rim (Glisse's, as iOS draws it): a line brightest at the very edge\n  // and gone 1.22px in, slightly bowed. A light from the upper left lights the left side and the\n  // top, its echo the right side and the bottom; it fades out over the corners between and is a\n  // little wider on the two it faces.\n  if (uBezelShine > 0.0) {\n    float toLight = abs(dir.x + dir.y);\n    float along = max(-dist, 0.0) / (1.22 * uCssPx * sqrt(max(1.0, toLight)));\n    if (along < 1.0) glass = mix(glass, vec3(1.0), uBezelShine * pow(min(1.0, toLight), 1.5) * (1.0 - pow(along, 1.5)));\n  }\n  // ...and the line of a blob with its own glass, in its own shade.\n  glass = mix(glass, vec3(uBlobLine.w), smoothstep(-uBlobLine.x - aa, -uBlobLine.x + aa, dist) * uBlobLine.y * own);\n  vec4 col = mix(outsideCol, vec4(clamp(glass, 0.0, 1.0), 1.0), mask * cover);\n  // Front layer (selected labels) sits on the frosted pill and fades as the lens clears.\n  vec4 fg = texture(uFront, gl_FragCoord.xy / uSize) * mask * cover * uFrost * step(0.5, uTextured);\n  outColor = fg + col * (1.0 - fg.a);\n}\n";
-function Re() {
+], H = "#version 300 es\nin vec2 a;\nvoid main() { gl_Position = vec4(a, 0.0, 1.0); }\n", Le = "#version 300 es\nprecision highp float;\nuniform sampler2D uWas, uNext;\nuniform vec4 uMix;\nout vec4 o;\nvoid main() {\n  vec2 st = gl_FragCoord.xy / vec2(textureSize(uNext, 0)) + uMix.xy;\n  o = mix(textureLod(uWas, st, 0.0), texelFetch(uNext, ivec2(gl_FragCoord.xy), 0), uMix.z);\n}\n", Re = "#version 300 es\nprecision highp float;\nuniform vec2 uSize, uCenter, uHalf, uLightDir, uRoom;\nuniform float uUnit, uDevicePx, uRadius, uBevel, uBodyX, uBand, uFieldRadius;\n// The body's four corners, where they differ (GlassLens.corners): top left, top right, bottom\n// right, bottom left. uCorners is their radius, uFieldCorners the radius the bend follows at each\n// (as uRadius and uFieldRadius, which all four equal on every other glass).\nuniform vec4 uCorners, uFieldCorners;\nuniform vec3 uDrop;\n// More droplets (GlassLens.droplets), four at most: centre, radius, bridge softness.\nuniform vec4 uDrops[4];\nuniform float uDropCount;\nuniform vec4 uBlob;\nuniform vec2 uBlobShape, uBlobNeck, uBlobFade;\nuniform float uRim, uCaustic, uInner, uTopRefl, uTopBase, uRimWidth, uFresnel;\nuniform float uShadow, uShadowSoft, uShadowOffset, uShadowFlush;\nuniform float uLightMix, uEdgeClear;\nuniform vec3 uSurface, uColor, uBorder;\nuniform float uBorderWidth, uBorderAlpha;\n// An outline (GlassLens.outline): its colour and opacity, and its width.\nuniform vec4 uOutline;\nuniform float uOutlineWidth;\nuniform sampler2D uBack, uFront;\nuniform float uTextured, uRefract, uMag, uDisp, uBlurCenter, uBlurEdge, uBlurShift, uFrost, uFrostBlur, uFrostMix;\nuniform float uFrostEdge, uSaturation, uBendCurve, uEdgeBand;\nuniform vec2 uRadial;\nuniform vec4 uBezel;\nuniform float uBezelShine;\nuniform vec4 uGlow;\nuniform vec2 uGlowHalo;\nuniform float uGlowBlob;\nuniform vec4 uLight;\nuniform vec4 uBlobMat;\nuniform vec4 uBlobLine;\nuniform vec4 uBlobLook;\n// The frost of large glass, worked out beforehand at a fraction of the size (FROST_PASS in the\n// engine). uFrostPass.x: 0 = no such picture, the frost is worked out here as ever; 1 = this draw\n// is that picture; 2 = this draw reads it. Then how many pixels one of its texels covers each\n// way, and 1 / (that x the picture's size), to find a pixel in it.\nuniform sampler2D uFrostPic;\nuniform vec4 uFrostPass;\n// How many halvings smaller the picture of the page was painted (BACK_SKIP in the engine): its\n// mip levels are read that many lower.\nuniform float uBackSkip;\nuniform float uCssPx;\nuniform sampler2D uAround;\nuniform vec4 uAroundBox;\nuniform float uAroundScale, uReach;\nuniform vec4 uMirror, uSeen;\nuniform vec2 uBounce;\nuniform float uFall, uSoft;\nuniform vec2 uUnder;\n// The glass this one melts into (COHESION), up to four, in this glass's design units. uNear: centre\n// (from the lens centre) and half size. uNearShape: corner radius, the radius its bend follows (as\n// uFieldRadius), the bridge's softness, bevel. What the two share across the bridge: uNearTint\n// (tint colour and how much of it covers clear glass, or the colour of tinted glass), uNearLine\n// (rim line colour and opacity), uNearLook (bend, 1 = clear, rim line width, cursor light angle),\n// uNearShade (shadow, its softness and offset, its design unit in this glass's), uNearMirror (as\n// uMirror.z, uReach and uSoft, and how much it mirrors, × this glass's) and the light of a press,\n// uNearGlow and uNearLight (as uGlow and uLight).\n// uNearPair: 1 = that glass's canvas lies over this one's; how joined the two are (0 = apart, 1 =\n// the bridge between them has some body: the light of a press on either fills both).\nuniform float uNearCount;\nuniform vec4 uNear[4], uNearShape[4], uNearTint[4], uNearLine[4], uNearLook[4], uNearShade[4], uNearMirror[4], uNearGlow[4], uNearLight[4];\nuniform vec2 uNearPair[4];\n// How far the light of a press runs into the glass it reaches before it has faded (× its half height).\nuniform float uNearFade;\nout vec4 outColor;\n\n// design units -> texture uv (textures are uploaded flipped: top row at v = 1)\nvec2 toUv(vec2 d) {\n  vec2 q = d * uUnit;\n  return clamp(vec2(q.x / uSize.x, 1.0 - q.y / uSize.y), vec2(0.0005), vec2(0.9995));\n}\nvec3 backdrop(vec2 st, float lod) {\n  vec4 c = textureLod(uBack, st, max(lod - uBackSkip, 0.0));\n  return c.rgb + (1.0 - c.a) * uSurface;\n}\n// What surrounds the glass (GlassLens.reflection), at a point of the canvas in design units and\n// blurred over spread. Where the picture is empty, or there is none, it is the surface colour.\nvec3 around(vec2 d, float spread) {\n  vec2 st = clamp((d - uAroundBox.xy) / uAroundBox.zw, vec2(0.002), vec2(0.998));\n  vec4 c = textureLod(uAround, vec2(st.x, 1.0 - st.y), log2(max(spread * uAroundScale, 1.0)));\n  return c.rgb + (1.0 - c.a) * uSurface;\n}\n// Frosted glass: the backdrop under a gaussian blur of deviation sigma (design units),\n// gathered from 32 taps on a golden-angle spiral out to 2.5 deviations. Each tap reads a\n// mip about as wide as the gap between taps, so the frost stays smooth while the backdrop moves.\nvec3 frosted(vec2 p, float sigma) {\n  float lod = max(log2(sigma * 0.8 * uUnit) - 0.5, 0.0);\n  vec3 sum = vec3(0.0);\n  float total = 0.0;\n  for (int i = 0; i < 32; i++) {\n    float f = float(i) + 0.5;\n    float r = sqrt(f / 32.0) * 2.5 * sigma;\n    float a = f * 2.39996323;\n    float w = exp(-0.5 * r * r / (sigma * sigma));\n    sum += backdrop(toUv(p + r * vec2(cos(a), sin(a))), lod) * w;\n    total += w;\n  }\n  return sum / total;\n}\n// The sharp bend: the backdrop at p pushed by bend, its colours split slightly.\nvec3 bent(vec2 p, vec2 bend, float split, float lod) {\n  return vec3(\n    backdrop(toUv(p + bend * (1.0 + split)), lod).r,\n    backdrop(toUv(p + bend), lod).g,\n    backdrop(toUv(p + bend * (1.0 - split)), lod).b);\n}\nfloat roundRect(vec2 p, vec2 b, float r) {\n  vec2 q = abs(p) - b + r;\n  return length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;\n}\n// The body: a rounded box with a radius of its own in each corner. (The four distances agree\n// where the quadrants meet: away from a corner, a rounded box does not depend on its radius.)\nfloat bodyRect(vec2 p, vec4 r) {\n  return roundRect(p, uHalf, p.x < 0.0 ? (p.y < 0.0 ? r.x : r.w) : (p.y < 0.0 ? r.y : r.z));\n}\nfloat melt(float a, float b, float k) {\n  float h = clamp(0.5 + 0.5 * (a - b) / k, 0.0, 1.0);\n  return mix(a, b, h) - k * h * (1.0 - h);\n}\n// The glass shape: a pill body, smoothly unioned with a separating droplet.\nfloat bodyShape(vec2 p) {\n  float body = bodyRect(p - vec2(uBodyX, 0.0), uCorners);\n  if (uDrop.y > 0.0) {\n    float d = length(p - vec2(uDrop.x, 0.0)) - uDrop.y;\n    float k = max(uDrop.z, 1e-3);\n    float h = clamp(0.5 + 0.5 * (d - body) / k, 0.0, 1.0);\n    body = mix(d, body, h) - k * h * (1.0 - h);\n  }\n  // A row of droplets: each melts into the body and the droplets before it, so they leave as a chain.\n  for (int i = 0; i < 4; i++) {\n    if (float(i) >= uDropCount) break;\n    body = melt(length(p - uDrops[i].xy) - uDrops[i].z, body, max(uDrops[i].w, 1e-3));\n  }\n  return body;\n}\n// ...and with the optional second box (uBlobShape.y = its bridge softness, 0 = none).\nfloat blobSoft(vec2 p) {\n  float k = uBlobShape.y;\n  if (uBlobNeck.y > 0.0) {\n    float n = (p.x - uBlobNeck.x) / uBlobNeck.y;\n    // A peaked falloff: as the softness drops, the bridge thins into a thread before it breaks.\n    k *= exp(0.2 - sqrt(n * n + 0.04));\n  }\n  // On a small body the bridge belongs to the side that faces the second box: towards the far\n  // edge the softness fades out (uBlobFade: how much, and how far in), or it raises a ridge there.\n  if (uBlobFade.x > 0.0) {\n    float back = smoothstep(-uHalf.y, -uHalf.y + 2.0 * uHalf.y * max(uBlobFade.y, 0.01), p.y * sign(uBlob.y));\n    k *= mix(1.0, back, uBlobFade.x);\n  }\n  return max(k, 1e-3);\n}\n// The glass's own shape: the body, its droplet and its blob.\nfloat selfShape(vec2 p) {\n  float s = bodyShape(p);\n  if (uBlobShape.y <= 0.0) return s;\n  return melt(roundRect(p - uBlob.xy, uBlob.zw, uBlobShape.x), s, blobSoft(p));\n}\n// A glass this one melts into (COHESION): a rounded box.\nfloat nearBox(int i, vec2 p) {\n  return roundRect(p - uNear[i].xy, uNear[i].zw, uNearShape[i].x);\n}\n// The shape: its own, melted into every glass within reach.\nfloat shape(vec2 p) {\n  float s = selfShape(p);\n  for (int i = 0; i < 4; i++) {\n    if (float(i) >= uNearCount) break;\n    s = melt(nearBox(i, p), s, max(uNearShape[i].z, 1e-3));\n  }\n  return s;\n}\n// What casts the drop shadow: the body alone once a blob has a glass of its own.\nfloat caster(vec2 p) {\n  return uBlobShape.y > 0.0 && uBlobLine.z > 0.5 ? bodyShape(p) : shape(p);\n}\n// The body with corners at least as round as the bend is deep (see uBand in main).\nfloat field(vec2 p) {\n  float f = bodyRect(p - vec2(uBodyX, 0.0), uFieldCorners);\n  if (uBlobShape.y > 0.0) f = melt(roundRect(p - uBlob.xy, uBlob.zw, uBlobShape.x), f, blobSoft(p));\n  for (int i = 0; i < 4; i++) {\n    if (float(i) >= uNearCount) break;\n    f = melt(roundRect(p - uNear[i].xy, uNear[i].zw, uNearShape[i].y), f, max(uNearShape[i].z, 1e-3));\n  }\n  return f;\n}\n// The reference darkens linear colour; on sRGB values the same factor is k^(1/2.2).\nfloat dim(float k) { return pow(clamp(k, 0.0, 1.0), 1.0 / 2.2); }\nvec3 dim(vec3 k) { return pow(clamp(k, 0.0, 1.0), vec3(1.0 / 2.2)); }\nfloat height(vec2 p, float bevel) {\n  float t = pow(clamp(-shape(p) / bevel, 0.0, 1.0), 1.0 / 1.4);\n  return sqrt(1.0 - (1.0 - t) * (1.0 - t));\n}\n// Radial bend (the SVG card's): towards the centre, strongest at the rim, fading over the\n// half size. uRadial is the full bend per axis (design units); uEdgeBand / 0.35 = bendDepth.\nfloat radialRatio(float d) {\n  return clamp(1.0 - abs(d) / (min(uHalf.x, uHalf.y) * uEdgeBand / 0.35), 0.0, 1.0);\n}\n// d = shape(q): the caller has it already.\nvec2 radialBend(vec2 q, float d) {\n  vec2 c = q - vec2(uBodyX, 0.0);\n  float k = pow(radialRatio(d), uBendCurve) * smoothstep(1.5 * uCssPx, -0.5 * uCssPx, d);\n  return -c / max(length(c), 1e-4) * k * uRadial;\n}\n// Frost after the bend: every tap is bent on its own, and taps outside the glass are left\n// out (the SVG filter saw nothing beyond the card), so the rim keeps its colour.\nvec3 frostedRadial(vec2 q, float dq, float sigma) {\n  float lod = max(log2(sigma * 0.8 * uUnit) - 0.5, 0.0);\n  vec3 sum = vec3(0.0);\n  float total = 0.0;\n  for (int i = 0; i < 32; i++) {\n    float f = float(i) + 0.5;\n    float r = sqrt(f / 32.0) * 2.5 * sigma;\n    float a = f * 2.39996323;\n    vec2 t = q + r * vec2(cos(a), sin(a));\n    // One shape per tap: it masks the tap and bends it.\n    float dt = shape(t);\n    float w = exp(-0.5 * r * r / (sigma * sigma)) * step(dt, 0.0);\n    sum += backdrop(toUv(uCenter + t + radialBend(t, dt)), lod) * w;\n    total += w;\n  }\n  return total > 1e-4 ? sum / total : backdrop(toUv(uCenter + q + radialBend(q, dq)), lod);\n}\n// How much of the frost this deep in the glass is read from the picture (0 = worked out here).\n// Within four of the picture's texels of the rim it is worked out in full: it changes too fast\n// there for a smaller picture. The picture fades in over the inner half of that band.\nfloat frostDeep(float d) {\n  if (uFrostPass.x < 1.5) return 0.0;\n  float band = 4.0 * uFrostPass.y * uDevicePx;\n  return 1.0 - smoothstep(-band, -0.5 * band, d);\n}\nvec3 frostPicture() {\n  return texture(uFrostPic, gl_FragCoord.xy * uFrostPass.zw).rgb;\n}\n\nvoid main() {\n  // The frost's own pass draws one texel for every uFrostPass.y pixels each way, and a little\n  // past the rim, so that a pixel on the rim finds its neighbours in the picture.\n  bool pre = uFrostPass.x > 0.5 && uFrostPass.x < 1.5;\n  vec2 fc = pre ? gl_FragCoord.xy * uFrostPass.y : gl_FragCoord.xy;\n  float frostReach = pre ? 1.0 + 2.0 * uFrostPass.y * uDevicePx : 1.0;\n  vec2 px = vec2(fc.x, uSize.y - fc.y);\n  vec2 local = px / uUnit - uCenter;\n  float dist = shape(local);\n\n  // Melted into other glass (COHESION), both canvases draw one body: each its own side of the line\n  // where the two glasses are as near (side: how much nearer the nearest neighbour is here). What\n  // the look depends on is shared across the bridge: a neighbour takes r / (1 + Σ r) of it, none\n  // deep in this glass, half on that line, all of it deep in its own glass. Both canvases work out\n  // the same values on the line, so it does not show. Without neighbours, each is this glass's own.\n  float side = -1.0;\n  float share = 1.0;\n  float mine = dist;\n  float nearTotal = 1.0;\n  float nearT[4] = float[4](0.0, 0.0, 0.0, 0.0);\n  float nearD[4] = float[4](0.0, 0.0, 0.0, 0.0);\n  float scale = 1.0;\n  float bevel = uBevel;\n  float refract = uRefract;\n  float blurShift = uBlurShift;\n  float shadowAmount = uShadow;\n  float shadowSoft = uShadowSoft;\n  float shadowOffset = uShadowOffset;\n  float ny = local.y / uHalf.y;\n  float nx = (local.x - uBodyX) / uHalf.x;\n  float ly = local.y;\n  vec2 lightDir = uLightDir;\n  vec3 lineColor = uBorder;\n  float lineAlpha = step(1e-4, uBorderWidth) * uBorderAlpha;\n  float lineWidth = uBorderWidth;\n  vec3 mirrorShape = vec3(uMirror.z, uReach, uSoft);\n  float glowNear = 0.0;\n  float lightNear = 0.0;\n  float ownLight = 1.0;\n  if (uNearCount > 0.0) {\n    mine = selfShape(local);\n    float nearest = 1e9;\n    float sumScale = 1.0;\n    float sumBevel = uBevel;\n    float sumRefract = uRefract;\n    vec3 sumShadow = vec3(uShadow, uShadowSoft, uShadowOffset);\n    vec3 sumPlace = vec3(ny, nx, ly);\n    vec2 sumDir = uLightDir;\n    vec3 sumLine = uBorder * lineAlpha;\n    float sumAlpha = lineAlpha;\n    float sumWidth = uBorderWidth * lineAlpha;\n    vec3 sumMirror = mirrorShape;\n    float apartAll = 0.0;\n    float glowJoined = 0.0;\n    float lightJoined = 0.0;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      float d = nearBox(i, local);\n      nearD[i] = d;\n      nearest = min(nearest, d);\n      // How far this point has gone over to the neighbour: 0 to 1 across the bridge's softness.\n      float t = clamp(0.5 + (mine - d) / max(uNearShape[i].z, 1e-3), 0.0, 1.0);\n      nearT[i] = t;\n      float r = t / max(1.0 - t, 1e-4);\n      nearTotal += r;\n      vec4 n = uNear[i];\n      sumScale += r * uNearShade[i].w;\n      sumBevel += r * uNearShape[i].w;\n      sumRefract += r * uNearLook[i].x;\n      sumShadow += r * uNearShade[i].xyz;\n      sumPlace += r * vec3((local.y - n.y) / n.w, (local.x - n.x) / n.z, local.y - n.y);\n      sumDir += r * vec2(cos(uNearLook[i].w), sin(uNearLook[i].w));\n      float a = uNearLine[i].w;\n      sumLine += r * a * uNearLine[i].rgb;\n      sumAlpha += r * a;\n      sumWidth += r * a * uNearLook[i].z;\n      sumMirror += r * uNearMirror[i].xyz;\n      // The light of a press on either glass: shared like the rest while they are apart, and all of\n      // it everywhere once they are joined, so it runs on through the whole body.\n      // ...fading as it goes deeper into this glass from the line between them, as a reflection would.\n      float join = uNearPair[i].y * exp(-max(d - mine, 0.0) / max(uHalf.y * uNearFade, 0.5));\n      float apart = r * (1.0 - join);\n      apartAll += apart;\n      vec2 gd = (local - uNearGlow[i].xy) / max(uNearGlow[i].z, 1.0);\n      float glow = uNearGlow[i].w * exp(-dot(gd, gd));\n      float light = uNearLight[i].w * max(1.0 - length(local - uNearLight[i].xy) / max(uNearLight[i].z, 1e-3), 0.0);\n      glowNear += apart * glow;\n      lightNear += apart * light;\n      glowJoined += join * glow;\n      lightJoined += join * light;\n    }\n    side = mine - nearest;\n    share = clamp(0.5 - side / (4.0 * uDevicePx), 0.0, 1.0);\n    // Lengths built into the look (in design units) follow the shared design unit.\n    scale = sumScale / nearTotal;\n    bevel = sumBevel / nearTotal;\n    refract = sumRefract / nearTotal;\n    blurShift = uBlurShift + log2(max(scale, 1e-3));\n    shadowAmount = sumShadow.x / nearTotal;\n    shadowSoft = sumShadow.y / nearTotal;\n    shadowOffset = sumShadow.z / nearTotal;\n    ny = sumPlace.x / nearTotal;\n    nx = sumPlace.y / nearTotal;\n    ly = sumPlace.z / nearTotal;\n    if (dot(sumDir, sumDir) > 1e-6) lightDir = normalize(sumDir);\n    lineAlpha = sumAlpha / nearTotal;\n    if (sumAlpha > 1e-4) {\n      lineColor = sumLine / sumAlpha;\n      lineWidth = sumWidth / sumAlpha;\n    }\n    mirrorShape = sumMirror / nearTotal;\n    glowNear = glowNear / nearTotal + glowJoined;\n    lightNear = lightNear / nearTotal + lightJoined;\n    ownLight = 1.0 - apartAll / nearTotal;\n  }\n\n  // Drop shadow: tight + ambient, kept near the glass, faded before the canvas edge.\n  float vFade = smoothstep(-0.1, 0.9, ny) * 0.92 + 0.08;\n  // (uShadowFlush: the shadow is whole from the edge on, with no lighter band between it and the glass.)\n  float outside = mix(smoothstep(-4.0 * scale, 14.0 * scale, dist), 1.0, uShadowFlush);\n  float near = 1.0 - smoothstep(-6.0 * scale, shadowSoft, caster(local - vec2(0.0, shadowOffset)));\n  float far = 1.0 - smoothstep(-10.0 * scale, shadowSoft * 1.5, caster(local - vec2(0.0, shadowOffset * 1.6)));\n  // (uRoom: what the canvas keeps at its sides and top for the glass alone. The shadow ends before it.)\n  float border = min(min(px.x - uRoom.x, px.y - uRoom.y), min(uSize.x - px.x - uRoom.x, uSize.y - px.y));\n  float sh = clamp((near + far) * shadowAmount * vFade * outside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);\n  // One glass over the other, the upper one's shadow falls across the line between the two, onto\n  // the lower one's side, and the shared place (ny) there says \"above my middle: no shadow\": the\n  // shadow would stop at the line. So stacked glasses each cast their own shadow whole, on both\n  // sides of the line, as two that have not melted do (see share below). stacked: 0 for glasses\n  // side by side, where nothing of this is done, to 1 for one right over the other.\n  float stacked = 0.0;\n  if (uNearCount > 0.0) {\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      vec4 n = uNear[i];\n      float gapX = abs(n.x - uBodyX) - uHalf.x - n.z;\n      float gapY = abs(n.y) - uHalf.y - n.w;\n      stacked = max(stacked, smoothstep(0.0, 1.0, (gapY - gapX) / max(min(uHalf.y, n.w), 1e-3)));\n    }\n    if (stacked > 0.0) {\n      bool alone = uBlobShape.y > 0.0 && uBlobLine.z > 0.5;\n      vec2 nearAt = local - vec2(0.0, uShadowOffset);\n      vec2 farAt = local - vec2(0.0, uShadowOffset * 1.6);\n      float ownNear = 1.0 - smoothstep(-6.0, uShadowSoft, alone ? bodyShape(nearAt) : selfShape(nearAt));\n      float ownFar = 1.0 - smoothstep(-10.0, uShadowSoft * 1.5, alone ? bodyShape(farAt) : selfShape(farAt));\n      float ownFade = smoothstep(-0.1, 0.9, local.y / uHalf.y) * 0.92 + 0.08;\n      float ownOutside = mix(smoothstep(-4.0, 14.0, mine), 1.0, uShadowFlush);\n      float own = clamp((ownNear + ownFar) * uShadow * ownFade * ownOutside, 0.0, 0.85) * smoothstep(0.0, 14.0, border);\n      sh = mix(sh, own, stacked);\n    }\n  }\n  vec4 outsideCol = vec4(0.0, 0.0, 0.0, 1.0 - dim(1.0 - sh));\n\n  // Glow (see below): its strength here. It stays inside the glass unless a halo is asked for\n  // (uGlowHalo: 1 = around the body, 2 = around the blob; and how much).\n  float glowAt = 0.0;\n  if (uGlow.w > 0.0) {\n    vec2 gd = (local - uGlow.xy) / max(uGlow.z, 1.0);\n    glowAt = uGlow.w * exp(-dot(gd, gd));\n    if (uGlowHalo.x > 0.5) {\n      // Past that edge it brightens the page the same way: the page's own colour at its\n      // brightest, laid over just thick enough to lift the surface colour to L^(1 / (1 + halo)).\n      float edgeDist = uGlowHalo.x > 1.5 ? roundRect(local - uBlob.xy, uBlob.zw, uBlobShape.x) : bodyRect(local - vec2(uBodyX, 0.0), uCorners);\n      float halo = glowAt * uGlowHalo.y * exp(-max(edgeDist, 0.0) / 28.0) * smoothstep(0.0, 14.0, border);\n      float pageL = max(dot(uSurface, vec3(0.2126, 0.7152, 0.0722)), 1e-4);\n      float pageMax = max(max(uSurface.r, uSurface.g), uSurface.b);\n      float cover = clamp((pow(pageL, 1.0 / (1.0 + halo)) / pageL - 1.0) * pageMax / max(1.0 - pageMax, 1e-3), 0.0, 1.0);\n      outsideCol = vec4(uSurface / max(pageMax, 1e-3) * cover, cover + outsideCol.a * (1.0 - cover));\n    }\n  }\n\n  // Outside the glass the shadow (and the halo) is the whole pixel: about half of every canvas\n  // stops here, before the bevel, the bend and the light are worked out.\n  float aa = max(fwidth(dist), 1e-4);\n  float mask = 1.0 - smoothstep(-aa, aa, dist);\n  // Past the line, the neighbour's own canvas draws the body: here only this glass's share of the\n  // shadow the two cast together. Along the line the two canvases cross-fade over a few px: the\n  // one beneath draws its glass a little past the line, and the one above fades in over it, so\n  // what little the two pictures differ by (each blurs its own picture of the page) does not show\n  // as a line. cover: how much of the glass this canvas draws here.\n  float cover = 1.0;\n  if (uNearCount > 0.0) {\n    // (Stacked, each casts its own shadow on both sides: see stacked above.)\n    outsideCol *= stacked > 0.0 ? mix(share, 1.0, stacked) : share;\n    float fade = 4.0 * uCssPx;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      float s = mine - nearD[i];\n      if (uNearPair[i].x > 0.5) cover *= step(s, fade + 2.0 * uDevicePx);\n      else cover *= smoothstep(fade, -fade, s);\n    }\n    if (cover <= 0.0 && !pre) {\n      outColor = outsideCol * (1.0 - mask);\n      return;\n    }\n  }\n  if (mask <= 0.0 && !pre) {\n    outColor = outsideCol;\n    return;\n  }\n\n  // The lighting belongs to the body. A melted blob takes none of it (no reflection, inner\n  // shading, rim light or caustic): its face stays flat, and the light fades out where it begins.\n  float lit = 1.0;\n  if (uBlobShape.y > 0.0) lit = 1.0 - smoothstep(-2.0, 8.0, bodyRect(local - vec2(uBodyX, 0.0), uCorners));\n  // A blob with a glass of its own: its tint, frost and bend take over where the light leaves.\n  float own = (1.0 - lit) * uBlobLine.z;\n  float frostCover = mix(uFrost, uBlobMat.x, own);\n  float frostBlur = mix(uFrostBlur, uBlobMat.y, own);\n  float bendCurve = mix(uBendCurve, uBlobMat.z, own);\n  float edgeBand = mix(uEdgeBand, uBlobMat.w, own);\n\n  // Surface normal from the bevel height field.\n  float e = 1.25 * scale;\n  float h = height(local, bevel);\n  vec2 grad = vec2(height(local + vec2(e, 0.0), bevel) - h, height(local + vec2(0.0, e), bevel) - h) / e;\n  vec3 normal = normalize(vec3(-grad * 42.0 * scale, 1.0));\n  float depth = clamp(1.0 - h, 0.0, 1.0);\n  float edge = 1.0 - smoothstep(0.0, bevel * edgeBand, -dist);\n  vec2 dir = normalize(vec2(shape(local + vec2(e, 0.0)) - dist, shape(local + vec2(0.0, e)) - dist) + 1e-6);\n\n  vec3 glass;\n  if (uTextured > 0.5 && uBezel.x > 0.0) {\n    // Bezel bend (Glisse's optics, MIT). uBezel: the bevel's width, the pull at the very edge\n    // (design units), the zoom, and how far apart the colours are read along the pull.\n    // The way in from the rim turns smoothly round each corner: that of a shape whose corners\n    // are at least as round as the bevel is wide (the field; see uFieldRadius).\n    float fd = field(local);\n    vec2 way = normalize(vec2(field(local + vec2(e, 0.0)) - fd, field(local + vec2(0.0, e)) - fd) + 1e-6);\n    float x = clamp(-dist / uBezel.x, 0.0, 1.0);\n    float pull = uBezel.y * (1.0 - sqrt((2.0 - x) * x));\n    vec2 middle = uCenter + vec2(uBodyX, 0.0);\n    vec2 base = middle + (local - vec2(uBodyX, 0.0)) / uBezel.z - way * pull;\n    vec2 spread = way * pull * uBezel.w;\n    // (Read apart by under a fifth of a device px, the colours are one reading.)\n    bool split = dot(spread, spread) * uUnit * uUnit >= 0.04;\n    if (frostBlur > 0.0 && dist < frostReach) {\n      // Frosted: each colour gathers its own patch, where the weight of its readings lies.\n      // (Deep in large glass it is read from the frost's own picture, as on every other bend.)\n      float deep = frostDeep(dist);\n      vec3 frost = deep > 0.0 ? frostPicture() : vec3(0.0);\n      if (deep < 1.0) {\n        vec3 here = split\n          ? vec3(frosted(base + spread * 0.7778, frostBlur).r, frosted(base, frostBlur).g, frosted(base - spread * 0.7778, frostBlur).b)\n          : frosted(base, frostBlur);\n        frost = mix(here, frost, deep);\n      }\n      if (pre) {\n        outColor = vec4(frost, 1.0);\n        return;\n      }\n      glass = frost;\n    } else if (split) {\n      // Seven readings along the bend: red weighted to the far end, blue to the near, green\n      // between, each as soft as the readings are apart, so the colours run into each other.\n      float wide = max(log2(max(length(spread) * uUnit / 3.0, 1.0)), 0.0);\n      vec3 a = backdrop(toUv(base + spread), wide);\n      vec3 b = backdrop(toUv(base + spread * 0.6667), wide);\n      vec3 c = backdrop(toUv(base + spread * 0.3333), wide);\n      vec3 d = backdrop(toUv(base), wide);\n      vec3 f = backdrop(toUv(base - spread * 0.3333), wide);\n      vec3 g = backdrop(toUv(base - spread * 0.6667), wide);\n      vec3 k = backdrop(toUv(base - spread), wide);\n      glass = vec3(\n        (a.r + b.r * 0.6667 + c.r * 0.3333) * 0.5,\n        (b.g * 0.3333 + c.g * 0.6667 + d.g + f.g * 0.6667 + g.g * 0.3333) / 3.0,\n        (f.b * 0.3333 + g.b * 0.6667 + k.b) * 0.5);\n    } else {\n      glass = backdrop(toUv(base), 0.0);\n    }\n    if (uSaturation != 1.0) glass = max(mix(vec3(dot(glass, vec3(0.2126, 0.7152, 0.0722))), glass, uSaturation), 0.0);\n  } else if (uTextured > 0.5 && (uRadial.x > 0.0 || uRadial.y > 0.0)) {\n    // Radial bend, then frost: the old SVG card's rim.\n    float ratio = radialRatio(dist);\n    float sharpLod = max(uBlurShift, 0.0);\n    if (uFrostBlur > 0.0 && dist < frostReach) {\n      float deep = frostDeep(dist);\n      vec3 frost = deep > 0.0 ? frostPicture() : vec3(0.0);\n      if (deep < 1.0) frost = mix(frostedRadial(local, dist, uFrostBlur * mix(1.0, uFrostEdge, pow(ratio, 1.3))), frost, deep);\n      if (pre) {\n        outColor = vec4(frost, 1.0);\n        return;\n      }\n      glass = uFrostMix < 1.0 ? mix(bent(uCenter + local, radialBend(local, dist), uDisp * 0.35, sharpLod), frost, uFrostMix) : frost;\n    } else {\n      glass = bent(uCenter + local, radialBend(local, dist), uDisp * 0.35, sharpLod);\n    }\n    if (uSaturation != 1.0) glass = max(mix(vec3(dot(glass, vec3(0.2126, 0.7152, 0.0722))), glass, uSaturation), 0.0);\n  } else if (uTextured > 0.5) {\n    // Refraction: magnify the middle, bend inwards at the rim, split colours slightly.\n    // A lens with square corners (uBand > 0) bends deeper than its corner radius. The\n    // bend then follows a shape whose corners are at least that round: on the real\n    // shape its direction would break along the diagonals. Mask and light keep the real shape.\n    float bendEdge = edge;\n    vec2 bendDir = dir;\n    if (uBand > 0.0) {\n      float fd = field(local);\n      bendDir = normalize(vec2(field(local + vec2(e, 0.0)) - fd, field(local + vec2(0.0, e)) - fd) + 1e-6);\n      bendEdge = 1.0 - smoothstep(0.0, uBand, -fd);\n    }\n    vec2 magnified = local / (uMag * h + 1.0);\n    vec2 bend = -bendDir * refract * pow(bendEdge, bendCurve);\n    float split = uDisp * 0.35 * (1.0 - own);\n    float lod = max(mix(uBlurCenter, uBlurEdge, pow(bendEdge, 1.3)) + blurShift, 0.0);\n    vec2 at = uCenter + magnified;\n    if (frostBlur > 0.0 && dist < frostReach) {\n      // Frosted (inside the glass only: outside, nothing of it shows). The frost hides the\n      // colour split, so one bent point is enough; uFrostMix lets the sharp bend show through.\n      float deep = frostDeep(dist);\n      vec3 frost = deep > 0.0 ? frostPicture() : vec3(0.0);\n      if (deep < 1.0) frost = mix(frosted(at + bend, frostBlur * mix(1.0, uFrostEdge, pow(bendEdge, 1.3))), frost, deep);\n      if (pre) {\n        outColor = vec4(frost, 1.0);\n        return;\n      }\n      glass = uFrostMix < 1.0 ? mix(bent(at, bend, split, lod), frost, uFrostMix) : frost;\n    } else {\n      glass = bent(at, bend, split, lod);\n    }\n    // Vibrancy: what shows through, more (or less) saturated; a blob's own glass has its own.\n    float vivid = mix(uSaturation, uBlobLook.w, own);\n    if (vivid != 1.0) glass = max(mix(vec3(dot(glass, vec3(0.2126, 0.7152, 0.0722))), glass, vivid), 0.0);\n  } else {\n    // Tinted glass: its own colour in the middle, thinning towards the rim.\n    glass = mix(uSurface, uColor, 1.0 - edge * uEdgeClear);\n  }\n\n  // (The frost's own pass ends here: where there is no frost, its picture is empty.)\n  if (pre) {\n    outColor = vec4(0.0);\n    return;\n  }\n\n  // Top reflection.\n  float top = ((1.0 - smoothstep(-0.05, 0.75, ny)) * (1.0 - nx * 0.12) * uTopRefl * 0.6 + uTopBase) * lit;\n  vec3 topDim = dim(1.0 - vec3(1.0, 1.0, 0.72) * top);\n  glass *= topDim;\n  vec3 seenThrough = glass;\n\n  // Frosted resting state: a still lens is the flat highlight colour.\n  glass = mix(glass, mix(uColor, uBlobLook.rgb, own), frostCover * step(0.5, uTextured));\n  // Melted into a neighbour (COHESION), the glass turns into that one's tint or colour across the\n  // bridge. Clear glass beside tinted turns all the way by the line, for the tinted side cannot\n  // draw what lies behind: that one keeps its own look, and the clear side meets it there.\n  float mirrorShare = 1.0;\n  if (uNearCount > 0.0) {\n    vec3 sumLook = glass;\n    float sumW = 1.0;\n    float sumMirrors = 1.0;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      bool clearNear = uNearLook[i].y > 0.5;\n      float t = clearNear == (uTextured > 0.5) ? nearT[i] : (clearNear ? 0.0 : min(1.0, 2.0 * nearT[i]));\n      float w = t / max(1.0 - t, 1e-4);\n      vec3 look = clearNear ? mix(seenThrough, uNearTint[i].rgb, uNearTint[i].a) : mix(uSurface, uNearTint[i].rgb, 1.0 - edge * uEdgeClear) * topDim;\n      sumLook += w * look;\n      sumW += w;\n      sumMirrors += w * uNearMirror[i].w;\n    }\n    glass = sumLook / sumW;\n    // What it mirrors is shared the same way: towards tinted glass, which mirrors nothing, it fades\n    // out. Each canvas mirrors its own picture of the surroundings, so the mirror fades out across\n    // the bridge too, to nothing on the line: the middle of one body mirrors nothing anyway.\n    mirrorShare = sumMirrors / sumW;\n    for (int i = 0; i < 4; i++) {\n      if (float(i) >= uNearCount) break;\n      mirrorShare *= 1.0 - 4.0 * nearT[i] * (1.0 - nearT[i]);\n    }\n  }\n\n  // Inner shading: just inside the rim, a wide band on the left, a deep ring.\n  float up = clamp(-dir.y, 0.0, 1.0);\n  float right = clamp(dir.x, 0.0, 1.0);\n  float left = clamp(-dir.x, 0.0, 1.0);\n  float down = clamp(dir.y, 0.0, 1.0);\n  float inner = uInner * lit;\n  float innerBand = smoothstep(bevel * -0.19, bevel * -0.024, dist);\n  glass *= dim(1.0 - innerBand * (up + left * 0.6 + right * 0.3 + down * 0.15) * inner * 2.2);\n  float deepBand = smoothstep(bevel * -0.73, bevel * -0.13, dist);\n  glass *= dim(1.0 - deepBand * left * inner * 2.0);\n  float hx = (dist + bevel * 0.45) / (bevel * 0.26);\n  float ring = exp(-hx * hx);\n  glass *= dim(1.0 - ring * (right * 0.9 + up * 0.5 + left * 0.4 + down * 0.3) * inner * 1.5);\n\n  // Rim light + fresnel; leans a little towards the cursor when there is one.\n  float fresnel = pow(clamp(1.0 - normal.z, 0.0, 1.0), 6.0);\n  float rimW = max(uDevicePx * 1.1, scale) * uRimWidth;\n  float rimLine = 1.0 - smoothstep(0.0, rimW * 1.6, abs(dist + rimW * 1.8));\n  float fall = exp(-(ly / (30.0 * scale)) * (ly / (30.0 * scale)));\n  float studio = right * right * fall * 0.9 + down * down * 0.2 + left * left * 0.55;\n  float lightCos = dot(dir, lightDir);\n  float facing = clamp(lightCos, 0.0, 1.0);\n  float away = clamp(-lightCos, 0.0, 1.0);\n  float aimed = facing * facing * 0.9 + away * away * 0.55;\n  float lean = uLightMix * 0.4;\n  float rimDir = mix(studio, aimed, lean);\n  float front = mix(right, facing, lean);\n  float back = mix(left, away, lean);\n  // What this point of the glass mirrors. The bevel is a curved mirror: its very edge looks far\n  // out, the way the rim faces there, and the look shortens with depth, down to nothing at the\n  // band's inner end (uMirror.z). So a neighbour's picture is squeezed into the rim, deepest\n  // where it is nearest and thinner as the rim turns away from it: a crescent on a round glass,\n  // on a pill a band that tapers round the ends. Each point gathers a soft patch of the\n  // surroundings (uSoft wide) at three places along its look, so the picture has no hard edge.\n  // What the glass lies on is gathered the same way on the rim's inner side, as far in as the\n  // look goes out (no further than the glass's shorter half): the mirror shows what differs from\n  // that, so a picture the glass lies on is not taken for a neighbour. It counts once it differs\n  // from the page's surface by more than a neighbour's colour can reach in through those soft\n  // patches (uUnder: from where, and where in full): on a plain page it is the surface itself.\n  float into = clamp(-dist / mirrorShape.x, 0.0, 1.0);\n  float look = mirrorShape.y * (1.0 - into);\n  vec2 rimAt = uCenter + local - dir * dist;\n  vec2 across = vec2(-dir.y, dir.x) * mirrorShape.z * 0.7;\n  bool mirrors = uMirror.x + uMirror.y > 0.0 && into < 1.0;\n  float inside = min(uHalf.x, uHalf.y);\n  vec3 seen = vec3(0.0);\n  vec3 under = mirrors ? vec3(0.0) : uSurface;\n  for (int i = 0; i < 3; i++) {\n    float ahead = look * (0.4 + 0.3 * float(i));\n    vec2 at = rimAt + dir * ahead;\n    seen += (around(at, mirrorShape.z) * 0.4 + around(at + across, mirrorShape.z) * 0.3 + around(at - across, mirrorShape.z) * 0.3) * uSeen[i];\n    if (mirrors) {\n      vec2 below = rimAt - dir * min(ahead, inside);\n      under += (around(below, mirrorShape.z) * 0.4 + around(below + across, mirrorShape.z) * 0.3 + around(below - across, mirrorShape.z) * 0.3) * uSeen[i];\n    }\n  }\n  vec3 lies = abs(under - uSurface);\n  under = mix(uSurface, under, smoothstep(uUnder.x, uUnder.y, max(max(lies.r, lies.g), lies.b)));\n  // The light is white where it lands; the far side and the bottom are lit by what bounces back\n  // from the surroundings, and take their colour (white from anything dark or grey).\n  float seenMax = max(max(seen.r, seen.g), seen.b);\n  vec3 bounce = mix(vec3(1.0), seen / max(seenMax, 1e-3), smoothstep(0.08, 0.5, seenMax) * uBounce.y);\n  vec3 rimCol = mix(vec3(1.0), bounce, down * 0.6);\n  rimCol = mix(rimCol, bounce * uBounce.x, back * 0.85);\n  glass += rimCol * (rimLine * rimDir * uRim + fresnel * front * uFresnel * step(0.001, uRim)) * lit;\n\n  // Reflection: the rim mirrors what differs from what the glass lies on (the page's surface, or\n  // the picture under it). A neighbour of another colour shows on the rim that faces it; a darker\n  // one dims it a little. What lies under the glass itself shows through it and is mirrored\n  // nowhere: the tint covers the glass to its edge.\n  // (uMirror: on the line, in the band inside it, that band's depth, the dimming. uSeen.w: the gain.)\n  // much: how far what is seen differs from what is under; hue: that difference at full strength.\n  vec3 differs = (seen - under) * uSeen.w;\n  float much = max(max(abs(differs.r), abs(differs.g)), abs(differs.b));\n  vec3 hue = differs / max(much, 1e-4);\n  much = min(much, 1.0);\n  // On the rim it is the rim light's own line, no thicker; the band begins inside that line.\n  float band = pow(1.0 - into, uFall) * uMirror.y * smoothstep(0.0, rimW * 1.8, -dist);\n  float mirror = min(lit * max(rimLine * uMirror.x, band), 1.0) * much * mirrorShare;\n  // What it lacks of the colour under the glass is taken out of the glass; then the glass is\n  // lifted towards the neighbour's colour: dark glass mirrors it on any page.\n  glass *= 1.0 - max(-hue, 0.0) * mirror * uMirror.w;\n  glass += max(clamp(under + hue, 0.0, 1.0) - glass, 0.0) * mirror;\n\n  // Glow: light let in at one point, fading smoothly with distance. It brightens whatever glass\n  // is near, evenly from the middle to the rim, a melted blob included (the halo is above),\n  // unless the light is kept to the body (uGlowBlob: how much of it the blob takes).\n  // Melted, the light of a press on a neighbour runs on into this side of the bridge.\n  float glassL = max(dot(glass, vec3(0.2126, 0.7152, 0.0722)), 1e-4);\n  float glowHere = glowAt * mix(uGlowBlob, 1.0, lit);\n  if (uNearCount > 0.0) glowHere = glowHere * ownLight + glowNear;\n  glass *= pow(glassL, 1.0 / (1.0 + glowHere)) / glassL;\n\n  // Pointer light (LIGHT): white laid over the glass, strongest where the press landed and falling\n  // off evenly to nothing at its radius. (uLight: its centre, its radius, how white.)\n  float white = uLight.w > 0.0 ? uLight.w * max(1.0 - length(local - uLight.xy) / max(uLight.z, 1e-3), 0.0) : 0.0;\n  if (uNearCount > 0.0) white = white * ownLight + lightNear;\n  if (white > 0.0) glass = mix(glass, vec3(1.0), min(white, 1.0));\n\n  // Caustic: warm light gathering inside the bottom edge.\n  glass += vec3(1.0, 0.92, 0.86) * smoothstep(0.72, 0.98, depth) * down * uCaustic * lit;\n\n  // Bordered body (outline buttons): a flat line just inside the edge.\n  glass = mix(glass, lineColor, smoothstep(-lineWidth - aa, -lineWidth + aa, dist) * lineAlpha);\n  // An outline on the very edge, over that line: what is left of the line shows just inside it.\n  if (uOutlineWidth > 0.0) glass = mix(glass, uOutline.rgb, smoothstep(-uOutlineWidth - aa, -uOutlineWidth + aa, dist) * uOutline.a);\n  // The light on a bezel's rim (Glisse's, as iOS draws it): a line brightest at the very edge\n  // and gone 1.22px in, slightly bowed. A light from the upper left lights the left side and the\n  // top, its echo the right side and the bottom; it fades out over the corners between and is a\n  // little wider on the two it faces.\n  if (uBezelShine > 0.0) {\n    float toLight = abs(dir.x + dir.y);\n    float along = max(-dist, 0.0) / (1.22 * uCssPx * sqrt(max(1.0, toLight)));\n    if (along < 1.0) glass = mix(glass, vec3(1.0), uBezelShine * pow(min(1.0, toLight), 1.5) * (1.0 - pow(along, 1.5)));\n  }\n  // ...and the line of a blob with its own glass, in its own shade.\n  glass = mix(glass, vec3(uBlobLine.w), smoothstep(-uBlobLine.x - aa, -uBlobLine.x + aa, dist) * uBlobLine.y * own);\n  vec4 col = mix(outsideCol, vec4(clamp(glass, 0.0, 1.0), 1.0), mask * cover);\n  // Front layer (selected labels) sits on the frosted pill and fades as the lens clears.\n  vec4 fg = texture(uFront, gl_FragCoord.xy / uSize) * mask * cover * uFrost * step(0.5, uTextured);\n  outColor = fg + col * (1.0 - fg.a);\n}\n";
+function ze() {
 	let e = document.createElement("canvas"), t = e.getContext("webgl2", {
 		alpha: !0,
 		premultipliedAlpha: !0,
@@ -9713,7 +9713,7 @@ function Re() {
 	let n = (e, n) => {
 		let r = t.createShader(e);
 		return r ? (t.shaderSource(r, n), t.compileShader(r), r) : null;
-	}, r = n(t.VERTEX_SHADER, U), i = n(t.FRAGMENT_SHADER, Le), a = t.createProgram();
+	}, r = n(t.VERTEX_SHADER, H), i = n(t.FRAGMENT_SHADER, Re), a = t.createProgram();
 	if (!r || !i || !a) return null;
 	if (t.attachShader(a, r), t.attachShader(a, i), t.linkProgram(a), !t.getProgramParameter(a, t.LINK_STATUS)) {
 		for (let e of [r, i]) t.getShaderParameter(e, t.COMPILE_STATUS) || console.warn("[liquid-glass] shader failed to compile", t.getShaderInfoLog(e));
@@ -9778,9 +9778,9 @@ function Re() {
 		return n && !a.front && (a.front = _(n, r)), a.used = ++g, a;
 	}, y = { most: 2 }, b = (e, t) => {
 		let n = e.refraction;
-		if (!n || e.blob?.material || V(n.blurMix ?? 1) < 1) return 0;
+		if (!n || e.blob?.material || B(n.blurMix ?? 1) < 1) return 0;
 		let r = Math.max(0, n.blur ?? 0) * Math.min(1, Math.max(.05, e.tune?.frostEdge ?? 1)) * t;
-		return r > 0 ? V(Math.floor(Math.log2(r * .8) - .5), 0, y.most) : 0;
+		return r > 0 ? B(Math.floor(Math.log2(r * .8) - .5), 0, y.most) : 0;
 	}, x = /* @__PURE__ */ new Map(), S = s();
 	if (!S.ctx) return null;
 	let C = [], ee = /* @__PURE__ */ new Map(), w = .5, te = /* @__PURE__ */ new Set(), T = .25, E = document.createElement("canvas"), D = E.getContext("2d", { willReadFrequently: !0 }), ne = (e) => {
@@ -9794,7 +9794,7 @@ function Re() {
 	}, ie, ae = () => {
 		if (ie !== void 0) return ie;
 		ie = null;
-		let e = n(t.FRAGMENT_SHADER, Ie), i = t.createProgram(), s = t.createFramebuffer();
+		let e = n(t.FRAGMENT_SHADER, Le), i = t.createProgram(), s = t.createFramebuffer();
 		return !e || !i || !s || (t.attachShader(i, r), t.attachShader(i, e), t.bindAttribLocation(i, o, "a"), t.linkProgram(i), !t.getProgramParameter(i, t.LINK_STATUS)) ? null : (t.useProgram(i), t.uniform1i(t.getUniformLocation(i, "uWas"), 4), t.uniform1i(t.getUniformLocation(i, "uNext"), 5), t.useProgram(a), ie = {
 			program: i,
 			at: t.getUniformLocation(i, "uMix"),
@@ -9856,16 +9856,16 @@ function Re() {
 			let c = A(_e[e]);
 			ve[e] === 1 ? t.uniform1f(c, r) : ve[e] === 2 ? t.uniform2f(c, r, i) : ve[e] === 3 ? t.uniform3f(c, r, i, a) : t.uniform4f(c, r, i, a, o);
 		}
-	}, ye = /* @__PURE__ */ new WeakMap(), be = /* @__PURE__ */ new Set(), xe = window.matchMedia("(prefers-reduced-motion: reduce)"), L = !1, we = document.createElement("canvas");
-	we.width = we.height = 1;
-	let Ee = we.getContext("2d", { willReadFrequently: !0 }), Oe = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|black|white|transparent)$/i, Me = /* @__PURE__ */ new Map(), Ne = (e) => {
-		if (!Ee) return [
+	}, ye = /* @__PURE__ */ new WeakMap(), be = /* @__PURE__ */ new Set(), xe = window.matchMedia("(prefers-reduced-motion: reduce)"), I = !1, Te = document.createElement("canvas");
+	Te.width = Te.height = 1;
+	let De = Te.getContext("2d", { willReadFrequently: !0 }), ke = /^(?:#[0-9a-f]{3,8}|(?:rgba?|hsla?|hwb|lab|lch|oklab|oklch|color)\([^()]*\)|black|white|transparent)$/i, Ne = /* @__PURE__ */ new Map(), Pe = (e) => {
+		if (!De) return [
 			1,
 			1,
 			1,
 			1
 		];
-		let t = Oe.test(e) && !/currentcolor/i.test(e), n = t ? Me.get(e) : void 0;
+		let t = ke.test(e) && !/currentcolor/i.test(e), n = t ? Ne.get(e) : void 0;
 		if (n) return [
 			n[0],
 			n[1],
@@ -9875,9 +9875,9 @@ function Re() {
 		let r = document.createElement("span");
 		r.style.color = e, document.body.appendChild(r);
 		let i = getComputedStyle(r).color;
-		r.remove(), Ee.clearRect(0, 0, 1, 1), Ee.fillStyle = i, Ee.fillRect(0, 0, 1, 1);
-		let [a, o, s, c] = Ee.getImageData(0, 0, 1, 1).data;
-		return t && (Me.size > 400 && Me.clear(), Me.set(e, [
+		r.remove(), De.clearRect(0, 0, 1, 1), De.fillStyle = i, De.fillRect(0, 0, 1, 1);
+		let [a, o, s, c] = De.getImageData(0, 0, 1, 1).data;
+		return t && (Ne.size > 400 && Ne.clear(), Ne.set(e, [
 			a / 255,
 			o / 255,
 			s / 255,
@@ -9888,59 +9888,59 @@ function Re() {
 			s / 255,
 			c / 255
 		];
-	}, H = {
+	}, V = {
 		x: 0,
 		y: 0,
 		active: !1,
 		moved: !1,
 		mix: 0
-	}, Pe = {
+	}, Fe = {
 		x: 0,
 		y: 0,
 		over: null,
 		id: -1
-	}, Re = /* @__PURE__ */ new Map(), Be = !1, Ve = (e) => e.canvas.parentElement, He = (e) => !!e.blob && Math.abs(Pe.x - (e.sx - e.bodyX + e.blob.x)) <= e.blob.hx && Math.abs(Pe.y - (e.sy + e.blob.y)) <= e.blob.hy, Ue = (e, t) => {
-		if ((Math.abs(Pe.x - t.sx) > t.hx || Math.abs(Pe.y - t.sy) > t.hy) && !He(t)) return !1;
+	}, ze = /* @__PURE__ */ new Map(), Ve = !1, He = (e) => e.canvas.parentElement, Ue = (e) => !!e.blob && Math.abs(Fe.x - (e.sx - e.bodyX + e.blob.x)) <= e.blob.hx && Math.abs(Fe.y - (e.sy + e.blob.y)) <= e.blob.hy, We = (e, t) => {
+		if ((Math.abs(Fe.x - t.sx) > t.hx || Math.abs(Fe.y - t.sy) > t.hy) && !Ue(t)) return !1;
 		if (t.free) return !0;
-		let n = Ve(e);
-		return !!n && Pe.over instanceof Node && n.contains(Pe.over) && !n.matches(":disabled, [data-disabled], [aria-disabled=\"true\"]");
-	}, We = (e) => {
-		let t = Ve(e);
-		for (let [n, r] of Re) {
-			let i = Ve(n);
-			if (n !== e && !r.free && n.visible && t && i && i !== t && t.contains(i) && Ue(n, r)) return !1;
+		let n = He(e);
+		return !!n && Fe.over instanceof Node && n.contains(Fe.over) && !n.matches(":disabled, [data-disabled], [aria-disabled=\"true\"]");
+	}, Ge = (e) => {
+		let t = He(e);
+		for (let [n, r] of ze) {
+			let i = He(n);
+			if (n !== e && !r.free && n.visible && t && i && i !== t && t.contains(i) && We(n, r)) return !1;
 		}
 		return !0;
-	}, Ge = (e, t, n) => {
-		let r = Re.get(e);
+	}, Ke = (e, t, n) => {
+		let r = ze.get(e);
 		if (!r) return !1;
-		let i = r.press || r.key, a = R.on && i ? R.press : 0;
+		let i = r.press || r.key, a = L.on && i ? L.press : 0;
 		if (n) {
 			let e = r.glow.x !== a;
 			return r.glow.x = a, r.glow.v = 0, e;
 		}
 		return Se(r.glow, a, i ? {
-			omega: 2 * Math.PI / Math.max(R.rise, .01),
-			zeta: V(1 - R.riseBounce, .05, 1)
+			omega: 2 * Math.PI / Math.max(L.rise, .01),
+			zeta: B(1 - L.riseBounce, .05, 1)
 		} : {
-			omega: 2 * Math.PI / Math.max(R.fade, .01),
+			omega: 2 * Math.PI / Math.max(L.fade, .01),
 			zeta: 1
 		}, t);
-	}, W = ":is([role=option],[role=menuitem],[data-glass-item],[data-glass-pick])", Ke = /* @__PURE__ */ new Map(), qe = (e, t = !1) => {
+	}, U = ":is([role=option],[role=menuitem],[data-glass-item],[data-glass-pick])", qe = /* @__PURE__ */ new Map(), Je = (e, t = !1) => {
 		if (t) return {
-			...qe(e),
-			...I
+			...Je(e),
+			...F
 		};
-		if (e <= 0) return P;
-		if (e >= 1) return Ce;
-		let n = { ...P };
-		for (let t of Object.keys(n)) n[t] = Ae(P[t], Ce[t], e);
+		if (e <= 0) return Ce;
+		if (e >= 1) return we;
+		let n = { ...Ce };
+		for (let t of Object.keys(n)) n[t] = je(Ce[t], we[t], e);
 		return n;
-	}, G = (e, t, n, r, i, a = !1, o = !1) => {
-		let s = Ve(e);
+	}, W = (e, t, n, r, i, a = !1, o = !1) => {
+		let s = He(e);
 		if (!s) return null;
-		let c = Ke.get(e);
-		c || Ke.set(e, c = {
+		let c = qe.get(e);
+		c || qe.set(e, c = {
 			glow: {
 				x: 0,
 				v: 0
@@ -9962,11 +9962,11 @@ function Re() {
 			brief: !1
 		});
 		let l = s.getBoundingClientRect();
-		c.glow.x < .08 && (c.spread.x = c.spread.v = 0), c.x = t === void 0 ? 0 : V(t - (l.left + l.width / 2), -l.width / 2, l.width / 2), c.y = n === void 0 ? 0 : V(n - (l.top + l.height / 2), -l.height / 2, l.height / 2), c.choice = !!r, c.halo = a, c.brief = o, c.height = (r ?? i ?? s).offsetHeight, c.small = r ? 0 : 1 - je(2, 2.4, (i ?? s).offsetWidth / Math.max(c.height, 1));
-		let u = qe(c.small, c.brief);
+		c.glow.x < .08 && (c.spread.x = c.spread.v = 0), c.x = t === void 0 ? 0 : B(t - (l.left + l.width / 2), -l.width / 2, l.width / 2), c.y = n === void 0 ? 0 : B(n - (l.top + l.height / 2), -l.height / 2, l.height / 2), c.choice = !!r, c.halo = a, c.brief = o, c.height = (r ?? i ?? s).offsetHeight, c.small = r ? 0 : 1 - Me(2, 2.4, (i ?? s).offsetWidth / Math.max(c.height, 1));
+		let u = Je(c.small, c.brief);
 		return c.level = Math.min(Math.max(c.glow.x, 0) + (r ? u.select : 1), u.stack), c.hold = u.hold, kt(), c;
-	}, Je = (e, t, n) => {
-		let r = Ke.get(e);
+	}, Ye = (e, t, n) => {
+		let r = qe.get(e);
 		if (!r) return !1;
 		if (n) {
 			let e = r.glow.x !== 0;
@@ -9974,7 +9974,7 @@ function Re() {
 		}
 		let i = r.by !== -1 || r.key || r.hold > 0, a = r.hold > 0;
 		r.hold = Math.max(0, r.hold - t);
-		let o = qe(r.small, r.brief), s = Se(r.glow, i ? r.level : 0, {
+		let o = Je(r.small, r.brief), s = Se(r.glow, i ? r.level : 0, {
 			omega: i ? o.riseSpeed : o.fadeSpeed,
 			zeta: 1
 		}, t), c = Se(r.spread, i || r.glow.x > .004 ? 1 : 0, {
@@ -9982,10 +9982,10 @@ function Re() {
 			zeta: 1
 		}, t);
 		return a || s || c && r.glow.x > .004;
-	}, Ye = (e) => {
-		let t = Ke.get(e);
+	}, Xe = (e) => {
+		let t = qe.get(e);
 		if (!t || t.glow.x <= .004) return;
-		let n = qe(t.small, t.brief), r = Math.max(.5, e.grow ?? 1), i = V(t.spread.x), a = t.choice ? n.selectReach + n.selectSpread * i : n.reach + n.spread * i;
+		let n = Je(t.small, t.brief), r = Math.max(.5, e.grow ?? 1), i = B(t.spread.x), a = t.choice ? n.selectReach + n.selectSpread * i : n.reach + n.spread * i;
 		return {
 			x: t.x / r,
 			y: t.y / r,
@@ -9997,9 +9997,9 @@ function Re() {
 				amount: n.halo
 			} : void 0
 		};
-	}, Xe = /* @__PURE__ */ new Map(), Ze = (e) => {
-		let t = Xe.get(e);
-		return t || Xe.set(e, t = {
+	}, Ze = /* @__PURE__ */ new Map(), Qe = (e) => {
+		let t = Ze.get(e);
+		return t || Ze.set(e, t = {
 			x: {
 				x: 0,
 				v: 0
@@ -10015,36 +10015,36 @@ function Re() {
 			moved: "",
 			scaled: ""
 		}), t;
-	}, Qe = (e, t) => {
+	}, $e = (e, t) => {
 		let n = e.getBoundingClientRect();
 		return {
 			x: n.left + n.width / 2 - t.x.x,
 			y: n.top + n.height / 2 - t.y.x
 		};
-	}, $e = (e, t) => {
+	}, et = (e, t) => {
 		t.by = null, e.held = !1;
-	}, et = (e, t, n) => {
-		let r = Xe.get(e);
+	}, tt = (e, t, n) => {
+		let r = Ze.get(e);
 		if (!r && e.grow === void 0) return !1;
-		let i = Ve(e);
+		let i = He(e);
 		if (!i) return !1;
-		let a = r ?? Ze(e);
-		a.by && (e.pull !== !0 || !z.on) && $e(e, a);
+		let a = r ?? Qe(e);
+		a.by && (e.pull !== !0 || !R.on) && et(e, a);
 		let o = 1, s = 1, c = !1;
 		if (n) a.x.x = a.x.v = a.y.x = a.y.v = a.driftX = a.driftY = 0;
 		else if (a.by || a.x.x !== 0 || a.y.x !== 0 || a.x.v !== 0 || a.y.v !== 0 || a.driftX !== 0 || a.driftY !== 0) {
-			let e = Math.max(i.offsetWidth, 1), n = Math.max(i.offsetHeight, 1), r = Math.max(e, n), l = r <= z.smallUntil, u = 0, d = 0, f = a.by;
+			let e = Math.max(i.offsetWidth, 1), n = Math.max(i.offsetHeight, 1), r = Math.max(e, n), l = r <= R.smallUntil, u = 0, d = 0, f = a.by;
 			if (f) {
-				let o = Qe(i, a), s = l ? f.nowX - f.x - (o.x - f.cx) : f.nowX - V(f.nowX, o.x - e / 2, o.x + e / 2), c = l ? f.nowY - f.y - (o.y - f.cy) : f.nowY - V(f.nowY, o.y - n / 2, o.y + n / 2), p = l ? z.smallReach + z.smallReachPerPx * r : Math.min(z.reachMax, z.reach + z.reachPerPx * r);
-				u = ke(s, p, z.resistance), d = ke(c, p, z.resistance), t > 0 && (a.driftX += ((o.x - f.lastX) / t - a.driftX) * Math.min(1, t * z.driftIn), a.driftY += ((o.y - f.lastY) / t - a.driftY) * Math.min(1, t * z.driftIn)), f.lastX = o.x, f.lastY = o.y;
-			} else a.driftX = Math.abs(a.driftX) < 1 ? 0 : a.driftX * Math.exp(-t * z.driftOut), a.driftY = Math.abs(a.driftY) < 1 ? 0 : a.driftY * Math.exp(-t * z.driftOut);
+				let o = $e(i, a), s = l ? f.nowX - f.x - (o.x - f.cx) : f.nowX - B(f.nowX, o.x - e / 2, o.x + e / 2), c = l ? f.nowY - f.y - (o.y - f.cy) : f.nowY - B(f.nowY, o.y - n / 2, o.y + n / 2), p = l ? R.smallReach + R.smallReachPerPx * r : Math.min(R.reachMax, R.reach + R.reachPerPx * r);
+				u = Ae(s, p, R.resistance), d = Ae(c, p, R.resistance), t > 0 && (a.driftX += ((o.x - f.lastX) / t - a.driftX) * Math.min(1, t * R.driftIn), a.driftY += ((o.y - f.lastY) / t - a.driftY) * Math.min(1, t * R.driftIn)), f.lastX = o.x, f.lastY = o.y;
+			} else a.driftX = Math.abs(a.driftX) < 1 ? 0 : a.driftX * Math.exp(-t * R.driftOut), a.driftY = Math.abs(a.driftY) < 1 ? 0 : a.driftY * Math.exp(-t * R.driftOut);
 			let p = f ? {
-				omega: 2 * Math.PI / (z.follow + z.followPerPx * f.size),
+				omega: 2 * Math.PI / (R.follow + R.followPerPx * f.size),
 				zeta: 1
 			} : {
-				omega: 2 * Math.PI / z.release,
-				zeta: 1 - z.releaseBounce
-			}, m = Se(a.x, u, p, t), h = Se(a.y, d, p, t), g = l ? z.smallStretchMax : z.stretchMax, _ = (e, t, n) => Math.min(g, z.stretch * Math.abs(e.x) / t + z.stretchPerSpeed * Math.abs(e.v) + z.stretchPerDrift * Math.abs(n)), v = _(a.x, e, a.driftX), y = _(a.y, n, a.driftY);
+				omega: 2 * Math.PI / R.release,
+				zeta: 1 - R.releaseBounce
+			}, m = Se(a.x, u, p, t), h = Se(a.y, d, p, t), g = l ? R.smallStretchMax : R.stretchMax, _ = (e, t, n) => Math.min(g, R.stretch * Math.abs(e.x) / t + R.stretchPerSpeed * Math.abs(e.v) + R.stretchPerDrift * Math.abs(n)), v = _(a.x, e, a.driftX), y = _(a.y, n, a.driftY);
 			o = (1 + v) / Math.sqrt(1 + y), s = (1 + y) / Math.sqrt(1 + v), c = !!f || m || h || a.driftX !== 0 || a.driftY !== 0;
 		}
 		let l = Math.abs(a.x.x) > .01 || Math.abs(a.y.x) > .01, u = `${a.x.x.toFixed(3)}px`, d = `${a.y.x.toFixed(3)}px`, f = l ? a.own ? `calc(${a.own[0]} + ${u}) calc(${a.own[1] ?? "0px"} + ${d})` : `${u} ${d}` : "", p = e.grow ?? 1, m = Math.abs(o - 1) < 1e-4 && Math.abs(s - 1) < 1e-4, h = m ? p === 1 ? "" : p.toFixed(4) : `${(p * o).toFixed(5)} ${(p * s).toFixed(5)}`;
@@ -10056,23 +10056,23 @@ function Re() {
 			sy: 1
 		};
 		return g.x = l ? a.x.x : 0, g.y = l ? a.y.x : 0, g.sx = m ? 1 : o, g.sy = m ? 1 : s, c;
-	}, tt = (e) => {
-		let t = H.x - e.screenX, n = H.y - e.screenY, r = Math.hypot(t, n), i = e.cursorLight ? H.mix : 0;
+	}, nt = (e) => {
+		let t = V.x - e.screenX, n = V.y - e.screenY, r = Math.hypot(t, n), i = e.cursorLight ? V.mix : 0;
 		return {
 			aim: i > 0 && r > .5 ? Math.round(360 / Math.PI * Math.atan2(n, t)) * Math.PI / 360 : -Math.PI / 2,
 			mix: i
 		};
-	}, nt = (e, t) => {
-		let n = R.on && t.pointerLight !== !1 ? V(e.glow.x) : 0;
+	}, rt = (e, t) => {
+		let n = L.on && t.pointerLight !== !1 ? B(e.glow.x) : 0;
 		if (n <= 0) return null;
-		let r = .2126 * t.surface[0] + .7152 * t.surface[1] + .0722 * t.surface[2], i = e.onBlob && e.blob ? Math.max(e.blob.hx, e.blob.hy) : Math.max(t.hx, t.hy), a = V(R.size * 2 * i, R.sizeMin, Math.max(R.sizeMin, R.sizeMax));
+		let r = .2126 * t.surface[0] + .7152 * t.surface[1] + .0722 * t.surface[2], i = e.onBlob && e.blob ? Math.max(e.blob.hx, e.blob.hy) : Math.max(t.hx, t.hy), a = B(L.size * 2 * i, L.sizeMin, Math.max(L.sizeMin, L.sizeMax));
 		return [
 			e.x,
 			e.y,
 			a,
-			n * V(Ae(R.strengthDark, R.strength, je(.25, .6, r)))
+			n * B(je(L.strengthDark, L.strength, Me(.25, .6, r)))
 		];
-	}, rt = Array.from({ length: 4 }, (e, t) => [
+	}, it = Array.from({ length: 4 }, (e, t) => [
 		"uNear",
 		"uNearShape",
 		"uNearTint",
@@ -10082,15 +10082,15 @@ function Re() {
 		"uNearMirror",
 		"uNearGlow",
 		"uNearLight"
-	].map((e) => `${e}[${t}]`)), it = Array.from({ length: 4 }, (e, t) => `uNearPair[${t}]`), at = rt[0].length * 4 + 2, ot = (e) => e.refraction ? e.strength * Math.max(0, e.tune?.mirror ?? 1) * V((1 - e.refraction.frost) / .4) : 0, st = (e) => {
-		let t = e.reflection ? V(e.reflection.height * F.reach, F.reachMin, Math.max(F.reachMin, F.reachMax)) : 0;
+	].map((e) => `${e}[${t}]`)), at = Array.from({ length: 4 }, (e, t) => `uNearPair[${t}]`), ot = it[0].length * 4 + 2, st = (e) => e.refraction ? e.strength * Math.max(0, e.tune?.mirror ?? 1) * B((1 - e.refraction.frost) / .4) : 0, ct = (e) => {
+		let t = e.reflection ? B(e.reflection.height * P.reach, P.reachMin, Math.max(P.reachMin, P.reachMax)) : 0;
 		return {
-			deep: Math.max(.01, F.depth) * Math.max(1, Math.min(e.hx, e.hy, t || 1e400)),
-			reach: ot(e) > 0 && e.reflection ? t : 0,
-			soft: Math.max(0, F.soft) * t
+			deep: Math.max(.01, P.depth) * Math.max(1, Math.min(e.hx, e.hy, t || 1e400)),
+			reach: st(e) > 0 && e.reflection ? t : 0,
+			soft: Math.max(0, P.soft) * t
 		};
-	}, ct = /* @__PURE__ */ new Map(), lt = /* @__PURE__ */ new Set(), ut = !1, K = (e, t) => {
-		let n = Ve(e);
+	}, lt = /* @__PURE__ */ new Map(), G = /* @__PURE__ */ new Set(), ut = !1, K = (e, t) => {
+		let n = He(e);
 		if (!n || !t || t.width < 2 || t.height < 2) return null;
 		let r = t.scale && t.scale > 0 ? t.scale : 1, i = Math.max(0, Math.min(t.radius, t.hx - .5, t.hy - .5)), a = t.refraction ? (t.band ?? 0) * t.unit : 0;
 		return {
@@ -10111,12 +10111,12 @@ function Re() {
 		};
 	}, dt = (e) => Number.parseInt(getComputedStyle(e).zIndex) || 0, ft = (e, t, n, r, i) => {
 		let a = 1 / e.du, o = t.m, s = o.refraction, c = o.border ? Math.max(0, o.borderWidth ?? 1) : 0, l = o.border ?? o.color;
-		i.push((t.x - e.sx) * a, (t.y - e.sy) * a, t.hx * a, t.hy * a), i.push(t.r * a, t.fr * a, Math.max(n * a, .001), Math.max(o.bevel, 2) * t.du * a), i.push(o.color[0], o.color[1], o.color[2], s ? V(s.frost) : 0), i.push(l[0], l[1], l[2], c > 0 ? V(o.borderAlpha ?? 1) : 0), i.push((s?.refract ?? 0) * t.du * a, +!!s, c * t.g * a, tt(o).aim), i.push(o.shadow * o.strength, o.shadowSoftness * t.du * a, o.shadowOffset * t.du * a, t.du * a);
-		let u = st(o), d = ot(e.m);
-		i.push(u.deep * t.g * a, u.reach * t.g * a, u.soft * t.g * a, d > 0 ? ot(o) / d : 0);
-		let f = o.glow ?? Ye(t.v);
+		i.push((t.x - e.sx) * a, (t.y - e.sy) * a, t.hx * a, t.hy * a), i.push(t.r * a, t.fr * a, Math.max(n * a, .001), Math.max(o.bevel, 2) * t.du * a), i.push(o.color[0], o.color[1], o.color[2], s ? B(s.frost) : 0), i.push(l[0], l[1], l[2], c > 0 ? B(o.borderAlpha ?? 1) : 0), i.push((s?.refract ?? 0) * t.du * a, +!!s, c * t.g * a, nt(o).aim), i.push(o.shadow * o.strength, o.shadowSoftness * t.du * a, o.shadowOffset * t.du * a, t.du * a);
+		let u = ct(o), d = st(e.m);
+		i.push(u.deep * t.g * a, u.reach * t.g * a, u.soft * t.g * a, d > 0 ? st(o) / d : 0);
+		let f = o.glow ?? Xe(t.v);
 		f ? i.push((t.sx + f.x * t.g - e.sx) * a, (t.sy + f.y * t.g - e.sy) * a, f.r * t.g * a, Math.max(0, f.amount)) : i.push(0, 0, 1, 0);
-		let p = Re.get(t.v), m = p ? nt(p, o) : null;
+		let p = ze.get(t.v), m = p ? rt(p, o) : null;
 		m ? i.push((t.sx + m[0] * t.g - e.sx) * a, (t.sy + m[1] * t.g - e.sy) * a, m[2] * t.g * a, m[3]) : i.push(0, 0, 1, 0);
 		let [h, g] = [dt(e.host), dt(t.host)];
 		i.push((h === g ? e.host.compareDocumentPosition(t.host) & Node.DOCUMENT_POSITION_FOLLOWING : g > h) ? 1 : 0, r);
@@ -10130,31 +10130,31 @@ function Re() {
 			let a = K(r, i);
 			a && t.push(a);
 		}
-		lt = n;
+		G = n;
 		let r = /* @__PURE__ */ new Set(), i = /* @__PURE__ */ new Set(), a = /* @__PURE__ */ new Set();
 		for (let e of t) {
 			let n = [];
 			for (let r of t) {
 				if (r === e || e.host.contains(r.host) || r.host.contains(e.host)) continue;
-				let t = Te(Math.min(e.rest, r.rest));
+				let t = Ee(Math.min(e.rest, r.rest));
 				if (t <= 0) continue;
-				let i = Math.max(Math.abs(r.x - e.x) - e.hx - r.hx, Math.abs(r.y - e.y) - e.hy - r.hy), a = t * (1 - je(.5, 1, i / t));
+				let i = Math.max(Math.abs(r.x - e.x) - e.hx - r.hx, Math.abs(r.y - e.y) - e.hy - r.hy), a = t * (1 - Me(.5, 1, i / t));
 				a > .05 && n.push({
 					b: r,
 					gap: i,
 					k: a,
-					join: (1 - je(t / 4, t / 2, i)) * V(B.light)
+					join: (1 - Me(t / 4, t / 2, i)) * B(z.light)
 				});
 			}
 			n.sort((e, t) => e.gap - t.gap);
 			let o = [], s = [];
 			for (let { b: t, k: r, join: i } of n.slice(0, 4)) ft(e, t, r, i, o), s.push(t.host);
-			let c = ct.get(e.v);
-			((c?.length ?? 0) !== o.length || o.some((e, t) => e !== c[t])) && r.add(e.v), o.length ? (ct.set(e.v, o), a.add(e.v)) : ct.delete(e.v);
+			let c = lt.get(e.v);
+			((c?.length ?? 0) !== o.length || o.some((e, t) => e !== c[t])) && r.add(e.v), o.length ? (lt.set(e.v, o), a.add(e.v)) : lt.delete(e.v);
 			let l = e.v.near ?? [];
 			(l.length !== s.length || s.some((e) => !l.includes(e))) && (e.v.near = s.length ? s : void 0, i.add(e.v));
 		}
-		for (let e of [...ct.keys()]) a.has(e) || (ct.delete(e), r.add(e));
+		for (let e of [...lt.keys()]) a.has(e) || (lt.delete(e), r.add(e));
 		return {
 			changed: r,
 			regrouped: i
@@ -10164,9 +10164,9 @@ function Re() {
 		most: .85
 	}, ht = (e, t, n, r, i, a) => {
 		let o = t.refraction;
-		if (!o?.part || a || (o.blur ?? 0) > 0 || (o.radial ?? 0) > 0 || o.bezel && o.bezel.depth > 0 || o.magnify <= -1 || t.blob || t.droplet && t.droplet.r > 0 || t.droplets?.length || e.button === !0 && B.on && ct.get(e)?.length) return null;
+		if (!o?.part || a || (o.blur ?? 0) > 0 || (o.radial ?? 0) > 0 || o.bezel && o.bezel.depth > 0 || o.magnify <= -1 || t.blob || t.droplet && t.droplet.r > 0 || t.droplets?.length || e.button === !0 && z.on && lt.get(e)?.length) return null;
 		let s = t.unit, c = o.magnify >= 0 ? 1 : 1 / (1 + o.magnify), l = Math.max(t.hx, s / 2) + 2, u = Math.max(t.hy, s / 2) + 2, d = Math.abs(o.refract) * (1 + .35 * Math.abs(o.dispersion)) * s, f = Math.max(o.blurCenter, o.blurEdge) + Math.log2(Math.max(s * n / 2.27, .001)), p = 2 ** (Math.ceil(Math.max(f, 0)) + 2) + 4, m = (e, t, r) => {
-			let i = Math.max(0, Math.floor(V(e * n, 0, r) - p)), a = Math.min(r, Math.ceil(V(t * n, 0, r) + p)), o = Math.min(r, Math.ceil((a - i) / mt.grain) * mt.grain);
+			let i = Math.max(0, Math.floor(B(e * n, 0, r) - p)), a = Math.min(r, Math.ceil(B(t * n, 0, r) + p)), o = Math.min(r, Math.ceil((a - i) / mt.grain) * mt.grain);
 			return [Math.max(0, Math.min(i, r - o)), o];
 		}, [h, g] = m(t.cx + Math.min(0, c * (t.bodyX - l)) - d, t.cx + Math.max(0, c * (t.bodyX + l)) + d, r), [_, v] = m(t.cy - c * u - d, t.cy + c * u + d, i);
 		return g * v < mt.most * r * i ? {
@@ -10231,7 +10231,7 @@ function Re() {
 				near: -1e400
 			});
 			let e = performance.now(), t = T.w === p && T.h === h && T.skip === ie, r = gt(T.held, le);
-			H.active && Math.abs(H.x - c.screenX) <= c.width / 2 + de.reach && Math.abs(H.y - c.screenY) <= c.height / 2 + de.reach && (T.near = e);
+			V.active && Math.abs(V.x - c.screenX) <= c.width / 2 + de.reach && Math.abs(V.y - c.screenY) <= c.height / 2 + de.reach && (T.near = e);
 			let a = s && e - T.near > de.after;
 			if (y = !i && t && r && (o || a || e - T.at < 120), !y) {
 				let n = ie ? Math.max(2, Math.ceil(p / 2 ** ie)) : p, i = ie ? Math.max(2, Math.ceil(h / 2 ** ie)) : h, a = v(n, i, D ? p : 0, D ? h : 0);
@@ -10239,15 +10239,15 @@ function Re() {
 			}
 		}
 		ge.length = _e.length = ve.length = 0;
-		let he = _ ? V((1 - _.frost) / .4) : 0, A = c.strength * Math.max(0, c.tune?.mirror ?? 1) * he, M = A > .001 ? c.reflection : void 0;
+		let he = _ ? B((1 - _.frost) / .4) : 0, A = c.strength * Math.max(0, c.tune?.mirror ?? 1) * he, M = A > .001 ? c.reflection : void 0;
 		if (r && c.reflection && !M) {
 			let e = ee.get(n);
 			e && (e.due = !0);
 		}
-		let be, xe = !1, Se, P = -1;
+		let be, xe = !1, Se, Ce = -1;
 		if (M) {
 			let e = ee.get(n);
-			e || (F.fade > 0 && ae(), ee.set(n, e = {
+			e || (P.fade > 0 && ae(), ee.set(n, e = {
 				pic: {
 					tex: null,
 					w: 0,
@@ -10279,7 +10279,7 @@ function Re() {
 				timer: 0,
 				busy: !1
 			})), Se = e;
-			let t = e, a = V(M.height * F.reach, F.reachMin, Math.max(F.reachMin, F.reachMax)), o = Math.max(2, Math.ceil((c.width + 2 * a) * w)), s = Math.max(2, Math.ceil((c.height + 2 * a) * w)), l = performance.now();
+			let t = e, a = B(M.height * P.reach, P.reachMin, Math.max(P.reachMin, P.reachMax)), o = Math.max(2, Math.ceil((c.width + 2 * a) * w)), s = Math.max(2, Math.ceil((c.height + 2 * a) * w)), l = performance.now();
 			if ((r || M.live && i || e.w !== o || e.h !== s || e.reach !== a) && (e.due = !0), !(e.due && e.w && n.around === "moving" && !M.live)) {
 				if (e.due && e.w && ce && !M.live && l - e.at < 2e3) e.busy = !0;
 				else if (e.due && e.w && l - e.at < 400) e.timer || (e.timer = window.setTimeout(() => {
@@ -10289,66 +10289,66 @@ function Re() {
 					e.due = !1, (S.canvas.width !== o || S.canvas.height !== s) && (S.canvas.width = o, S.canvas.height = s);
 					let t = S.ctx;
 					t.setTransform(1, 0, 0, 1, 0, 0), t.clearRect(0, 0, o, s), t.setTransform(w, 0, 0, w, a * w, a * w), M.paint(t, a), be = e, e.since && l - e.since >= e.over && oe(e);
-					let n = Math.max(0, M.live ? Math.min(F.fade, 400) : F.fade), r = e.pic.tex !== null && e.w === o && e.h === s && e.reach === a, i = n > 0 ? ne(S.canvas) : null;
+					let n = Math.max(0, M.live ? Math.min(P.fade, 400) : P.fade), r = e.pic.tex !== null && e.w === o && e.h === s && e.reach === a, i = n > 0 ? ne(S.canvas) : null;
 					r && i && e.glance && re(i, e.glance) && ae() ? (xe = !0, e.since = l, e.over = n, e.even = !!M.live, e.dx = (c.left - e.left) * w / o, e.dy = -(c.top - e.top) * w / s) : r || (e.since = 0), e.glance = i, e.w = o, e.h = s, e.at = l, e.left = c.left, e.top = c.top, e.reach = a, C.push(e), y = !1;
 				}
 			}
 			if (e.since) {
 				y = !1;
 				let t = (l - e.since) / e.over;
-				P = t >= 1 ? 1 : e.even ? t : .5 - .5 * Math.cos(Math.PI * t), t < 1 && te.add(n);
+				Ce = t >= 1 ? 1 : e.even ? t : .5 - .5 * Math.cos(Math.PI * t), t < 1 && te.add(n);
 			}
 			j("uAroundBox", (e.left - c.left - e.reach) / g, (e.top - c.top - e.reach) / g, e.w / w / g, e.h / w / g), j("uAroundScale", w * g), j("uReach", a / g);
 		} else j("uAroundBox", 0, 0, 1, 1), j("uAroundScale", 1), j("uReach", 0);
-		j("uTextured", +!!_), j("uRefract", _?.refract ?? 0), j("uMag", _?.magnify ?? 0), j("uDisp", _?.dispersion ?? 0), j("uBlurCenter", _?.blurCenter ?? 0), j("uBlurEdge", _?.blurEdge ?? 0), j("uBlurShift", Math.log2(Math.max(g * d / 2.27, .001))), j("uFrost", _?.frost ?? 0), j("uBackSkip", ie), j("uFrostBlur", Math.max(0, _?.blur ?? 0) / g), j("uFrostMix", V(_?.blurMix ?? 1));
-		let Ce = Math.max(0, _?.radial ?? 0);
-		j("uRadial", Ce * window.innerWidth / g, Ce * window.innerHeight / g);
-		let I = _?.bezel && _.bezel.depth > 0 ? _.bezel : void 0;
-		j("uBezel", I ? I.depth / g : 0, I ? I.bend / g : 0, I ? V(I.zoom ?? 1, .25, 8) : 1, I ? Math.max(0, I.split ?? 0) : 0), j("uBezelShine", I ? V(I.shine ?? 0) : 0), j("uCssPx", 1 / g), j("uSize", p, h), j("uRoom", Math.max(0, c.room?.x ?? 0) * d, Math.max(0, c.room?.top ?? 0) * d), j("uUnit", g * d), j("uDevicePx", 1 / (g * d)), j("uCenter", c.cx / g, c.cy / g), j("uHalf", Math.max(c.hx / g, .5), Math.max(c.hy / g, .5));
-		let L = Math.max(0, Math.min(c.radius, c.hx - .5, c.hy - .5) / g);
-		j("uRadius", L);
-		let we = _ ? I ? I.depth / g : c.band ?? 0 : 0;
-		j("uBand", we);
-		let z = (e) => Math.min(Math.max(e, we), Math.max(0, (Math.min(c.hx, c.hy) - .5) / g));
-		j("uFieldRadius", z(L));
-		let [Te, Ee, De, Oe] = c.corners ? c.corners.map((e) => Math.max(0, Math.min(e, c.hx - .5, c.hy - .5) / g)) : [
-			L,
-			L,
-			L,
-			L
+		j("uTextured", +!!_), j("uRefract", _?.refract ?? 0), j("uMag", _?.magnify ?? 0), j("uDisp", _?.dispersion ?? 0), j("uBlurCenter", _?.blurCenter ?? 0), j("uBlurEdge", _?.blurEdge ?? 0), j("uBlurShift", Math.log2(Math.max(g * d / 2.27, .001))), j("uFrost", _?.frost ?? 0), j("uBackSkip", ie), j("uFrostBlur", Math.max(0, _?.blur ?? 0) / g), j("uFrostMix", B(_?.blurMix ?? 1));
+		let we = Math.max(0, _?.radial ?? 0);
+		j("uRadial", we * window.innerWidth / g, we * window.innerHeight / g);
+		let F = _?.bezel && _.bezel.depth > 0 ? _.bezel : void 0;
+		j("uBezel", F ? F.depth / g : 0, F ? F.bend / g : 0, F ? B(F.zoom ?? 1, .25, 8) : 1, F ? Math.max(0, F.split ?? 0) : 0), j("uBezelShine", F ? B(F.shine ?? 0) : 0), j("uCssPx", 1 / g), j("uSize", p, h), j("uRoom", Math.max(0, c.room?.x ?? 0) * d, Math.max(0, c.room?.top ?? 0) * d), j("uUnit", g * d), j("uDevicePx", 1 / (g * d)), j("uCenter", c.cx / g, c.cy / g), j("uHalf", Math.max(c.hx / g, .5), Math.max(c.hy / g, .5));
+		let I = Math.max(0, Math.min(c.radius, c.hx - .5, c.hy - .5) / g);
+		j("uRadius", I);
+		let Te = _ ? F ? F.depth / g : c.band ?? 0 : 0;
+		j("uBand", Te);
+		let R = (e) => Math.min(Math.max(e, Te), Math.max(0, (Math.min(c.hx, c.hy) - .5) / g));
+		j("uFieldRadius", R(I));
+		let [Ee, De, Oe, ke] = c.corners ? c.corners.map((e) => Math.max(0, Math.min(e, c.hx - .5, c.hy - .5) / g)) : [
+			I,
+			I,
+			I,
+			I
 		];
-		j("uCorners", Te, Ee, De, Oe), j("uFieldCorners", z(Te), z(Ee), z(De), z(Oe)), j("uBodyX", c.bodyX / g), j("uDrop", (c.droplet?.x ?? 0) / g, (c.droplet?.r ?? 0) / g, (c.droplet?.k ?? 0) / g);
-		let ke = c.droplets, Ae = ke ? Math.min(Fe.length, ke.length) : 0;
-		j("uDropCount", Ae);
-		for (let e = 0; e < Ae; e++) j(Fe[e], ke[e].x / g, ke[e].y / g, ke[e].r / g, ke[e].k / g);
-		let je = c.blob;
-		j("uBlob", (je?.x ?? 0) / g, (je?.y ?? 0) / g, (je?.hx ?? 0) / g, (je?.hy ?? 0) / g), j("uBlobShape", (je?.r ?? 0) / g, (je?.k ?? 0) / g), j("uBlobNeck", (je?.neck?.x ?? 0) / g, (je?.neck?.w ?? 0) / g), j("uBlobFade", je?.fade?.amount ?? 0, je?.fade?.reach ?? .5);
-		let Me = je?.material;
-		j("uBlobMat", V(Me?.frost ?? 0), Math.max(0, Me?.blur ?? 0) / g, Math.max(.05, Me?.bendCurve ?? 1.6), .35 * Math.max(.05, Me?.bendDepth ?? 1)), j("uBlobLine", Math.max(0, Me?.borderWidth ?? 0) / g, V(Me?.borderAlpha ?? 0), +!!Me, V(Me?.borderShade ?? 1));
-		let Ne = Me?.color ?? c.color;
-		j("uBlobLook", Ne[0], Ne[1], Ne[2], Math.max(0, Me?.saturation ?? c.tune?.saturation ?? 1)), j("uBevel", Math.max(c.bevel, 2));
-		let U = c.tune ?? {};
-		j("uRim", .55 * c.strength * (U.rim ?? 1)), j("uCaustic", .08 * c.strength * (U.caustic ?? 1)), j("uInner", .1 * c.strength * (U.inner ?? 1)), j("uTopRefl", .3 * c.strength * (U.reflection ?? 1)), j("uTopBase", .02 * c.strength * (U.reflection ?? 1)), j("uRimWidth", Math.max(.05, U.rimWidth ?? 1)), j("uFresnel", .02 * (U.fresnel ?? 1));
-		let Ie = c.reflection ? V(c.reflection.height * F.reach, F.reachMin, Math.max(F.reachMin, F.reachMax)) : 0, Le = Math.max(.01, F.depth) * Math.max(1, Math.min(c.hx, c.hy, Ie || 1e400)) / g;
-		j("uMirror", V(F.line) * A, F.band * A, Le, V(F.dim)), j("uSoft", Math.max(0, F.soft) * Ie / g);
-		let ze = Math.max(F.near + F.mid + F.far, .001);
-		j("uSeen", F.near / ze, F.mid / ze, F.far / ze, Math.max(0, F.gain)), j("uBounce", Math.max(0, F.bounce), V(F.tint) * he), j("uFall", Math.max(.05, F.fall)), j("uUnder", Math.max(0, F.under), Math.max(F.under + .001, F.underFull)), j("uBendCurve", Math.max(.05, U.bendCurve ?? 1.6)), j("uEdgeBand", .35 * Math.max(.05, U.bendDepth ?? 1)), j("uSaturation", Math.max(0, U.saturation ?? 1)), j("uFrostEdge", Math.max(.05, U.frostEdge ?? 1)), j("uShadow", c.shadow * c.strength), j("uShadowSoft", c.shadowSoftness), j("uShadowOffset", c.shadowOffset), j("uShadowFlush", +!!c.shadowFlush), j("uSurface", ...c.surface), j("uColor", ...c.color), j("uEdgeClear", c.edgeClear), j("uBorder", ...c.border ?? c.color);
-		let Ge = c.outline && c.outline.alpha > 0 ? Math.max(0, c.outline.width) : 0;
-		j("uBorderWidth", c.border ? (Math.max(0, c.borderWidth ?? 1) + Ge) / g : 0), j("uOutline", ...c.outline?.color ?? c.color, Ge ? V(c.outline.alpha) : 0), j("uOutlineWidth", Ge / g), j("uBorderAlpha", V(c.borderAlpha ?? 1));
-		let { aim: W, mix: Ke } = tt(c);
-		j("uLightDir", Math.cos(W), Math.sin(W)), j("uLightMix", Ke);
-		let qe = c.glow ?? Ye(n);
-		j("uGlow", (qe?.x ?? 0) / g, (qe?.y ?? 0) / g, (qe?.r ?? 0) / g, Math.max(0, qe?.amount ?? 0)), j("uGlowHalo", qe?.halo ? qe.halo.around === "blob" && je ? 2 : 1 : 0, V(qe?.halo?.amount ?? 0)), j("uGlowBlob", V(qe?.blob ?? 1));
-		let G = Re.get(n), Je = c.lightOf && c.lightOf !== n ? Re.get(c.lightOf) : void 0;
-		if (Je) G = {
-			...Je,
-			x: Je.x + Je.sx - Je.bodyX - c.screenX,
-			y: Je.y + Je.sy - c.screenY
+		j("uCorners", Ee, De, Oe, ke), j("uFieldCorners", R(Ee), R(De), R(Oe), R(ke)), j("uBodyX", c.bodyX / g), j("uDrop", (c.droplet?.x ?? 0) / g, (c.droplet?.r ?? 0) / g, (c.droplet?.k ?? 0) / g);
+		let Ae = c.droplets, je = Ae ? Math.min(Ie.length, Ae.length) : 0;
+		j("uDropCount", je);
+		for (let e = 0; e < je; e++) j(Ie[e], Ae[e].x / g, Ae[e].y / g, Ae[e].r / g, Ae[e].k / g);
+		let Me = c.blob;
+		j("uBlob", (Me?.x ?? 0) / g, (Me?.y ?? 0) / g, (Me?.hx ?? 0) / g, (Me?.hy ?? 0) / g), j("uBlobShape", (Me?.r ?? 0) / g, (Me?.k ?? 0) / g), j("uBlobNeck", (Me?.neck?.x ?? 0) / g, (Me?.neck?.w ?? 0) / g), j("uBlobFade", Me?.fade?.amount ?? 0, Me?.fade?.reach ?? .5);
+		let Ne = Me?.material;
+		j("uBlobMat", B(Ne?.frost ?? 0), Math.max(0, Ne?.blur ?? 0) / g, Math.max(.05, Ne?.bendCurve ?? 1.6), .35 * Math.max(.05, Ne?.bendDepth ?? 1)), j("uBlobLine", Math.max(0, Ne?.borderWidth ?? 0) / g, B(Ne?.borderAlpha ?? 0), +!!Ne, B(Ne?.borderShade ?? 1));
+		let Pe = Ne?.color ?? c.color;
+		j("uBlobLook", Pe[0], Pe[1], Pe[2], Math.max(0, Ne?.saturation ?? c.tune?.saturation ?? 1)), j("uBevel", Math.max(c.bevel, 2));
+		let H = c.tune ?? {};
+		j("uRim", .55 * c.strength * (H.rim ?? 1)), j("uCaustic", .08 * c.strength * (H.caustic ?? 1)), j("uInner", .1 * c.strength * (H.inner ?? 1)), j("uTopRefl", .3 * c.strength * (H.reflection ?? 1)), j("uTopBase", .02 * c.strength * (H.reflection ?? 1)), j("uRimWidth", Math.max(.05, H.rimWidth ?? 1)), j("uFresnel", .02 * (H.fresnel ?? 1));
+		let Le = c.reflection ? B(c.reflection.height * P.reach, P.reachMin, Math.max(P.reachMin, P.reachMax)) : 0, Re = Math.max(.01, P.depth) * Math.max(1, Math.min(c.hx, c.hy, Le || 1e400)) / g;
+		j("uMirror", B(P.line) * A, P.band * A, Re, B(P.dim)), j("uSoft", Math.max(0, P.soft) * Le / g);
+		let Be = Math.max(P.near + P.mid + P.far, .001);
+		j("uSeen", P.near / Be, P.mid / Be, P.far / Be, Math.max(0, P.gain)), j("uBounce", Math.max(0, P.bounce), B(P.tint) * he), j("uFall", Math.max(.05, P.fall)), j("uUnder", Math.max(0, P.under), Math.max(P.under + .001, P.underFull)), j("uBendCurve", Math.max(.05, H.bendCurve ?? 1.6)), j("uEdgeBand", .35 * Math.max(.05, H.bendDepth ?? 1)), j("uSaturation", Math.max(0, H.saturation ?? 1)), j("uFrostEdge", Math.max(.05, H.frostEdge ?? 1)), j("uShadow", c.shadow * c.strength), j("uShadowSoft", c.shadowSoftness), j("uShadowOffset", c.shadowOffset), j("uShadowFlush", +!!c.shadowFlush), j("uSurface", ...c.surface), j("uColor", ...c.color), j("uEdgeClear", c.edgeClear), j("uBorder", ...c.border ?? c.color);
+		let Ke = c.outline && c.outline.alpha > 0 ? Math.max(0, c.outline.width) : 0;
+		j("uBorderWidth", c.border ? (Math.max(0, c.borderWidth ?? 1) + Ke) / g : 0), j("uOutline", ...c.outline?.color ?? c.color, Ke ? B(c.outline.alpha) : 0), j("uOutlineWidth", Ke / g), j("uBorderAlpha", B(c.borderAlpha ?? 1));
+		let { aim: U, mix: qe } = nt(c);
+		j("uLightDir", Math.cos(U), Math.sin(U)), j("uLightMix", qe);
+		let Je = c.glow ?? Xe(n);
+		j("uGlow", (Je?.x ?? 0) / g, (Je?.y ?? 0) / g, (Je?.r ?? 0) / g, Math.max(0, Je?.amount ?? 0)), j("uGlowHalo", Je?.halo ? Je.halo.around === "blob" && Me ? 2 : 1 : 0, B(Je?.halo?.amount ?? 0)), j("uGlowBlob", B(Je?.blob ?? 1));
+		let W = ze.get(n), Ye = c.lightOf && c.lightOf !== n ? ze.get(c.lightOf) : void 0;
+		if (Ye) W = {
+			...Ye,
+			x: Ye.x + Ye.sx - Ye.bodyX - c.screenX,
+			y: Ye.y + Ye.sy - c.screenY
 		};
-		else if (R.on && c.pointerLight !== !1) {
-			if (!G) {
-				let e = Ve(n);
-				G = {
+		else if (L.on && c.pointerLight !== !1) {
+			if (!W) {
+				let e = He(n);
+				W = {
 					glow: {
 						x: 0,
 						v: 0
@@ -10365,38 +10365,38 @@ function Re() {
 					bodyX: 0,
 					blob: null,
 					onBlob: !1
-				}, Re.set(n, G);
+				}, ze.set(n, W);
 			}
-			G.sx = c.screenX + c.bodyX, G.sy = c.screenY, G.hx = c.hx, G.hy = c.hy, G.bodyX = c.bodyX, G.blob = je ? {
-				x: je.x,
-				y: je.y,
-				hx: je.hx,
-				hy: je.hy
+			W.sx = c.screenX + c.bodyX, W.sy = c.screenY, W.hx = c.hx, W.hy = c.hy, W.bodyX = c.bodyX, W.blob = Me ? {
+				x: Me.x,
+				y: Me.y,
+				hx: Me.hx,
+				hy: Me.hy
 			} : null;
-			let e = G.press || Pe.id !== -1 && Ue(n, G) && We(n);
-			e !== G.press && (Be = !0, e && (G.x = Pe.x - c.screenX, G.y = Pe.y - c.screenY, G.onBlob = He(G) && (Math.abs(Pe.x - G.sx) > G.hx || Math.abs(Pe.y - G.sy) > G.hy))), G.press = e;
+			let e = W.press || Fe.id !== -1 && We(n, W) && Ge(n);
+			e !== W.press && (Ve = !0, e && (W.x = Fe.x - c.screenX, W.y = Fe.y - c.screenY, W.onBlob = Ue(W) && (Math.abs(Fe.x - W.sx) > W.hx || Math.abs(Fe.y - W.sy) > W.hy))), W.press = e;
 		}
-		let Xe = G ? nt(G, c) : null;
-		Xe ? j("uLight", Xe[0] / g, Xe[1] / g, Xe[2] / g, Xe[3]) : j("uLight", 0, 0, 1, 0);
-		let Ze = n.button === !0 && B.on ? ct.get(n) : void 0, Qe = Ze ? Math.min(4, Ze.length / at) : 0;
-		j("uNearCount", Qe), Qe && j("uNearFade", Math.max(.01, B.lightFade));
-		for (let e = 0; e < Qe; e++) {
-			let t = rt[e];
+		let Ze = W ? rt(W, c) : null;
+		Ze ? j("uLight", Ze[0] / g, Ze[1] / g, Ze[2] / g, Ze[3]) : j("uLight", 0, 0, 1, 0);
+		let Qe = n.button === !0 && z.on ? lt.get(n) : void 0, $e = Qe ? Math.min(4, Qe.length / ot) : 0;
+		j("uNearCount", $e), $e && j("uNearFade", Math.max(.01, z.lightFade));
+		for (let e = 0; e < $e; e++) {
+			let t = it[e];
 			for (let n = 0; n < t.length; n++) {
-				let r = e * at + n * 4;
-				j(t[n], Ze[r], Ze[r + 1], Ze[r + 2], Ze[r + 3]);
+				let r = e * ot + n * 4;
+				j(t[n], Qe[r], Qe[r + 1], Qe[r + 2], Qe[r + 3]);
 			}
-			j(it[e], Ze[e * at + at - 2], Ze[e * at + at - 1]);
+			j(at[e], Qe[e * ot + ot - 2], Qe[e * ot + ot - 1]);
 		}
 		if (y && l.sent.length === ge.length && ge.every((e, t) => e === l.sent[t])) return;
-		l.sent = ge.slice(), (e.width < p || e.height < h) && (e.width = Math.max(e.width, p), e.height = Math.max(e.height, h)), t.viewport(0, 0, p, h), t.activeTexture(t.TEXTURE0), T && E ? T.held = f(T.back, E.back.canvas, !0, le) : t.bindTexture(t.TEXTURE_2D, T?.back.tex ?? ue.back), t.activeTexture(t.TEXTURE1), T && E?.front && D ? f(T.front, E.front.canvas, !1) : t.bindTexture(t.TEXTURE_2D, D && T?.front.tex || ue.front), be && xe ? ([be.pic, be.was] = [be.was, be.pic], t.activeTexture(t.TEXTURE5), f(be.next, S.canvas, !0)) : be && (t.activeTexture(be.since ? t.TEXTURE5 : t.TEXTURE2), f(be.since ? be.next : be.pic, S.canvas, !0)), Se?.since && (P >= 1 ? oe(Se) : se(Se, P, p, h)), t.activeTexture(t.TEXTURE2), t.bindTexture(t.TEXTURE_2D, Se?.pic.tex || ue.back), N();
-		let $e = _ && !je?.material ? Math.max(0, _.blur ?? 0) * Math.min(1, Math.max(.05, U.frostEdge ?? 1)) * d : 0, et = $e >= O.sigma && 4 * c.hx * c.hy * d * d >= O.area ? Math.min(O.most, Math.floor($e / O.texel)) : 0, ot = et >= 2 ? Math.ceil(p / et) + 1 : 0, st = et >= 2 ? Math.ceil(h / et) + 1 : 0;
-		if (et >= 2 && me(ot, st)) {
-			let e = 1 / (et * k.w), n = 1 / (et * k.h);
-			t.activeTexture(t.TEXTURE3), t.bindTexture(t.TEXTURE_2D, ue.front), t.bindFramebuffer(t.FRAMEBUFFER, k.fbo), t.invalidateFramebuffer(t.FRAMEBUFFER, [t.COLOR_ATTACHMENT0]), t.viewport(0, 0, ot, st), t.uniform4f(fe, 1, et, e, n), t.drawArrays(t.TRIANGLES, 0, 3), t.bindFramebuffer(t.FRAMEBUFFER, null), t.viewport(0, 0, p, h), t.bindTexture(t.TEXTURE_2D, k.tex), t.uniform4f(fe, 2, et, e, n), pe = 2;
+		l.sent = ge.slice(), (e.width < p || e.height < h) && (e.width = Math.max(e.width, p), e.height = Math.max(e.height, h)), t.viewport(0, 0, p, h), t.activeTexture(t.TEXTURE0), T && E ? T.held = f(T.back, E.back.canvas, !0, le) : t.bindTexture(t.TEXTURE_2D, T?.back.tex ?? ue.back), t.activeTexture(t.TEXTURE1), T && E?.front && D ? f(T.front, E.front.canvas, !1) : t.bindTexture(t.TEXTURE_2D, D && T?.front.tex || ue.front), be && xe ? ([be.pic, be.was] = [be.was, be.pic], t.activeTexture(t.TEXTURE5), f(be.next, S.canvas, !0)) : be && (t.activeTexture(be.since ? t.TEXTURE5 : t.TEXTURE2), f(be.since ? be.next : be.pic, S.canvas, !0)), Se?.since && (Ce >= 1 ? oe(Se) : se(Se, Ce, p, h)), t.activeTexture(t.TEXTURE2), t.bindTexture(t.TEXTURE_2D, Se?.pic.tex || ue.back), N();
+		let et = _ && !Me?.material ? Math.max(0, _.blur ?? 0) * Math.min(1, Math.max(.05, H.frostEdge ?? 1)) * d : 0, tt = et >= O.sigma && 4 * c.hx * c.hy * d * d >= O.area ? Math.min(O.most, Math.floor(et / O.texel)) : 0, st = tt >= 2 ? Math.ceil(p / tt) + 1 : 0, ct = tt >= 2 ? Math.ceil(h / tt) + 1 : 0;
+		if (tt >= 2 && me(st, ct)) {
+			let e = 1 / (tt * k.w), n = 1 / (tt * k.h);
+			t.activeTexture(t.TEXTURE3), t.bindTexture(t.TEXTURE_2D, ue.front), t.bindFramebuffer(t.FRAMEBUFFER, k.fbo), t.invalidateFramebuffer(t.FRAMEBUFFER, [t.COLOR_ATTACHMENT0]), t.viewport(0, 0, st, ct), t.uniform4f(fe, 1, tt, e, n), t.drawArrays(t.TRIANGLES, 0, 3), t.bindFramebuffer(t.FRAMEBUFFER, null), t.viewport(0, 0, p, h), t.bindTexture(t.TEXTURE_2D, k.tex), t.uniform4f(fe, 2, tt, e, n), pe = 2;
 		} else pe &&= (t.uniform4f(fe, 0, 1, 0, 0), 0);
-		let lt = vt(c, d, p, h, Qe, !!qe?.halo);
-		lt && (t.enable(t.SCISSOR_TEST), t.scissor(lt.x, h - lt.y - lt.h, lt.w, lt.h)), t.drawArrays(t.TRIANGLES, 0, 3), n.ctx.clearRect(0, 0, p, h), lt ? (t.disable(t.SCISSOR_TEST), n.ctx.drawImage(e, lt.x, e.height - h + lt.y, lt.w, lt.h, lt.x, lt.y, lt.w, lt.h)) : n.ctx.drawImage(e, 0, e.height - h, p, h, 0, 0, p, h), n.drawn?.();
+		let G = vt(c, d, p, h, $e, !!Je?.halo);
+		G && (t.enable(t.SCISSOR_TEST), t.scissor(G.x, h - G.y - G.h, G.w, G.h)), t.drawArrays(t.TRIANGLES, 0, 3), n.ctx.clearRect(0, 0, p, h), G ? (t.disable(t.SCISSOR_TEST), n.ctx.drawImage(e, G.x, e.height - h + G.y, G.w, G.h, G.x, G.y, G.w, G.h)) : n.ctx.drawImage(e, 0, e.height - h, p, h, 0, 0, p, h), n.drawn?.();
 	}, bt = /* @__PURE__ */ new Set(), xt = (e) => {
 		let t = !1;
 		for (let n of [...bt]) n(e) ? t = !0 : bt.delete(n);
@@ -10407,27 +10407,27 @@ function Re() {
 	}, Tt = () => {
 		!St && bt.size && (St = !0, requestAnimationFrame(wt));
 	}, Et = 0, Dt = 0, Ot = (e) => {
-		if (Et = 0, L) return;
+		if (Et = 0, I) return;
 		let t = Dt ? Math.min((e - Dt) / 1e3, 1 / 30) : 1 / 60;
 		Dt = e;
-		let n = xe.matches, r = H.active && !n ? 1 : 0, i = H.mix;
-		H.mix += (r - H.mix) * Math.min(1, t * 6), Math.abs(H.mix - r) < .002 && (H.mix = r);
-		let a = H.moved || H.mix !== i;
-		H.moved = !1;
-		let o = H.mix !== r;
+		let n = xe.matches, r = V.active && !n ? 1 : 0, i = V.mix;
+		V.mix += (r - V.mix) * Math.min(1, t * 6), Math.abs(V.mix - r) < .002 && (V.mix = r);
+		let a = V.moved || V.mix !== i;
+		V.moved = !1;
+		let o = V.mix !== r;
 		ce = le || o, xt(t) && (o = ce = !0);
-		let s = B.on;
-		if (!s && ct.size) {
-			for (let e of ct.keys()) e.near = void 0, e.dirty = !0;
-			ct.clear();
+		let s = z.on;
+		if (!s && lt.size) {
+			for (let e of lt.keys()) e.near = void 0, e.dirty = !0;
+			lt.clear();
 		}
 		let c = [], l = !1, u = !1, d = ut;
 		ut = !1;
 		for (let e of be) {
-			let r = e.step(t, n), i = et(e, t, n), f = r || i, p = Ge(e, t, n), m = Je(e, t, n), h = p || m;
+			let r = e.step(t, n), i = tt(e, t, n), f = r || i, p = Ke(e, t, n), m = Ye(e, t, n), h = p || m;
 			(f || h) && (o = ce = !0);
 			let g = s && e.button === !0;
-			g && e.visible !== lt.has(e) && (d = !0);
+			g && e.visible !== G.has(e) && (d = !0);
 			let _ = te.delete(e);
 			if (!e.visible) continue;
 			let v = e.repaint === !0;
@@ -10455,7 +10455,7 @@ function Re() {
 			for (let r of c) yt(r.v, r.refresh, r.repaint || n.has(r.v), e.get(r.v), r.kept, r.lightOnly && !t.has(r.v) && !n.has(r.v));
 			for (let r of t) r.visible && !c.some((e) => e.v === r) && yt(r, !1, n.has(r), e.get(r));
 		}
-		if (Be && (o = !0), Be = !1, o) for (let e of C) e.busy = !0;
+		if (Ve && (o = !0), Ve = !1, o) for (let e of C) e.busy = !0;
 		if (C.length = 0, le = o, o) kt();
 		else {
 			Et || (Dt = 0);
@@ -10465,7 +10465,7 @@ function Re() {
 		}
 		(te.size || u) && kt();
 	}, kt = () => {
-		!Et && !L && (Et = requestAnimationFrame(Ot));
+		!Et && !I && (Et = requestAnimationFrame(Ot));
 	}, At = () => {
 		for (let e of be) e.dirty = !0;
 		kt();
@@ -10504,26 +10504,26 @@ function Re() {
 		passive: !0,
 		capture: !0
 	}), window.addEventListener("pointermove", (e) => {
-		e.pointerType === "mouse" && (H.x = e.clientX, H.y = e.clientY, H.active = !0, H.moved = !0, kt());
+		e.pointerType === "mouse" && (V.x = e.clientX, V.y = e.clientY, V.active = !0, V.moved = !0, kt());
 	}, { passive: !0 }), document.documentElement.addEventListener("pointerleave", () => {
-		H.active = !1, H.moved = !0, kt();
+		V.active = !1, V.moved = !0, kt();
 	}), window.addEventListener("pointerdown", (e) => {
-		if (!z.on || e.button !== 0 || xe.matches || !(e.target instanceof Node) || De.has(e)) return;
+		if (!R.on || e.button !== 0 || xe.matches || !(e.target instanceof Node) || Oe.has(e)) return;
 		let t = null, n = null;
 		for (let r of be) {
-			let i = Ve(r);
+			let i = He(r);
 			if (r.pull === !0 && i && i.contains(e.target) && !i.matches(":disabled, [data-disabled], [aria-disabled=\"true\"]")) {
-				if (Xe.get(r)?.by) return;
+				if (Ze.get(r)?.by) return;
 				(!n || n.contains(i)) && (t = r, n = i);
 			}
 		}
 		if (!t || !n) return;
-		let r = Ze(t);
+		let r = Qe(t);
 		if (!r.moved) {
 			let e = getComputedStyle(n).translate;
 			r.own = !e || e === "none" ? null : e.split(" ");
 		}
-		let i = Qe(n, r);
+		let i = $e(n, r);
 		r.by = {
 			id: e.pointerId,
 			x: e.clientX,
@@ -10540,13 +10540,13 @@ function Re() {
 		passive: !0,
 		capture: !0
 	}), window.addEventListener("pointermove", (e) => {
-		for (let t of Xe.values()) t.by?.id === e.pointerId && (t.by.nowX = e.clientX, t.by.nowY = e.clientY, kt());
+		for (let t of Ze.values()) t.by?.id === e.pointerId && (t.by.nowX = e.clientX, t.by.nowY = e.clientY, kt());
 	}, {
 		passive: !0,
 		capture: !0
 	});
 	let Nt = (e) => {
-		for (let [t, n] of Xe) n.by?.id === e.pointerId && ($e(t, n), kt());
+		for (let [t, n] of Ze) n.by?.id === e.pointerId && (et(t, n), kt());
 	};
 	window.addEventListener("pointerup", Nt, {
 		passive: !0,
@@ -10556,23 +10556,23 @@ function Re() {
 		capture: !0
 	});
 	let Pt = () => {
-		H.moved = !0, kt();
+		V.moved = !0, kt();
 	};
 	window.addEventListener("pointermove", (e) => {
-		R.on && e.pointerId === Pe.id && (Pe.x = e.clientX, Pe.y = e.clientY, Pe.over = e.target, Pt());
+		L.on && e.pointerId === Fe.id && (Fe.x = e.clientX, Fe.y = e.clientY, Fe.over = e.target, Pt());
 	}, {
 		passive: !0,
 		capture: !0
 	}), window.addEventListener("pointerdown", (e) => {
-		R.on && e.button === 0 && !De.has(e) && (Pe.x = e.clientX, Pe.y = e.clientY, Pe.over = e.target, Pe.id = e.pointerId, Pt());
+		L.on && e.button === 0 && !Oe.has(e) && (Fe.x = e.clientX, Fe.y = e.clientY, Fe.over = e.target, Fe.id = e.pointerId, Pt());
 	}, {
 		passive: !0,
 		capture: !0
 	});
 	let Ft = (e) => {
-		if (e.pointerId === Pe.id) {
-			Pe.id = -1;
-			for (let e of Re.values()) e.press = !1;
+		if (e.pointerId === Fe.id) {
+			Fe.id = -1;
+			for (let e of ze.values()) e.press = !1;
 			Pt();
 		}
 	};
@@ -10583,20 +10583,20 @@ function Re() {
 		passive: !0,
 		capture: !0
 	}), window.addEventListener("pointerdown", (e) => {
-		if (e.button !== 0 || De.has(e) || !(e.target instanceof Node)) return;
-		let t = e.target instanceof Element ? e.target.closest(W) : null, n = t && !t.matches("[data-disabled], [aria-disabled=\"true\"]") ? t : null, r = null, i = null;
+		if (e.button !== 0 || Oe.has(e) || !(e.target instanceof Node)) return;
+		let t = e.target instanceof Element ? e.target.closest(U) : null, n = t && !t.matches("[data-disabled], [aria-disabled=\"true\"]") ? t : null, r = null, i = null;
 		for (let t of be) {
-			let a = Ve(t);
+			let a = He(t);
 			a && !a.matches(":disabled, [data-disabled], [aria-disabled=\"true\"]") && ((t.button === !0 ? !(t.pressArea ?? a).contains(e.target) : !n || t.choices === !1 || !t.visible || !a.contains(n)) || (!i || i.contains(a)) && (r = t, i = a));
 		}
-		let a = r && G(r, e.clientX, e.clientY, r.button === !0 ? void 0 : n ?? void 0);
+		let a = r && W(r, e.clientX, e.clientY, r.button === !0 ? void 0 : n ?? void 0);
 		a && (a.by = e.pointerId);
 	}, {
 		passive: !0,
 		capture: !0
 	});
 	let It = (e) => {
-		for (let t of Ke.values()) t.by === e.pointerId && (t.by = -1, kt());
+		for (let t of qe.values()) t.by === e.pointerId && (t.by = -1, kt());
 	};
 	window.addEventListener("pointerup", It, {
 		passive: !0,
@@ -10610,45 +10610,45 @@ function Re() {
 		let t = e.type === "keydown";
 		if (t && e.repeat) return;
 		if (!t) {
-			for (let e of Ke.values()) e.key = !1;
+			for (let e of qe.values()) e.key = !1;
 			return kt();
 		}
 		let n = document.activeElement;
 		if (!n) return;
-		let r = n.closest(W), i = r && !r.matches("[data-disabled], [aria-disabled=\"true\"]") ? r : null, a = null, o = null;
+		let r = n.closest(U), i = r && !r.matches("[data-disabled], [aria-disabled=\"true\"]") ? r : null, a = null, o = null;
 		for (let e of be) {
-			let t = Ve(e);
+			let t = He(e);
 			if (t && !t.matches(":disabled, [data-disabled], [aria-disabled=\"true\"]")) {
 				if (e.button === !0) {
 					if (!n.contains(e.canvas)) continue;
-					let t = G(e);
+					let t = W(e);
 					t && (t.key = !0);
 				} else i && e.choices !== !1 && e.visible && t.contains(i) && (!o || o.contains(t)) && (a = e, o = t);
 			}
 		}
 		if (a && i) {
-			let e = i.getBoundingClientRect(), t = G(a, e.left + e.width / 2, e.top + e.height / 2, i);
+			let e = i.getBoundingClientRect(), t = W(a, e.left + e.width / 2, e.top + e.height / 2, i);
 			t && (t.key = !0);
 		}
 		kt();
 	};
 	window.addEventListener("keydown", Lt, !0), window.addEventListener("keyup", Lt, !0), window.addEventListener("focusout", () => {
-		for (let e of Ke.values()) e.key = !1;
+		for (let e of qe.values()) e.key = !1;
 		kt();
 	}, !0);
 	let q = (e) => {
 		if (e.key !== " " && e.key !== "Enter") return;
 		let t = e.type === "keydown";
-		if (t && (!R.on || e.repeat)) return;
+		if (t && (!L.on || e.repeat)) return;
 		let n = document.activeElement;
-		for (let [e, r] of Re) {
+		for (let [e, r] of ze) {
 			let i = t && !r.free && !!n && n.contains(e.canvas);
 			i && !r.key && !r.press && (r.x = r.bodyX, r.y = 0), r.key = i;
 		}
 		kt();
 	};
 	return window.addEventListener("keydown", q, !0), window.addEventListener("keyup", q, !0), window.addEventListener("focusout", () => {
-		for (let e of Re.values()) e.key = !1;
+		for (let e of ze.values()) e.key = !1;
 		kt();
 	}, !0), new MutationObserver(At).observe(document.documentElement, {
 		attributes: !0,
@@ -10662,23 +10662,23 @@ function Re() {
 		attributeFilter: ["data-theme"],
 		subtree: !0
 	}), window.matchMedia("(prefers-color-scheme: dark)").addEventListener("change", At), window.addEventListener("resize", At, { passive: !0 }), e.addEventListener("webglcontextlost", () => {
-		L = !0;
+		I = !0;
 		for (let e of be) e.lost(), e.ctx.clearRect(0, 0, e.canvas.width, e.canvas.height);
-		for (let [e, t] of Xe) {
-			let n = Ve(e);
+		for (let [e, t] of Ze) {
+			let n = He(e);
 			e.held = !1, n && t.moved && (n.style.translate = ""), n && t.scaled && (n.style.scale = "");
 		}
-		Xe.clear(), Tt(), ze = void 0;
+		Ze.clear(), Tt(), Be = void 0;
 	}), {
 		add: (e) => {
 			be.add(e), ut = !0, kt();
 		},
 		remove: (e) => {
-			be.delete(e), Re.delete(e), Ke.delete(e), e.button === !0 && (ut = !0, kt()), ct.delete(e), lt.delete(e), e.near = void 0;
-			let n = Xe.get(e);
+			be.delete(e), ze.delete(e), qe.delete(e), e.button === !0 && (ut = !0, kt()), lt.delete(e), G.delete(e), e.near = void 0;
+			let n = Ze.get(e);
 			if (n) {
-				Xe.delete(e), e.held = !1;
-				let t = Ve(e);
+				Ze.delete(e), e.held = !1;
+				let t = He(e);
 				t && n.moved && (t.style.translate = ""), t && n.scaled && (t.style.scale = "");
 			}
 			let r = ee.get(e);
@@ -10688,19 +10688,19 @@ function Re() {
 		},
 		wake: kt,
 		light: (e, t) => {
-			e.button === !0 || t?.press ? G(e, void 0, void 0, void 0, t?.on, t?.press === !0 && e.button !== !0, t?.brief) : G(e, void 0, void 0, t?.on ?? Ve(e) ?? void 0, void 0, !1, t?.brief);
+			e.button === !0 || t?.press ? W(e, void 0, void 0, void 0, t?.on, t?.press === !0 && e.button !== !0, t?.brief) : W(e, void 0, void 0, t?.on ?? He(e) ?? void 0, void 0, !1, t?.brief);
 		},
-		lit: (e) => (Ke.get(e)?.glow.x ?? 0) > .004 || (Re.get(e)?.glow.x ?? 0) > .004,
-		drive: (e) => (bt.add(e), L ? Tt() : kt(), () => void bt.delete(e)),
-		resolveColor: Ne
+		lit: (e) => (qe.get(e)?.glow.x ?? 0) > .004 || (ze.get(e)?.glow.x ?? 0) > .004,
+		drive: (e) => (bt.add(e), I ? Tt() : kt(), () => void bt.delete(e)),
+		resolveColor: Pe
 	};
 }
-var ze;
-function Be() {
-	return typeof window > "u" ? null : (ze === void 0 && (ze = Re()), ze);
+var Be;
+function Ve() {
+	return typeof window > "u" ? null : (Be === void 0 && (Be = ze()), Be);
 }
 // node_modules/react/cjs/react-jsx-runtime.production.js
-var Ve = /* @__PURE__ */ e(((e) => {
+var He = /* @__PURE__ */ e(((e) => {
 	var t = Symbol.for("react.transitional.element"), n = Symbol.for("react.fragment");
 	function r(e, n, r) {
 		var i = null;
@@ -10715,31 +10715,31 @@ var Ve = /* @__PURE__ */ e(((e) => {
 		};
 	}
 	e.Fragment = n, e.jsx = r, e.jsxs = r;
-})), He = (/* @__PURE__ */ e(((e, t) => {
-	t.exports = Ve();
-})))(), Ue = 1.08, We = 1.04, Ge = .08, W = /* @__PURE__ */ new WeakMap(), Ke = .16, qe = .15, G = {
+})), Ue = (/* @__PURE__ */ e(((e, t) => {
+	t.exports = He();
+})))(), We = 1.08, Ge = 1.04, Ke = .08, U = /* @__PURE__ */ new WeakMap(), qe = .16, Je = .15, W = {
 	x: 24,
 	y: 20
-}, Je = {
+}, Ye = {
 	amount: .5,
 	in: 30,
 	out: 5,
 	even: 4,
 	back: 12
-}, Ye = {
+}, Xe = {
 	after: 120,
 	apart: 50
-}, Xe = 0, Ze = 0;
-function Qe(e, t) {
+}, Ze = 0, Qe = 0;
+function $e(e, t) {
 	let n = () => {
-		let r = Math.max(Xe, Ze + Ye.after) - performance.now();
+		let r = Math.max(Ze, Qe + Xe.after) - performance.now();
 		if (r > 0) return e(window.setTimeout(n, r));
-		Xe = performance.now() + Ye.apart, e(0), t();
+		Ze = performance.now() + Xe.apart, e(0), t();
 	};
-	e(window.setTimeout(n, Ye.after));
+	e(window.setTimeout(n, Xe.after));
 }
-var $e = 24, et = 128, tt = `
-${Oe}
+var et = 24, tt = 128, nt = `
+${ke}
 /* Layered, so a utility class on the host (absolute, fixed) still wins over relative. */
 @layer components{:where([data-glass-host]){position:relative;isolation:isolate}}
 /* Unlayered on purpose: once the glass draws, it must beat the host's own fill utilities. */
@@ -10766,14 +10766,14 @@ ${Oe}
 @keyframes glass-breathe{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){[data-glass-marquee],[data-glass-draw]{animation:none}[data-glass-in],[data-glass-letter]{animation:glass-fade .15s ease-out both}[data-glass-spin]{animation:glass-breathe 1.6s ease-in-out infinite}}
 `;
-function nt() {
-	return /* @__PURE__ */ (0, He.jsx)("style", {
+function rt() {
+	return /* @__PURE__ */ (0, Ue.jsx)("style", {
 		href: "liquid-glass",
 		precedence: "default",
-		children: tt
+		children: nt
 	});
 }
-function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r = 0, backdrop: i, live: a = !1, slack: o = 0, except: s, trigger: c, disabled: u = !1, swell: d = !0, pulse: f, pulseHold: p, pull: m = !0, restHeight: h, optics: g }) {
+function it({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r = 0, backdrop: i, live: a = !1, slack: o = 0, except: s, trigger: c, disabled: u = !1, swell: d = !0, pulse: f, pulseHold: p, pull: m = !0, restHeight: h, optics: g }) {
 	let _ = (0, l.useRef)(null), v = (0, l.useRef)(t);
 	v.current = t;
 	let y = Math.max(0, typeof o == "number" ? o : o.x ?? 0), b = Math.max(0, typeof o == "number" ? o : o.y ?? 0), x = typeof o == "object" && !!o.fixedWidth, S = (0, l.useRef)({
@@ -10807,7 +10807,7 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 	return (0, l.useEffect)(() => {
 		Object.is(E.current, f) || (E.current = f, ee.current?.());
 	}, [f]), (0, l.useEffect)(() => {
-		let t = _.current, n = t?.parentElement, r = t?.getContext("2d"), o = u ? null : Be();
+		let t = _.current, n = t?.parentElement, r = t?.getContext("2d"), o = u ? null : Ve();
 		if (!t || !n || !r || !o) return;
 		let l = e === "clear", f = 0, p = 0, h = !1, g = null, T = null, E = [
 			1,
@@ -10874,11 +10874,11 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 			ge[e] = i;
 			let a = A[e].el.style;
 			a.setProperty("--glass-drop-x", `${t.toFixed(1)}px`), a.setProperty("--glass-drop-size", n.toFixed(3)), a.setProperty("--glass-drop-out", r.toFixed(3));
-		}, ve = 0, j = 0, M = 0, N = 0, ye = [], P = 0, F = 0, Ce = 0, I = !1, L = () => {
-			I = !1, ue ? (pe.v += G.x, k.v += G.y) : Ce = Ke;
-		}, R = 0, B = 0, De = "", Oe = "", ke = "", H = (e) => {
-			De !== e && (De = e, e ? n.style.setProperty("--glass-bend", e) : n.style.removeProperty("--glass-bend"));
-		}, Fe = () => 1 + 12 / Math.max(f, 1), U = {
+		}, ve = 0, j = 0, M = 0, N = 0, ye = [], Ce = 0, P = 0, we = 0, F = !1, I = () => {
+			F = !1, ue ? (pe.v += W.x, k.v += W.y) : we = qe;
+		}, L = 0, z = 0, Oe = "", ke = "", Ae = "", V = (e) => {
+			Oe !== e && (Oe = e, e ? n.style.setProperty("--glass-bend", e) : n.style.removeProperty("--glass-bend"));
+		}, Ie = () => 1 + 12 / Math.max(f, 1), H = {
 			canvas: t,
 			ctx: r,
 			dirty: !0,
@@ -10890,26 +10890,26 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 				if (t) {
 					fe.x = pe.x = k.x = fe.v = pe.v = k.v = 0, he.x = h && v.current === "apart" ? 1 : 0, he.v = 0;
 					for (let e of ye) e.x = he.x, e.v = 0;
-					return P = +!he.x, B = +!!ue, F = Ce = R = 0, I = !1, H(""), me.x = 1, U.grow = 1, oe !== 1 && (U.dirty = !0), oe = 1, !1;
+					return Ce = +!he.x, z = +!!ue, P = we = L = 0, F = !1, V(""), me.x = 1, H.grow = 1, oe !== 1 && (H.dirty = !0), oe = 1, !1;
 				}
-				let n = F > 0;
-				F = Math.max(0, F - e);
-				let r = Ce > 0;
-				Ce = Math.max(0, Ce - e);
-				let i = ue || n || r ? 1 : 0, o = le || d && U.held === !0 || n, s = o ? Math.min(Ue, Fe()) : i ? Math.min(We, Fe()) : 1, c = Se(fe, +!!o, we.press, e), u = Se(pe, i, we.hoverX, e), m = Se(k, i, we.hoverY, e), g = Se(me, s, we.press, e), _ = v.current === "apart" && U.visible && !le, y = A.length > 0, b = h ? Se(he, +!!_, y ? _ ? we.budBody : we.budIn : _ ? we.dropletOut : we.dropletIn, e) : !1;
+				let n = P > 0;
+				P = Math.max(0, P - e);
+				let r = we > 0;
+				we = Math.max(0, we - e);
+				let i = ue || n || r ? 1 : 0, o = le || d && H.held === !0 || n, s = o ? Math.min(We, Ie()) : i ? Math.min(Ge, Ie()) : 1, c = Se(fe, +!!o, Te.press, e), u = Se(pe, i, Te.hoverX, e), m = Se(k, i, Te.hoverY, e), g = Se(me, s, Te.press, e), _ = v.current === "apart" && H.visible && !le, y = A.length > 0, b = h ? Se(he, +!!_, y ? _ ? Te.budBody : Te.budIn : _ ? Te.dropletOut : Te.dropletIn, e) : !1;
 				N = y && _ ? N + e : 0;
 				for (let t = 0; t < A.length; t++) {
-					let n = _ && N >= Ee.wait + (t ? Ee.lead + (t - 1) * Ee.stagger : 0);
+					let n = _ && N >= De.wait + (t ? De.lead + (t - 1) * De.stagger : 0);
 					(Se(ye[t] ??= {
 						x: 0,
 						v: 0
-					}, +!!n, n ? we.budOut : we.budIn, e) || _ && !n) && (b = !0);
+					}, +!!n, n ? Te.budOut : Te.budIn, e) || _ && !n) && (b = !0);
 				}
-				P = V(P + (_ ? -1 : 1) * e * 12), I && (_ || he.x < qe) && L(), R = V(R + (+!!n - R) * Math.min(1, e * (n ? Je.in : Je.out))), !n && R < .004 && (R = 0), B = V(B + (i - B) * Math.min(1, e * (i > B ? Je.even : Je.back)));
-				let x = R * Je.amount * 2 * Ge;
-				H(R ? `${(1 + x * (pe.x - B) * p / Math.max(f, 1)).toFixed(4)} ${(1 + x * (k.x - B)).toFixed(4)}` : ""), U.grow = me.x;
+				Ce = B(Ce + (_ ? -1 : 1) * e * 12), F && (_ || he.x < Je) && I(), L = B(L + (+!!n - L) * Math.min(1, e * (n ? Ye.in : Ye.out))), !n && L < .004 && (L = 0), z = B(z + (i - z) * Math.min(1, e * (i > z ? Ye.even : Ye.back)));
+				let x = L * Ye.amount * 2 * Ke;
+				V(L ? `${(1 + x * (pe.x - z) * p / Math.max(f, 1)).toFixed(4)} ${(1 + x * (k.x - z)).toFixed(4)}` : ""), H.grow = me.x;
 				let S = 1 - oe > .004;
-				return oe = S ? oe + (1 - oe) * Math.min(1, e * 14) : 1, c || u || m || g || b || n || r || I || R > 0 || S || l && a && U.visible;
+				return oe = S ? oe + (1 - oe) * Math.min(1, e * 14) : 1, c || u || m || g || b || n || r || F || L > 0 || S || l && a && H.visible;
 			},
 			lens: (e) => {
 				if (e) {
@@ -10932,7 +10932,7 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 						r: e.offsetWidth / 2,
 						el: e
 					})).sort((e, t) => e.x - t.x).slice(0, 4) : [], ge.length = 0, ve = A.length > 1 ? Math.max(0, f / 2 - (A[0].x - A[0].r - Math.max(0, A[1].x - A[1].r - A[0].x - A[0].r))) : 0, j = c === "above" ? Math.max(0, -p / 2 - (A[0].y - A[0].r)) : 0, M = c === "beside" ? A[0].x < 0 ? -Math.max(0, -f / 2 - (A[0].x - A[0].r)) : Math.max(0, A[0].x + A[0].r - f / 2) : 0, h !== a && o.wake();
-					let d = o.resolveColor(Pe(n.parentElement));
+					let d = o.resolveColor(Fe(n.parentElement));
 					if (E = [
 						d[0],
 						d[1],
@@ -10964,7 +10964,7 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 							l[0],
 							l[1],
 							l[2]
-						]] : null, re = l ? V((c?.borderAlpha ?? 0) * l[3]) : 1;
+						]] : null, re = l ? B((c?.borderAlpha ?? 0) * l[3]) : 1;
 						let u = (c?.outlineAlpha ?? 0) > 0 ? o.resolveColor(c?.outlineColor || "#000000") : null;
 						ie = u ? {
 							color: [
@@ -10972,76 +10972,76 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 								u[1],
 								u[2]
 							],
-							alpha: V((c?.outlineAlpha ?? 0) * u[3])
+							alpha: B((c?.outlineAlpha ?? 0) * u[3])
 						} : null, oe = 1, ce = !0;
 					} else {
 						let e = "glassReady" in n.dataset, t = n.style.transition;
 						n.style.transition = "none", e && delete n.dataset.glassReady;
 						let r = getComputedStyle(n), i = o.resolveColor(r.backgroundColor), a = r.borderTopStyle === "solid" && parseFloat(r.borderTopWidth) || 0, s = o.resolveColor(r.borderTopColor), c = r.backgroundImage !== "none" || r.borderTopStyle !== "solid" && r.borderTopStyle !== "none";
 						e && (n.dataset.glassReady = "", getComputedStyle(n).backgroundColor), n.style.transition = t;
-						let l = Me(E, [
+						let l = Ne(E, [
 							i[0],
 							i[1],
 							i[2]
-						], i[3]), u = a > 0 && s[3] > .02 ? Me(l, [
+						], i[3]), u = a > 0 && s[3] > .02 ? Ne(l, [
 							s[0],
 							s[1],
 							s[2]
 						], s[3]) : null;
 						se = c || i[3] < .02 && !u;
-						let d = ce ? Me(D[0], D[1], oe) : l, f = ce && ne ? Me(ne[0], ne[1], oe) : u ?? l, p = ce && (d.some((e, t) => Math.abs(e - l[t]) > .004) || !!ne != !!u);
+						let d = ce ? Ne(D[0], D[1], oe) : l, f = ce && ne ? Ne(ne[0], ne[1], oe) : u ?? l, p = ce && (d.some((e, t) => Math.abs(e - l[t]) > .004) || !!ne != !!u);
 						D = [d, l], ne = u ? [f, u] : null, oe = +!p, ce = !0, p && o.wake();
 					}
 				}
 				if (f < 2 || p < 2) return null;
 				if (se) return de && (de = !1, delete n.dataset.glassReady), null;
-				let r = V(fe.x, -.12, 1.15), c = Math.max(.5, me.x), u = Ae(1, Math.min(Ue, Fe()), r) / c, m = p * Ge / c, _ = A.length > 0, C = h ? V(he.x, 0, _ ? 1.2 : 1.06) : 0, ee = _ ? ve * C : p * 1.25 * C, w = j * (1 - C), te = Math.abs(M) * (1 - C), le = Math.sign(M), ue = Math.max(1, S.current.restHeight ?? p), N = p / 2 * u + m * k.x, Se = (f / 2 - p / 2) * u + m * Ae(pe.x - k.x, pe.x * .5, je(0, .15, C)), F = _ ? Math.ceil((A[A.length - 1].x - (f / 2 - ve)) * Ee.overshoot) + 2 : 0, Ce = Math.max(f / 2 * u + m * pe.x, !_ && C > .001 ? Se + N : 0), I = U.pulled?.sx ?? 1, L = U.pulled?.sy ?? 1, R = I === 1 && L === 1 ? 0 : Math.max(f, p) <= z.smallUntil ? z.smallStretchMax : z.stretchMax, we = d ? Math.ceil(Te(p) / 4) + 3 : 0, B = S.current.optics, De = (B?.shadow ?? 1) > 0, H = (d ? 34 : 20.4) * Math.max(.05, B?.shadowSoftness ?? 1) * 1.5, Ie = ((d ? 22 : 11) * Math.max(0, B?.shadowOffset ?? 1) * 1.6 + H) / 120, Re = De && (B?.shadowSoftness ?? 1) > 1 ? Math.ceil(ue * H / 120) + 8 : 0, ze = B?.bendMode === "bezel" ? B.bendDepth === void 0 ? Math.min(.3 * Math.min(f, p), 36) : V(B.bendDepth) * Math.min(f, p) / 2 : 0, Be = ze > 0 ? {
-					depth: ze,
-					bend: (B?.refraction ?? 2) * .5 * ze,
-					zoom: B?.zoom,
-					split: .2 * Math.max(0, B?.dispersion ?? .6),
-					shine: B?.rimShine
-				} : void 0, Ve = Be && Be.bend < 0 ? Math.ceil(-Be.bend) + 2 : 0, He = (e) => Math.max(8, Math.ceil(Ce * (1 + e) - f / 2 + 2), we, F, Re, Ve, M ? Math.ceil(Math.abs(M)) + 10 : 0), We = (e) => Math.max(10, Math.ceil(N * (1 + e) - p / 2 + 2), we, Math.ceil(Re / 3), Ve, j ? Math.ceil(j) + 10 : 0), W = He(R), Ke = We(R), qe = Math.max(De ? Math.round(ue * Math.max(.8, Ie + .08) + 4) + (Re ? 8 : 0) : Ke, Ve), G = Ke + (y > 0 || b > 0 ? ($e - (Math.ceil(p) + Ke + qe) % $e) % $e : 0), Je = R ? {
-					x: W - He(0),
-					top: Ke - We(0)
-				} : void 0, Xe = y > 0 && !x ? (et - (Math.ceil(f) + 2 * W) % et) % et : 0, tt = `${W + f / 2}px ${G + p / 2}px`, nt = I === 1 && L === 1 ? "" : `${(1 / I).toFixed(6)} ${(1 / L).toFixed(6)}`;
-				(nt !== Oe || nt && tt !== ke) && (t.style.transformOrigin = ke = tt, t.style.scale = Oe = nt);
-				let rt = n.getBoundingClientRect(), it = V(fe.x), at = ue / 120, ot = Ae(50.4, 62, it), st = g === null ? 999 : g * (N / (p / 2)), ct = T ? T.map((e) => e * (N / (p / 2))) : void 0, { tint: lt, blur: ut, optics: K } = S.current, dt = Math.max(V(K?.light ?? 1, 0, 3), 1e-4), ft = p * .34 * L * je(0, .15, C) * (1 - je(.8, 1, C)), pt = Math.hypot(N * L, ee * u * I / 2) - N * L, mt = _ ? A.flatMap((e, t) => {
-					let n = Math.min(ye[t]?.x ?? 0, 1 + Ee.overshoot), r = Ae(Ee.seed, 1, je(0, Math.min(1, Ee.grown + t * Ee.grownStep), n)), i = Ae(Ae(A[0].x, e.x, V(Ee.from)), e.x, n);
-					if (_e(t, i - e.x, r, V(n)), n <= .001) return [];
-					let a = ue * Ee.softness * je(0, .15, n) * (1 - je(.8, 1, n));
+				let r = B(fe.x, -.12, 1.15), c = Math.max(.5, me.x), u = je(1, Math.min(We, Ie()), r) / c, m = p * Ke / c, _ = A.length > 0, C = h ? B(he.x, 0, _ ? 1.2 : 1.06) : 0, ee = _ ? ve * C : p * 1.25 * C, w = j * (1 - C), te = Math.abs(M) * (1 - C), le = Math.sign(M), ue = Math.max(1, S.current.restHeight ?? p), N = p / 2 * u + m * k.x, Se = (f / 2 - p / 2) * u + m * je(pe.x - k.x, pe.x * .5, Me(0, .15, C)), P = _ ? Math.ceil((A[A.length - 1].x - (f / 2 - ve)) * De.overshoot) + 2 : 0, we = Math.max(f / 2 * u + m * pe.x, !_ && C > .001 ? Se + N : 0), F = H.pulled?.sx ?? 1, I = H.pulled?.sy ?? 1, L = F === 1 && I === 1 ? 0 : Math.max(f, p) <= R.smallUntil ? R.smallStretchMax : R.stretchMax, Te = d ? Math.ceil(Ee(p) / 4) + 3 : 0, z = S.current.optics, Oe = (z?.shadow ?? 1) > 0, V = (d ? 34 : 20.4) * Math.max(.05, z?.shadowSoftness ?? 1) * 1.5, Le = ((d ? 22 : 11) * Math.max(0, z?.shadowOffset ?? 1) * 1.6 + V) / 120, ze = Oe && (z?.shadowSoftness ?? 1) > 1 ? Math.ceil(ue * V / 120) + 8 : 0, Be = z?.bendMode === "bezel" ? z.bendDepth === void 0 ? Math.min(.3 * Math.min(f, p), 36) : B(z.bendDepth) * Math.min(f, p) / 2 : 0, Ve = Be > 0 ? {
+					depth: Be,
+					bend: (z?.refraction ?? 2) * .5 * Be,
+					zoom: z?.zoom,
+					split: .2 * Math.max(0, z?.dispersion ?? .6),
+					shine: z?.rimShine
+				} : void 0, He = Ve && Ve.bend < 0 ? Math.ceil(-Ve.bend) + 2 : 0, Ue = (e) => Math.max(8, Math.ceil(we * (1 + e) - f / 2 + 2), Te, P, ze, He, M ? Math.ceil(Math.abs(M)) + 10 : 0), Ge = (e) => Math.max(10, Math.ceil(N * (1 + e) - p / 2 + 2), Te, Math.ceil(ze / 3), He, j ? Math.ceil(j) + 10 : 0), U = Ue(L), qe = Ge(L), Je = Math.max(Oe ? Math.round(ue * Math.max(.8, Le + .08) + 4) + (ze ? 8 : 0) : qe, He), W = qe + (y > 0 || b > 0 ? (et - (Math.ceil(p) + qe + Je) % et) % et : 0), Ye = L ? {
+					x: U - Ue(0),
+					top: qe - Ge(0)
+				} : void 0, Ze = y > 0 && !x ? (tt - (Math.ceil(f) + 2 * U) % tt) % tt : 0, nt = `${U + f / 2}px ${W + p / 2}px`, rt = F === 1 && I === 1 ? "" : `${(1 / F).toFixed(6)} ${(1 / I).toFixed(6)}`;
+				(rt !== ke || rt && nt !== Ae) && (t.style.transformOrigin = Ae = nt, t.style.scale = ke = rt);
+				let it = n.getBoundingClientRect(), at = B(fe.x), ot = ue / 120, st = je(50.4, 62, at), ct = g === null ? 999 : g * (N / (p / 2)), lt = T ? T.map((e) => e * (N / (p / 2))) : void 0, { tint: G, blur: ut, optics: K } = S.current, dt = Math.max(B(K?.light ?? 1, 0, 3), 1e-4), ft = p * .34 * I * Me(0, .15, C) * (1 - Me(.8, 1, C)), pt = Math.hypot(N * I, ee * u * F / 2) - N * I, mt = _ ? A.flatMap((e, t) => {
+					let n = Math.min(ye[t]?.x ?? 0, 1 + De.overshoot), r = je(De.seed, 1, Me(0, Math.min(1, De.grown + t * De.grownStep), n)), i = je(je(A[0].x, e.x, B(De.from)), e.x, n);
+					if (_e(t, i - e.x, r, B(n)), n <= .001) return [];
+					let a = ue * De.softness * Me(0, .15, n) * (1 - Me(.8, 1, n));
 					return [{
 						x: i,
 						y: e.y + w / 2,
 						r: e.r * r,
-						k: a * (1 - .6 * P)
+						k: a * (1 - .6 * Ce)
 					}];
 				}) : void 0;
 				return {
-					left: -W - n.clientLeft,
-					top: -G - n.clientTop,
-					width: f + 2 * W + Xe,
-					height: p + G + qe,
-					room: Je,
-					unit: at,
-					cx: W + f / 2,
-					cy: G + p / 2 - w / 2,
-					hx: ((f / 2 - ee / 2) * u + m * pe.x) * I + te / 2,
-					hy: N * L + w / 2,
-					radius: st,
-					corners: ct,
-					bodyX: -ee / 2 * u * I + le * te / 2,
+					left: -U - n.clientLeft,
+					top: -W - n.clientTop,
+					width: f + 2 * U + Ze,
+					height: p + W + Je,
+					room: Ye,
+					unit: ot,
+					cx: U + f / 2,
+					cy: W + p / 2 - w / 2,
+					hx: ((f / 2 - ee / 2) * u + m * pe.x) * F + te / 2,
+					hy: N * I + w / 2,
+					radius: ct,
+					corners: lt,
+					bodyX: -ee / 2 * u * F + le * te / 2,
 					droplets: mt,
 					droplet: !_ && C > .001 ? {
-						x: Se * I,
-						r: N * L,
-						k: Ae(ft, Math.min(ft, 4 * pt), P)
+						x: Se * F,
+						r: N * I,
+						k: je(ft, Math.min(ft, 4 * pt), Ce)
 					} : void 0,
-					bevel: (g === null ? ot : Math.min(ot, st / at * 1.2)) * Math.max(.05, K?.bevel ?? 1),
-					band: g === null || h ? void 0 : ot * .35 * Math.max(.05, K?.bendDepth ?? 1),
-					shadow: .12 * Ae(.55, 1, it) * Math.max(0, K?.shadow ?? 1) / dt,
-					shadowSoftness: 34 * Ae(.6, 1, it) * Math.max(.05, K?.shadowSoftness ?? 1),
-					shadowOffset: 22 * Ae(.5, 1, it) * Math.max(0, K?.shadowOffset ?? 1),
+					bevel: (g === null ? st : Math.min(st, ct / ot * 1.2)) * Math.max(.05, K?.bevel ?? 1),
+					band: g === null || h ? void 0 : st * .35 * Math.max(.05, K?.bendDepth ?? 1),
+					shadow: .12 * je(.55, 1, at) * Math.max(0, K?.shadow ?? 1) / dt,
+					shadowSoftness: 34 * je(.6, 1, at) * Math.max(.05, K?.shadowSoftness ?? 1),
+					shadowOffset: 22 * je(.5, 1, at) * Math.max(0, K?.shadowOffset ?? 1),
 					shadowFlush: K?.shadowFlush,
 					strength: dt,
 					tune: K && {
@@ -11057,8 +11057,8 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 						saturation: K.saturation,
 						frostEdge: K.frostEdge
 					},
-					color: Me(D[0], D[1], oe),
-					border: ne ? Me(ne[0], ne[1], oe) : void 0,
+					color: Ne(D[0], D[1], oe),
+					border: ne ? Ne(ne[0], ne[1], oe) : void 0,
 					borderAlpha: l ? re : void 0,
 					borderWidth: l ? K?.borderWidth : void 0,
 					outline: l && ie ? {
@@ -11074,43 +11074,43 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 						live: a,
 						paint: (e, t) => {
 							let r = n.getBoundingClientRect(), a = {
-								left: r.left + (r.width - f) / 2 - W,
-								top: r.top + (r.height - p) / 2 - G,
-								width: f + 2 * W + Xe,
-								height: p + G + qe
+								left: r.left + (r.width - f) / 2 - U,
+								top: r.top + (r.height - p) / 2 - W,
+								width: f + 2 * U + Ze,
+								height: p + W + Je
 							};
 							xe(e, (i ? n.closest(i) : null) ?? document.body, a, t, {
 								skip: (e) => e === n || e.hasAttribute("data-glass-skip") || !!s && e.matches(s),
-								onStale: Le
+								onStale: Re
 							});
 						}
 					} : void 0,
 					refraction: l ? {
 						paint: (e) => {
-							e.translate(W, G);
-							let t = Ne(E), r = t !== O.fill;
-							O.fill = t, e.fillStyle = t, e.fillRect(-W, -G, f + 2 * W + Xe, p + G + qe);
+							e.translate(U, W);
+							let t = Pe(E), r = t !== O.fill;
+							O.fill = t, e.fillStyle = t, e.fillRect(-U, -W, f + 2 * U + Ze, p + W + Je);
 							let c = (i ? n.closest(i) : null) ?? document.body, l = n.getBoundingClientRect(), u = l.left + (l.width - f) / 2, d = l.top + (l.height - p) / 2, m = e.canvas, h = `${m.width}:${m.height}:${Math.round(u * 2)}:${Math.round(d * 2)}:${Math.round(scrollX)}:${Math.round(scrollY)}`, g = performance.now();
 							O.ctx ||= O.canvas.getContext("2d");
 							let _ = {
-								left: u - W,
-								top: d - G,
-								right: u + f + W,
-								bottom: d + p + qe
+								left: u - U,
+								top: d - W,
+								right: u + f + U,
+								bottom: d + p + Je
 							}, v = u - O.lx + scrollX - O.sx, x = d - O.ly + scrollY - O.sy, S = O.pinned.filter((e) => {
 								let t = e.getBoundingClientRect();
 								return t.width > 0 && t.height > 0 && t.right > _.left && t.left < _.right && t.bottom > _.top && t.top < _.bottom;
-							}), C = scrollX === O.sx && scrollY === O.sy ? S.every((e) => O.painted.includes(e)) : O.rigid && !S.length && !O.pins.some((e) => e.right > v - W && e.left < v + f + W && e.bottom > x - G && e.top < x + p + qe), ee = !a && C && O.size === `${m.width}:${m.height}` && Math.abs(v) < .05 && Math.abs(x) < .05, w = e.getTransform(), te = h !== O.key, T = !a && O.ex + O.ey > 0 && C && w.a === O.a && w.d === O.d && v - W > O.box.left - .05 && x - G > O.box.top - .05 && v + f + W < O.box.right + .05 && x + p + qe < O.box.bottom + .05, D = O.scrolled;
-							O.scrolled = !1, O.near !== U.near && (O.near = U.near, O.stale = !0);
+							}), C = scrollX === O.sx && scrollY === O.sy ? S.every((e) => O.painted.includes(e)) : O.rigid && !S.length && !O.pins.some((e) => e.right > v - U && e.left < v + f + U && e.bottom > x - W && e.top < x + p + Je), ee = !a && C && O.size === `${m.width}:${m.height}` && Math.abs(v) < .05 && Math.abs(x) < .05, w = e.getTransform(), te = h !== O.key, T = !a && O.ex + O.ey > 0 && C && w.a === O.a && w.d === O.d && v - U > O.box.left - .05 && x - W > O.box.top - .05 && v + f + U < O.box.right + .05 && x + p + Je < O.box.bottom + .05, D = O.scrolled;
+							O.scrolled = !1, O.near !== H.near && (O.near = H.near, O.stale = !0);
 							let ne = g - O.at > (a ? 12 : 120), re = ee && D, ie = !!O.ctx && (O.stale || (T ? r : te && !ee || ne && !re));
 							if (clearTimeout(O.timer), O.timer = 0, O.ctx && ie) {
 								O.stale = !1, O.key = h, O.at = g, O.size = `${m.width}:${m.height}`, O.lx = u, O.ly = d, O.sx = scrollX, O.sy = scrollY;
 								let e = a ? 0 : y, t = a ? 0 : b, r = Math.round(e * w.a), i = Math.round(t * w.d);
 								O.ex = r, O.ey = i, O.a = w.a, O.d = w.d, O.e = w.e, O.f = w.f, O.box = {
-									left: -W - e,
-									top: -G - t,
-									right: f + W + e,
-									bottom: p + qe + t
+									left: -U - e,
+									top: -W - t,
+									right: f + U + e,
+									bottom: p + Je + t
 								};
 								let l = {
 									left: _.left - e,
@@ -11133,9 +11133,9 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 									},
 									region: l,
 									pinnedIn: _,
-									skip: (e) => e === n || e.hasAttribute("data-glass-skip") || !!U.near?.includes(e) || !!s && e.matches(s),
+									skip: (e) => e === n || e.hasAttribute("data-glass-skip") || !!H.near?.includes(e) || !!s && e.matches(s),
 									onStale: () => {
-										O.stale = !0, U.dirty = !0, o.wake();
+										O.stale = !0, H.dirty = !0, o.wake();
 									},
 									found: x
 								}), O.pinned = x.pinned, O.rigid = !x.loose, O.painted = [], O.pins = [];
@@ -11151,62 +11151,62 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 							}
 							e.save(), e.setTransform(1, 0, 0, 1, 0, 0);
 							let ae = T && !ie, oe = ae ? -Math.round(O.ex + O.a * v + O.e - w.e) : -O.ex, se = ae ? -Math.round(O.ey + O.d * x + O.f - w.f) : -O.ey;
-							e.drawImage(O.canvas, oe, se), e.restore(), (ae ? !ee || !D && g - O.at > Ye.after : re && ne && !ie) && Qe((e) => O.timer = e, () => {
-								O.stale = !0, U.repaint = !0, o.wake();
+							e.drawImage(O.canvas, oe, se), e.restore(), (ae ? !ee || !D && g - O.at > Xe.after : re && ne && !ie) && $e((e) => O.timer = e, () => {
+								O.stale = !0, H.repaint = !0, o.wake();
 							});
 							let ce = `${m.width}:${m.height}:${oe}:${se}`, le = ce !== O.read;
-							return O.read = ce, ae && le && (Ze = g), ie || r || le;
+							return O.read = ce, ae && le && (Qe = g), ie || r || le;
 						},
-						refract: Ae(44, 37, it) * Math.max(0, K?.refraction ?? 1),
+						refract: je(44, 37, at) * Math.max(0, K?.refraction ?? 1),
 						magnify: Math.max(0, K?.magnify ?? 0),
 						dispersion: Math.max(0, K?.dispersion ?? .12),
 						blurCenter: Math.max(0, K?.clearBlur ?? .35),
 						blurEdge: Math.max(0, K?.clearBlurEdge ?? 2.2),
-						frost: V(ae ? K?.dark?.tint ?? lt : lt),
+						frost: B(ae ? K?.dark?.tint ?? G : G),
 						blur: ut,
 						blurMix: K?.frostMix,
 						radial: K?.bendMode === "radial" ? .065 * Math.max(0, K?.refraction ?? 1) : void 0,
-						bezel: Be
+						bezel: Ve
 					} : void 0,
-					screenX: rt.left + rt.width / 2,
-					screenY: rt.top + rt.height / 2,
-					scale: rt.width / Math.max(f * I, .001)
+					screenX: it.left + it.width / 2,
+					screenY: it.top + it.height / 2,
+					scale: it.width / Math.max(f * F, .001)
 				};
 			},
 			drawn: () => {
 				de || (de = !0, n.dataset.glassReady = "");
 			},
 			lost: () => {
-				delete n.dataset.glassReady, U.grow = 1;
+				delete n.dataset.glassReady, H.grow = 1;
 			}
-		}, Ie = () => n.matches(":disabled, [aria-disabled='true']"), Le = () => {
-			U.dirty = !0, o.wake();
+		}, Le = () => n.matches(":disabled, [aria-disabled='true']"), Re = () => {
+			H.dirty = !0, o.wake();
 		};
-		C.current = Le, te.current = () => {
-			d && !n.matches(":disabled") && (h && v.current === "merged" && he.x >= qe ? I = !0 : L(), Le());
+		C.current = Re, te.current = () => {
+			d && !n.matches(":disabled") && (h && v.current === "merged" && he.x >= Je ? F = !0 : I(), Re());
 		}, ee.current = () => {
-			d && !n.matches(":disabled") && (ue && (pe.v += G.x, k.v += G.y), F = Math.max(0, w.current ?? Ke), o.light(U), Le());
-		}, W.set(n, () => {
-			o.light(U), Le();
+			d && !n.matches(":disabled") && (ue && (pe.v += W.x, k.v += W.y), P = Math.max(0, w.current ?? qe), o.light(H), Re());
+		}, U.set(n, () => {
+			o.light(H), Re();
 		});
-		let Re = () => W.delete(n), ze = () => {
-			d && !Ie() && (le = !0, o.wake());
-		}, Ve = () => {
+		let ze = () => U.delete(n), Be = () => {
+			d && !Le() && (le = !0, o.wake());
+		}, He = () => {
 			le = !1, o.wake();
-		}, He = (e) => {
-			d && e.pointerType === "mouse" && !Ie() && (ue = !0, Le());
-		}, Xe = () => {
-			le = !1, ue = !1, Le();
-		}, tt = (c ? n.closest(c) : null) ?? n;
-		tt !== n && (U.pressArea = tt), tt.addEventListener("pointerdown", ze), tt.addEventListener("pointerup", Ve), tt.addEventListener("pointercancel", Ve), tt.addEventListener("pointerenter", He), tt.addEventListener("pointerleave", Xe);
-		let nt = new IntersectionObserver(([e]) => {
-			U.visible = e.isIntersecting, Le();
+		}, Ue = (e) => {
+			d && e.pointerType === "mouse" && !Le() && (ue = !0, Re());
+		}, Ze = () => {
+			le = !1, ue = !1, Re();
+		}, nt = (c ? n.closest(c) : null) ?? n;
+		nt !== n && (H.pressArea = nt), nt.addEventListener("pointerdown", Be), nt.addEventListener("pointerup", He), nt.addEventListener("pointercancel", He), nt.addEventListener("pointerenter", Ue), nt.addEventListener("pointerleave", Ze);
+		let rt = new IntersectionObserver(([e]) => {
+			H.visible = e.isIntersecting, Re();
 		});
-		nt.observe(n);
-		let rt = new ResizeObserver(Le);
-		rt.observe(n), n.addEventListener("glass-measure", Le);
-		let it = new MutationObserver(Le);
-		it.observe(n, {
+		rt.observe(n);
+		let it = new ResizeObserver(Re);
+		it.observe(n), n.addEventListener("glass-measure", Re);
+		let at = new MutationObserver(Re);
+		at.observe(n, {
 			childList: !0,
 			attributes: !0,
 			attributeFilter: [
@@ -11219,7 +11219,7 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 				"data-state"
 			]
 		});
-		let at = (e) => {
+		let ot = (e) => {
 			let r = e.target instanceof Element ? e.target : null;
 			if (!r) O.scrolled = !0;
 			else if (r.contains(n)) O.stale = !0;
@@ -11227,19 +11227,19 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 				let e = r.getBoundingClientRect(), n = t.getBoundingClientRect();
 				if (!(e.right > n.left && e.left < n.right && e.bottom > n.top && e.top < n.bottom)) return;
 			}
-			U.repaint = !0, o.wake();
+			H.repaint = !0, o.wake();
 		};
-		return l && addEventListener("scroll", at, {
+		return l && addEventListener("scroll", ot, {
 			passive: !0,
 			capture: !0
-		}), o.add(U), () => {
-			o.remove(U), clearTimeout(O.timer), r.clearRect(0, 0, t.width, t.height), nt.disconnect(), rt.disconnect(), n.removeEventListener("glass-measure", Le), it.disconnect(), removeEventListener("scroll", at, { capture: !0 }), tt.removeEventListener("pointerdown", ze), tt.removeEventListener("pointerup", Ve), tt.removeEventListener("pointercancel", Ve), tt.removeEventListener("pointerenter", He), tt.removeEventListener("pointerleave", Xe), delete n.dataset.glassReady, delete n.dataset.glassTone, n.style.removeProperty("--glass-bend");
+		}), o.add(H), () => {
+			o.remove(H), clearTimeout(O.timer), r.clearRect(0, 0, t.width, t.height), rt.disconnect(), it.disconnect(), n.removeEventListener("glass-measure", Re), at.disconnect(), removeEventListener("scroll", ot, { capture: !0 }), nt.removeEventListener("pointerdown", Be), nt.removeEventListener("pointerup", He), nt.removeEventListener("pointercancel", He), nt.removeEventListener("pointerenter", Ue), nt.removeEventListener("pointerleave", Ze), delete n.dataset.glassReady, delete n.dataset.glassTone, n.style.removeProperty("--glass-bend");
 			for (let e of A) for (let t of [
 				"--glass-drop-x",
 				"--glass-drop-size",
 				"--glass-drop-out"
 			]) e.el.style.removeProperty(t);
-			t.style.scale = "", C.current = null, ee.current = null, te.current = null, Re();
+			t.style.scale = "", C.current = null, ee.current = null, te.current = null, ze();
 		};
 	}, [
 		e,
@@ -11253,7 +11253,7 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 		u,
 		d,
 		m
-	]), /* @__PURE__ */ (0, He.jsxs)(He.Fragment, { children: [/* @__PURE__ */ (0, He.jsx)(nt, {}), /* @__PURE__ */ (0, He.jsx)("canvas", {
+	]), /* @__PURE__ */ (0, Ue.jsxs)(Ue.Fragment, { children: [/* @__PURE__ */ (0, Ue.jsx)(rt, {}), /* @__PURE__ */ (0, Ue.jsx)("canvas", {
 		ref: _,
 		"aria-hidden": !0,
 		style: {
@@ -11267,36 +11267,36 @@ function rt({ material: e = "clear", droplet: t = "none", tint: n = .6, blur: r 
 	})] });
 }
 // ui/main.tsx
-var it = "#world, header, .canvasTools, #canvasNotices, #hint, #emptyGuide, dialog, aside, #nodePicker, #choices, #toast", at = {
+var at = "#world, header, .canvasTools, #canvasNotices, #hint, #emptyGuide, dialog, aside, #nodePicker, #choices, #toast", ot = {
 	cursorLight: !1,
 	mirror: 0
-}, ot = "select:is(#scheme,#prefGlass,#prefDock,#prefGrab,#prefBackground,#sourceType,#dsModel,#writingTarget), input#secret", st = /* @__PURE__ */ new WeakMap(), ct = !1, lt = !1, ut = 0, K = /* @__PURE__ */ new Set(), dt = null, ft = null;
-function pt(e) {
-	return K.add(e), () => {
-		K.delete(e);
+}, st = "select[data-glass-field], input[data-glass-field]", ct = /* @__PURE__ */ new WeakMap(), lt = /* @__PURE__ */ new WeakSet(), G = !1, ut = !1, K = 0, dt = /* @__PURE__ */ new Set(), ft = null, pt = null;
+function mt(e) {
+	return dt.add(e), () => {
+		dt.delete(e);
 	};
 }
-function mt() {
-	return ut;
-}
 function ht() {
-	ut++;
-	for (let e of K) e();
+	return K;
 }
-function gt(e, t) {
-	let n = st.get(e);
-	n || (n = (0, d.createRoot)(e), st.set(e, n)), (0, u.flushSync)(() => n.render(t));
+function gt() {
+	K++;
+	for (let e of dt) e();
 }
-function _t(e) {
-	st.get(e)?.unmount(), st.delete(e);
+function _t(e, t) {
+	let n = ct.get(e);
+	n || (n = (0, d.createRoot)(e), ct.set(e, n)), (0, u.flushSync)(() => n.render(t));
 }
-function vt(e, t, n = !0) {
+function vt(e) {
+	ct.get(e)?.unmount(), ct.delete(e);
+}
+function yt(e, t, n = !0) {
 	let r = e.querySelector(`:scope > [data-glass-island].${t.split(" ")[0]}`);
 	return r || (r = document.createElement("span"), r.className = t, r.dataset.glassIsland = "", r.dataset.glassHost = "", r.setAttribute("aria-hidden", "true"), n ? e.prepend(r) : e.append(r)), r;
 }
-function yt({ slot: e = 0, optics: t, ...n }) {
-	(0, l.useSyncExternalStore)(pt, mt, mt);
-	let r = ct && !lt, [i, a] = (0, l.useState)(!1);
+function bt({ slot: e = 0, optics: t, ...n }) {
+	(0, l.useSyncExternalStore)(mt, ht, ht);
+	let r = G && !ut, [i, a] = (0, l.useState)(!1);
 	return (0, l.useEffect)(() => {
 		if (!r) {
 			a(!1);
@@ -11308,39 +11308,39 @@ function yt({ slot: e = 0, optics: t, ...n }) {
 		return n = requestAnimationFrame(o), () => {
 			t = !0, cancelAnimationFrame(n);
 		};
-	}, [r, e]), /* @__PURE__ */ (0, He.jsx)(rt, {
+	}, [r, e]), /* @__PURE__ */ (0, Ue.jsx)(it, {
 		...n,
 		live: !1,
 		disabled: !r || !i,
 		optics: t ? {
-			...at,
+			...ot,
 			...t
-		} : at
+		} : ot
 	});
 }
-function bt() {
+function xt() {
 	return !!(document.getElementById("view")?.classList.contains("navigating") || document.body.classList.contains("canvasGesture"));
 }
-function xt() {
-	let e = bt();
-	e !== lt && (lt = e, ht());
-}
 function St() {
-	for (let e of document.querySelectorAll("[data-glass-island]")) e.dispatchEvent(new Event("glass-measure"));
+	let e = xt();
+	e !== ut && (ut = e, gt());
 }
 function Ct() {
-	if (!dt) {
-		dt = new MutationObserver(xt);
+	for (let e of document.querySelectorAll("[data-glass-island]")) e.dispatchEvent(new Event("glass-measure"));
+}
+function wt() {
+	if (!ft) {
+		ft = new MutationObserver(St);
 		let e = document.getElementById("view");
-		e && dt.observe(e, {
+		e && ft.observe(e, {
 			attributes: !0,
 			attributeFilter: ["class"]
-		}), dt.observe(document.body, {
+		}), ft.observe(document.body, {
 			attributes: !0,
 			attributeFilter: ["class"]
-		}), xt();
+		}), St();
 	}
-	ft || (ft = new MutationObserver(St), ft.observe(document.documentElement, {
+	pt || (pt = new MutationObserver(Ct), pt.observe(document.documentElement, {
 		attributes: !0,
 		attributeFilter: [
 			"data-palette",
@@ -11349,31 +11349,31 @@ function Ct() {
 		]
 	}));
 }
-function wt() {
-	dt?.disconnect(), dt = null, ft?.disconnect(), ft = null, lt = !1;
-}
 function Tt() {
+	ft?.disconnect(), ft = null, pt?.disconnect(), pt = null, ut = !1;
+}
+function Et() {
 	let e = document.querySelector("header");
-	e && gt(vt(e, "headerOptics"), /* @__PURE__ */ (0, He.jsx)(yt, {
+	e && _t(yt(e, "headerOptics"), /* @__PURE__ */ (0, Ue.jsx)(bt, {
 		slot: 0,
 		tint: .62,
 		blur: 7,
-		except: it,
+		except: at,
 		swell: !1,
 		pull: !1
 	}));
 	let t = document.querySelector(".canvasTools > nav");
 	if (t) {
-		gt(vt(t, "shellOptics"), /* @__PURE__ */ (0, He.jsx)(yt, {
+		_t(yt(t, "shellOptics"), /* @__PURE__ */ (0, Ue.jsx)(bt, {
 			slot: 1,
 			tint: .76,
 			blur: 7,
-			except: it,
+			except: at,
 			swell: !1,
 			pull: !1
 		}));
 		let e = t.querySelector(":scope > button.dark");
-		e && gt(vt(e, "buttonOptics"), /* @__PURE__ */ (0, He.jsx)(yt, {
+		e && _t(yt(e, "buttonOptics"), /* @__PURE__ */ (0, Ue.jsx)(bt, {
 			slot: 2,
 			material: "tinted",
 			swell: !1,
@@ -11381,26 +11381,26 @@ function Tt() {
 		}));
 	}
 	let n = document.querySelector(".canvasTools > footer");
-	n && gt(vt(n, "shellOptics"), /* @__PURE__ */ (0, He.jsx)(yt, {
+	n && _t(yt(n, "shellOptics"), /* @__PURE__ */ (0, Ue.jsx)(bt, {
 		slot: 3,
 		tint: .76,
 		blur: 7,
-		except: it,
+		except: at,
 		swell: !1,
 		pull: !1
 	}));
 }
-function Et(e) {
+function Dt(e) {
 	let t = e.querySelector(":scope > .title button");
-	t && (t.classList.add("glassClose"), gt(vt(t, "buttonOptics"), /* @__PURE__ */ (0, He.jsx)(yt, {
+	t && (t.classList.add("glassClose"), _t(yt(t, "buttonOptics"), /* @__PURE__ */ (0, Ue.jsx)(bt, {
 		slot: 0,
 		material: "tinted",
 		swell: !1,
 		pull: !1
 	})));
 }
-function Dt(e) {
-	for (let t of e.querySelectorAll("[data-glass-island]")) _t(t), t.remove();
+function Ot(e) {
+	for (let t of e.querySelectorAll("[data-glass-island]")) vt(t), t.remove();
 	for (let t of e.querySelectorAll("[data-glass-wrapper]")) {
 		let e = t.querySelector(":scope > select, :scope > input");
 		if (e) {
@@ -11410,39 +11410,42 @@ function Dt(e) {
 	}
 	for (let t of e.querySelectorAll(".glassClose")) t.classList.remove("glassClose");
 }
-function Ot(e) {
-	ct && !e.hidden && gt(vt(e, "toastOptics"), /* @__PURE__ */ (0, He.jsx)(yt, {
+function kt(e) {
+	G && !e.hidden && _t(yt(e, "toastOptics"), /* @__PURE__ */ (0, Ue.jsx)(bt, {
 		slot: 0,
 		material: "tinted",
 		swell: !1,
 		pull: !1
 	}));
 }
-function kt(e) {
-	ct && Et(e);
-}
 function At(e) {
-	ct && (Et(e), Mt(e));
+	G && Dt(e);
 }
 function jt(e) {
-	if (ct) {
-		Et(e);
-		for (let t of e.querySelectorAll(".prefTabs > button")) gt(vt(t, "tabOptics"), /* @__PURE__ */ (0, He.jsx)(yt, {
+	lt.has(e) || (lt.add(e), e.addEventListener("close", () => Ot(e)));
+}
+function Mt(e) {
+	jt(e), G && (Dt(e), Pt(e));
+}
+function Nt(e) {
+	if (jt(e), G) {
+		Dt(e);
+		for (let t of e.querySelectorAll(".prefTabs > button")) _t(yt(t, "tabOptics"), /* @__PURE__ */ (0, Ue.jsx)(bt, {
 			slot: 0,
 			material: "tinted",
 			swell: !1,
 			pull: !1
 		}));
-		Mt(e);
+		Pt(e);
 	}
 }
-function Mt(e) {
-	if (ct) for (let t of e.querySelectorAll(ot)) {
+function Pt(e) {
+	if (G) for (let t of e.querySelectorAll(st)) {
 		if (t.parentElement?.hasAttribute("data-glass-wrapper")) continue;
 		let e = document.activeElement === t, n = document.createElement("div");
 		n.className = "glassField", n.dataset.glassWrapper = "", t.replaceWith(n);
 		let r = document.createElement("span");
-		r.className = "fieldOptics", r.dataset.glassIsland = "", r.dataset.glassHost = "", r.setAttribute("aria-hidden", "true"), n.append(r, t), e && t.focus({ preventScroll: !0 }), gt(r, /* @__PURE__ */ (0, He.jsx)(yt, {
+		r.className = "fieldOptics", r.dataset.glassIsland = "", r.dataset.glassHost = "", r.setAttribute("aria-hidden", "true"), n.append(r, t), e && t.focus({ preventScroll: !0 }), _t(r, /* @__PURE__ */ (0, Ue.jsx)(bt, {
 			slot: 0,
 			material: "tinted",
 			swell: !1,
@@ -11450,21 +11453,21 @@ function Mt(e) {
 		}));
 	}
 }
-function Nt() {
-	return ct;
+function Ft() {
+	return G;
 }
-function Pt(e) {
+function It(e) {
 	let t = !!e;
-	if (t === ct) return;
-	if (ct = t, !ct) {
-		wt(), Dt(document.body), ht();
+	if (t === G) return;
+	if (G = t, !G) {
+		Tt(), Ot(document.body), gt();
 		return;
 	}
-	Ct(), Tt();
+	wt(), Et();
 	let n = document.querySelector("aside:not([hidden])");
-	n && kt(n);
-	for (let e of document.querySelectorAll("dialog[open]")) e.id === "preferences" ? jt(e) : At(e);
+	n && At(n);
+	for (let e of document.querySelectorAll("dialog[open]")) e.id === "preferences" ? Nt(e) : Mt(e);
 	let r = document.getElementById("toast");
-	r && !r.hidden && Ot(r), ht();
+	r && !r.hidden && kt(r), gt();
 }
-export { Dt as disposeControls, At as enhanceDialog, Mt as enhanceFields, kt as enhancePanel, jt as enhancePreferences, Ot as enhanceToast, Nt as isEnabled, Pt as setEnabled };
+export { Ot as disposeControls, Mt as enhanceDialog, Pt as enhanceFields, At as enhancePanel, Nt as enhancePreferences, kt as enhanceToast, Ft as isEnabled, It as setEnabled };

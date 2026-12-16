@@ -1,26 +1,22 @@
-"""External media CLI adapter (ffprobe, ffmpeg, Blender) behind a mockable seam."""
+"""Read-only cut defect inspection: black/freeze/silence/loudness/sync/frames/dHash + seam reconciliation."""
 
 from __future__ import annotations
 
-import base64
-import json
 import math
 import re
 import shutil
 import subprocess
 import tempfile
 import time
-import uuid
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Sequence
+from typing import TYPE_CHECKING, Any, Callable, Sequence
 
 from PIL import Image
 
-HIDDEN_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-SCENE_SCRIPT = Path(__file__).resolve().parent / "assets" / "scene_build.py"
+if TYPE_CHECKING:
+    from backend.media_cli import MediaCLI
+    from backend.media_workspace import MediaWorkspace
 
-# ---------- 成片缺陷自检（round-8，L78–L81）----------
 CHECK_VERSION = "check-v1"
 CHECK_NAMES = ("black", "freeze", "silence", "loudness", "sync", "frames", "hash")
 BLACK_FILTER = "blackdetect=d=0.1:pic_th=0.98:pix_th=0.10"
@@ -62,8 +58,8 @@ def _num(raw: str, default: float = 0.0) -> float:
     return value if math.isfinite(value) else default
 
 
-def _parse_blackdetect(raw: str | bytes | None) -> list[dict[str, float]]:
-    """Parse blackdetect stderr into [{start, end, duration}]（多段、跨行、缺 end 丢弃）。"""
+def parse_blackdetect(raw: str | bytes | None) -> list[dict[str, float]]:
+    """Parse blackdetect stderr into [{start, end, duration}] (drops unterminated)."""
     segments: list[dict[str, float]] = []
     start: float | None = None
     for key, value in re.findall(
@@ -84,8 +80,8 @@ def _parse_blackdetect(raw: str | bytes | None) -> list[dict[str, float]]:
     return segments
 
 
-def _parse_freezedetect(raw: str | bytes | None) -> list[dict[str, float]]:
-    """Parse freezedetect stderr（freeze_start/duration/end 三行成组，顺序可乱）。"""
+def parse_freezedetect(raw: str | bytes | None) -> list[dict[str, float]]:
+    """Parse freezedetect stderr (freeze_start/duration/end in any order)."""
     segments: list[dict[str, float]] = []
     current: dict[str, float | None] | None = None
 
@@ -122,8 +118,8 @@ def _parse_freezedetect(raw: str | bytes | None) -> list[dict[str, float]]:
     return segments
 
 
-def _parse_silencedetect(raw: str | bytes | None) -> list[dict[str, object]]:
-    """Parse silencedetect stderr；末尾未闭合段 end/duration 为 None（open=True）。"""
+def parse_silencedetect(raw: str | bytes | None) -> list[dict[str, object]]:
+    """Parse silencedetect stderr; unterminated tail keeps end/duration as None (open=True)."""
     segments: list[dict[str, object]] = []
     start: float | None = None
     for key, value in re.findall(
@@ -153,8 +149,8 @@ def _parse_silencedetect(raw: str | bytes | None) -> list[dict[str, object]]:
     return segments
 
 
-def _parse_ebur128(raw: str | bytes | None) -> dict[str, float | None]:
-    """Parse ebur128 summary（I / LRA / True peak::Peak），只取 Summary 段避免逐帧行干扰。"""
+def parse_ebur128(raw: str | bytes | None) -> dict[str, float | None]:
+    """Parse ebur128 summary (I / LRA / True peak::Peak) ignoring per-frame lines."""
     text = _as_text(raw)
     summary = text.partition("Summary:")[2] or text
 
@@ -175,9 +171,7 @@ def _parse_ebur128(raw: str | bytes | None) -> dict[str, float | None]:
     }
 
 
-def _overlap_ratio(
-    span: dict[str, float], covers: Sequence[dict[str, float]]
-) -> float:
+def _overlap_ratio(span: dict[str, float], covers: Sequence[dict[str, float]]) -> float:
     start = float(span.get("start") or 0.0)
     end = float(span.get("end") or 0.0)
     length = end - start
@@ -201,292 +195,70 @@ def _dhash_bits(pixels: Sequence[int], width: int = HASH_SIZE + 1) -> int:
     return bits
 
 
-@dataclass(frozen=True)
-class VideoInfo:
-    duration: float
-    has_audio: bool
-    width: int
-    height: int
-    fps: float = 0.0
-    pix_fmt: str = ""
-    sample_rate: int = 0
-    channels: int = 0
-    video_duration: float = 0.0
-    audio_duration: float = 0.0
+class DefectInspector:
+    """Deep inspection module owning defect rules, cut reconciliation, and dHash cross-check."""
 
+    def __init__(self, cli: MediaCLI) -> None:
+        self.cli = cli
 
-@dataclass(frozen=True)
-class AudioInfo:
-    duration: float
-    sample_rate: int = 0
-    channels: int = 0
-    codec: str = ""
-
-
-def _frame_rate_value(raw: object) -> float:
-    num, _, den = str(raw or "").partition("/")
-    try:
-        n = float(num)
-        d = float(den) if den else 1.0
-    except (TypeError, ValueError):
-        return 0.0
-    return n / d if n > 0 and d > 0 else 0.0
-
-
-def _default_runner(args: Sequence[str | Path], timeout: float = 60.0) -> subprocess.CompletedProcess[bytes]:
-    return subprocess.run(
-        [str(a) for a in args],
-        capture_output=True,
-        creationflags=HIDDEN_FLAGS,
-        timeout=timeout,
-    )
-
-
-class MediaCLI:
-    """Single adapter wrapping ffprobe, ffmpeg, and Blender invocations."""
-
-    def __init__(
-        self,
-        *,
-        runner: Callable[..., subprocess.CompletedProcess[bytes]] | None = None,
-        which_fn: Callable[[str], str | None] | None = None,
-        scene_script: Path | None = None,
-    ) -> None:
-        self._runner = runner or _default_runner
-        self._which = which_fn or shutil.which
-        self.scene_script = Path(scene_script) if scene_script else SCENE_SCRIPT
-
-    def exec_tool(self, args: Sequence[str | Path], timeout: float = 60.0) -> bytes:
-        try:
-            proc = self._runner(args, timeout=timeout)
-        except FileNotFoundError:
-            tool = Path(str(args[0])).name.lower() if args else ""
-            if "ffmpeg" in tool or "ffprobe" in tool:
-                raise ValueError("未找到 FFmpeg/FFprobe，请先加入系统 PATH")
-            raise ValueError(f"未找到外部工具：{args[0] if args else ''}")
-        if proc.returncode:
-            detail = (proc.stderr or b"").decode(errors="replace")[-300:]
-            raise ValueError("处理失败 " + detail)
-        return proc.stdout
-
-    def exec_capture(
-        self, args: Sequence[str | Path], timeout: float = 60.0
-    ) -> tuple[int, bytes, bytes]:
-        """Like exec_tool but never raises on a non-zero exit; returns (rc, stdout, stderr)."""
-        try:
-            proc = self._runner(args, timeout=timeout)
-        except FileNotFoundError:
-            tool = Path(str(args[0])).name.lower() if args else ""
-            if "ffmpeg" in tool or "ffprobe" in tool:
-                raise ValueError("未找到 FFmpeg/FFprobe，请先加入系统 PATH")
-            raise ValueError(f"未找到外部工具：{args[0] if args else ''}")
-        return proc.returncode, proc.stdout or b"", proc.stderr or b""
-
-    def probe_has_stream(self, path: Path | str) -> bool:
-        try:
-            proc = self._runner(
-                [
-                    "ffprobe",
-                    "-v",
-                    "error",
-                    "-show_entries",
-                    "stream=codec_type",
-                    "-of",
-                    "csv=p=0",
-                    str(path),
-                ],
-                timeout=40.0,
-            )
-        except FileNotFoundError:
-            raise ValueError("未找到 FFmpeg/FFprobe，请先加入系统 PATH")
-        return proc.returncode == 0 and bool((proc.stdout or b"").strip())
-
-    def probe_video(self, path: Path | str) -> VideoInfo:
-        raw = self.exec_tool(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_format",
-                "-show_streams",
-                "-of",
-                "json",
-                str(path),
-            ],
-            timeout=60.0,
+    def validate_and_scan(
+        self, workspace: MediaWorkspace, payload: dict[str, Any]
+    ) -> dict[str, Any]:
+        src = workspace.resolve_generated_source(
+            str(payload.get("path") or ""), exists=True
         )
-        info = json.loads(raw)
-        streams = info.get("streams") or []
-        video = next((s for s in streams if s.get("codec_type") == "video"), None)
-        if video is None:
-            raise ValueError("未检测到视频流")
-        audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-        # FFprobe also describes still images as video streams with no duration.
-        duration = _num((info.get("format") or {}).get("duration"))
-        if duration <= 0:
-            raise ValueError("无法读取视频时长，请确认选择的是可播放的视频")
-        return VideoInfo(
-            duration=duration,
-            has_audio=audio is not None,
-            width=int(video["width"]),
-            height=int(video["height"]),
-            fps=_frame_rate_value(video.get("r_frame_rate"))
-            or _frame_rate_value(video.get("avg_frame_rate")),
-            pix_fmt=str(video.get("pix_fmt") or ""),
-            sample_rate=int(float((audio or {}).get("sample_rate") or 0)),
-            channels=int((audio or {}).get("channels") or 0),
-            video_duration=_num(str(video.get("duration") or 0)),
-            audio_duration=_num(str((audio or {}).get("duration") or 0)),
-        )
+        raw_checks = payload.get("checks")
+        if raw_checks is None:
+            checks = list(CHECK_NAMES)
+        else:
+            if not isinstance(raw_checks, list) or not raw_checks:
+                raise ValueError("检查项必须为非空数组")
+            checks = []
+            for item in raw_checks:
+                name = str(item or "").strip().lower()
+                if name not in CHECK_NAMES:
+                    raise ValueError(f"未知检查项：{name}")
+                if name not in checks:
+                    checks.append(name)
 
-    def probe_audio(self, path: Path | str) -> AudioInfo:
-        """Probe a pure-audio file; mirrors probe_video's ffprobe call but requires an audio stream."""
-        raw = self.exec_tool(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_format",
-                "-show_streams",
-                "-of",
-                "json",
-                str(path),
-            ],
-            timeout=60.0,
-        )
-        info = json.loads(raw)
-        streams = info.get("streams") or []
-        audio = next((s for s in streams if s.get("codec_type") == "audio"), None)
-        if audio is None:
-            raise ValueError("未检测到音频流")
-        return AudioInfo(
-            duration=float(info["format"]["duration"]),
-            sample_rate=int(float(audio.get("sample_rate") or 0)),
-            channels=int(audio.get("channels") or 0),
-            codec=str(audio.get("codec_name") or ""),
-        )
+        raw_expect = payload.get("expect")
+        if raw_expect is None:
+            expect: dict[str, Any] = {}
+        elif isinstance(raw_expect, dict):
+            expect = dict(raw_expect)
+        else:
+            raise ValueError("expect 必须为 JSON 对象")
 
-    def sample_frames(
-        self, path: Path | str, fractions: Sequence[float] = (0.12, 0.5, 0.88)
-    ) -> list[str]:
-        length = self.probe_video(path).duration
-        frames: list[str] = []
-        for frac in fractions:
-            data = self.exec_tool(
-                [
-                    "ffmpeg",
-                    "-loglevel",
-                    "error",
-                    "-ss",
-                    str(length * frac),
-                    "-i",
-                    str(path),
-                    "-frames:v",
-                    "1",
-                    "-vf",
-                    "scale=512:-2",
-                    "-f",
-                    "image2pipe",
-                    "-vcodec",
-                    "mjpeg",
-                    "-",
-                ],
-                timeout=60.0,
-            )
-            frames.append(base64.b64encode(data).decode())
-        return frames
+        raw_cuts = expect.get("cuts")
+        cuts: list[float] = []
+        if raw_cuts is not None:
+            if not isinstance(raw_cuts, list):
+                raise ValueError("预期切点必须递增")
+            previous: float | None = None
+            for item in raw_cuts:
+                try:
+                    cut = float(item)
+                except (TypeError, ValueError):
+                    raise ValueError("预期切点必须递增")
+                if not math.isfinite(cut) or cut < 0 or (previous is not None and cut <= previous):
+                    raise ValueError("预期切点必须递增")
+                previous = cut
+                cuts.append(round(cut, 3))
+        expect["cuts"] = cuts
 
-    def export_frame(self, path: Path | str, at: float, dst: Path) -> Path:
-        """Write the frame at ratio `at` (0..1, 1.0 = last frame) as PNG to dst."""
+        raw_fps = expect.get("fps", 24)
         try:
-            ratio = float(at)
+            fps = int(raw_fps)
         except (TypeError, ValueError):
-            raise ValueError("抽帧位置无效")
-        if not math.isfinite(ratio):
-            raise ValueError("抽帧位置无效")
-        length = self.probe_video(path).duration
-        seconds = max(0.0, min(length * ratio, max(0.0, length - 0.05)))
-        dst = Path(dst)
-        dst.parent.mkdir(parents=True, exist_ok=True)
-        self.exec_tool(
-            [
-                "ffmpeg",
-                "-loglevel",
-                "error",
-                "-ss",
-                f"{seconds:.3f}",
-                "-i",
-                str(path),
-                "-frames:v",
-                "1",
-                "-f",
-                "image2",
-                "-y",
-                str(dst),
-            ],
-            timeout=60.0,
-        )
-        if not dst.is_file():
-            raise ValueError("抽帧失败，未生成图片")
-        return dst
+            raise ValueError("帧率无效")
+        if fps <= 0 or fps > 240:
+            raise ValueError("帧率无效")
+        expect["fps"] = fps
 
-    def run_ffmpeg(self, args: Sequence[str | Path], timeout: float = 3600.0) -> bytes:
-        return self.exec_tool(args, timeout=timeout)
-
-    # ---------- 成片缺陷自检（round-8，L78–L81）----------
-
-    def count_frames(self, path: Path | str) -> int:
-        """解码统计视频流总帧数（10 分钟 640×360 约 9 s）。"""
-        raw = self.exec_tool(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-count_frames",
-                "-select_streams",
-                "v:0",
-                "-show_entries",
-                "stream=nb_read_frames",
-                "-of",
-                "default=nw=1",
-                str(path),
-            ],
-            timeout=CHECK_TIMEOUTS["frames"],
-        )
-        matched = re.search(r"nb_read_frames=(\d+)", _as_text(raw))
-        if not matched:
-            raise ValueError("无法统计帧数")
-        return int(matched.group(1))
-
-    def stream_durations(self, path: Path | str) -> dict[str, float]:
-        """容器与音视频流各自的 duration（秒），缺失记 0.0。"""
-        raw = self.exec_tool(
-            [
-                "ffprobe",
-                "-v",
-                "error",
-                "-show_format",
-                "-show_streams",
-                "-of",
-                "json",
-                str(path),
-            ],
-            timeout=60.0,
-        )
-        info = json.loads(raw)
-        result = {
-            "format": _num(str((info.get("format") or {}).get("duration") or 0)),
-            "video": 0.0,
-            "audio": 0.0,
-        }
-        for stream in info.get("streams") or []:
-            kind = stream.get("codec_type")
-            if kind in ("video", "audio") and not result[kind]:
-                result[kind] = _num(str(stream.get("duration") or 0))
-        return result
+        return self.scan_defects(src, checks=checks, expect=expect, fps=fps)
 
     def hash_probe(self, path: Path | str, fps: float = HASH_FPS) -> dict[str, object]:
-        """16×16 dHash + 16×16 灰度 MAD 的代理指标；抽帧落临时目录并在 finally 删除。"""
+        """16x16 dHash + 16x16 grayscale MAD proxy metric; cleans temp frames in finally."""
         try:
             rate = float(fps)
         except (TypeError, ValueError):
@@ -495,7 +267,7 @@ class MediaCLI:
             rate = HASH_FPS
         scratch = Path(tempfile.mkdtemp(prefix="tela-check-"))
         try:
-            code, _, err = self.exec_capture(
+            code, _, err = self.cli.exec_capture(
                 [
                     "ffmpeg",
                     "-hide_banner",
@@ -555,7 +327,7 @@ class MediaCLI:
         expect: dict | None = None,
         fps: int = 24,
     ) -> dict[str, object]:
-        """只读成片自检：逐项独立执行，单项失败/超时记 ok=null，不整体失败。"""
+        """Run requested read-only checks independently; item failure/timeout yields ok=None."""
         started = time.monotonic()
         expect = dict(expect or {})
         try:
@@ -583,8 +355,8 @@ class MediaCLI:
         defects: list[dict[str, object]] = result["defects"]  # type: ignore[assignment]
 
         try:
-            info = self.probe_video(path)
-        except Exception as exc:  # noqa: BLE001 - 整体不可解码时也要回结构化结论
+            info = self.cli.probe_video(path)
+        except Exception as exc:  # noqa: BLE001
             checks_out["probe"] = {
                 "ok": False,
                 "detail": _tail(str(exc)) or "无法读取媒体信息",
@@ -611,7 +383,7 @@ class MediaCLI:
             mark = time.monotonic()
             try:
                 black_spans = self._scan_filter(
-                    path, BLACK_FILTER, _parse_blackdetect, CHECK_TIMEOUTS["black"]
+                    path, BLACK_FILTER, parse_blackdetect, CHECK_TIMEOUTS["black"]
                 )
             except subprocess.TimeoutExpired:
                 checks_out["black"] = {"ok": None, "detail": "超时"}
@@ -638,7 +410,7 @@ class MediaCLI:
             mark = time.monotonic()
             try:
                 freeze_spans = self._scan_filter(
-                    path, FREEZE_FILTER, _parse_freezedetect, CHECK_TIMEOUTS["freeze"]
+                    path, FREEZE_FILTER, parse_freezedetect, CHECK_TIMEOUTS["freeze"]
                 )
             except subprocess.TimeoutExpired:
                 checks_out["freeze"] = {"ok": None, "detail": "超时"}
@@ -680,7 +452,7 @@ class MediaCLI:
                     silence_spans = self._scan_filter(
                         path,
                         SILENCE_FILTER,
-                        _parse_silencedetect,
+                        parse_silencedetect,
                         CHECK_TIMEOUTS["silence"],
                         audio=True,
                     )
@@ -721,7 +493,7 @@ class MediaCLI:
                 checks_out["loudness"] = {"ok": None, "detail": "无音频流"}
             else:
                 try:
-                    code, _, err = self.exec_capture(
+                    code, _, err = self.cli.exec_capture(
                         [
                             "ffmpeg",
                             "-hide_banner",
@@ -738,7 +510,7 @@ class MediaCLI:
                     )
                     if code:
                         raise ValueError("处理失败 " + _tail(err))
-                    loudness = _parse_ebur128(err)
+                    loudness = parse_ebur128(err)
                 except subprocess.TimeoutExpired:
                     checks_out["loudness"] = {"ok": None, "detail": "超时"}
                 except Exception as exc:  # noqa: BLE001
@@ -791,7 +563,7 @@ class MediaCLI:
 
         if "frames" in ordered:
             try:
-                got = self.count_frames(path)
+                got = self.cli.count_frames(path, timeout=CHECK_TIMEOUTS["frames"])
             except subprocess.TimeoutExpired:
                 checks_out["frames"] = {"ok": None, "detail": "超时"}
             except Exception as exc:  # noqa: BLE001
@@ -910,7 +682,7 @@ class MediaCLI:
             "null",
             "-",
         ]
-        code, _, err = self.exec_capture(args, timeout=timeout)
+        code, _, err = self.cli.exec_capture(args, timeout=timeout)
         if code:
             raise ValueError("处理失败 " + _tail(err))
         return parser(err)
@@ -919,7 +691,7 @@ class MediaCLI:
     def _expect_frames(
         cuts: Sequence[float], total: float, fps: int
     ) -> tuple[int | None, list[int]]:
-        """Σ round(段时长 × fps)：段由 0 / 预期切点 / 片长切出。"""
+        """Sum round(segment_duration * fps) across segments split by 0, cuts, and total."""
         if not cuts or total <= 0:
             return None, []
         bounds = [0.0] + [float(cut) for cut in cuts if 0 < cut < total] + [float(total)]
@@ -931,35 +703,3 @@ class MediaCLI:
         if not frames:
             return None, []
         return sum(frames), frames
-
-    def build_blender_scene(self, boxes: list[list[float]], scenes_dir: Path) -> Path:
-        exe = self._which("blender")
-        if not exe:
-            raise ValueError("未找到 Blender")
-        scenes_dir.mkdir(parents=True, exist_ok=True)
-        spec_path = scenes_dir / ("scene_" + uuid.uuid4().hex[:10] + ".json")
-        blend_path = spec_path.with_suffix(".blend")
-        spec_path.write_text(json.dumps(boxes), encoding="utf8")
-        try:
-            self.exec_tool(
-                [
-                    exe,
-                    "-b",
-                    "--factory-startup",
-                    "--disable-autoexec",
-                    "--python-exit-code",
-                    "1",
-                    "--python",
-                    self.scene_script,
-                    "--",
-                    spec_path,
-                ],
-                timeout=180.0,
-            )
-        except Exception:
-            spec_path.unlink(missing_ok=True)
-            raise
-        if not blend_path.is_file():
-            spec_path.unlink(missing_ok=True)
-            raise ValueError("Blender 未生成场景文件")
-        return blend_path

@@ -20,7 +20,9 @@ async def smoke():
         shutil.copytree(ROOT / "js", here / "js")
         for name in STATIC_ROOT_FILES:
             filename = name.lstrip("/") or "index.html"
-            shutil.copyfile(ROOT / filename, here / filename)
+            dest = here / filename
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(ROOT / filename, dest)
         for mode in ("save", "restore"):
             host = CanvasHost(here=here, expected_host=None)
             async with TestServer(host.create_main_app()) as server:
