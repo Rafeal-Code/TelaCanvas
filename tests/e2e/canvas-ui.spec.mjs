@@ -1322,6 +1322,201 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     }],
   });
 
+  await caseRun("初始态手动创建菜单三项完整可见可点", async (page) => {
+    await page.locator("#studioDesk .deskPanel").waitFor({ timeout: 5000 });
+    await page.locator("#studioDesk .deskManualCreate").click();
+    const menu = page.locator("#deskMenu");
+    await menu.waitFor({ state: "visible", timeout: 3000 });
+    eq(await menu.locator("button").count(), 3, "菜单包含剧本/分镜/素材三项");
+    const inView = await menu.locator("button").evaluateAll((items) => items.every((item) => {
+      const box = item.getBoundingClientRect();
+      return box.top >= 0 && box.bottom <= window.innerHeight && box.left >= 0 && box.right <= window.innerWidth;
+    }));
+    ok(inView, "三项都在视口内");
+    await menu.locator('[data-arg="storyboard"]').click();
+    await page.locator("#studioDesk .deskStoryboard").waitFor({ timeout: 4000 });
+    eq(await page.locator("#studioDesk .deskCard").count(), 1, "手动创建分镜卡成功");
+    eq(await page.locator("#studioDesk [data-input='desk-chat']").count(), 1, "输入框仍在");
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskInput: "" }],
+  });
+
+  await caseRun("卡片拖动阈值、投放区高亮、Esc 取消与视口钳制", async (page) => {
+    await page.locator("#studioDesk .scriptCard").waitFor({ timeout: 5000 });
+    const head = await page.locator('#studioDesk .scriptCard[data-docked="desk"] .deskCardHead').boundingBox();
+    await page.mouse.move(head.x + 40, head.y + 18);
+    await page.mouse.down();
+    await page.mouse.move(head.x + 44, head.y + 18);
+    await page.mouse.up();
+    await page.waitForTimeout(150);
+    eq(await page.locator("#cards article.script").count(), 0, "小于阈值视为点击，不 detach");
+
+    await page.mouse.move(head.x + 40, head.y + 18);
+    await page.mouse.down();
+    await page.mouse.move(head.x + 160, head.y + 120, { steps: 8 });
+    await page.waitForTimeout(100);
+    const drop = page.locator("#studioDesk .deskDropZone");
+    eq(await drop.isVisible(), true, "拖入创作台时投放区可见");
+    ok((await drop.getAttribute("class")).includes("over"), "投放区高亮");
+    await page.mouse.move(1430, 220, { steps: 10 });
+    await page.mouse.up();
+    await page.waitForTimeout(250);
+    const cardBox = await page.locator("#cards article.script").boundingBox();
+    ok(cardBox.x + cardBox.width <= 1440.5, `卡片右侧收进视口 (${cardBox.x + cardBox.width})`);
+    ok(cardBox.y + cardBox.height <= 900.5, `卡片底部收进视口 (${cardBox.y + cardBox.height})`);
+
+    await page.locator('#cards article.script [data-action="script-recall"]').click();
+    await page.waitForTimeout(200);
+    const nextHead = await page.locator('#studioDesk .scriptCard[data-docked="desk"] .deskCardHead').boundingBox();
+    await page.mouse.move(nextHead.x + 40, nextHead.y + 18);
+    await page.mouse.down();
+    await page.mouse.move(nextHead.x + 160, nextHead.y + 120, { steps: 8 });
+    await page.keyboard.press("Escape");
+    await page.mouse.up();
+    await page.waitForTimeout(200);
+    eq(await page.locator("#cards article.script").count(), 0, "Esc 取消不留下画布卡");
+    eq(await page.locator("#studioDesk .scriptCard").count(), 1, "Esc 后卡片回到台内");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true, script: "第一版正文" }],
+  });
+
+  await caseRun("1440 视野下分镜状态列可见且提示词列不小于 320px", async (page) => {
+    await page.locator("#studioDesk .deskShotTable").waitFor({ timeout: 5000 });
+    const prompt = await page.locator("#studioDesk .deskShotTable textarea").first().boundingBox();
+    ok(prompt.width >= 318, `提示词列宽 ${prompt.width.toFixed(1)}px`);
+    const status = await page.locator("#studioDesk .deskShotTable th").last().boundingBox();
+    const card = await page.locator("#studioDesk .deskStoryboard").boundingBox();
+    ok(status.x + status.width <= card.x + card.width + 1, "状态列完整落在卡片内");
+    eq(await page.locator("#studioDesk .deskShotTable th").last().innerText(), "状态", "第六列是状态");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "雨夜，林默在空站台等车。",
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考\n\n空站台全景，冷白顶灯映在湿地面。\n\n## 镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n- 素材：角色·林默｜必需｜参考\n\n中近景，林默攥紧旧车票。",
+      assets: [{ key: "loc.站台", role: "场景", name: "站台", requirement: "必需" }],
+    }],
+  });
+
+  await caseRun("剧本编辑卡限高，语言/备注收进更多，排序只在悬停出现", async (page) => {
+    await page.locator('#studioDesk [data-action="script-edit"]').click();
+    await page.locator("#studioDesk .scriptDocEdit").waitFor({ timeout: 3000 });
+    const card = await page.locator("#studioDesk .scriptCard").boundingBox();
+    ok(card.height <= 600, `编辑卡高度 ${card.height}px`);
+    const block = await page.locator("#studioDesk .scriptBlockEdit").first().boundingBox();
+    ok(block.height <= 112, `单块高度 ${block.height}px`);
+    eq(await page.locator('#studioDesk [data-change="script-block-lang"]').first().isVisible(), false, "语言收进更多");
+    eq(await page.locator("#studioDesk .scriptBlockNote").first().isVisible(), false, "备注收进更多");
+    const tools = page.locator("#studioDesk .scriptBlockTools").first();
+    await page.mouse.move(4, 4);
+    await page.evaluate(() => document.activeElement instanceof HTMLElement && document.activeElement.blur());
+    await page.waitForTimeout(250);
+    eq(await tools.evaluate((el) => getComputedStyle(el).pointerEvents), "none", "排序默认不响应点击");
+    await page.locator("#studioDesk .scriptBlockEdit").first().hover();
+    await page.waitForTimeout(180);
+    ok(Number(await tools.evaluate((el) => getComputedStyle(el).opacity)) > 0.9, "悬停显示排序");
+  }, {
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "场 1｜内景·站台·夜\n\n空站台。\n林默（低声）：这班车……不是末班车吗？\n音效：远处轨道传来震动。",
+    }],
+  });
+
+  await caseRun("素材缺口面板有生成/素材库/上传/跳过与回到分镜", async (page) => {
+    await page.locator("#studioDesk .deskGapPanel").waitFor({ timeout: 5000 });
+    const row = page.locator("#studioDesk .deskGapRow").first();
+    const labels = (await row.locator("button").allInnerTexts()).join("/");
+    ok(labels.includes("生成") && labels.includes("素材库") && labels.includes("上传") && labels.includes("跳过"), `四态按钮 ${labels}`);
+    eq(await page.locator('#studioDesk [data-action="desk-gap-back"]').count(), 1, "有回到分镜");
+    await row.locator('[data-action="desk-gap-skip"]').click();
+    await page.waitForTimeout(200);
+    eq(await page.locator("#studioDesk .deskGapRow.skipped").count(), 1, "跳过状态可见");
+    await page.locator("#studioDesk .deskGapRow.skipped [data-action='desk-gap-restore']").click();
+    await page.waitForTimeout(200);
+    eq(await page.locator("#studioDesk .deskGapRow.skipped").count(), 0, "可以恢复");
+    await page.locator("#studioDesk .deskGapRow").first().locator('[data-action="desk-gap-library"]').click();
+    await page.locator("#toast").filter({ hasText: "没有同名素材" }).waitFor({ timeout: 3000 });
+  }, {
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "雨夜。",
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考；角色·林默｜必需｜参考\n\n空站台全景。",
+      assets: [{ key: "loc.站台", role: "场景", name: "站台", requirement: "必需" }],
+    }],
+  });
+
+  await caseRun("画布卡单层标题，素材卡动作与品类菜单齐全", async (page) => {
+    await page.locator('#studioDesk [data-action="script-detach"]').click();
+    await page.locator("#cards article.script").waitFor({ timeout: 5000 });
+    eq(await page.locator("#cards article.script > .title").isVisible(), false, "画布卡隐藏外层标题");
+    ok((await page.locator("#cards article.script .deskCardHead").innerText()).includes("剧本"), "只保留卡头标题");
+    eq(await page.locator("#cards article.script .deskNodeMenu").count(), 1, "卡头保留节点菜单");
+    const assetHead = page.locator("#studioDesk .deskAssetCard .deskCardHead");
+    eq(await assetHead.locator("strong").first().innerText(), "素材", "卡片标题是素材");
+    eq(await assetHead.locator(".deskSource").innerText(), "本地", "来源徽标不再重复素材");
+    eq(await page.locator("#studioDesk .deskAssetRow").first().locator("button").count(), 2, "素材行有补进分镜与移除");
+    ok((await page.locator("#studioDesk .deskAssetRow").first().innerText()).includes("补进分镜"), "有补进分镜动作");
+    await page.locator("#studioDesk .deskAssetCard [data-action='desk-add-menu']").click();
+    const menu = page.locator("#deskMenu");
+    await menu.waitFor({ state: "visible", timeout: 3000 });
+    const items = (await menu.locator("button").allInnerTexts()).map((text) => text.trim()).join("/");
+    eq(items, "图像/视频/音频/文本/3D", "添加素材菜单覆盖五类");
+  }, {
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "雨夜。", md: "", assets: [{ key: "loc.站台", role: "场景", name: "站台", requirement: "必需" }],
+    }],
+  });
+
+  await caseRun("工作空间卡片网格、弹窗重命名与删除", async (page) => {
+    await page.locator("#boards").click();
+    await page.locator(".wsGrid").waitFor({ timeout: 4000 });
+    eq(await page.locator(".wsCard").count(), 3, "工作空间以卡片网格列出");
+    ok((await page.locator(".wsCard").first().innerText()).includes("创作台"), "卡片显示类型元数据");
+    ok((await page.locator(".wsCard").first().innerText()).includes("个节点"), "卡片显示节点数");
+    await page.locator(".wsCard").nth(1).locator(".wsMore").click();
+    await page.locator(".wsCard").nth(1).locator('[data-action="rename-board"]').click();
+    await page.locator("#boardDialog").waitFor({ state: "visible", timeout: 3000 });
+    await page.locator("#boardNameInput").fill("海边广告片 · 改名");
+    await page.locator('[data-action="rename-board-confirm"]').click();
+    await page.waitForTimeout(300);
+    ok((await page.locator(".wsGrid").innerText()).includes("海边广告片 · 改名"), "弹窗重命名生效");
+
+    await page.locator(".wsCard").nth(2).locator(".wsMore").click();
+    await page.locator(".wsCard").nth(2).locator('[data-action="delete-board"]').click();
+    await page.locator("#boardDialog").waitFor({ state: "visible", timeout: 3000 });
+    const dialog = await page.locator("#boardDialog").innerText();
+    ok(dialog.includes("个节点") && dialog.includes("张卡片"), "删除确认列出节点与卡片数");
+    await page.locator('[data-action="delete-board-confirm"]').click();
+    await page.waitForTimeout(300);
+    eq(await page.locator(".wsCard").count(), 2, "确认后删除工作空间");
+  }, {
+    nodes: [],
+    setup: async (page) => {
+      await page.addInitScript(() => localStorage.setItem("telaBoards", JSON.stringify({
+        index: 0,
+        boards: [
+          { title: "雨夜地铁 · 创作台", x: 0, y: 0, z: 1, nodes: [{ id: "s", k: "story", x: 0, y: 0, links: [], p: {}, deskSkeleton: true, deskSent: true }] },
+          { title: "海边广告片 · 创作台", x: 0, y: 0, z: 1, nodes: [] },
+          { title: "角色设定测试", x: 0, y: 0, z: 1, nodes: [] },
+        ],
+      })));
+    },
+  });
+
+  await caseRun("最后一个工作空间不可删除", async (page) => {
+    await page.locator("#boards").click();
+    await page.locator(".wsCard").first().locator(".wsMore").click();
+    await page.locator(".wsCard").first().locator('[data-action="delete-board"]').click();
+    await page.locator("#boardDialog").waitFor({ state: "visible", timeout: 3000 });
+    ok((await page.locator("#boardDialog").innerText()).includes("至少保留一个工作空间"), "保护提示可见");
+    eq(await page.locator('[data-action="delete-board-confirm"]').isDisabled(), true, "最后一个工作空间删除按钮禁用");
+    await page.locator('#boardDialog .dialogActions [data-action="close-dialog"]').click();
+  }, { nodes: [] });
+
   await caseRun("剧本按场阅读，编辑块并把转场留在场尾", async (page) => {
     await page.locator("#studioDesk .scriptCard").waitFor({ timeout: 5000 });
     eq(await page.locator("#studioDesk .scriptSceneRead").count(), 2, "阅读按场分节");
@@ -1352,6 +1547,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       "transition",
       "转场块类型正确",
     );
+    await transition.hover();
     await transition.locator('[data-action="script-block-move"][data-arg="up"]').click();
     await page.locator("#toast").filter({ hasText: "场尾" }).waitFor({ timeout: 3000 });
     const lastType = await page

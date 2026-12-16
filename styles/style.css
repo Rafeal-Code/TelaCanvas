@@ -502,12 +502,195 @@ aside {
   box-shadow: 0 8px 36px #2b2b2b10;
 }
 aside.boards {
-  left: clamp(12px, calc(100vw - 304px), 120px);
+  left: clamp(12px, calc(100vw - 664px), 120px);
   right: auto;
   bottom: auto;
-  width: min(292px, calc(100vw - 24px));
+  width: min(640px, calc(100vw - 24px));
   max-height: calc(100vh - 90px);
   padding: 12px;
+}
+.wsSub {
+  padding: 0 var(--space-2) var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.wsGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+  margin: var(--space-2) 0;
+}
+.wsCard {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  cursor: pointer;
+}
+.wsCard:hover {
+  border-color: var(--line-strong, var(--key));
+}
+.wsCard.active {
+  border-color: var(--key);
+  background: color-mix(in srgb, var(--key) 6%, var(--sheet));
+}
+.wsThumb {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  width: 48px;
+  height: 38px;
+  padding: 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--key) 9%, transparent);
+}
+.wsThumb i {
+  display: block;
+  height: 4px;
+  border-radius: 2px;
+  background: color-mix(in srgb, var(--key) 42%, transparent);
+}
+.wsThumb i.a { width: 80%; }
+.wsThumb i.b { width: 58%; }
+.wsThumb i.c { width: 70%; }
+.wsInfo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.wsName {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wsName .deskBadge.ok {
+  background: #16734a;
+  color: #fff;
+}
+.wsMeta {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.wsMore {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: 6px;
+  color: var(--muted);
+}
+.wsMore:hover {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  color: var(--ink);
+}
+.wsMenu {
+  position: absolute;
+  top: calc(100% - 4px);
+  right: 4px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  min-width: 142px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sheet);
+  box-shadow: 0 12px 30px #11182726;
+}
+.wsMenu button {
+  justify-content: flex-start;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: 5px;
+  color: var(--ink);
+  font-size: 11.5px;
+}
+.wsMenu button:hover {
+  background: color-mix(in srgb, var(--key) 8%, transparent);
+}
+.wsMenu button.danger {
+  color: #b42318;
+}
+.wsMenu button.danger:hover {
+  background: #fff0f1;
+}
+.boardField {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.boardField input {
+  min-height: 36px;
+  padding: 0 var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: var(--sheet);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.dialogActions {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  margin-top: var(--space-3);
+}
+.dialogActions button {
+  min-height: 34px;
+  padding: 0 var(--space-3);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+}
+.dialogActions button.primary {
+  border-color: transparent;
+  background: var(--key);
+  color: var(--actionText);
+}
+.dialogActions button.danger {
+  border-color: transparent;
+  background: #b42318;
+  color: #fff;
+}
+.dialogActions button:disabled {
+  opacity: 0.45;
+}
+.boardDangerText {
+  margin: 0 0 var(--space-2);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.boardDangerBox {
+  padding: var(--space-2);
+  border: thin solid color-mix(in srgb, #b42318 32%, var(--line));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, #b42318 5%, transparent);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+@media (max-width: 560px) {
+  .wsGrid { grid-template-columns: minmax(0, 1fr); }
 }
 aside.boards h3 {
   margin: var(--space-2) 0 var(--space-1);

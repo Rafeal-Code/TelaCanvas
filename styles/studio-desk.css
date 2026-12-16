@@ -38,6 +38,12 @@
 .studioDesk.is-started {
   width: min(1120px, 94vw);
 }
+/* 有卡片在画布上时，创作台让出右侧画布空间 */
+.studioDesk.has-canvas {
+  left: 24px;
+  width: min(760px, 62vw);
+  transform: none;
+}
 
 .deskManualBar {
   display: flex;
@@ -214,48 +220,55 @@
   color: var(--muted);
 }
 .deskManualCreate {
-  position: relative;
-  margin-left: auto;
-  font-size: var(--text-xs);
-}
-.deskManualCreate summary {
   display: inline-flex;
   align-items: center;
   gap: var(--space-1);
   min-height: 40px;
+  margin-left: auto;
   padding: 0 var(--space-2);
   border: 1px dashed var(--line-strong, var(--line));
   border-radius: var(--radius-ctrl);
   color: var(--key);
+  font-size: var(--text-xs);
   cursor: pointer;
-  list-style: none;
 }
-.deskManualCreate summary::-webkit-details-marker {
-  display: none;
-}
-.deskManualCreate[open] summary {
+.deskManualCreate:hover,
+.deskManualCreate[aria-expanded="true"] {
   border-style: solid;
+  background: color-mix(in srgb, var(--key) 6%, transparent);
 }
-.deskManualCreate div {
+
+/* 台面弹层挂到 #deskMenu，不受创作台滚动裁切 */
+.deskMenu {
   position: absolute;
-  right: 0;
-  top: calc(100% + 4px);
-  z-index: 4;
+  z-index: 8;
   display: flex;
   flex-direction: column;
-  min-width: 132px;
-  padding: var(--space-1);
+  min-width: 168px;
+  padding: 5px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   background: var(--sheet);
-  box-shadow: 0 10px 26px #11182722;
+  box-shadow: 0 14px 34px #11182726;
 }
-.deskManualCreate button {
+.deskMenu[hidden] {
+  display: none;
+}
+.deskMenu button {
+  display: flex;
+  align-items: center;
   justify-content: flex-start;
+  gap: var(--space-1);
   min-height: 34px;
   padding: 0 var(--space-2);
   border-radius: var(--radius-ctrl);
+  color: var(--ink);
   font-size: var(--text-xs);
+}
+.deskMenu button:hover,
+.deskMenu button:focus-visible {
+  background: color-mix(in srgb, var(--key) 9%, transparent);
+  outline: none;
 }
 .deskNote {
   display: flex;
@@ -268,7 +281,7 @@
 
 .deskCardGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
   gap: var(--space-3);
   align-items: start;
   margin-top: var(--space-1);
@@ -278,13 +291,43 @@
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
+  min-height: 0;
+  max-height: 560px;
   padding: 16px;
   border: 1px solid var(--line);
   border-radius: 14px;
   background: var(--sheet);
+  overflow: hidden;
+}
+.scriptCard {
+  grid-column: 1;
+  grid-row: 1 / span 2;
+  max-height: 560px;
+}
+.deskStoryboard {
+  grid-column: 2;
+  grid-row: 1;
+  max-height: 372px;
 }
 .deskAssetCard {
-  grid-column: 1 / -1;
+  grid-column: 2;
+  grid-row: 2;
+  max-height: 208px;
+}
+.deskCardHead,
+.deskCardMeta,
+.deskCardFoot {
+  flex: none;
+}
+.deskCardScroll {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  gap: var(--space-2);
+  overflow: auto;
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
 .deskCardHead {
   display: flex;
@@ -406,19 +449,139 @@
   letter-spacing: 0.02em;
 }
 
+/* 编辑态：类型/说话人留在头行，语言与备注收进「更多」，排序只在悬停时出现 */
+.deskCard .scriptDocEdit {
+  gap: var(--space-1);
+}
+.deskCard .scriptSceneEdit {
+  gap: 4px;
+  padding: 6px;
+}
+.deskCard .scriptBlockEdit {
+  gap: 2px;
+  padding: 2px 0 2px 6px;
+  border-left-width: 2px;
+}
+.deskCard .scriptBlockHead {
+  gap: 3px;
+  flex-wrap: nowrap;
+  overflow: hidden;
+}
+.deskCard .scriptBlockHead select,
+.deskCard .scriptBlockHead input {
+  min-height: 26px;
+  height: 26px;
+  padding: 0 4px;
+  font-size: 12px;
+}
+.deskCard .scriptBlockHead .scriptBlockType {
+  width: 86px;
+  flex: none;
+}
+.deskCard .scriptBlockHead input {
+  width: 76px;
+  flex: none;
+}
+.deskCard .scriptBlockHead button {
+  width: 24px;
+  height: 24px;
+  min-height: 24px;
+}
+.deskCard .scriptBlockMore {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.deskCard .scriptBlockMore > summary {
+  padding: 2px 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  cursor: pointer;
+  list-style: none;
+}
+.deskCard .scriptBlockMore > summary::-webkit-details-marker {
+  display: none;
+}
+.deskCard .scriptBlockMore > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 4px;
+}
+.deskCard .scriptBlockMore label {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11px;
+}
+.deskCard .scriptBlockMore .scriptBlockNote {
+  width: 128px;
+  min-height: 26px;
+  height: 26px;
+  font-size: 12px;
+}
+.deskCard .scriptBlockTools {
+  display: flex;
+  flex: none;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+.deskCard .scriptBlockEdit:hover .scriptBlockTools,
+.deskCard .scriptBlockEdit:focus-within .scriptBlockTools {
+  opacity: 1;
+  pointer-events: auto;
+}
+.deskCard .scriptBlockEdit textarea {
+  min-height: 32px;
+  max-height: 72px;
+  padding: 3px 5px;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.deskCard .scriptBlockAdd button,
+.deskCard .scriptPasteFoot button {
+  min-height: 26px;
+  padding-inline: 6px;
+}
+
 /* 分镜表：只保留六列，13px/1.5；内部字段进“详情” */
 .deskTableWrap {
+  flex: none;
   overflow: auto;
-  max-height: 320px;
+  max-height: 132px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
+  scrollbar-gutter: stable;
 }
 .deskShotTable {
   width: 100%;
-  min-width: 560px;
+  min-width: 698px;
+  table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
   line-height: 1.5;
+}
+.deskShotTable .c-no {
+  width: 46px;
+}
+.deskShotTable .c-seconds {
+  width: 54px;
+}
+.deskShotTable .c-aspect {
+  width: 68px;
+}
+.deskShotTable .c-prompt {
+  width: 336px;
+}
+.deskShotTable .c-materials {
+  width: 120px;
+}
+.deskShotTable .c-status {
+  width: 74px;
 }
 .deskShotTable th {
   position: sticky;
@@ -467,12 +630,6 @@
   max-height: 84px;
   resize: vertical;
 }
-.deskShotTable .c-no {
-  width: 46px;
-}
-.deskMatCell {
-  min-width: 112px;
-}
 .deskMatPill {
   display: inline-block;
   margin: 0 2px 2px 0;
@@ -483,6 +640,123 @@
   font-size: 11px;
   white-space: nowrap;
 }
+.deskGapPanel {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid color-mix(in srgb, light-dark(#975500, #f5c46b) 38%, var(--line));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, light-dark(#975500, #f5c46b) 5%, transparent);
+}
+.deskGapHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  font-size: var(--text-xs);
+}
+.deskGapHead > span:first-child {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--ink);
+}
+.deskGapHead button {
+  min-height: 24px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: 11px;
+}
+.deskGapList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: 100px;
+  overflow: auto;
+}
+.deskGapRow {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--sheet) 78%, transparent);
+}
+.deskGapRow.skipped {
+  opacity: 0.62;
+}
+.deskGapInfo {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+.deskGapInfo b {
+  overflow: hidden;
+  font-size: 12px;
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deskGapInfo small {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.deskGapActions {
+  display: flex;
+  flex: none;
+  gap: 2px;
+}
+.deskGapActions button {
+  min-height: 24px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+.deskGapActions button:disabled {
+  opacity: 0.45;
+}
+.deskGapState {
+  align-self: center;
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.deskGapPanel > small {
+  font-size: 11px;
+}
+
+/* 素材行：状态 + 补进分镜 + 移除 */
+.deskAssetAction {
+  flex: none;
+  min-height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  color: var(--key);
+  font-size: 11px;
+  white-space: nowrap;
+}
+.deskAssetAction:hover {
+  border-color: var(--key);
+}
+
+/* 画布上的创作台卡只保留卡头一层标题 */
+#cards article.script > .title,
+#cards article.deskcard > .title {
+  display: none;
+}
+.deskNodeMenu {
+  flex: none;
+}
+
 .deskMore {
   font-size: var(--text-xs);
 }
@@ -593,6 +867,12 @@
 .deskDropZone[hidden] {
   display: none;
 }
+.deskDropZone.over {
+  min-height: 64px;
+  border-style: solid;
+  background: color-mix(in srgb, var(--key) 14%, transparent);
+  box-shadow: inset 0 0 0 1px var(--key);
+}
 .deskError {
   display: flex;
   align-items: center;
@@ -624,14 +904,25 @@
   .studioDesk {
     top: auto;
     bottom: 12px;
+    left: 50%;
     width: min(96vw, 720px);
     max-height: min(72vh, 640px);
+    transform: translateX(-50%);
+  }
+  .studioDesk.has-canvas {
+    left: 50%;
+    width: min(96vw, 720px);
+    transform: translateX(-50%);
   }
   .deskCardGrid {
     grid-template-columns: minmax(0, 1fr);
   }
+  .scriptCard,
+  .deskStoryboard,
   .deskAssetCard {
     grid-column: auto;
+    grid-row: auto;
+    max-height: none;
   }
 }
 
