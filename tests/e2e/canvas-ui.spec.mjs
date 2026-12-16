@@ -751,12 +751,16 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     },
   ];
 
-  await caseRun("图片目标禁用六段结构入口，模板仍可用", async (page) => {
+  await caseRun("图片目标也可使用六段结构入口，模板仍可用", async (page) => {
     const buttons = await page.locator("#cards article.promptNode .writeButtons button").allInnerTexts();
     eq(JSON.stringify(buttons.map((text) => text.trim())), JSON.stringify(["模板", "AI 扩写", "六段结构"]), "提示词节点保留模板、AI 扩写和六段结构入口");
     const sixPart = page.locator('[data-action="write-prompt"][data-node="p1"][data-method="structure"]');
-    eq(await sixPart.isDisabled(), true, "图片目标禁用六段结构");
-    eq(await sixPart.getAttribute("title"), "六段结构仅用于视频多参考目标", "图片目标显示禁用原因");
+    eq(await sixPart.isEnabled(), true, "图片目标可使用六段结构");
+    await sixPart.click();
+    await page.locator("#writer[open]").waitFor();
+    ok((await page.locator("#draft").inputValue()).startsWith("subject_definitions:"), "图片目标也能生成六段草稿");
+    await page.locator('#writer [data-action="close-dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector("#writer")?.open);
     await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
     await page.locator("#promptTemplates[open]").waitFor();
     const values = await page.locator("#templatePick option").evaluateAll(

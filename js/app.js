@@ -1381,20 +1381,8 @@ function chainHtml(n) {
     : "";
 }
 
-function sixPartTarget(id) {
-  for (const target of promptTargets(id)) {
-    const pics = imagesForNode(store.current, target);
-    if (promptModeForTarget(target, pics.length) === "video_multiref") return { target, pics };
-  }
-  return null;
-}
-
 function writerButtonsHtml(n) {
-  const sixPart = sixPartTarget(n.id);
-  const sixPartButton = sixPart
-    ? actionBtn("write-prompt", "六段结构", "list-tree", { node: n.id, method: "structure" })
-    : `<button data-action="write-prompt" data-node="${esc(n.id)}" data-method="structure" title="六段结构仅用于视频多参考目标" aria-label="六段结构仅用于视频多参考目标" disabled>${icon("list-tree")}六段结构</button>`;
-  return `<div class="writeButtons">${actionBtn("prompt-template", "模板", "layout-template", { node: n.id })}${actionBtn("write-prompt", "AI 扩写", "sparkles", { node: n.id, method: "write" })}${sixPartButton}</div>`;
+  return `<div class="writeButtons">${actionBtn("prompt-template", "模板", "layout-template", { node: n.id })}${actionBtn("write-prompt", "AI 扩写", "sparkles", { node: n.id, method: "write" })}${actionBtn("write-prompt", "六段结构", "list-tree", { node: n.id, method: "structure" })}</div>`;
 }
 
 function referencePanelHtml(n) {
