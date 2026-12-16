@@ -16,7 +16,10 @@ export function replaceFileMedia(node, { path, url }) {
     const normalized = value.replaceAll("\\", "/");
     return /^(?:[a-z]:\/|\/\/)/i.test(normalized) ? normalized.toLowerCase() : normalized;
   };
-  if (!path || identity(path) !== identity(node.path)) delete node.result;
+  if (!path || identity(path) !== identity(node.path)) {
+    delete node.result;
+    delete node.sourceUrl;
+  }
   Object.assign(node, { path, url });
 }
 

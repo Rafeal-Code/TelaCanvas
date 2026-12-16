@@ -742,6 +742,98 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     );
   });
 
+  const imageTargetNodes = [
+    { id: "p1", k: "text", x: 40, y: 96, links: [], p: {}, note: "", text: "old prompt", width: 342 },
+    {
+      id: "img1", k: "image", x: 452, y: 82, links: ["p1"],
+      p: { aspect: "16:9", megapixels: "4mp" }, note: "", url: TINY, path: "out.png",
+      msg: "已完成", completed: true,
+    },
+  ];
+
+  await caseRun("图片提示词只有图片模板，不再单独显示六段结构", async (page) => {
+    const buttons = await page.locator("#cards article.promptNode .writeButtons button").allInnerTexts();
+    eq(JSON.stringify(buttons.map((text) => text.trim())), JSON.stringify(["模板", "AI 扩写"]), "提示词节点按钮已收敛");
+    await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+    await page.locator("#promptTemplates[open]").waitFor();
+    const values = await page.locator("#templatePick option").evaluateAll(
+      (options) => options.map((option) => option.value),
+    );
+    ok(values.length >= 8, "显示内置图片模板");
+    ok(values.includes("image.character.turnaround"), "包含角色三视图");
+    ok(!values.includes("video.reference.six-sections"), "图片目标不含视频六段模板");
+    await page.locator("#templatePick").selectOption("image.character.turnaround");
+    await page.locator("#templateReplace").click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates").open);
+    let text = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(text.includes("character turnaround sheet"), "模板已替换正文");
+    await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+    await page.locator("#promptTemplates[open]").waitFor();
+    await page.locator("#templatePick").selectOption("image.style.pixel");
+    await page.locator("#templateAppend").click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates").open);
+    const appended = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(appended.startsWith(text) && appended.includes("pixel-art scene"), "追加模板保留原文");
+  }, { nodes: imageTargetNodes });
+
+  await caseRun("视频多参考目标可以使用六段结构模板", async (page) => {
+    await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+    await page.locator("#promptTemplates[open]").waitFor();
+    const values = await page.locator("#templatePick option").evaluateAll(
+      (options) => options.map((option) => option.value),
+    );
+    ok(values.includes("video.reference.six-sections"), "视频多参考目标包含六段模板");
+    ok(!values.includes("image.character.turnaround"), "视频目标不显示图片模板");
+    await page.locator("#templatePick").selectOption("video.reference.six-sections");
+    const preview = await page.locator("#templatePreview").inputValue();
+    ok(preview.startsWith("subject_definitions:") && preview.includes("<Subject 1>"), "生成六段骨架");
+    await page.locator("#templateReplace").click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates").open);
+    const text = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(text.startsWith("subject_definitions:") && text.includes("<Subject 1>"), "六段骨架已填入节点");
+  });
+
+  await caseRun("图片目标的 AI 扩写仍使用 image 模式", async (page) => {
+    let call;
+    await page.route("**/tools/config", (route) => route.fulfill({
+      json: { base: "http://127.0.0.1:11434/v1", model: "test-model", hasKey: false },
+    }));
+    await page.route("**/tools/write", async (route) => {
+      call = route.request().postDataJSON();
+      await route.fulfill({ json: { prompt: "A single studio portrait." } });
+    });
+    await page.locator('[data-action="write-prompt"][data-node="p1"]').click();
+    await page.locator("#writer[open]").waitFor();
+    await page.locator("#aiGo").click();
+    await page.waitForFunction(() => document.querySelector("#writeState")?.textContent.includes("已生成"));
+    eq(call.args.mode, "image", "图片目标使用 image 模式");
+    eq(call.method, "polish", "无参考图片时使用 polish 接口");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("p1").text), "old prompt", "应用前不改原文");
+  }, { nodes: imageTargetNodes });
+
+  await caseRun("参考图可记录来源网址，危险协议被拒绝且可清除", async (page) => {
+    page.once("dialog", (dialog) => dialog.accept("https://example.com/ref?x=1"));
+    await page.locator('[data-action="edit-source"][data-node="f1"]').click();
+    await page.waitForFunction(() => Boolean(window.telaCanvas.getNode("f1").sourceUrl));
+    eq(await page.evaluate(() => window.telaCanvas.getNode("f1").sourceUrl), "https://example.com/ref?x=1");
+    const fileLink = page.locator("#cards .fileNode .fileSource a");
+    eq(await fileLink.getAttribute("href"), "https://example.com/ref?x=1");
+    eq(await fileLink.getAttribute("rel"), "noopener noreferrer");
+    eq(await page.locator("#cards .gen .refSourceLink").first().getAttribute("href"), "https://example.com/ref?x=1");
+    page.once("dialog", (dialog) => dialog.accept("javascript:alert(1)"));
+    await page.locator('[data-action="edit-source"][data-node="f1"]').click();
+    await page.waitForFunction(() => document.querySelector("#toast")?.textContent.includes("只支持"));
+    eq(
+      await page.evaluate(() => window.telaCanvas.getNode("f1").sourceUrl),
+      "https://example.com/ref?x=1",
+      "危险协议不写入",
+    );
+    page.once("dialog", (dialog) => dialog.accept(""));
+    await page.locator('[data-action="edit-source"][data-node="f1"]').click();
+    await page.waitForFunction(() => window.telaCanvas.getNode("f1").sourceUrl === undefined);
+    eq(await page.locator("#cards .fileNode .fileSource a").count(), 0, "清除后不显示来源链接");
+  });
+
   await browser.close();
   return counts;
 }

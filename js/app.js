@@ -26,7 +26,6 @@ import {
   PAINT_GROUPS,
   PAINT_KEYS,
   PALETTES,
-  buildSixPartDraft,
   cleanPaint,
   clipList,
   computeCustomVideoSize,
@@ -130,6 +129,9 @@ import {
   markSyncUnknown,
 } from "./job-tracker.js";
 import { TAIL_FRAME_AT, addTailFrameAsset, findTailFrameAsset } from "./frame-assets.js";
+import { promptModeForTarget } from "./prompt-format.js";
+import { templateText, templatesForTarget } from "./prompt-templates.js";
+import { isImageReferencePath, normalizeSourceUrl } from "./reference-meta.js";
 
 const $ = (s) => document.querySelector(s);
 const panel = $("aside");
@@ -1278,7 +1280,50 @@ function fileMediaHtml(n) {
       <small>检查服务连接或文件位置，<br>也可拖入素材库文件重新关联。</small>
       ${n.url ? actionBtn("reload-file", "刷新预览", "refresh-cw", { node: n.id }) : ""}
     </div>
-    <div class="fileFoot"><span title="${esc(n.path)}">${esc(name)}</span><button data-action="pick" data-node="${n.id}">${n.url ? "替换" : "重新关联"}</button></div>`;
+    <div class="fileFoot"><span title="${esc(n.path)}">${esc(name)}</span><button data-action="pick" data-node="${n.id}">${n.url ? "替换" : "重新关联"}</button></div>${fileSourceHtml(n)}`;
+}
+
+function sourceAnchor(ref) {
+  const source = normalizeSourceUrl(ref.sourceUrl);
+  if (!source.ok || !source.url) return "";
+  return `<a class="refSourceLink" href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" title="打开来源：${esc(source.url)}">${icon("external-link")}来源</a>`;
+}
+
+function fileSourceHtml(n) {
+  if (n.k !== "file" || !isImageReferencePath(n.path)) return "";
+  const source = normalizeSourceUrl(n.sourceUrl);
+  if (!source.ok || !source.url) {
+    return `<div class="fileSource"><button data-action="edit-source" data-node="${esc(n.id)}" title="添加参考图来源网址">${icon("external-link")}添加来源网址</button></div>`;
+  }
+  return `<div class="fileSource"><a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" title="${esc(source.url)}">${icon("external-link")}<span>${esc(source.host)}</span></a><button data-action="copy-source" data-node="${esc(n.id)}" title="复制来源网址" aria-label="复制来源网址">${icon("copy")}</button><button data-action="edit-source" data-node="${esc(n.id)}" title="编辑来源网址" aria-label="编辑来源网址">${icon("pencil")}</button></div>`;
+}
+
+function editSourceUrl(id) {
+  const n = get(id);
+  if (!n || n.k !== "file") return;
+  const raw = prompt("参考图来源网址（仅支持 http/https，留空清除）", n.sourceUrl || "");
+  if (raw === null) return;
+  const source = normalizeSourceUrl(raw);
+  if (!source.ok) return toast(source.error);
+  if (source.url === (n.sourceUrl || "")) return;
+  snapshot();
+  if (source.url) n.sourceUrl = source.url;
+  else delete n.sourceUrl;
+  save();
+  draw();
+  toast(source.url ? "已保存来源网址" : "已清除来源网址");
+}
+
+async function copySourceUrl(id) {
+  const n = get(id);
+  const source = normalizeSourceUrl(n?.sourceUrl);
+  if (!source.ok || !source.url) return toast("没有可复制的来源网址");
+  try {
+    await navigator.clipboard.writeText(source.url);
+    toast("已复制来源网址");
+  } catch {
+    toast("复制失败，请打开来源后从地址栏复制");
+  }
 }
 
 // A decode error can mean a temporary outage. Preserve the saved reference.
@@ -1354,14 +1399,14 @@ function pictureStripHtml(n, pics) {
   if (!pics?.length) return "";
   if (pics.length === 1) {
     const ref = pics[0];
-    return `<div class="pictures oneRef"><div><img data-ref="${esc(ref.id)}" src="${esc(ref.url)}" alt=""><button data-action="jump" data-node="${esc(ref.id)}" aria-label="定位参考素材 picture1" title="定位参考素材 · ${esc(ref.path)}">picture1</button></div></div>`;
+    return `<div class="pictures oneRef"><div><img data-ref="${esc(ref.id)}" src="${esc(ref.url)}" alt=""><button data-action="jump" data-node="${esc(ref.id)}" aria-label="定位参考素材 picture1" title="定位参考素材 · ${esc(ref.path)}">picture1</button></div>${sourceAnchor(ref)}</div>`;
   }
   return (
     '<div class="pictures">' +
     pics
       .map(
         (a, i) =>
-          `<div title="${esc(a.path)}"><img data-ref="${esc(a.id)}" src="${esc(a.url)}"><select title="调整引用顺序" data-change="order-pic" data-node="${n.id}" data-from="${i}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), i)}</select></div>`,
+          `<div title="${esc(a.path)}"><img data-ref="${esc(a.id)}" src="${esc(a.url)}"><select title="调整引用顺序" data-change="order-pic" data-node="${n.id}" data-from="${i}">${optionsHtml(Object.fromEntries(pics.map((_, j) => [j, "picture" + (j + 1)])), i)}</select>${sourceAnchor(a)}</div>`,
       )
       .join("") +
     "</div>"
@@ -1379,7 +1424,7 @@ function chainHtml(n) {
 }
 
 function writerButtonsHtml(n) {
-  return `<div class="writeButtons">${actionBtn("write-prompt", "AI 扩写", "sparkles", { node: n.id, method: "write" })}${actionBtn("write-prompt", "六段结构", "list-tree", { node: n.id, method: "structure" })}</div>`;
+  return `<div class="writeButtons">${actionBtn("prompt-template", "模板", "layout-template", { node: n.id })}${actionBtn("write-prompt", "AI 扩写", "sparkles", { node: n.id })}</div>`;
 }
 
 function referencePanelHtml(n) {
@@ -3637,21 +3682,25 @@ function nodeActions(anchorEl, id) {
       : Math.max(66, rect.top - choices.offsetHeight - 6)) + "px";
 }
 
-function writePrompt(id, method) {
-  const n = get(id);
-  const targets = store.current.nodes.filter(
+function promptTargets(id) {
+  return store.current.nodes.filter(
     (m) => m.links.includes(id) && ["video", "image", "mie", "swap"].includes(m.k),
   );
+}
+
+function writePrompt(id) {
+  const n = get(id);
+  const targets = promptTargets(id);
   const pictures = pictureIndex(store.current);
   const d = modalStart(
     "writer",
-    method === "write" ? "AI 扩写" : "六段结构化提示词",
-    `<div class="row"><select id="writingTarget">${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
+    "AI 扩写",
+    `<div class="row"><select id="writingTarget">${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">未连接生成节点</option>'}</select>
     <button data-action="writer-model-settings">模型设置</button></div>
     <label id="writerInfo"></label>
     <textarea id="draft" rows="11"></textarea>
     <small id="writeState"></small>
-    <div class="row"><button id="aiGo">${method === "write" ? "开始扩写" : "AI 细化六段"}</button><button id="applyDraft" class="dark">应用到节点</button></div>`,
+    <div class="row"><button id="aiGo">开始扩写</button><button id="applyDraft" class="dark">应用到节点</button></div>`,
   );
   const draft = $("#draft");
   const state = $("#writeState");
@@ -3660,15 +3709,8 @@ function writePrompt(id, method) {
   const target = $("#writingTarget");
 
   function init() {
-    const pics = target.value ? imagesForNode(store.current, get(target.value)) : [];
-    draft.value =
-      method === "write"
-        ? n.text || ""
-        : buildSixPartDraft(normalizePromptTags(n.text || ""), pics.length);
-    state.textContent =
-      method === "write"
-        ? "原文保留到你点击应用。点击开始扩写会使用关联图片。"
-        : "已生成可编辑的本地模板，默认每张图对应一个主体。可直接应用或调用模型细化。";
+    draft.value = n.text || "";
+    state.textContent = "原文保留到你点击应用。点击开始扩写会使用关联图片。";
   }
   target.addEventListener("change", init);
   init();
@@ -3706,20 +3748,10 @@ function writePrompt(id, method) {
         return;
       }
       state.textContent = "写词中，首次加载本地模型需要一些时间…";
-      const mode =
-        method === "structure"
-          ? "video_multiref"
-          : t?.k === "image"
-            ? "image"
-            : t?.p.video_submode === "fl2va"
-              ? "video_fl2va"
-              : pics.length
-                ? "video_multiref"
-                : "video_standard";
+      const mode = promptModeForTarget(t, pics.length);
       const args = polish
         ? {
-            mode:
-              t?.k === "swap" ? "swap" : mode === "video_standard" ? "video_base" : mode,
+            mode: mode === "video_standard" ? "video_base" : mode,
             seconds: +t?.p.seconds || 5,
             raw_text: raw,
           }
@@ -3727,10 +3759,7 @@ function writePrompt(id, method) {
             mode,
             seconds: +t?.p.seconds || 5,
             images: (await prepareMedia({ ref_images: pics.map((x) => x.path) })).ref_images,
-            user_text:
-              method === "structure"
-                ? "严格按以下六个字段返回完整提示词，保留全部英文标题和图像编号。\n" + raw
-                : raw,
+            user_text: raw,
           };
       const res = await callTool("write", {
         ...c,
@@ -3747,6 +3776,92 @@ function writePrompt(id, method) {
       go.disabled = apply.disabled = target.disabled = false;
     }
   });
+}
+
+function promptTemplate(id) {
+  const n = get(id);
+  if (!n || n.k !== "text") return;
+  const targets = promptTargets(id);
+  const d = modalStart(
+    "promptTemplates",
+    "提示词模板",
+    `<div class="row">${
+      targets.length
+        ? `<select id="templateTarget" aria-label="模板适用的目标节点">${optionsHtml(
+            Object.fromEntries(
+              targets.map((x, i) => [
+                x.id,
+                `${i + 1} · ${names[x.k]} · ${imagesForNode(store.current, x).length} 张图`,
+              ]),
+            ),
+            targets[0].id,
+          )}</select>`
+        : "<small>当前提示词尚未连接生成节点，显示全部模板。</small>"
+    }</div>
+    <div class="row"><select id="templatePick" aria-label="选择提示词模板"></select></div>
+    <small id="templateInfo"></small>
+    <textarea id="templatePreview" rows="11" aria-label="模板正文"></textarea>
+    <div class="row"><button id="templateReplace">替换正文</button><button id="templateAppend">追加到末尾</button></div>`,
+  );
+  const target = d.querySelector("#templateTarget");
+  const pick = d.querySelector("#templatePick");
+  const preview = d.querySelector("#templatePreview");
+  const info = d.querySelector("#templateInfo");
+  let list = [];
+  const currentTarget = () => (target?.value ? get(target.value) : null);
+  const currentPics = () => {
+    const t = currentTarget();
+    return t ? imagesForNode(store.current, t) : [];
+  };
+  const refreshPreview = () => {
+    const template = list.find((item) => item.id === pick.value);
+    preview.value = templateText(template, { text: n.text || "", pics: currentPics().length });
+    info.textContent = template
+      ? `${template.target === "image" ? "图片模板" : "视频模板"} · ${template.description || ""}`
+      : "";
+  };
+  const refreshList = (preferred = "") => {
+    const t = currentTarget();
+    list = templatesForTarget(t, currentPics().length);
+    if (!list.length) {
+      pick.innerHTML = '<option value="">当前目标暂无可用模板</option>';
+      pick.disabled = true;
+      preview.value = "";
+      info.textContent = "视频六段模板仅用于多参考视频目标";
+      return;
+    }
+    pick.disabled = false;
+    const groups = new Map();
+    for (const template of list) {
+      if (!groups.has(template.category)) groups.set(template.category, []);
+      groups.get(template.category).push(template);
+    }
+    pick.innerHTML = [...groups]
+      .map(
+        ([category, items]) =>
+          `<optgroup label="${esc(category)}">${items.map((template) => `<option value="${esc(template.id)}">${esc(template.name)}</option>`).join("")}</optgroup>`,
+      )
+      .join("");
+    pick.value = list.some((template) => template.id === preferred)
+      ? preferred
+      : list[0].id;
+    refreshPreview();
+  };
+  if (target) target.addEventListener("change", () => refreshList());
+  pick.addEventListener("change", refreshPreview);
+  refreshList();
+  const apply = (append) => {
+    const value = preview.value.trim();
+    if (!value) return;
+    snapshot();
+    n.text = append && n.text?.trim() ? `${n.text.trimEnd()}\n\n${value}` : value;
+    save();
+    draw();
+    d.close();
+    toast(append ? "已将模板追加到提示词末尾" : "已将模板写入提示词");
+  };
+  d.querySelector("#templateReplace").addEventListener("click", () => apply(false));
+  d.querySelector("#templateAppend").addEventListener("click", () => apply(true));
 }
 
 // ---------- Hardware Monitor ----------
@@ -5506,8 +5621,8 @@ function previewClip(id, i) {
 // ---------- Central Delegated Event Dispatcher (Zero Inline Handlers!) ----------
 
 document.addEventListener("click", (e) => {
-  const label = e.target.closest("label[for]");
-  const labeled = label ? document.getElementById(label.htmlFor) : null;
+  const label = e.target instanceof Element ? e.target.closest("label[for]") : null;
+  const labeled = label instanceof HTMLLabelElement ? document.getElementById(label.htmlFor) : null;
   if (labeled instanceof HTMLSelectElement) {
     // A label click only focuses a select; open its picker as well so the
     // whole field tile behaves like the select itself.
@@ -5520,7 +5635,7 @@ document.addEventListener("click", (e) => {
   }
   const btn = e.target.closest("[data-action]");
   if (!btn) return;
-  const { action, arg, node: nodeId, ref, idx, work: workAct, method, skip, recycle, prop, expand } =
+  const { action, arg, node: nodeId, ref, idx, work: workAct, skip, recycle, prop, expand } =
     btn.dataset;
 
   switch (action) {
@@ -5636,7 +5751,10 @@ document.addEventListener("click", (e) => {
       return;
     }
     case "review-one": return reviewOne(nodeId);
-    case "write-prompt": return writePrompt(nodeId, method);
+    case "prompt-template": return promptTemplate(nodeId);
+    case "write-prompt": return writePrompt(nodeId);
+    case "edit-source": return editSourceUrl(nodeId);
+    case "copy-source": return copySourceUrl(nodeId);
     case "writer-model-settings": btn.closest("dialog")?.close(); preferences(); prefTab(1); return;
     case "tail-frame": return takeTailFrame(nodeId);
     case "branch-seedvr": selected = nodeId; return addNode("seedvr");

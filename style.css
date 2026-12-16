@@ -1351,15 +1351,18 @@ dialog small {
   border: 0;
   border-radius: 10px;
 }
-#writer {
+#writer,
+#promptTemplates {
   width: min(740px, 96vw);
 }
-#writer textarea {
+#writer textarea,
+#promptTemplates textarea {
   margin: 8px 0;
   font-size: 1em;
   line-height: 1.7;
 }
-#writer .row {
+#writer .row,
+#promptTemplates .row {
   margin-top: 12px;
 }
 #monitor {

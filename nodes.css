@@ -513,6 +513,42 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   color: var(--key-text);
 }
 .fileFoot button:hover { background: var(--hover); color: var(--ink); }
+.fileSource {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.fileSource a {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-width: 0;
+  color: var(--key-text);
+  text-decoration: none;
+}
+.fileSource a span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fileSource a:hover span { text-decoration: underline; }
+.fileSource button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.fileSource button:hover { color: var(--ink); background: var(--hover); }
+.fileSource a + button { margin-left: auto; }
 
 /* generation card */
 #cards article.gen > .kindSwitch {
@@ -639,6 +675,17 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
 #cards .oneRef button:hover { color: var(--key-text); }
 #cards .oneRef .missingThumb + button { display: none; }
 #cards .oneRef .missingThumb { width: var(--space-24); flex: none; }
+.refSourceLink {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  flex: none;
+  white-space: nowrap;
+  color: var(--key-text);
+  font-size: var(--text-xs);
+  text-decoration: none;
+}
+.refSourceLink:hover { text-decoration: underline; }
 #cards article .status {
   --job-accent: var(--ink);
   margin-top: var(--space-3);
