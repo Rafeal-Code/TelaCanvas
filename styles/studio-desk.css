@@ -8,10 +8,10 @@
 .studioDesk {
   position: absolute;
   z-index: 3;
-  top: 24px;
+  top: 12px;
   left: 50%;
   width: min(960px, 92vw);
-  max-height: calc(100% - 48px);
+  max-height: calc(100% - 24px);
   transform: translateX(-50%);
   overflow: auto;
   overscroll-behavior: contain;
@@ -307,7 +307,7 @@
 .deskStoryboard {
   grid-column: 2;
   grid-row: 1;
-  max-height: 400px;
+  max-height: 360px;
 }
 .deskAssetCard {
   grid-column: 2;
@@ -340,7 +340,7 @@
   flex-wrap: nowrap;
   gap: var(--space-2);
   min-width: 0;
-  min-height: 40px;
+  min-height: 36px;
   cursor: grab;
   user-select: none;
 }
@@ -512,9 +512,11 @@
 }
 .deskCard .scriptBlockMore > summary {
   display: grid;
+  flex: none;
   place-items: center;
   width: 26px;
   height: 26px;
+  margin: 0;
   padding: 0;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctrl);
@@ -598,7 +600,7 @@
 }
 .deskShotTable {
   width: 100%;
-  min-width: 660px;
+  min-width: 648px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
@@ -617,10 +619,15 @@
   width: 336px;
 }
 .deskShotTable .c-materials {
-  width: 104px;
+  width: 96px;
 }
 .deskShotTable .c-status {
-  width: 68px;
+  width: 64px;
+}
+.deskTableHint {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
 }
 .deskShotTable th {
   position: sticky;
@@ -695,8 +702,8 @@
   display: flex;
   flex: none;
   flex-direction: column;
-  gap: 6px;
-  padding: 8px;
+  gap: 4px;
+  padding: 4px 6px;
   border: 1px solid color-mix(in srgb, light-dark(#975500, #f5c46b) 38%, var(--line));
   border-radius: var(--radius-md);
   background: color-mix(in srgb, light-dark(#975500, #f5c46b) 5%, transparent);
@@ -714,7 +721,7 @@
   color: var(--ink);
 }
 .deskGapHead button {
-  min-height: 24px;
+  min-height: 22px;
   padding: 0 6px;
   border: 1px solid var(--line);
   border-radius: var(--radius-ctrl);
@@ -816,6 +823,7 @@
   font-size: var(--text-xs);
 }
 .deskMore > summary {
+  margin: 0;
   color: var(--muted);
   cursor: pointer;
 }
@@ -971,6 +979,8 @@
     max-height: min(72vh, 640px);
     transform: translateX(-50%);
   }
+  /* `.is-started` 的特异性更高，这里按同权重覆盖，1024 仍走 720px */
+  .studioDesk.is-started,
   .studioDesk.has-canvas {
     left: 50%;
     width: min(96vw, 720px);

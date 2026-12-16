@@ -2856,7 +2856,7 @@ function deskStoryboardCardHtml(story, dock, cardId = "") {
     .join("");
   const total = shots.reduce((sum, shot) => sum + Number(shot.seconds || 0), 0);
   const body = rows
-    ? `<div class="deskTableWrap"><table class="deskShotTable" aria-label="分镜表格"><colgroup><col class="c-no"><col class="c-seconds"><col class="c-aspect"><col class="c-prompt"><col class="c-materials"><col class="c-status"></colgroup><thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>提示词</th><th>素材</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    ? `<div class="deskTableWrap"><table class="deskShotTable" aria-label="分镜表格"><colgroup><col class="c-no"><col class="c-seconds"><col class="c-aspect"><col class="c-prompt"><col class="c-materials"><col class="c-status"></colgroup><thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>提示词</th><th>素材</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div><small class="deskTableHint" hidden>↔ 横向滚动查看全部列（含素材与状态）</small>`
     : `<div class="deskEmpty">还没有分镜。点「镜头」加一行，或让 AI 按剧本生成。</div>`;
   const more = `<details class="deskMore"><summary>分镜详情与节点</summary>${shotTableHtml(story)}</details>`;
   const gapBranch = gaps.length ? deskGapBranchHtml(story, gaps) : "";
@@ -3212,7 +3212,10 @@ function renderStudioDesk(B) {
     if (box.innerHTML) box.innerHTML = "";
     return;
   }
-  if (box.innerHTML === html) return;
+  if (box.innerHTML === html) {
+    syncDeskTableHints(box);
+    return;
+  }
   const active = document.activeElement;
   const focusKey = active instanceof HTMLElement && box.contains(active)
     ? `${active.tagName}|${active.getAttribute("data-input") || ""}|${active.getAttribute("data-node") || ""}|${active.getAttribute("data-scene") || ""}|${active.getAttribute("data-block") || ""}|${active.getAttribute("data-idx") || ""}|${active.getAttribute("data-prop") || ""}`
@@ -3234,6 +3237,17 @@ function renderStudioDesk(B) {
     }
   }
   icons();
+  syncDeskTableHints(box);
+}
+
+// 分镜表比卡片宽时给出明确的“可横向滚动”提示，素材列不会再被状态列悄悄遮住。
+function syncDeskTableHints(box) {
+  if (!(box instanceof HTMLElement)) return;
+  for (const wrap of box.querySelectorAll(".deskTableWrap")) {
+    const hint = wrap.nextElementSibling;
+    if (!(hint instanceof HTMLElement) || !hint.classList.contains("deskTableHint")) continue;
+    hint.hidden = wrap.scrollWidth <= wrap.clientWidth + 1;
+  }
 }
 
 function scriptCardEl(story) {

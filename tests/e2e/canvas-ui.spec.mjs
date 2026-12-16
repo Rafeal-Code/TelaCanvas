@@ -1395,6 +1395,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ok(table.width <= wrap.width + 1, `表格不宽于容器 (${table.width} / ${wrap.width})`);
     const scroll = await page.locator("#studioDesk .deskTableWrap").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
     ok(scroll.sw <= scroll.cw + 1, `1440 下无需横向滚动 (${scroll.sw}/${scroll.cw})`);
+    eq(await page.locator("#studioDesk .deskTableHint").isVisible(), false, "宽容器不显示横向滚动提示");
   }, {
     width: 1440,
     height: 900,
@@ -1408,6 +1409,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
   await caseRun("1024 宽下分镜状态列仍完整可见", async (page) => {
     await page.locator("#studioDesk .deskShotTable").waitFor({ timeout: 5000 });
+    const desk = await page.locator("#studioDesk").boundingBox();
+    ok(desk.width <= 725, `1024 下创作台按设计走 720px（${desk.width}）`);
     const status = await page.locator("#studioDesk .deskShotTable th").last().boundingBox();
     const card = await page.locator("#studioDesk .deskStoryboard").boundingBox();
     ok(status.x + status.width <= card.x + card.width + 1, "状态列右缘落在卡片内");
@@ -1433,6 +1436,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const status = await page.locator("#studioDesk .deskShotTable th").last().boundingBox();
     const card = await page.locator("#studioDesk .deskStoryboard").boundingBox();
     ok(status.x + status.width <= card.x + card.width + 1, "状态列固定在右侧可见");
+    eq(await page.locator("#studioDesk .deskTableHint").isVisible(), true, "窄卡片显示横向滚动提示");
+    ok((await page.locator("#studioDesk .deskTableHint").innerText()).includes("横向滚动"), "提示文案明确");
   }, {
     width: 1440,
     height: 900,
@@ -1532,6 +1537,27 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     }],
   });
 
+  await caseRun("1440 台面首屏至少完整显示 3 行素材", async (page) => {
+    await page.locator("#studioDesk .deskAssetCard").waitFor({ timeout: 5000 });
+    const visible = await page.evaluate(() => {
+      const desk = document.querySelector("#studioDesk").getBoundingClientRect();
+      return [...document.querySelectorAll("#studioDesk .deskAssetRow")].filter((row) => {
+        const rect = row.getBoundingClientRect();
+        return rect.top >= desk.top - 1 && rect.bottom <= desk.bottom + 1;
+      }).length;
+    });
+    ok(visible >= 3, `1440×900 台面首屏完整显示 ${visible} 行素材`);
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "雨夜。",
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考\n\n空站台全景。\n\n## 镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n\n中近景。",
+      assets: Array.from({ length: 5 }, (_, i) => ({ key: `prop.道具${i}`, role: "道具", name: `道具${i}`, requirement: "必需" })),
+    }],
+  });
+
   await caseRun("缺口生成清掉旧失败并停在待运行", async (page) => {
     await page.locator("#studioDesk .deskGapPanel").waitFor({ timeout: 5000 });
     await page.locator('#studioDesk [data-action="desk-gap-toggle"]').click();
@@ -1590,7 +1616,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const card = await page.locator("#studioDesk .scriptCard").boundingBox();
     ok(card.height <= 600, `编辑卡高度 ${card.height}px`);
     const block = await page.locator("#studioDesk .scriptBlockEdit").first().boundingBox();
-    ok(block.height <= 112, `单块高度 ${block.height}px`);
+    ok(block.height <= 80, `单块高度 ${block.height}px`);
     const head = await page.locator("#studioDesk .scriptBlockHead").first().boundingBox();
     ok(head.width <= block.width + 1, `块头不超出卡片 (${head.width} / ${block.width})`);
     eq(await page.locator('#studioDesk [data-change="script-block-lang"]').first().isVisible(), false, "语言收进更多");
