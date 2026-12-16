@@ -1,6 +1,6 @@
 // Zero-DOM Deep Board Graph, Resolution Math, Prompt Helpers & Theme Validation Module.
 
-const SPECIAL_KINDS = new Set(["story", "cut", "scene"]);
+const SPECIAL_KINDS = new Set(["story", "cut", "scene", "shotset"]);
 
 export const NODE_NAMES = {
   text: "提示词",
@@ -13,12 +13,14 @@ export const NODE_NAMES = {
   upscale: "Tela 超分辨率",
   seedvr: "SeedVR2 · 视频超分",
   story: "AI 创作",
+  shotset: "分镜集合",
   scene: "场景搭建",
   cut: "剪辑台",
 };
 
 export const NODE_GLYPHS = {
   story: "notebook-pen",
+  shotset: "gallery-vertical",
   scene: "box",
   cut: "scissors",
   text: "type",
@@ -261,6 +263,10 @@ export function duplicateBoard(board) {
 export function isAllowedConnection(fromNode, targetKind) {
   if (!fromNode) return true;
   if (targetKind === "story") return !isSpecial(fromNode.k);
+  if (targetKind === "shotset") return fromNode.k === "story";
+  // Collection outputs can feed generation nodes that accept a prompt; they
+  // are port-bound, so the port (not this generic rule) carries the payload.
+  if (fromNode.k === "shotset") return ["video", "image", "mie", "swap"].includes(targetKind);
   if (targetKind === "cut") {
     return ["video", "seedvr", "hd", "mie", "upscale", "swap", "file"].includes(fromNode.k);
   }

@@ -15,6 +15,7 @@ import {
   shotVideoParams,
 } from "../../js/collection.js";
 import { parseStoryboard } from "../../js/storyboard.js";
+import { createShotNodes } from "../../js/director.js";
 
 const items = [
   { key: "S1", number: 1 },
@@ -119,4 +120,58 @@ test("findCollection 只认当前分镜拥有的集合节点", () => {
   const board = { nodes: [createCollection("a", 0, 0, () => "1"), createCollection("b", 0, 0, () => "2")] };
   assert.equal(findCollection(board, "a").id, "1");
   assert.equal(findCollection(board, "c"), null);
+});
+
+test("重复拆分按 key 复用节点，只清理分镜自己且已消失的节点", () => {
+  const story = createNode("story", 0, 0);
+  story.md = "## 镜头 1\nShot A\n## 镜头 2\nShot B";
+  const board = { nodes: [story] };
+  const getNode = (id) => board.nodes.find((node) => node.id === id);
+  let seq = 0;
+  const uid = () => `n${++seq}`;
+  const manual = createNode("text", 0, 0);
+  manual.text = "手动提示词";
+  board.nodes.push(manual);
+
+  const first = createShotNodes(board, story, getNode, uid);
+  assert.equal(first.pairs.length, 2);
+  const textA = first.pairs[0][0];
+  const videoA = first.pairs[0][1];
+  assert.equal(board.nodes.filter((node) => node.k === "video").length, 2);
+  assert.equal(textA.sbFrom, "split");
+
+  // Change shot 1's prompt and drop shot 2, then split again.
+  story.md = "## 镜头 1\nShot A updated";
+  const second = createShotNodes(board, story, getNode, uid);
+  assert.equal(second.pairs.length, 1);
+  assert.equal(second.summary.removed, 2);
+  assert.equal(second.pairs[0][0], textA);
+  assert.equal(second.pairs[0][1], videoA);
+  assert.match(textA.text, /Shot A updated/);
+  assert.equal(board.nodes.filter((node) => node.k === "video").length, 1);
+  assert.ok(board.nodes.includes(manual));
+  // 分镜节点自己的连线被清掉，手动节点原样保留。
+  assert.deepEqual(story.shots, [textA.id]);
+});
+
+test("拆分只作用于指定镜头，未选中的已有镜头节点保留", () => {
+  const story = createNode("story", 0, 0);
+  story.md = "## 镜头 1\nShot A\n## 镜头 2\nShot B\n## 镜头 3\nShot C";
+  const board = { nodes: [story] };
+  const getNode = (id) => board.nodes.find((node) => node.id === id);
+  let seq = 0;
+  const uid = () => `n${++seq}`;
+  createShotNodes(board, story, getNode, uid);
+
+  const storyShots = parseStoryboard(story.md);
+  const partial = createShotNodes(board, story, getNode, uid, {
+    only: [storyShots[1].key],
+  });
+  assert.equal(partial.pairs.length, 1);
+  assert.equal(partial.summary.removed, 0);
+  assert.equal(board.nodes.filter((node) => node.k === "video").length, 3);
+  assert.deepEqual(
+    story.shots.map((id) => getNode(id).sbKey),
+    ["S1", "S2", "S3"],
+  );
 });

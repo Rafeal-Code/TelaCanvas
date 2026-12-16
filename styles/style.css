@@ -2585,6 +2585,11 @@ aside.historyView > .title {
 .workNode.story:has([data-prep="md"]:not([hidden])) {
   --node-default-width: max(1100px, 64em);
 }
+/* The shot table carries the media contract (duration/aspect/resolution), so
+   the card grows only while the 分镜 tab is in front. */
+.workNode.story:has([data-prep="md"]:not([hidden])) {
+  --node-default-width: max(1100px, 64em);
+}
 .prepGrid {
   container: prep / inline-size;
   display: grid;
@@ -4224,6 +4229,285 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   #vault #tree:has(#branches:empty) ~ #breadcrumb:not(:has([data-action="browse-up"])) { display: none; }
   #vault #kind { flex-basis: calc(var(--space-16) + var(--space-4)); }
 }
+
+/* Storyboard table: one row per shot, edits write straight back to Markdown. */
+/* The storyboard table needs width: widen the manuscript column only while
+   the 分镜 tab is open, and let its rows wrap instead of squashing prompts. */
+.prepGrid:has([data-prep="md"]:not([hidden])) {
+  grid-template-columns: minmax(13em, 1fr) minmax(0, 2.5fr);
+}
+.shotTableWrap {
+  overflow-x: auto;
+  margin-block: var(--space-2);
+  scrollbar-width: thin;
+}
+.shotTable {
+  width: 100%;
+  min-width: 44em;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-sm);
+}
+.shotTable th,
+.shotTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: thin solid var(--line);
+  text-align: start;
+  vertical-align: top;
+  font-weight: 400;
+}
+.shotTable thead th {
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.shotTable thead th:nth-child(1) { width: 5%; }
+.shotTable thead th:nth-child(2) { width: 7%; }
+.shotTable thead th:nth-child(3) { width: 8%; }
+.shotTable thead th:nth-child(4) { width: 9%; }
+.shotTable thead th:nth-child(5) { width: 12%; }
+.shotTable thead th:nth-child(7) { width: 18%; }
+.shotTable thead th:nth-child(8) { width: 10%; }
+.shotTable tbody tr:hover { background: var(--control-fill); }
+.shotTable :is(input, select, textarea) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1);
+  border: thin solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.shotTable :is(input, select, textarea):hover { border-color: var(--line); }
+.shotTable :is(input, select, textarea):focus {
+  border-color: var(--key);
+  background: var(--node);
+  outline: none;
+}
+.shotTable textarea {
+  resize: vertical;
+  line-height: 1.5;
+}
+.shotTable .shotEmpty {
+  padding: var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.shotOut {
+  display: block;
+  margin-top: var(--space-1);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.shotRefs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-1);
+}
+.shotRefs label {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.shotRefs label span {
+  padding-inline: var(--space-1);
+}
+.shotRefs input { font-size: var(--text-xs); }
+
+/* Storyboard collection: one card, user-sized ports, shot rows with picks. */
+.workNode.shotset {
+  --node-default-width: max(560px, 34em);
+}
+.setPorts,
+.setShots {
+  display: grid;
+  gap: var(--space-1);
+  margin-block: var(--space-2);
+  padding-block: var(--space-2);
+  border-top: thin solid var(--line);
+}
+.setPortRow {
+  display: grid;
+  grid-template-columns: auto minmax(7em, 1fr) auto auto auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) calc(var(--space-2) + var(--space-1));
+  border-radius: var(--radius-xs);
+}
+.setPortRow:hover {
+  background: var(--control-fill);
+}
+.setPortRow select {
+  width: 100%;
+  min-width: 0;
+  font-size: var(--text-sm);
+}
+.setPortRow button {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.setPortNo {
+  display: grid;
+  place-items: center;
+  width: 1.6em;
+  height: 1.6em;
+  border-radius: var(--radius-full);
+  background: var(--control-fill);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.setPortState {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+}
+.setShotList {
+  display: grid;
+  gap: var(--space-1);
+}
+.setShotRow {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+}
+.setShotRow:hover {
+  background: var(--control-fill);
+}
+.setShotRow button {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.setShotBody {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.setShotBody b {
+  font-size: var(--text-sm);
+}
+.setShotBody small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.setShotBody p {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.setBadge {
+  margin-inline-start: var(--space-1);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background: var(--accent-soft);
+  color: var(--key-text);
+  font-size: var(--text-xs);
+}
+.setPorts .prepHeading,
+.setShots .prepHeading {
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.setPorts .prepHeading button,
+.setShots .prepHeading button {
+  padding: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+}
+.setPorts .prepHeading label {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  margin: 0;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.setPorts .prepHeading input {
+  width: 3.6em;
+  padding: var(--space-1);
+  font-size: var(--text-xs);
+}
+.shotNote {
+  display: block;
+  margin-block: var(--space-1) var(--space-2);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+  color: var(--muted);
+}
+.shotMd summary {
+  cursor: pointer;
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.shotMd textarea {
+  min-height: 9em;
+  font-family: var(--mono, ui-monospace, monospace);
+  font-size: var(--text-xs);
+}
+
+/* Existing materials: canvas nodes plus text files, each with its type. */
+.materialBlock { margin-bottom: var(--space-2); }
+.materialTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+  table-layout: fixed;
+}
+.materialTable th,
+.materialTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: thin solid var(--line);
+  text-align: start;
+  font-weight: 400;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.materialTable thead th { font-size: var(--text-xs); color: var(--muted); }
+.materialTable th:nth-child(1) { width: 5.4em; }
+.materialTable th:nth-child(4) { width: 2.2em; }
+.materialTable td button {
+  padding: 0 var(--space-1);
+  min-height: var(--space-6);
+  color: var(--muted);
+}
+.materialTable td button:hover { color: var(--key-text); }
+.matKind {
+  display: inline-block;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-full);
+  background: var(--control-fill);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.matJump { color: var(--key-text); text-align: start; }
+.addText {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--space-8);
+  padding: 0 var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.addText:hover { color: var(--ink); background: var(--hover); }
+.addText input { display: none; }
 
 /* Storyboard table: one row per shot, edits write straight back to Markdown. */
 /* The storyboard table needs width: widen the manuscript column only while
