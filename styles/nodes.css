@@ -45,14 +45,42 @@
 #cards article .prepManuscript {
   display: flex;
   flex-direction: column;
+  min-height: 0;
 }
 #cards article .prepManuscript [data-prep]:not([hidden]) {
   display: flex;
+  flex-direction: column;
   flex: 1;
+  min-width: 0;
+}
+#cards article .prepManuscript [data-prep] > * {
+  min-width: 0;
 }
 #cards article .prepManuscript [data-prep] textarea {
   height: auto;
   min-height: 15em;
+  flex: 1 1 auto;
+}
+#cards article .workBody {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+#cards article .workBody > * {
+  flex-shrink: 0;
+  min-width: 0;
+}
+/* A sized work node keeps its title and ports fixed and scrolls its body, so
+   dragging the corner smaller never forces the card back to its content height. */
+#cards article.is-sized .workBody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+}
+#cards article.is-sized .workBody > :is(.prepGrid, .media, .drop, textarea) {
+  flex-grow: 1;
 }
 #cards article .longPlan {
   display: flex;

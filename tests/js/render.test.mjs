@@ -26,3 +26,14 @@ test("monitoring pauses in a hidden tab, coalesces refreshes and resumes once", 
   t.mock.timers.tick(2200);
   assert.equal(calls, 3);
 });
+
+test("a rejected monitoring cycle retries instead of stopping", async (t) => {
+  t.mock.timers.enable({apis:["setTimeout"]});
+  const page = Object.assign(new EventTarget(), {hidden:false});
+  let calls = 0;
+  const run = visiblePoll(async () => {calls++; throw Error("boom");}, 1000, page);
+  await run();
+  t.mock.timers.tick(1000);
+  await run();
+  assert.equal(calls, 2);
+});

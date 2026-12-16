@@ -565,9 +565,24 @@ function sizeCard(cardEl, n) {
       const minimum = measureMinimum(cardEl);
       if (minimum) cardEl.style.minWidth = minimum;
     }
-    cardEl.style.width = n.width + "px";
   }
-  if (n.height) cardEl.style.minHeight = n.height + "px";
+  applyNodeSize(cardEl, n);
+}
+
+function applyNodeSize(cardEl, n) {
+  if (!cardEl) return;
+  cardEl.style.width = n.width ? n.width + "px" : "";
+  // Work nodes (AI 创作, 分镜集合, 剪辑台, 场景) take an exact height and scroll
+  // their body; the other cards keep min-height so content can grow them.
+  const sized = Boolean(n.height) && cardEl.classList.contains("workNode");
+  cardEl.classList.toggle("is-sized", sized);
+  if (sized) {
+    cardEl.style.height = n.height + "px";
+    cardEl.style.minHeight = "";
+  } else {
+    cardEl.style.height = "";
+    cardEl.style.minHeight = n.height ? n.height + "px" : "";
+  }
 }
 
 function measureMinimum(cardEl) {
@@ -1962,7 +1977,7 @@ function workCardHtml(n, band, grip) {
   const titleExtra = n.k === COLLECTION_KIND
     ? `<span class="nodeRefs">${collectionShots(n).length} 镜 · ${n.ports?.length || n.portCount || 0} 口</span>`
     : "";
-  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
+  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}<div class="workBody">${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</div>${grip}</article>`;
 }
 
 // A node's workflow token names either an official workflow (group/id) or a
@@ -2263,7 +2278,7 @@ function draw() {
   const band = readPref("grabMode") !== "title"
     ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
   const pictures = pictureIndex(B);
-  const { changed, restoreEditor } = renderCards(B.nodes, (node) => cardHtml(node, band, pictures));
+  const { changed, restoreEditor, restoreScroll } = renderCards(B.nodes, (node) => cardHtml(node, band, pictures));
   for (const node of B.nodes) {
     if (node.k !== "text" && !isSpecial(node.k)) continue;
     const card = el(node);
@@ -2301,13 +2316,13 @@ function draw() {
     card.style.left = node.x + "px";
     card.style.top = node.y + "px";
     if (node.width && !card.style.minWidth) sizing.add(card);
-    card.style.width = node.width ? node.width + "px" : "";
-    card.style.minHeight = node.height ? node.height + "px" : "";
+    applyNodeSize(card, node);
     if (node.k === "scene") paintScene(node);
   }
   transform();
   icons();
   applyMinimums([...sizing]);
+  restoreScroll?.();
   for (const n of B.nodes) {
     if (!isGen(n)) continue;
     const cached = pressureCache.get(n);
@@ -2512,7 +2527,7 @@ function startResizeNode(e, grip) {
       moved = true;
     }
     n.width = Math.max(1, Math.round(width + (event.clientX - e.clientX) / z));
-    n.height = Math.max(1, Math.round(height + (event.clientY - e.clientY) / z));
+    n.height = Math.max(120, Math.round(height + (event.clientY - e.clientY) / z));
     sizeCard(cardEl, n);
     lines();
   };
@@ -2540,7 +2555,7 @@ view.addEventListener("wheel", (e) => {
     e.preventDefault();
     return;
   }
-  if (e.target.closest("textarea,select,.workNode details,.clipList,.timeline,.prepRefs")) return;
+  if (e.target.closest("textarea,select,.workNode details,.clipList,.timeline,.prepRefs,.is-sized .workBody")) return;
   e.preventDefault();
   const { x, y } = viewPoint(e);
   zoom(e.deltaY > 0 ? 0.91 : 1.1, x, y);
@@ -4361,7 +4376,8 @@ const refreshAll = visiblePoll(async () => {
   healthEl.innerHTML = `<span class="dot ${light}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
   healthEl.classList.toggle("online", light === "online");
   renderCanvasHints();
-  return !health.ok || !studio.version;
+  // Keep the service lamp live: an outage after a healthy start must show too.
+  return true;
 }, 15000);
 
 async function syncServices() {
@@ -4400,7 +4416,7 @@ function paintServices() {
   $("#studioState").textContent = describe(studio);
   $("#mieState").textContent = describe(health.engine);
   $("#comfyState").textContent = describe(health.comfy);
-  mark("studioState", studio?.ok === true);
+  mark("studioState", studio?.ok === true || !!studio?.version);
   mark("mieState", health.engine?.ok === true);
   mark("comfyState", health.comfy?.ok === true);
   const warnings = $("#serviceWarnings");

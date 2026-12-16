@@ -95,6 +95,10 @@ export function visiblePoll(task, delay, page = document) {
       .then((repeat) => {
         if (repeat !== false && !page.hidden) timer = setTimeout(run, delay);
       })
+      .catch(() => {
+        // A failed cycle must not kill the monitor: retry after the same delay.
+        if (!page.hidden) timer = setTimeout(run, delay);
+      })
       .finally(() => {
         pending = null;
       });

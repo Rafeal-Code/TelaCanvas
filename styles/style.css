@@ -3829,8 +3829,8 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
 }
 :root body #health .dot.ok,
 :root body #health .dot.online {
-  background: var(--action);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
 }
 :root body #health .dot.partial {
   background: var(--warning);

@@ -571,10 +571,11 @@ export function validateUpstreamReady(node, getNode) {
 
 // ---------- Unified Engine Status Store (Single Source of Truth) ----------
 
-// The four external services the canvas connects to.
-export const SERVICE_PORTS = Object.freeze(["17860", "17870", "8191", "8192"]);
+// The core external services the canvas connects to. 8192 (SeedVR2) is
+// boot-on-demand during rendering, so it is monitored but not required here.
+export const SERVICE_PORTS = Object.freeze(["17860", "17870", "8191"]);
 
-// Three-state lamp: all four connected / some connected / none connected.
+// Three-state lamp: all core services connected / some connected / none connected.
 export function serviceLight(ports = {}) {
   const online = SERVICE_PORTS.filter((port) => ports?.[port] === true).length;
   if (online === SERVICE_PORTS.length) return "online";
