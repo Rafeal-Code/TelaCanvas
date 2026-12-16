@@ -38,7 +38,7 @@ npm ci
 | --- | --- | --- |
 | 随包代码 | [Lucide 与 Feather 许可文本](../LUCIDE-LICENSE.txt)、[H3 放大节点许可文本](../mie-template/custom_nodes/MieTela-H3Upscale/LICENSE)。节点 [来源注释](../mie-template/custom_nodes/MieTela-H3Upscale/__init__.py) 标注 MiniMax 和 Comfy-Org | 项目根许可未定。请所有者核实可发布范围与需要随附的文件 |
 | 画布环境 | [Windows 安装脚本](../bootstrap.ps1) 校验 uv 0.10.4 下载，使用 Python 3.13。[锁文件](../requirements-win.lock) 记录 11 个分发的版本与哈希。预检读取本机版本及许可文件摘要，实际安装由 uv 核验下载哈希 | Python 补丁版本随来源变化。确认不同来源、干净系统及第三方文本随附要求 |
-| 外部组件 | [安装器](../setup_manager.py) 列出 Tela 0.5.20、Studio 0.4.15、ComfyUI 0.43.0 和 ComfyUI-Mie-Tela 的固定提交、来源与归档校验值 | 未核验外部归档的原始许可、安装后保留情况和全部传递依赖。模型、CUDA、FFmpeg、SeedVR2、Blender 按实际分发内容另查 |
+| 外部组件 | [安装器](../setup_manager.py) 列出 Tela 0.5.21（Mie 侧 0.5.20）、Studio 0.5.0、ComfyUI 0.43.0 和 ComfyUI-Mie-Tela 的固定提交、来源与归档校验值 | 未核验外部归档的原始许可、安装后保留情况和全部传递依赖。模型、CUDA、FFmpeg、SeedVR2、Blender 按实际分发内容另查 |
 | 开发工具 | [Node 锁文件](../package-lock.json) 记录 Biome、TypeScript、Playwright Core 和可选平台工具。开发 ZIP 不含 node_modules 或 Electron | 若引入新的桌面外壳，需重新核对运行时组件、签名、安装成本和更新机制 |
 
 ### 发布前数据核查

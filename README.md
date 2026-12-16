@@ -7,7 +7,7 @@
 1. 在 Windows x64 上把压缩包完整解压到可写、路径较短的目录，建议使用容量充足的 SSD。双击「启动画布.cmd」。
 2. 选择国内镜像或官方直连。启动脚本下载并核验 uv，优先使用可用的 Python 3.13，也可按需下载 Python，随后安装独立画布环境。首次启动需要联网。出错请查看 bootstrap.log，切换源重试。
 3. 浏览器打开 http://127.0.0.1:17888 。首次未检测到 Studio 时，画布右上角会显示可关闭的提示，点「去配置」进入「全局设置 → 环境安装」；提示不阻塞画布编辑。核对 GPU、驱动、系统内存、磁盘、服务与缺项。没有兼容的生成后端仍可编辑画布。
-4. Tela Studio 不需要另找安装包：在「全局设置 → 环境安装」点击 01 Tela Studio 的「下载并安装」（内置 Studio 0.4.15 与 Tela 0.5.20），或先启动已有的 Studio。待服务就绪后到「全局设置 → Tela Studio」选择工作流或展开单项列表。确认下载量、模型盘和下载源后点击「下载所选」。模型盘可在完整原生设置中修改。不要在下载过程中更换模型目录。
+4. Tela Studio 不需要另找安装包：在「全局设置 → 环境安装」点击 01 Tela Studio 的「下载并安装」（内置 Studio 0.5.0 与 Tela 0.5.21），或先启动已有的 Studio。待服务就绪后到「全局设置 → Tela Studio」选择工作流或展开单项列表。确认下载量、模型盘和下载源后点击「下载所选」。模型盘可在完整原生设置中修改。不要在下载过程中更换模型目录。
 5. 需要抽卡和高清重建时再安装 Mie 二阶段。安装前先确定 Studio 模型目录，安装器会把这个目录写入 MieTela/extra_model_paths.yaml。然后在模型页选择 Mie 二阶段，补齐权重。以后更改 Studio 模型根目录需同步修改该映射并重启 Mie。
 6. 安装时保持服务运行。再次启动继续使用同一目录和浏览器。不要移动已创建的 Python 虚拟环境。已有同名目录受保护，安装器仅继续自己标记的未完成安装。
 
@@ -38,7 +38,7 @@
 ## 下载与兼容性
 
 - 后端直连使用 GitHub、PyPI、PyTorch，镜像使用 gh-proxy.com、阿里云 PyPI 和南京大学 PyTorch 镜像。组件压缩包按固定版本和 SHA-256 验证。镜像由第三方运营，可能有同步延迟。校验失败请切换渠道，勿跳过校验。
-- 固定组件来自 [Tela Studio 0.4.15](https://github.com/panxxpan/Tela-H3-Studio)、[Tela 0.5.20](https://github.com/sfumato-ai/tela)、[ComfyUI 0.43](https://github.com/Comfy-Org/ComfyUI) 和 [ComfyUI-Mie-Tela](https://github.com/MieMieeeee/ComfyUI-Mie-Tela)。各组件和模型的许可证以原项目为准。工作台辅助节点内的 H3 放大代码及许可证见 mie-template/custom_nodes/MieTela-H3Upscale。
+- 固定组件来自 [Tela Studio 0.5.0](https://github.com/panxxpan/Tela-H3-Studio)、[Tela 0.5.21](https://github.com/sfumato-ai/tela)、[ComfyUI 0.43](https://github.com/Comfy-Org/ComfyUI) 和 [ComfyUI-Mie-Tela](https://github.com/MieMieeeee/ComfyUI-Mie-Tela)。各组件和模型的许可证以原项目为准。工作台辅助节点内的 H3 放大代码及许可证见 mie-template/custom_nodes/MieTela-H3Upscale。
 - 画布调用本地 Studio 的模型下载器。可选官方 Hugging Face、HF-Mirror、ModelScope 或自动选源。个别模型仅提供部分来源。下载完会重扫目录、更新工作流选项并复检，保留用户已明确选择的参数。Studio 还可能安装下载 SDK、CUDA 运行库和 FFmpeg。
 - 预留 4 GB 给 Studio、12 GB 给可选的 Mie 环境，模型权重、下载缓存和输出另计。内存和显存需求取决于工作流。Mie 使用 CUDA 13 版 PyTorch 和 INT8 文本编码器，低内存设备优先尝试 Studio INT4 短视频。无 NVIDIA GPU 或驱动不兼容时，安装模型本身不能解决硬件限制。
 - 运行日志位于画布目录。安装错误看 install.log，服务错误看 17860.log、17870.log、8191.log 等。安装过程中失败可以重新打开「环境安装」继续。未能识别 GPU 时先确认 NVIDIA 驱动及 nvidia-smi，端口冲突时请检查已有服务。
@@ -55,7 +55,7 @@ workspace/
   SeedVR2/         # 可选，含 Start-SeedVR2.ps1、input/、output/
 ```
 
-- **Tela Studio** 使用 17860 端口。启动器会尝试调用相邻的 `Tela/studio/.venv/Scripts/python.exe`。如使用独立启动器，请先打开 Studio。外部素材使用 FFprobe 检查，请将 FFmpeg 和 FFprobe 加入 PATH。建议使用纯英文的工作目录。内置安装器使用 Studio 0.4.15。
+- **Tela Studio** 使用 17860 端口。启动器会尝试调用相邻的 `Tela/studio/.venv/Scripts/python.exe`。如使用独立启动器，请先打开 Studio。外部素材使用 FFprobe 检查，请将 FFmpeg 和 FFprobe 加入 PATH。建议使用纯英文的工作目录。内置安装器使用 Studio 0.5.0 与 Tela 0.5.21，Mie 侧仍用 Tela 0.5.20。
 - **Mie 两阶段** 依赖兼容的 MieTela 工作台（17870）和专用 ComfyUI（8191），需要支持会话、预览、高清重建与节点图查询 API。已有旧版 `MieTela` 如需在画布查看节点图，请同步本仓库新版 `mie-template/app/server.py` 并重启 Mie 服务。仅安装 ComfyUI 节点不会提供工作台 API。可用环境变量 `MIE_PYTHON` 指定工作台 Python。
 - **SeedVR2** 使用 8192 端口。节点、模型名称和分块参数见 `seed.json`。请先配置模型和原生节点。独立版需单独配置。节点显示按输入宽高比与长边限制换算的预计尺寸，未接素材时显示 16:9 示例。
 - **硬件读数** 需要 NVIDIA 驱动提供的 nvidia-smi。CPU 温度脚本只适用于支持 Lenovo GameZone WMI 的机型，需单独授权。图表仅用于观察，不会自动停机。

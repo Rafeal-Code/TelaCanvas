@@ -149,7 +149,7 @@ export function createSetupView({
         ${d.missing?.length ? row("本地缺项", false, d.missing.join("、") + "。外部服务已连接时可忽略相应目录。") : ""}
         <small>可选组件 · Blender ${d.tools?.blender ? "已在 PATH" : "未在 PATH 检出"} · 独立 SeedVR2 ${d.ports?.[8192] ? "8192 已监听" : d.seed ? "未运行，按需启动" : "未配置（可改用 Studio 原生超分）"}</small>
         <div class="setupTop"><b>安装生成后端</b><select aria-label="安装渠道" id="pkgSource">${optionsHtml({ mirror: "国内镜像", direct: "官方直连" }, localStorage.pkgSource || "mirror")}</select></div>
-        <div class="pkgGrid">${card("studio", "01　Tela Studio", "Studio 0.4.15 · Tela 0.5.20", !!s, "基础生成与模型管理。预留 4 GB，模型另计。")}${card("mie", "02　Mie 二阶段", "ComfyUI 0.43 · Mie 0.19", !!m, "可选。先连接 Studio，共用模型目录。预留 12 GB，需兼容 CUDA 13 的驱动。")}</div>
+        <div class="pkgGrid">${card("studio", "01　Tela Studio", "Studio 0.5.0 · Tela 0.5.21", !!s, "基础生成与模型管理。预留 4 GB，模型另计。")}${card("mie", "02　Mie 二阶段", "ComfyUI 0.43 · Mie 0.19", !!m, "可选。先连接 Studio，共用模型目录。预留 12 GB，需兼容 CUDA 13 的驱动。")}</div>
         <div id="installProgress" role="status"></div>
         <small>直连使用 GitHub、PyPI 和 PyTorch。镜像使用 gh-proxy.com、阿里云 PyPI 和南京大学 PyTorch 镜像。安装包通过 SHA-256 校验，依赖装在独立环境中。</small>
         <div class="setupTop"><button data-setup-act="modelsTab">进入模型下载</button><a href="https://www.nvidia.com/drivers/" target="_blank" rel="noopener">显卡驱动 ↗</a><a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener">FFmpeg ↗</a></div>`;
@@ -423,7 +423,7 @@ export function createSetupView({
       onModelsUpdated();
     } catch (e) {
       box.innerHTML = `<p>无法检测 · ${esc(describeEngineError(e))}</p>
-        <p>本画布自带安装入口：在「环境安装」页签点击 01 Tela Studio 的「下载并安装」即可（内置 Studio 0.4.15 与 Tela 0.5.20），无需另找安装包。</p>
+        <p>本画布自带安装入口：在「环境安装」页签点击 01 Tela Studio 的「下载并安装」即可（内置 Studio 0.5.0 与 Tela 0.5.21），无需另找安装包。</p>
         <button data-model-act="setupTab">去「环境安装」安装 Studio</button><button data-model-act="recheck">重试</button>`;
       box.querySelector('[data-model-act="setupTab"]')?.addEventListener("click", () => onSwitchPrefTab(3));
       box.querySelector('[data-model-act="recheck"]')?.addEventListener("click", detectModels);
