@@ -140,7 +140,6 @@ import {
   ensureReferenceNode,
   libraryMaterialEntry,
   materialGaps,
-  materialNodeOf,
   mergeMaterialIndex,
   tempMaterialEntry,
 } from "./material-gaps.js";
@@ -2147,25 +2146,27 @@ function materialGapSectionHtml(n, gaps) {
     .map((gap) => {
       const state = {
         missing: "",
-        idle: gap.nodeKind === "scene" ? "节点待搭建" : "节点待生成",
+        idle: "节点待运行",
         running: "生成中",
         failed: "上次失败",
         ready: "已产出",
       }[gap.nodeState];
       const action =
-        gap.nodeState === "running"
-          ? '<span class="gapState">生成中…</span>'
-          : gap.canGenerate
-            ? `<button data-action="material-gap-gen" data-node="${n.id}" data-arg="${esc(gap.key)}">${gap.nodeState === "failed" ? "重试" : gap.nodeId ? "生成" : `建${kindLabel(gap)}节点`}</button>`
-            : gap.nodeKind === "scene" && gap.nodeState !== "missing"
-              ? `<button data-action="jump" data-node="${gap.nodeId}">定位节点</button>`
-              : `<span class="gapState">${gap.generate?.prompt ? "已产出" : "缺生成提示词"}</span>`;
+        gap.generate?.kind === "model3d"
+          ? '<span class="gapState">建模由建模负责人处理，暂不支持自动生成</span>'
+          : gap.nodeState === "running"
+            ? '<span class="gapState">生成中…</span>'
+            : gap.canGenerate
+              ? `<button data-action="material-gap-gen" data-node="${n.id}" data-arg="${esc(gap.key)}">${gap.nodeState === "failed" ? "重建节点" : `建${kindLabel(gap)}节点`}</button>`
+              : gap.nodeId
+                ? `<button data-action="jump" data-node="${gap.nodeId}">定位节点</button>`
+                : `<span class="gapState">${gap.generate?.prompt ? "已产出" : "缺生成提示词"}</span>`;
       return `<li><div><b>${esc(gap.role)}·${esc(gap.name)}</b><small>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")} · ${esc(state || gap.reasons[0] || "")}</small></div>${action}</li>`;
     })
     .join("");
-  return `<section class="materialGaps"><div class="prepHeading"><strong>待生成素材 · ${gaps.length}</strong><div class="sp"></div><button data-action="material-gap-all" data-node="${n.id}">全部生成</button></div>
+  return `<section class="materialGaps"><div class="prepHeading"><strong>待生成素材 · ${gaps.length}</strong><div class="sp"></div><button data-action="material-gap-all" data-node="${n.id}">全部建节点</button></div>
     <ul>${rows}</ul>
-    <small>按素材卡「生成」列建图片 / 建模 / 视频节点；同一 assetKey 只建一个节点，产出后自动回填镜头与视频节点。建模节点建好后在节点上搭建场景。</small></section>`;
+    <small>按素材卡「生成」列搭好提示词节点与图片 / 视频生成节点，停在待运行、不自动入队；同一 assetKey 只搭一组，产出后自动回填镜头与视频节点。建模由建模负责人处理。</small></section>`;
 }
 
 function materialName(ref) {
@@ -2398,7 +2399,7 @@ function prepWorkspaceHtml(n, b, area) {
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
-    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${b("auto", "启动托管", "play")}${b("scene", "搭建场景", "box")}<div class="sp"></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${readPref("managedEntry", "off") === "on" ? b("auto", "启动托管", "play") : ""}${b("scene", "搭建场景", "box")}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
     <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
@@ -3656,7 +3657,6 @@ const jobs = createJobController({
         toast(`素材已产出 · 更新 ${result.updated} 个视频节点，${result.stale} 个已有产物待同步`);
       }
     }
-    void advanceMaterialQueue();
   },
   getAdapter,
   validateUpstreamReady,
@@ -3983,7 +3983,7 @@ function preferences() {
       )
       .join("")}</div>
     <label class="artSetting"><input type="checkbox" ${rootUI.dataset.art === "on" ? "checked" : ""} data-change="toggle-art"> 显示画布装饰</label>
-    <label>经典配色</label><div class="swatches">${Object.entries(PALETTES)
+    <div class="paletteRow"><label>经典配色</label><label class="prefCheck"><input type="checkbox" ${readPref("managedEntry", "off") === "on" ? "checked" : ""} data-change="toggle-managed"> 显示「启动托管」入口</label></div><div class="swatches">${Object.entries(PALETTES)
       .slice(0, 4)
       .map(
         ([k, v]) =>
@@ -5590,38 +5590,9 @@ function batchShotVideos(set, story) {
   return summary;
 }
 
-// ---------- Material gap generation queue ----------
+// ---------- Material gap scaffolding (no auto-run) ----------
 
-const materialQueue = [];
-let materialQueueRunning = false;
-
-function hasLiveJob() {
-  return store.current.nodes.some((node) => node.job || node.submissionId || node.busy);
-}
-
-async function advanceMaterialQueue() {
-  if (materialQueueRunning) return;
-  materialQueueRunning = true;
-  try {
-    while (materialQueue.length) {
-      if (hasLiveJob()) return;
-      const id = materialQueue.shift();
-      const node = get(id);
-      if (!node || node.completed || node.path) continue;
-      try {
-        await runNode(id, store.current, "");
-      } catch {
-        continue;
-      }
-      if (!node.job && !node.busy && !node.submissionId) continue;
-      return;
-    }
-  } finally {
-    materialQueueRunning = false;
-  }
-}
-
-async function generateMaterials(storyId, key, all) {
+function generateMaterials(storyId, key, all) {
   const story = get(storyId);
   if (story?.k !== "story") return toast("来源创作台已删除");
   const gaps = materialGaps(storyShots(story), {
@@ -5631,40 +5602,45 @@ async function generateMaterials(storyId, key, all) {
     storyId: story.id,
   });
   const targets = all ? gaps : gaps.filter((gap) => gap.key === key);
+  if (!targets.length) return toast("没有待生成的素材");
+  if (!all && targets.some((gap) => gap.generate?.kind === "model3d")) {
+    return toast("建模由建模负责人处理，暂不支持自动生成");
+  }
   const ready = targets.filter((gap) => gap.canGenerate);
   const blocked = targets.length - ready.length;
   if (!ready.length) {
-    return toast(blocked ? "这些素材暂时不能生成（缺生成提示词或正在生成）" : "没有待生成的素材");
+    if (targets.some((gap) => gap.nodeState === "running")) return toast("素材正在生成，请稍候");
+    if (targets.some((gap) => gap.generate?.kind === "model3d")) {
+      return toast("建模由建模负责人处理，暂不支持自动生成");
+    }
+    if (targets.every((gap) => gap.nodeId)) {
+      return toast("素材节点已搭好，运行请到节点上点「开始生成」");
+    }
+    return toast("这些素材缺生成提示词，先在素材卡里补「生成」列");
   }
   snapshot();
-  const created = [];
+  const built = [];
   for (const gap of ready) {
-    const { node, created: fresh } = ensureMaterialNode(store.current, story, gap, uid);
-    if (fresh) created.push(node);
+    const result = ensureMaterialNode(store.current, story, gap, uid);
+    if (result.created) built.push(result);
   }
-  if (created.length) {
-    let x = story.x;
-    const baseY = story.y + (el(story)?.offsetHeight || 700) + 80;
-    for (const node of created) {
-      const spot = freeSpot(x, baseY, 320, 240);
-      node.x = spot.x;
-      node.y = spot.y;
-      x = spot.x + 360;
+  let y = story.y + (el(story)?.offsetHeight || 700) + 80;
+  for (const { node, prompt } of built) {
+    const promptSpot = freeSpot(story.x, y, 320, 180);
+    if (prompt) {
+      prompt.x = promptSpot.x;
+      prompt.y = promptSpot.y;
     }
+    const spot = freeSpot(promptSpot.x + 380, promptSpot.y, 340, 240);
+    node.x = spot.x;
+    node.y = spot.y;
+    y = Math.max(promptSpot.y + 200, spot.y + 260) + 60;
   }
   store.notify("material-gen");
   draw();
   save();
-  let queued = 0;
-  for (const gap of ready) {
-    const node = materialNodeOf(store.current.nodes, story.id, gap.key);
-    if (!node || node.k === "scene") continue;
-    materialQueue.push(node.id);
-    queued += 1;
-  }
-  void advanceMaterialQueue();
-  const built = created.length ? `新建 ${created.length} 个节点` : "复用已有节点";
-  toast(`素材生成 · ${built}${queued ? ` · 排队 ${queued}` : ""}${blocked ? ` · 跳过 ${blocked}` : ""}`);
+  const summary = built.length ? `搭好 ${built.length} 组节点` : "复用已有节点";
+  toast(`素材搭台 · ${summary} · 待运行${blocked ? ` · 跳过 ${blocked}` : ""}`);
 }
 
 const director = new DirectorEngine({
@@ -6476,6 +6452,7 @@ document.addEventListener("change", async (e) => {
     case "set-theme": return setTheme(target.value);
     case "liquid-glass": return setLiquidGlass(target.value === "on");
     case "toggle-art": rootUI.dataset.art = localStorage.telaArt = target.checked ? "on" : "off"; return;
+    case "toggle-managed": writePref("managedEntry", target.checked ? "on" : "off"); return draw();
     case "dock-side": localStorage.telaDock = target.value; return dockToolbar(target.value);
     case "grab-mode": writePref("grabMode", target.value); return draw();
     case "bg-mode": return background(target.value);

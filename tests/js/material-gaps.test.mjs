@@ -112,31 +112,63 @@ test("缺口按 assetKey 去重，合并镜头、必需性与节点状态", () =
   assert.equal(gaps[0].key, "char.林默", "必需缺口排前");
 });
 
-test("素材节点按生成列建图片/建模/视频，materialKey 稳定且复用", () => {
+test("素材缺口只搭台：提示词 + 图片/视频节点连好待运行，建模不建节点", () => {
   const story = { id: "story-1", k: "story", md: "", assets: [] };
   const board = { nodes: [story] };
   const base = {
     key: "char.林默",
     name: "林默",
     role: "角色",
+    card: { brief: "黑短发、眉尾旧疤", views: ["正", "侧"] },
     generate: { kind: "image", prompt: "灰底三视图" },
+    sample: { seconds: 4, aspect: "9:16", resolution: "0.98", mode: "multiref" },
   };
   const first = ensureMaterialNode(board, story, base, uid);
   assert.equal(first.created, true);
+  assert.equal(first.createdPrompt, true);
   assert.equal(first.node.k, "image");
-  assert.equal(first.node.materialKey, materialKeyFor("story-1", "char.林默"));
-  assert.equal(first.node.p.prompt, "灰底三视图");
+  assert.equal(first.prompt.k, "text");
+  assert.equal(first.node.links.includes(first.prompt.id), true, "提示词自动接到生成节点");
+  assert.match(first.prompt.text, /角色·林默/);
+  assert.match(first.prompt.text, /黑短发、眉尾旧疤/);
+  assert.match(first.prompt.text, /视图：正、侧/);
+  assert.match(first.prompt.text, /灰底三视图/);
+  assert.equal(first.prompt.materialFor, materialKeyFor("story-1", "char.林默"));
+  assert.equal(first.node.p.prompt, undefined, "提示词只放在提示词节点");
+  assert.equal(first.node.p.aspect, "9:16", "画幅从分镜带过来");
+  assert.equal(first.node.msg, "待运行");
+  assert.equal(first.node.job, undefined, "不自动入队");
   assert.equal(first.node.createdBy, "material");
+
   const again = ensureMaterialNode(board, story, base, uid);
   assert.equal(again.created, false);
   assert.equal(again.node, first.node);
+  assert.equal(again.prompt, first.prompt);
   assert.equal(board.nodes.filter((node) => node.materialKey).length, 1);
+  assert.equal(board.nodes.filter((node) => node.createdBy === "material" && node.k === "text").length, 1);
 
-  const model = ensureMaterialNode(board, story, { ...base, key: "prop.钥匙", generate: { kind: "model3d", prompt: "钥匙" } }, uid);
-  assert.equal(model.node.k, "scene");
-  assert.equal(model.node.msg, "待搭建 3D 场景");
-  const video = ensureMaterialNode(board, story, { ...base, key: "char.阿默", generate: { kind: "video", prompt: "走路" } }, uid);
+  const video = ensureMaterialNode(
+    board,
+    story,
+    { ...base, key: "char.阿默", generate: { kind: "video", prompt: "走路" } },
+    uid,
+  );
   assert.equal(video.node.k, "video");
+  assert.equal(video.node.links.includes(video.prompt.id), true);
+  assert.equal(video.node.p.seconds, 4);
+  assert.equal(video.node.p.mp, "0.98");
+  assert.equal(video.node.p.video_submode, "multiref");
+
+  const before = board.nodes.length;
+  const model = ensureMaterialNode(
+    board,
+    story,
+    { ...base, key: "prop.钥匙", generate: { kind: "model3d", prompt: "钥匙" } },
+    uid,
+  );
+  assert.equal(model.node, null);
+  assert.equal(model.created, false);
+  assert.equal(board.nodes.length, before, "建模缺口不生成任何节点");
 
   const modelGap = materialGaps(
     [shot(1, [{ key: "prop.钥匙", role: "道具", name: "钥匙", requirement: "必需", usage: "参考", order: 1 }])],
@@ -147,8 +179,9 @@ test("素材节点按生成列建图片/建模/视频，materialKey 稳定且复
       storyId: "story-1",
     },
   )[0];
-  assert.equal(modelGap.nodeKind, "scene");
-  assert.equal(modelGap.canGenerate, false, "建模节点已建，等待手动搭建");
+  assert.equal(modelGap.nodeKind, "");
+  assert.equal(modelGap.nodeState, "missing");
+  assert.equal(modelGap.canGenerate, false, "建模不进入自动生成");
 });
 
 test("外部命中建只读引用节点，按 assetRef 复用", () => {

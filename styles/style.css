@@ -5055,3 +5055,28 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
     padding: 6px;
   }
 }
+
+#preferences .paletteRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+#preferences .paletteRow > label,
+#preferences .prefCheck {
+  margin: 0;
+}
+#preferences .prefCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+#preferences .prefCheck input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--key);
+}

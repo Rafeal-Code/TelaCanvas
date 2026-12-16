@@ -25,7 +25,7 @@ A soaked man in a grey trench coat steps onto the platform, neon signs reflectin
 - 时长：4 秒
 - 模式：首尾帧
 - 状态：待生成
-- 素材：角色·林默｜必需｜参考｜1；道具·黄铜钥匙｜可选｜参考｜2
+- 素材：角色·林默｜必需｜参考｜1；道具·黄铜钥匙｜可选｜参考｜2；道具·旧车票｜可选｜参考｜3
 - 参考：角色卡·林默；场景卡·S1；首帧·picture1
 
 Close-up of his hand clutching a torn ticket, rain dripping from the sleeve, shallow depth of field, flickering sign light.`;
@@ -72,6 +72,16 @@ const DEMO_NODES = [
         views: ["特写"],
         requirement: "可选",
         generate: { kind: "model3d", prompt: "黄铜钥匙 .blend + 三视图" },
+      },
+      {
+        key: "prop.旧车票",
+        role: "道具",
+        name: "旧车票",
+        aliases: ["车票"],
+        brief: "边缘撕裂、雨水浸软",
+        views: ["特写"],
+        requirement: "可选",
+        generate: { kind: "image", prompt: "湿透的旧车票特写，冷光" },
       },
     ],
     textFiles: [{ name: "旁白.md", text: "列车进站时，林默想起了那封没寄出的信。" }],

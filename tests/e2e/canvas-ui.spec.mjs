@@ -45,13 +45,20 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   };
   const close = (a, b, tol, message) => ok(Math.abs(a - b) <= tol, `${message} (${a} vs ${b})`);
 
-  async function open({ theme = "dark", width = 1920, height = 1080, nodes = baseNodes(), zoom = 0.86 } = {}) {
+  async function open({
+    theme = "dark",
+    width = 1920,
+    height = 1080,
+    nodes = baseNodes(),
+    zoom = 0.86,
+    prefs = {},
+  } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "zh-CN" });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.addInitScript(
-      ({ nodes, theme }) => {
+      ({ nodes, theme, prefs }) => {
         if (nodes && !localStorage.telaBoards) localStorage.setItem(
           "telaBoards",
           JSON.stringify({ index: 0, boards: [{ title: "咖啡馆 · 镜头 01", x: 30, y: 40, z: 0.86, nodes }] }),
@@ -59,8 +66,9 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         localStorage.setItem("themeChoice", theme);
         localStorage.setItem("canvasPalette", "graphite");
         localStorage.setItem("telaDock", "bottom");
+        for (const [key, value] of Object.entries(prefs || {})) localStorage.setItem(key, value);
       },
-      { nodes, theme },
+      { nodes, theme, prefs },
     );
     await page.goto(base + "/", { waitUntil: "networkidle" });
     await page.waitForTimeout(600);
@@ -982,20 +990,39 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     );
     const made = await page.evaluate(() => {
       const nodes = window.telaCanvas.getBoard().nodes;
-      return nodes
-        .filter((n) => n.materialKey)
-        .map((n) => ({
+      const gens = nodes.filter((n) => n.materialKey);
+      const prompts = nodes.filter((n) => n.materialFor);
+      return {
+        gens: gens.map((n) => ({
           k: n.k,
           key: n.materialKey,
           assetKey: n.assetKey,
           prompt: n.p.prompt,
+          msg: n.msg,
+          job: n.job,
           createdBy: n.createdBy,
-        }));
+          linked: n.links.includes(prompts[0]?.id),
+        })),
+        prompts: prompts.map((n) => ({ k: n.k, text: n.text, shot: n.shot })),
+      };
     });
-    eq(made.length, 1, "同一 assetKey 只建一个素材节点");
-    eq(made[0].k, "image", "按素材卡生成列建图片节点");
-    eq(made[0].assetKey, "prop.黄铜钥匙");
-    eq(made[0].prompt, "铜钥匙特写", "生成提示词来自素材卡");
+    eq(made.gens.length, 1, "同一 assetKey 只搭一组节点");
+    eq(made.gens[0].k, "image", "按素材卡生成列建图片节点");
+    eq(made.gens[0].assetKey, "prop.黄铜钥匙");
+    eq(made.gens[0].msg, "待运行", "状态停在待运行");
+    eq(made.gens[0].job, undefined, "不自动入队");
+    eq(made.gens[0].prompt, undefined, "提示词不再写进生成节点");
+    eq(made.prompts.length, 1, "同时建一个提示词节点");
+    eq(made.prompts[0].k, "text");
+    ok(made.prompts[0].text.includes("铜钥匙特写"), "提示词来自素材卡");
+    eq(made.gens[0].linked, true, "提示词节点自动接到生成节点");
+    const gapAfter = await page.locator("#story .materialGaps").innerText();
+    ok(gapAfter.includes("节点待运行"), "缺口行显示待运行");
+    eq(
+      await page.locator('#story .materialGaps [data-action="material-gap-gen"]').count(),
+      0,
+      "已搭台不再出现建节点按钮",
+    );
     await page.locator('#story [data-action="material-gap-all"]').click();
     await page.waitForTimeout(300);
     eq(
@@ -1003,7 +1030,14 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         () => window.telaCanvas.getBoard().nodes.filter((n) => n.materialKey).length,
       ),
       1,
-      "重复生成复用素材节点",
+      "重复执行复用素材节点",
+    );
+    eq(
+      await page.evaluate(
+        () => window.telaCanvas.getBoard().nodes.filter((n) => n.materialFor).length,
+      ),
+      1,
+      "提示词节点也不重复",
     );
   }, {
     nodes: [
@@ -1054,6 +1088,75 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         ports: [],
       },
     ],
+  });
+
+  await caseRun("建模缺口只提示负责人，不建任何节点", async (page) => {
+    await page.locator("#story .materialGaps").waitFor({ timeout: 5000 });
+    const gapText = await page.locator("#story .materialGaps").innerText();
+    ok(gapText.includes("建模由建模负责人处理，暂不支持自动生成"), "建模缺口给出负责人提示");
+    ok(gapText.includes("厨房"), "缺口保留素材名");
+    eq(
+      await page.locator('#story .materialGaps [data-action="material-gap-gen"]').count(),
+      0,
+      "建模缺口没有生成按钮",
+    );
+    await page.locator('#story [data-action="material-gap-all"]').click();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(() => window.telaCanvas.getBoard().nodes.length),
+      1,
+      "建模缺口不生成任何节点",
+    );
+    ok(
+      (await page.locator("#toast").innerText()).includes("建模由建模负责人处理"),
+      "全部建节点也跳过建模",
+    );
+  }, {
+    nodes: [
+      {
+        id: "story",
+        k: "story",
+        x: 40,
+        y: 96,
+        links: [],
+        p: {},
+        md: `## 镜头 1
+- 时长：5 秒
+- 素材：模型·厨房｜必需｜模型预览｜1
+- 键：S1
+
+厨房全景。`,
+        assets: [
+          {
+            key: "model.厨房",
+            role: "模型",
+            name: "厨房",
+            aliases: [],
+            requirement: "必需",
+            generate: { kind: "model3d", prompt: "厨房白模" },
+          },
+        ],
+      },
+    ],
+  });
+
+  await caseRun("启动托管入口默认隐藏，设置开关后显示", async (page) => {
+    await page.locator("#story").waitFor({ timeout: 5000 });
+    eq(await page.locator('#story [data-work="auto"]').count(), 0, "默认不显示托管入口");
+    await page.locator('header [data-action="preferences"]').click();
+    const toggle = page.locator('#preferences [data-change="toggle-managed"]');
+    await toggle.waitFor({ timeout: 5000 });
+    eq(await toggle.isChecked(), false, "设置开关默认关闭");
+    await toggle.check();
+    await page.locator("#preferences [data-action='close-dialog']").click();
+    await page.waitForTimeout(250);
+    eq(await page.locator('#story [data-work="auto"]').count(), 1, "打开后显示托管入口");
+    ok(
+      (await page.locator('#story [data-work="auto"]').innerText()).includes("启动托管"),
+      "入口仍使用原有托管逻辑",
+    );
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] }],
   });
 
   await caseRun("图片缩略图双击放大、滚轮拖动与键盘切换", async (page) => {
@@ -1336,6 +1439,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(row.audit, true, "托管与审核折叠区保留");
     eq(row.gates, 1, "审核开关仍在折叠区里");
   }, {
+    prefs: { managedEntry: "on" },
     nodes: [{
       id: "story",
       k: "story",
