@@ -183,7 +183,10 @@ export function createNode(k, x, y, links = [], idGen = defaultUid) {
 }
 
 export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
-  if (k === "blank") return { title: "未命名项目", nodes: [], z: 1, x: 0, y: 0 };
+  // New boards converge on owner-only wiring: the creation desk connects to
+  // the storyboard node, never to files or generation nodes. Saved boards
+  // without this flag stay legacy and keep their existing wires.
+  if (k === "blank") return { title: "未命名项目", nodes: [], z: 1, x: 0, y: 0, storyStrict: true };
   const a = createNode("text", 0, 0, [], idGen);
   const b = createNode("file", 0, 256, [], idGen);
   const c = createNode(k, 455, 0, [a.id, b.id], idGen);
@@ -193,6 +196,7 @@ export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
     z: 1,
     x: 0,
     y: 0,
+    storyStrict: true,
   };
 }
 
@@ -300,7 +304,42 @@ export function canConnect(board, fromNode, toNode) {
     return (node.links || []).some((id) => reaches(byId.get(id)));
   };
   if (reaches(fromNode)) return false;
-  return toNode.links.includes(fromNode.id) || isAllowedConnection(fromNode, toNode.k);
+  return (toNode.links || []).includes(fromNode.id) || isAllowedConnection(fromNode, toNode.k);
+}
+
+export function storyStrictOf(board) {
+  return board?.storyStrict === true;
+}
+
+// Board-aware version of canConnect: the creation desk only owns the
+// storyboard edge. Existing wires on legacy boards remain valid, and removal
+// is always allowed so nobody gets stuck with an old link.
+export function connectionRule(board, fromNode, toNode) {
+  if (!fromNode || !toNode) return { ok: false, reason: "连接失败，请重试" };
+  const linked = (toNode.links || []).includes(fromNode.id);
+  if (!linked && toNode.k === "story" && storyStrictOf(board)) {
+    return {
+      ok: false,
+      reason: "新画布的创作台只连分镜节点：素材请写进素材卡用 assetKey 引用，不要再把素材连到创作台",
+    };
+  }
+  if (!linked && fromNode.k === "story" && toNode.k !== "shotset") {
+    return {
+      ok: false,
+      reason: "创作台只能连到分镜节点：先在分镜节点里按镜头生成视频节点",
+    };
+  }
+  if (toNode.k === "shotset" && fromNode.k !== "story") {
+    return {
+      ok: false,
+      reason: "分镜节点只接收创作台的连线：素材请在镜头行的素材声明里引用",
+    };
+  }
+  if (fromNode.k === "story" && toNode.k === "shotset") return { ok: true, reason: "" };
+  if (!canConnect(board, fromNode, toNode)) {
+    return { ok: false, reason: "节点不兼容或连接会形成回路" };
+  }
+  return { ok: true, reason: "" };
 }
 
 export function toggleConnection(board, fromId, toId) {

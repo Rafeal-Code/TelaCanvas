@@ -18,6 +18,7 @@ if __package__ in (None, ""):
     if _repo_root not in sys.path:
         sys.path.insert(0, _repo_root)
 
+from backend.asset_lifecycle import AssetCopyError, AssetLifecycle, IllegalTransition
 from backend.canvas_backups import CanvasBackups
 from backend.defect_inspector import DefectInspector
 from backend.engine_adapters import (
@@ -120,6 +121,7 @@ class CanvasHost:
         scene_exporter: SceneExporter | None = None,
         receipts: JobReceipts | None = None,
         backups: CanvasBackups | None = None,
+        assets: AssetLifecycle | None = None,
         comfy_url: str = "http://127.0.0.1:8191",
         mie_url: str = "http://127.0.0.1:17870",
         expected_host: str | None = "127.0.0.1:17888",
@@ -171,6 +173,7 @@ class CanvasHost:
         )
         self.receipts = receipts or JobReceipts(self.here / ".job-receipts.sqlite3")
         self.backups = backups or CanvasBackups(self.here / ".canvas-backups")
+        self.assets = assets or AssetLifecycle(self.here, self.workspace)
         self.expected_host = expected_host
         self.native_host = native_host
         self.book_path = self.here / "托管工作手册.md"
@@ -555,6 +558,49 @@ class CanvasHost:
                 return web.json_response(
                     await asyncio.to_thread(self.workspace.production_catalog)
                 )
+            if sub in ("/temp", "/temp/keep", "/temp/lease"):
+                if sub == "/temp" and request.method == "GET":
+                    items = await asyncio.to_thread(
+                        self.assets.snapshot,
+                        kind=request.query.get("kind") or None,
+                        state=request.query.get("state") or None,
+                    )
+                    counts = await asyncio.to_thread(self.assets.counts)
+                    return web.json_response({"items": items, "counts": counts})
+                if request.method != "POST":
+                    raise ValueError("无效操作")
+                payload = await request.json()
+                if not isinstance(payload, dict):
+                    raise ValueError("请求体必须为 JSON 对象")
+                action = {"": "", "/keep": "keep", "/lease": "lease"}.get(sub[len("/temp") :])
+                action = action or str(payload.get("action") or "")
+                if action == "keep":
+                    record = await asyncio.to_thread(
+                        self.assets.keep,
+                        str(payload.get("assetId") or ""),
+                        str(payload.get("targetDir") or ""),
+                    )
+                    return web.json_response(
+                        {
+                            "ok": True,
+                            "state": record["state"],
+                            "item": await asyncio.to_thread(self.assets.get, record["id"]),
+                        }
+                    )
+                if action == "lease":
+                    ids = payload.get("assetIds")
+                    if not isinstance(ids, list):
+                        ids = [payload.get("assetId")] if payload.get("assetId") else []
+                    items = await asyncio.to_thread(
+                        self.assets.lease,
+                        [str(item) for item in ids],
+                        board_id=str(payload.get("boardId") or ""),
+                        node_id=payload.get("nodeId"),
+                        shot_key=payload.get("shotKey"),
+                        release=bool(payload.get("release")),
+                    )
+                    return web.json_response({"ok": True, "items": items})
+                raise ValueError("未知临时素材操作")
             if sub == "/book":
                 text = self.book_path.read_text(encoding="utf-8-sig")
                 return web.json_response({"text": text})
@@ -584,6 +630,11 @@ class CanvasHost:
                 response.content_type = self.workspace.subtitle_content_type(subtitle)
                 response.charset = "utf-8"
                 return response
+            if sub.startswith("/trashfile/"):
+                trashed = await asyncio.to_thread(
+                    self.workspace.resolve_trash_file, sub[len("/trashfile/") :]
+                )
+                return web.FileResponse(trashed)
             if request.method != "POST":
                 raise ValueError("无效操作")
             payload = await request.json()
@@ -639,6 +690,20 @@ class CanvasHost:
             raise
         except ResourceNotFoundError as exc:
             raise web.HTTPNotFound(text=str(exc))
+        except IllegalTransition as exc:
+            return web.json_response({"detail": str(exc)}, status=409)
+        except AssetCopyError as exc:
+            # 复制或校验失败：记录已保持 keep_pending 并写明原因，错误必须回给调用方。
+            record = None
+            try:
+                record = await asyncio.to_thread(self.assets.get, str(payload.get("assetId") or ""))
+            except Exception:
+                record = None
+            return web.json_response(
+                {"detail": str(exc), "state": "keep_pending", "item": record}, status=500
+            )
+        except PathSecurityError as exc:
+            raise web.HTTPForbidden(text=str(exc))
         except (ValueError, OSError, subprocess.SubprocessError, ClientError, asyncio.TimeoutError) as exc:
             return web.json_response(
                 {"detail": str(exc) or "服务超时或格式错误"}, status=400
@@ -686,8 +751,18 @@ class CanvasHost:
             a[HTTP_CLIENT_KEY] = ClientSession(
                 timeout=ClientTimeout(total=120), trust_env=False
             )
+            # 启动对账是关闭清理的兜底：坏清单/丢失文件不能让宿主起不来。
+            try:
+                await asyncio.to_thread(self.assets.reconcile)
+            except Exception:
+                pass
 
         async def on_cleanup(a: web.Application) -> None:
+            # 关闭清理是 best effort：固定短超时，未完成项留给下次启动对账。
+            try:
+                await asyncio.wait_for(asyncio.to_thread(self.assets.sweep), timeout=5)
+            except Exception:
+                pass
             await self.seed.shutdown()
             client = a.get(HTTP_CLIENT_KEY)
             if client is not None:

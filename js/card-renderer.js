@@ -7,12 +7,17 @@ export function createCardRenderer(container, observer) {
     let restoreEditor;
     const next = new Map();
     const changed = [];
+    const scrolls = [];
     for (const node of nodes) {
       const html = htmlFor(node);
       const old = previous.get(node);
       if (old && old.html === html && old.element.parentNode === container) {
         next.set(node, old);
       } else {
+        // A resized work node scrolls its body; keep that position across the
+        // whole-card replacement that an edited note or status causes.
+        const body = old?.element?.querySelector(".workBody");
+        if (body) scrolls.push([node, body.scrollTop, body.scrollLeft]);
         // A first edit can change a summary ("已填"), replacing the whole card.
         // Match the original node object, not just its ID across different boards.
         if ((editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) &&
@@ -69,7 +74,17 @@ export function createCardRenderer(container, observer) {
       }
     }
     previous = next;
-    return { changed, restoreEditor };
+    // The caller re-applies node sizes after this render; restore then, once
+    // an is-sized node is actually a scroll container again.
+    const restoreScroll = () => {
+      for (const [node, top, left] of scrolls) {
+        const body = next.get(node)?.element?.querySelector(".workBody");
+        if (!body) continue;
+        body.scrollTop = top;
+        body.scrollLeft = left;
+      }
+    };
+    return { changed, restoreEditor, restoreScroll };
   };
 }
 

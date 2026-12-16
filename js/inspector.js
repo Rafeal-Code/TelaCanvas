@@ -1,6 +1,6 @@
 // Node inspector: unified parameter schema, grouping, formatting, layout adaptation, and editor panel controller.
 
-import { DEFAULT_VIDEO_SIZE_KEYS, fileTitle, isGen, isMie, isSpecial } from "./board-graph.js";
+import { DEFAULT_VIDEO_SIZE_KEYS, fileTitle, isGen, isMie } from "./board-graph.js";
 import { workflowValues } from "./workflows.js";
 import {
   currentTakeIndex,
@@ -301,6 +301,7 @@ export function createInspectorController(ports) {
     onClosePanel,
     getHistoryOpener,
     focusEl,
+    workflowSelect,
   } = ports;
 
   let inspectorView;
@@ -562,10 +563,7 @@ export function createInspectorController(ports) {
     show(
       isGen(n) ? "生成属性" : `${names[k]} · 细节`,
       (isGen(n)
-        ? `<label class="workflow">工作流<select data-change="switch-kind" data-node="${id}">${optionsHtml(
-            Object.fromEntries(Object.entries(names).slice(2).filter(([kind]) => !isSpecial(kind))),
-            k,
-          )}</select></label>`
+        ? `<label class="workflow">工作流<select data-change="workflow" data-node="${id}">${workflowSelect(n)}</select></label>`
         : "") +
         (isGen(n)
           ? editUIHtml(n, {

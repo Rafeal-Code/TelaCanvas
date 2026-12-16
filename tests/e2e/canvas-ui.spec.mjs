@@ -300,13 +300,16 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const titles = await page.$$eval("#cards article .titles", (list) =>
       list.map((x) => [x.querySelector("b").textContent.trim(), x.querySelector(".nodeType").textContent.trim()]),
     );
-    const has = (name, type) => titles.some(([title, kind]) => title.startsWith(name) && kind.includes(type));
-    ok(has("提示词", "PROMPT"), "提示词类型行");
-    ok(has("参考素材", "REFERENCE"), "参考素材类型行");
-    ok(has("Tela 视频", "GENERATE"), "Tela 视频类型行");
-    ok(has("SeedVR2 · 视频超分", "UPSCALE"), "SeedVR2 类型行");
-    ok(has("Mie 预览抽卡", "GENERATE"), "Mie 预览类型行");
-    ok(has("Mie 高清重建", "UPSCALE"), "Mie 高清类型行");
+    // 卡片标题现在带官方工作流后缀（如「Tela 视频（文生 / 单图）」），按前缀匹配。
+    const byName = Object.fromEntries(titles);
+    const typeOf = (prefix) =>
+      Object.entries(byName).find(([name]) => name.startsWith(prefix))?.[1] || "";
+    ok(typeOf("提示词")?.includes("PROMPT"), "提示词类型行");
+    ok(typeOf("参考素材")?.includes("REFERENCE"), "参考素材类型行");
+    ok(typeOf("Tela 视频")?.includes("GENERATE"), "Tela 视频类型行");
+    ok(typeOf("SeedVR2")?.includes("UPSCALE"), "SeedVR2 类型行");
+    ok(typeOf("Mie 预览抽卡")?.includes("GENERATE"), "Mie 预览类型行");
+    ok(typeOf("Mie 高清重建")?.includes("UPSCALE"), "Mie 高清类型行");
   });
 
   await caseRun("选中节点只有一个亮蓝主操作", async (page) => {
@@ -454,6 +457,39 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(linked, true, "新节点连到视频节点");
   });
 
+  await caseRun("新画布拒绝素材连入创作台，旧画布保留连线", async (page) => {
+    await page.evaluate(() => {
+      window.telaCanvas.getBoard().storyStrict = true;
+    });
+    const drag = async () => {
+      const port = await page.locator("#f1 .port.out").boundingBox();
+      const target = await page.locator("#story").boundingBox();
+      await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(target.x + target.width / 2, target.y + 60, { steps: 10 });
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+    };
+    await drag();
+    eq(await page.evaluate(() => window.telaCanvas.getNode("story").links.length), 0, "新画布拒绝连线");
+    ok((await page.locator("#toast").innerText()).includes("创作台只连分镜节点"), "提示明确原因");
+    await page.evaluate(() => {
+      window.telaCanvas.getBoard().storyStrict = false;
+      window.telaCanvas.draw();
+    });
+    await drag();
+    eq(
+      await page.evaluate(() => window.telaCanvas.getNode("story").links.includes("f1")),
+      true,
+      "旧画布仍允许素材连线",
+    );
+  }, {
+    nodes: [
+      { id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] },
+      { id: "f1", k: "file", x: 1000, y: 96, links: [], p: {}, path: "ref.png", url: TINY },
+    ],
+  });
+
   await caseRun("切换与新建画布", async (page) => {
     await page.locator("#boards").click();
     await page.locator('[data-action="create-board"][data-arg="video"]').click();
@@ -517,14 +553,16 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const v = await page.evaluate(() => {
       const nav = document.querySelector("nav");
       const box = nav.getBoundingClientRect();
-      const labels = [...nav.querySelectorAll(":scope > button")].map((b) => b.getBoundingClientRect().width);
+      // 多选才出现的按钮此刻是隐藏的，不计入可见按钮宽度。
+      const shown = [...nav.querySelectorAll(":scope > button")].filter((b) => !b.hidden);
+      const labels = shown.map((b) => b.getBoundingClientRect().width);
       return {
         side: nav.dataset.side,
         right: box.right,
         top: box.top,
         bottom: box.bottom,
         minW: Math.min(...labels),
-        count: nav.querySelectorAll(":scope > button").length,
+        count: shown.length,
       };
     });
     eq(v.side, "right", "切到右侧");
@@ -791,9 +829,17 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const draft = await page.locator("#draft").inputValue();
     ok(draft.startsWith("subject_definitions:") && draft.includes("<Subject 1>"), "生成六段草稿");
     await page.locator("#applyDraft").click();
+    await page.waitForFunction(
+      () => document.querySelector("#applyDraft")?.textContent === "已应用"
+        && window.telaCanvas.getNode("p1").text.startsWith("subject_definitions:"),
+    );
+    await page.locator('#writer [data-action="close-dialog"]').click();
     await page.waitForFunction(() => !document.querySelector("#writer")?.open);
     const text = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
     ok(text.startsWith("subject_definitions:") && text.includes("<Subject 1>"), "六段草稿已写回节点");
+  }, {
+    nodes: baseNodes().map((node) =>
+      node.id === "p1" ? { ...node, text: "雨夜，咖啡馆暖光下，她坐在窗边缓缓抬头。" } : node),
   });
 
   await caseRun("视频多参考目标可以使用六段结构模板", async (page) => {
@@ -913,7 +959,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await page.locator('[data-action="write-prompt"][data-node="p1"][data-method="write"]').click();
     await page.locator("#writer[open]").waitFor();
     await page.locator("#aiGo").click();
-    await page.waitForFunction(() => document.querySelector("#writeState")?.textContent.includes("已生成"));
+    await page.waitForFunction(() => document.querySelector("#draft")?.value.includes("studio portrait"));
     eq(call.args.mode, "image", "图片目标使用 image 模式");
     eq(call.method, "polish", "无参考图片时使用 polish 接口");
     eq(await page.evaluate(() => window.telaCanvas.getNode("p1").text), "old prompt", "应用前不改原文");
@@ -988,6 +1034,815 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(posts[1].remove, "https://example.com/hero", "移除对应网址来源");
     eq(await page.locator("#assets .asset .assetSource").count(), 0, "来源移除后素材卡片不变");
   });
+
+
+  const STORY_MD = `## 镜头 1
+- 时长：5 秒
+- 画幅：16:9
+- 分辨率：0.5
+- 模式：文生 / 单图
+- 状态：待生成
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S1
+
+雨夜车站，她回头看向镜头。
+
+## 镜头 2
+- 时长：4 秒
+- 画幅：9:16
+- 分辨率：0.5
+- 模式：文生 / 单图
+- 状态：待生成
+- 键：S2
+
+清晨天台，风把衣角吹起。`;
+
+  await caseRun("分镜表格与 MD 原文双向同步", async (page) => {
+    const table = page.locator("#story .shotTable");
+    await table.waitFor({ timeout: 5000 });
+    eq(await table.locator("thead th").count(), 9, "分镜表九列（含素材）");
+    eq(await table.locator("tbody tr").count(), 2, "两镜各一行");
+    const duration = table.locator('[data-prop="seconds"]').first();
+    eq(await duration.inputValue(), "5", "读入镜头时长");
+    await duration.fill("8");
+    await duration.blur();
+    await page.waitForTimeout(200);
+    ok(
+      await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("时长：8 秒")),
+      "表格改动写回 MD",
+    );
+    await table.locator('[data-prop="aspect"]').first().selectOption("9:16");
+    await page.waitForTimeout(200);
+    ok(
+      await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("画幅：9:16")),
+      "画幅写回 MD",
+    );
+
+    const materials = table.locator('[data-change="shot-material"]').first();
+    eq(await materials.inputValue(), "角色·林默｜必需｜参考｜1", "读入素材声明");
+    await materials.fill("场景·S1|必需|参考|1");
+    await materials.blur();
+    await page.waitForTimeout(200);
+    eq(await materials.inputValue(), "场景·S1｜必需｜参考｜1", "半角分隔符归一成全角");
+    ok(
+      await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("- 素材：场景·S1｜必需｜参考｜1")),
+      "素材声明写回 MD",
+    );
+
+    const cards = page.locator("#story .assetCardTable");
+    eq(await cards.locator("tbody tr").count(), 2, "素材卡两行");
+    eq((await cards.locator("tbody tr code").first().innerText()).trim(), "char.林默", "键由类型与名称派生");
+    const nameField = cards.locator('[data-field="name"]').first();
+    await nameField.fill("阿默");
+    await nameField.blur();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(() => window.telaCanvas.getNode("story").assets[0].key),
+      "char.阿默",
+      "改名重新派生键",
+    );
+    await page.locator("#story .shotMd > summary").click();
+    await page.locator('#story textarea[data-prop="md"]').fill("## 镜头 1\n- 时长：6 秒\n- 键：S1\n\n只留一镜。");
+    await page.waitForTimeout(200);
+    eq(await table.locator("tbody tr").count(), 1, "改写 MD 后表格就地同步");
+    eq(await table.locator('[data-prop="seconds"]').first().inputValue(), "6", "新时长进表格");
+  }, {
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      md: STORY_MD,
+      assets: [
+        {
+          key: "char.林默",
+          role: "角色",
+          name: "林默",
+          aliases: ["阿默"],
+          brief: "黑短发、深灰长风衣",
+          views: ["正", "侧"],
+          requirement: "必需",
+          generate: { kind: "image", prompt: "灰底三视图" },
+        },
+        {
+          key: "loc.s1",
+          role: "场景",
+          name: "S1 站台",
+          aliases: ["站台"],
+          brief: "顶灯冷白",
+          views: ["全景"],
+          requirement: "必需",
+          generate: null,
+        },
+      ],
+    }],
+  });
+
+  await caseRun("分镜节点一键生成视频节点，素材自动填充与缺失可见", async (page) => {
+    await page.locator("#story .shotTable").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .shotMiss").count(), 1, "分镜表标出缺失镜头");
+    ok((await page.locator("#story .shotMiss").innerText()).includes("黄铜钥匙"), "缺失写到镜头行");
+    const set = page.locator("#set");
+    ok((await set.locator(".setMissing").innerText()).includes("黄铜钥匙"), "分镜卡列出缺失清单");
+    await set.locator('[data-action="set-video-batch"]').click();
+    await page.waitForFunction(
+      () => window.telaCanvas.getBoard().nodes.filter((n) => n.sbFrom === "batch").length === 2,
+    );
+    const state = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      const v1 = nodes.find((n) => n.sbKey === "S1");
+      const v2 = nodes.find((n) => n.sbKey === "S2");
+      return {
+        texts: nodes.filter((n) => n.k === "text").length,
+        v1: {
+          id: v1.id,
+          shot: v1.shot,
+          links: v1.links.length,
+          seconds: v1.p.seconds,
+          aspect: v1.p.aspect,
+          mp: v1.p.mp,
+          sub: v1.p.video_submode,
+          refs: v1.materialRefs.length,
+          missing: v1.materialMissing.length,
+          title: document.getElementById(v1.id)?.querySelector(".title b")?.textContent,
+        },
+        v2: {
+          id: v2.id,
+          missing: v2.materialMissing.map((item) => item.name),
+          line: document.getElementById(v2.id)?.querySelector(".materialLine")?.textContent.trim() || "",
+        },
+        setMissing: document.querySelector("#set .setMissing")?.textContent || "",
+        manual: nodes.find((n) => n.id === "manual").sbKey,
+      };
+    });
+    eq(state.texts, 0, "默认不建提示词节点");
+    eq(state.v1.shot, "镜头 1", "节点记录镜号");
+    eq(state.v1.title, "镜头 1", "标题带镜号");
+    eq(state.v1.seconds, 6, "按时长创建");
+    eq(state.v1.aspect, "9:16", "按画幅创建");
+    eq(state.v1.mp, "0.98", "按分辨率创建");
+    eq(state.v1.sub, "multiref", "按生成模式创建");
+    eq(state.v1.links, 1, "自动填入参考素材");
+    eq(state.v1.refs, 1, "记录素材快照");
+    eq(state.v1.missing, 0, "命中素材不标缺失");
+    ok(state.v2.missing.includes("黄铜钥匙"), "缺失素材记在视频节点");
+    ok(state.v2.line.includes("缺 1"), "视频卡展示缺失清单");
+    ok(state.setMissing.includes("黄铜钥匙"), "生成后分镜卡仍显示缺失");
+    eq(state.manual, undefined, "手工节点不被标记");
+    eq(await page.locator("#cards article.video").count(), 3, "两个分镜视频加一个手工视频");
+    await set.locator('[data-action="set-video-batch"]').click();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(
+        () => window.telaCanvas.getBoard().nodes.filter((n) => n.sbFrom === "batch").length,
+      ),
+      2,
+      "重复执行只更新不重复建",
+    );
+  }, {
+    nodes: [
+      {
+        id: "story",
+        k: "story",
+        x: 40,
+        y: 96,
+        links: [],
+        p: {},
+        md: `## 镜头 1
+- 时长：6 秒
+- 画幅：9:16
+- 分辨率：0.98
+- 模式：多参合拍
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S1
+
+雨夜站台，林默回头。
+
+## 镜头 2
+- 时长：4 秒
+- 画幅：16:9
+- 分辨率：0.5
+- 模式：首尾帧
+- 素材：道具·黄铜钥匙｜必需｜参考｜1
+- 键：S2
+
+钥匙在掌心转动。`,
+        assets: [
+          { key: "char.林默", role: "角色", name: "林默", aliases: [], requirement: "必需", generate: null },
+          { key: "prop.黄铜钥匙", role: "道具", name: "黄铜钥匙", aliases: [], requirement: "必需", generate: null },
+        ],
+      },
+      {
+        id: "set",
+        k: "shotset",
+        x: 1000,
+        y: 96,
+        links: [],
+        p: {},
+        owner: "story",
+        createdBy: "storyboard",
+        portCount: 3,
+        ports: [],
+      },
+      { id: "ref-img", k: "file", x: 40, y: 760, links: [], p: {}, path: "ref.png", url: TINY, assetKey: "char.林默", assetName: "林默" },
+      { id: "ref-model", k: "file", x: 380, y: 760, links: [], p: {}, path: "key.blend", assetKey: "prop.黄铜钥匙" },
+      { id: "manual", k: "video", x: 1450, y: 760, links: [], p: { aspect: "16:9", mp: "0.5", seconds: 5 } },
+    ],
+  });
+
+  await caseRun("素材缺口扩源与生成节点复用", async (page) => {
+    await page.route("**/prod/temp", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: "tmp-lin",
+              kind: "image",
+              state: "temp",
+              name: "林默.png",
+              media: { path: "S:/MieTela/outputs/林默.png", ext: ".png", digest: "abc" },
+            },
+          ],
+          counts: {},
+        },
+      }),
+    );
+    await page.route("**/lib/roots", (route) => route.fulfill({ json: [] }));
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(
+      () => document.querySelectorAll("#story .materialGaps li").length === 1,
+      null,
+      { timeout: 8000 },
+    );
+    const gapText = await page.locator("#story .materialGaps").innerText();
+    ok(gapText.includes("黄铜钥匙"), "缺口汇总保留未命中素材");
+    ok(!gapText.includes("林默"), "临时素材命中后不再列为缺口");
+    ok(gapText.includes("镜头 2"), "缺口记录引用镜头");
+
+    await page.locator('#set [data-action="set-video-batch"]').click();
+    await page.waitForFunction(
+      () => window.telaCanvas.getBoard().nodes.filter((n) => n.sbFrom === "batch").length === 2,
+    );
+    const linked = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      const v1 = nodes.find((n) => n.sbKey === "S1");
+      const ref = nodes.find((n) => n.assetRef === "temp:tmp-lin");
+      return {
+        refs: v1.materialRefs.length,
+        links: v1.links.length,
+        hasRef: Boolean(ref),
+        readOnly: ref?.readOnly,
+        source: ref?.assetSource,
+        path: ref?.path,
+      };
+    });
+    eq(linked.refs, 1, "外部临时素材接入参考");
+    eq(linked.hasRef, true, "建立只读引用节点");
+    eq(linked.readOnly, true, "引用节点只读");
+    eq(linked.source, "temp", "引用节点记录来源");
+    eq(linked.path, "S:/MieTela/outputs/林默.png", "引用节点保留宿主路径");
+
+    await page.locator('#story [data-action="material-gap-all"]').click();
+    await page.waitForFunction(
+      () => window.telaCanvas.getBoard().nodes.some((n) => n.materialKey),
+    );
+    const made = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      return nodes
+        .filter((n) => n.materialKey)
+        .map((n) => ({
+          k: n.k,
+          key: n.materialKey,
+          assetKey: n.assetKey,
+          prompt: n.p.prompt,
+          createdBy: n.createdBy,
+        }));
+    });
+    eq(made.length, 1, "同一 assetKey 只建一个素材节点");
+    eq(made[0].k, "image", "按素材卡生成列建图片节点");
+    eq(made[0].assetKey, "prop.黄铜钥匙");
+    eq(made[0].prompt, "铜钥匙特写", "生成提示词来自素材卡");
+    await page.locator('#story [data-action="material-gap-all"]').click();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(
+        () => window.telaCanvas.getBoard().nodes.filter((n) => n.materialKey).length,
+      ),
+      1,
+      "重复生成复用素材节点",
+    );
+  }, {
+    nodes: [
+      {
+        id: "story",
+        k: "story",
+        x: 40,
+        y: 96,
+        links: [],
+        p: {},
+        md: `## 镜头 1
+- 时长：5 秒
+- 模式：多参合拍
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S1
+
+林默走进雨里。
+
+## 镜头 2
+- 时长：5 秒
+- 模式：多参合拍
+- 素材：道具·黄铜钥匙｜必需｜参考｜1
+- 键：S2
+
+钥匙在掌心转动。`,
+        assets: [
+          { key: "char.林默", role: "角色", name: "林默", aliases: [], requirement: "必需", generate: null },
+          {
+            key: "prop.黄铜钥匙",
+            role: "道具",
+            name: "黄铜钥匙",
+            aliases: [],
+            requirement: "必需",
+            generate: { kind: "image", prompt: "铜钥匙特写" },
+          },
+        ],
+      },
+      {
+        id: "set",
+        k: "shotset",
+        x: 1800,
+        y: 96,
+        links: [],
+        p: {},
+        owner: "story",
+        createdBy: "storyboard",
+        portCount: 3,
+        ports: [],
+      },
+    ],
+  });
+
+  await caseRun("节点选择器按工作流分组，插入即带预设", async (page) => {
+    const picker = page.locator("#nodePicker");
+    await page.locator('[data-action="menu"]').click();
+    await picker.locator('[data-action="picker-group"]').first().waitFor({ timeout: 5000 });
+    eq(await picker.locator('[data-action="insert-node"][data-arg="video"]').count(), 0, "视频不再单列入口");
+    eq(await picker.locator('[data-action="picker-group"][data-arg="video"]').count(), 1, "视频收进分组");
+    await picker.locator('[data-action="picker-group"][data-arg="video"]').click();
+    eq((await picker.locator(".pickerTitle").innerText()).trim(), "Tela 视频 · 选择工作流", "分组内显示标题");
+    eq(await picker.locator('[data-action="insert-node"]').count(), 7, "列出 7 个官方视频工作流");
+    await picker.locator('[data-action="picker-back"]').click();
+    eq(await picker.locator('[data-action="picker-group"][data-arg="video"]').count(), 1, "可返回一级列表");
+    await picker.locator('[data-action="picker-group"][data-arg="video"]').click();
+    await picker.locator('button[data-workflow="video/fl2va"]').click();
+    await page.waitForTimeout(300);
+    const added = await page.evaluate(() => {
+      const n = window.telaCanvas.getBoard().nodes.at(-1);
+      return {
+        id: n.id,
+        k: n.k,
+        mode: n.p.video_submode,
+        current: document.querySelector("#cards article.current")?.id === n.id,
+      };
+    });
+    eq(added.k, "video", "插入视频节点");
+    eq(added.mode, "fl2va", "按所选工作流预设参数");
+    eq(added.current, true, "插入后选中新节点");
+    await page.locator(`[id="${added.id}"] [data-action=details]`).click();
+    const select = page.locator('aside select[data-change="workflow"]');
+    await select.waitFor({ timeout: 5000 });
+    eq(await select.inputValue(), "video/fl2va", "属性栏显示当前工作流");
+    await select.selectOption("video/extend");
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate((id) => window.telaCanvas.getNode(id).p.video_submode, added.id),
+      "extend",
+      "属性栏切换工作流",
+    );
+    ok((await page.locator(`[id="${added.id}"] .titles b`).innerText()).includes("视频续写"), "卡片标题跟随工作流");
+  });
+
+  await caseRun("Ctrl 多选后一次删除，撤销恢复", async (page) => {
+    const button = page.locator("#deleteSelected");
+    eq(await button.isHidden(), true, "未多选时不显示删除按钮");
+    const before = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    await page.keyboard.down("Control");
+    await page.locator("#s1 .title").click({ position: { x: 55, y: 12 } });
+    await page.locator("#h1 .title").click({ position: { x: 55, y: 12 } });
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(250);
+    eq(await button.isVisible(), true, "多选后出现删除按钮");
+    ok((await button.getAttribute("title")).includes("2 个节点"), "按钮说明删除数量");
+    await button.click();
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => ({
+      count: window.telaCanvas.getBoard().nodes.length,
+      gone: !window.telaCanvas.getNode("s1") && !window.telaCanvas.getNode("h1"),
+    }));
+    eq(after.count, before - 2, "一次删除两个节点");
+    eq(after.gone, true, "删除的正是所选节点");
+    await page.locator('nav [data-action="undo"]').click();
+    await page.waitForTimeout(300);
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), before, "撤销恢复节点");
+  });
+
+  await caseRun("服务灯按四项本地服务显示三态", async (page) => {
+    await page.locator("#health .dot").waitFor({ timeout: 5000 });
+    eq(
+      await page.evaluate(() => document.querySelector("#health .dot").classList.contains("partial")),
+      true,
+      "只连上一部分服务时为部分在线",
+    );
+    ok((await page.locator("#health").innerText()).includes("0.4.15-test"), "顶栏显示 Studio 版本");
+    await page.locator("#health").click();
+    await page.locator(".serviceCheck .svcDot").first().waitFor({ timeout: 5000 });
+    eq(await page.locator(".serviceCheck .svcDot").count(), 3, "每个本地服务一条状态灯");
+    eq(
+      await page.evaluate(() => document.querySelector("#mieState").closest("div").classList.contains("svc-offline")),
+      true,
+      "未连接的 Mie 标为离线",
+    );
+  });
+
+  await caseRun("生成卡提示词与结果空态分区不重叠，长标题不被截断", async (page) => {
+    const card = page.locator("#pic");
+    await card.waitFor({ timeout: 5000 });
+    eq(await card.locator(".composer .inlinePrompt").count(), 1, "提示词在 composer 内");
+    eq(await card.locator(".composer .emptyRow").count(), 1, "结果占位在 composer 内");
+    const layout = await card.evaluate((el) => {
+      const box = (node) => node.getBoundingClientRect();
+      const prompt = el.querySelector(".composer .inlinePrompt");
+      const row = el.querySelector(".composer .emptyRow");
+      const composer = el.querySelector(".composer");
+      const title = el.querySelector(".titles b");
+      return {
+        direction: getComputedStyle(composer).flexDirection,
+        overlap: box(prompt).bottom > box(row).top + 0.5,
+        rowInside: box(row).bottom <= box(composer).bottom + 1,
+        lines: Math.round(box(title).height / parseFloat(getComputedStyle(title).lineHeight)),
+        clipped: title.scrollHeight > title.clientHeight + 1,
+        text: title.textContent.trim(),
+      };
+    });
+    eq(layout.direction, "column", "提示词与结果占位上下排列");
+    eq(layout.overlap, false, "提示词不压进结果区");
+    eq(layout.rowInside, true, "导入参考仍完整落在卡片内");
+    eq(layout.text, "Tela 图片（局部重绘 / FaceFix）", "标题显示完整工作流名");
+    ok(layout.lines <= 2, "完整标题最多两行");
+    eq(layout.clipped, false, "标题不再被省略号截断");
+
+    await card.locator(".composer .inlinePrompt").fill(
+      "1) 霓虹雨夜，镜头缓慢推进。/ 2) 角色回头，发梢滴水。/ 3) 远处列车驶过，灯光扫过玻璃。".repeat(3),
+    );
+    await page.waitForTimeout(200);
+    const edited = await card.evaluate((el) => {
+      const box = (node) => node.getBoundingClientRect();
+      const prompt = el.querySelector(".composer .inlinePrompt");
+      const composer = el.querySelector(".composer");
+      return {
+        overlap: box(prompt).bottom > box(el.querySelector(".composer .emptyRow")).top + 0.5,
+        inside: box(prompt).bottom <= box(composer).bottom + 1,
+        scrolls: prompt.scrollHeight > prompt.clientHeight,
+      };
+    });
+    eq(edited.overlap, false, "长提示词编辑时仍不重叠");
+    eq(edited.inside, true, "提示词留在自己的分区里");
+    eq(edited.scrolls, true, "超长提示词在分区内滚动");
+  }, { nodes: [{ id: "pic", k: "image", x: 80, y: 120, links: [], p: { image_submode: "inpaint", aspect: "16:9", megapixels: 4 } }] });
+
+  await caseRun("AI 创作卡把托管与场景按钮并进底部主操作行", async (page) => {
+    await page.locator("#story").waitFor({ timeout: 5000 });
+    const row = await page.evaluate(() => {
+      const card = document.getElementById("story");
+      const flow = card.querySelector(".prepFlow");
+      const buttons = [...flow.querySelectorAll("button")];
+      const tops = buttons.map((button) => Math.round(button.getBoundingClientRect().top));
+      return {
+        labels: buttons.map((button) => button.textContent.trim()),
+        sameRow: Math.max(...tops) - Math.min(...tops) <= 2,
+        auto: flow.querySelectorAll('[data-work="auto"]').length,
+        scene: flow.querySelectorAll('[data-work="scene"]').length,
+        wholeCardAuto: card.querySelectorAll('[data-work="auto"]').length,
+        wholeCardScene: card.querySelectorAll('[data-work="scene"]').length,
+        audit: [...card.querySelectorAll("details > summary")].some((s) => s.textContent.includes("托管与审核")),
+        gates: card.querySelectorAll('details [data-change="node-bool"][data-prop="shotGate"]').length,
+      };
+    });
+    ok(row.labels.includes("启动托管") && row.labels.includes("搭建场景"), "托管与场景在底部主操作行");
+    eq(row.labels[0], "生成分镜", "分镜操作仍在最前");
+    eq(row.labels[1], "生成分镜节点", "第二个仍是分镜节点");
+    ok(row.labels[2].startsWith("一致性检查"), "第三个仍是一致性检查");
+    eq(row.sameRow, true, "五个按钮排在同一行");
+    ok(!row.labels.includes("批准并继续"), "未托管时不显示托管状态操作");
+    eq(row.auto, 1, "启动托管只有一个入口");
+    eq(row.scene, 1, "搭建场景只有一个入口");
+    eq(row.wholeCardAuto, 1, "卡内没有重复的启动托管");
+    eq(row.wholeCardScene, 1, "卡内没有重复的搭建场景");
+    eq(row.audit, true, "托管与审核折叠区保留");
+    eq(row.gates, 1, "审核开关仍在折叠区里");
+  }, {
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      md: STORY_MD,
+      assets: [
+        {
+          key: "char.林默",
+          role: "角色",
+          name: "林默",
+          aliases: ["阿默"],
+          brief: "黑短发、深灰长风衣",
+          views: ["正", "侧"],
+          requirement: "必需",
+          generate: { kind: "image", prompt: "灰底三视图" },
+        },
+        {
+          key: "loc.s1",
+          role: "场景",
+          name: "S1 站台",
+          aliases: ["站台"],
+          brief: "顶灯冷白",
+          views: ["全景"],
+          requirement: "必需",
+          generate: null,
+        },
+      ],
+    }],
+  });
+
+  await caseRun("提示词弹窗：两个页签一份草稿，扩写→结构化→应用不关窗", async (page) => {
+    await page.route("**/tools/config", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ base: "http://127.0.0.1:8181/v1", model: "local-test", hasKey: true }),
+      }),
+    );
+    await page.route("**/tools/write", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          prompt:
+            "雨夜，穿荧光雨衣的外卖员在楼下等客户开门，右手提着餐袋，左手按了两次门铃。\n补：陈设=单元门；光=暖黄门灯",
+        }),
+      }),
+    );
+
+    const card = page.locator("#wr");
+    await card.waitFor({ timeout: 5000 });
+    await card.locator('[data-action="write-prompt"][data-method="structure"]').click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.waitFor({ timeout: 5000 });
+
+    eq(await dialog.locator("#writerTabs button").count(), 2, "扩写与结构化在同一弹窗的两个页签");
+    const structureTab = dialog.locator('#writerTabs button[data-step="structure"]');
+    eq(await structureTab.getAttribute("aria-pressed"), "true", "六段结构入口直接落在结构化页签");
+    const draft = dialog.locator("#draft");
+    ok((await draft.inputValue()).includes("subject_definitions:"), "结构化页签预填六段草稿");
+
+    await dialog.locator("#applyDraft").click();
+    await page.waitForTimeout(200);
+    ok(await dialog.isVisible(), "应用后弹窗不关闭");
+    eq(await dialog.locator("#applyDraft").textContent(), "已应用", "应用后按钮标记已应用");
+    ok(
+      (await page.evaluate(() => window.telaCanvas.getNode("wr").text)).includes("subject_definitions:"),
+      "应用把六段草稿写回节点",
+    );
+
+    await dialog.locator('#writerTabs button[data-step="expand"]').click();
+    const kept = await draft.inputValue();
+    ok(kept.includes("subject_definitions:"), "切页签保留同一份草稿");
+
+    await draft.fill("雨夜，外卖员在楼下等客户开门");
+    await dialog.locator("#aiGo").click();
+    await page.waitForFunction(
+      () => document.querySelector("#draft")?.value.includes("荧光雨衣"),
+      null,
+      { timeout: 8000 },
+    );
+    ok((await draft.inputValue()).includes("补："), "扩写结果带上补充项");
+    const chain = dialog.locator("#writerChain");
+    ok(await chain.isVisible(), "扩写成功后出现「接着结构化」");
+
+    await chain.click();
+    eq(await structureTab.getAttribute("aria-pressed"), "true", "串联后切到结构化页签");
+    ok((await draft.inputValue()).includes("荧光雨衣"), "串联时草稿不丢");
+
+    const before = await page.evaluate(() => window.telaCanvas.getNode("wr").text);
+    await draft.fill("no camera movement, cinematic");
+    await dialog.locator("#applyDraft").click();
+    await page.waitForTimeout(200);
+    eq(await page.evaluate(() => window.telaCanvas.getNode("wr").text), before, "error 级问题阻断写回");
+    ok((await dialog.locator("#writerLint").textContent()).includes("阻断"), "阻断原因可见");
+  }, {
+    nodes: [
+      { id: "wr", k: "text", x: 60, y: 80, links: [], p: {}, text: "雨夜，外卖员在楼下等客户开门" },
+      { id: "wv", k: "video", x: 440, y: 80, links: ["wr"], p: {} },
+    ],
+  });
+
+  await caseRun("历史面板三视图与资产页分类筛选", async (page) => {
+    await page.route(base + "/prod/catalog", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], trash: [] }) }),
+    );
+    // P2 之前宿主没有 /prod/temp；视图必须降级到同结构的示例数据并标注。
+    await page.route(base + "/prod/temp", (route) =>
+      route.fulfill({ status: 404, contentType: "application/json", body: "{}" }),
+    );
+    await page.locator('header [data-action="history-panel"]').click();
+    const views = page.locator(".historyView .histViews");
+    await views.waitFor({ timeout: 5000 });
+    eq(await views.locator("button").count(), 3, "记录 / 资产 / 回收区三个视图");
+
+    await views.locator('[data-action="show-assets"]').click();
+    const bar = page.locator(".historyView .assetBar");
+    await bar.waitFor({ timeout: 5000 });
+    eq(await page.locator(".assetNotice").count(), 1, "未接 /prod/temp 时标注示例数据");
+    eq(await page.locator(".assetGroups button").count(), 4, "全部 + 建模 / 图像 / 视频");
+    const labels = await page.locator(".assetGroups button").allInnerTexts();
+    ok(
+      labels.some((t) => t.includes("建模 · 1")) &&
+        labels.some((t) => t.includes("图像 · 3")) &&
+        labels.some((t) => t.includes("视频 · 2")),
+      "分类计数：" + labels.join(" / "),
+    );
+    eq(await page.locator(".assetCard").count(), 2, "默认只看临时");
+    eq((await page.locator(".historyView h3").first().innerText()).trim(), "建模 · 1", "按分类分块");
+
+    await bar.locator("select").selectOption("");
+    await page.waitForTimeout(200);
+    eq(await page.locator(".assetCard").count(), 6, "全部状态 6 条");
+    await page.locator('.assetGroups button[data-arg="video"]').click();
+    await page.waitForTimeout(200);
+    eq(await page.locator(".assetCard").count(), 2, "视频分类 2 条");
+    const badges = await page.locator(".assetCard .assetBadge").allInnerTexts();
+    ok(badges.includes("5s") && badges.includes("124 帧"), "视频展示秒数与帧数");
+    ok(badges.includes("基础 928x544"), "超分版本显示基础尺寸");
+
+    await views.locator('[data-action="show-records"]').click();
+    await page.waitForSelector(".histBar", { timeout: 5000 });
+    eq(await page.locator(".histBar").count(), 1, "可回到记录视图");
+  }, { nodes: [] });
+
+  await caseRun("资产页读真实 /prod/temp，保留入库展示路径与摘要", async (page) => {
+    let kept = false;
+    const record = (over = {}) => ({
+      id: "tmp_keep01",
+      kind: "image",
+      state: "temp",
+      media: { path: "D:/tmp/img_a.png", ext: ".png", size: 2048, digest: "0123456789abcdef" },
+      job: { engine: "studio", state: "done" },
+      meta: { size: "1920x1080", aspect: "16:9", megapixels: "2mp", seed: 12 },
+      leases: [],
+      attempts: 0,
+      lastError: null,
+      ...over,
+    });
+    await page.route(base + "/prod/temp", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          items: [
+            record(),
+            record({
+              id: "tmp_fail01",
+              state: "delete_failed",
+              lastError: "关闭清理时文件被占用",
+              media: { path: "D:/tmp/img_b.png", size: 1024, digest: "fedcba9876543210" },
+            }),
+            record({
+              id: "tmp_pend01",
+              kind: "video",
+              state: "keep_pending",
+              lastError: "磁盘已满",
+              media: { path: "D:/tmp/clip.webm", size: 4096, digest: "aaaabbbbccccdddd" },
+            }),
+          ],
+          counts: { image: 2, video: 1, model: 0 },
+        }),
+      }),
+    );
+    await page.route(base + "/lib/roots", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify(["S:/lib"]) }),
+    );
+    await page.route(base + "/vault/tree*", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify(["shots", "refs"]) }),
+    );
+    await page.route(base + "/prod/temp/keep", (route) => {
+      kept = true;
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          ok: true,
+          state: "kept",
+          item: record({
+            state: "kept",
+            media: { path: "D:/tmp/img_a.png", size: 2048, digest: "0123456789abcdef" },
+            keep: { targetDir: "S:/lib/shots", mediaPath: "S:/lib/shots/img_a.png", digest: "0123456789abcdef" },
+          }),
+        }),
+      });
+    });
+
+    await page.locator('header [data-action="history-panel"]').click();
+    await page.locator('.histViews [data-action="show-assets"]').click();
+    await page.locator(".historyView .assetBar").waitFor({ timeout: 5000 });
+    eq(await page.locator(".assetNotice").count(), 0, "接口可用时不再标注示例数据");
+    eq(await page.locator(".assetCard").count(), 1, "默认只看临时状态");
+    await page.locator('.historyView select[data-change="asset-state"]').selectOption("");
+    await page.waitForTimeout(150);
+    eq(await page.locator(".assetCard").count(), 3, "全部状态三条");
+    const hints = await page.locator(".assetHint").allInnerTexts();
+    ok(hints.some((t) => t.includes("关闭清理时文件被占用")), "delete_failed 展示原因");
+    ok(hints.some((t) => t.includes("磁盘已满") && t.includes("重试保留")), "keep_pending 展示原因与下一步");
+
+    await page.locator('[data-action="keep-retry"][data-arg="tmp_fail01"]').click();
+    const dialog = page.locator("dialog#keep");
+    await dialog.waitFor({ timeout: 5000 });
+    await page.waitForFunction(() => document.querySelector("#keepRoot")?.options.length > 0);
+    await page.locator("#keepFolder").selectOption("shots");
+    eq(await page.locator("#keepPath").inputValue(), "S:/lib/shots", "目标路径按素材库根与子目录拼接");
+    await page.locator("#keepGo").click();
+    await page.waitForFunction(() => (document.querySelector("#keepState")?.textContent || "").includes("已保留"));
+    const state = await page.locator("#keepState").innerText();
+    ok(state.includes("S:/lib/shots/img_a.png"), "展示入库后的目标路径：" + state);
+    const tail = await page.locator("#keepTail").innerText();
+    ok(tail.includes("0123456789abcdef".slice(0, 16)), "展示 digest 摘要：" + tail);
+    eq(kept, true, "调用了一次 /prod/temp/keep");
+    await page.locator("dialog#keep [data-action='close-dialog']").click();
+    const keptCard = page.locator(".assetCard", { has: page.locator(".assetKept") }).first();
+    const keptText = await keptCard.locator(".assetKept").innerText();
+    ok(keptText.includes("S:/lib/shots/img_a.png"), "卡片展示入库后的目标路径：" + keptText);
+    ok(keptText.includes("摘要 0123456789ab"), "卡片展示 digest 摘要：" + keptText);
+    eq(await keptCard.locator(".assetHint").count(), 0, "已保留卡片不再重复提示");
+  }, { nodes: [] });
+
+  await caseRun("保留失败按 403/500 分别提示，500 后卡片落到待归档", async (page) => {
+    let calls = 0;
+    const item = (state, lastError = null) => ({
+      id: "tmp_keep02",
+      kind: "image",
+      state,
+      lastError,
+      media: { path: "D:/tmp/img_c.png", size: 512, digest: "abababababababab" },
+      job: { engine: "studio", state: "done" },
+      meta: null,
+      leases: [],
+      attempts: state === "keep_pending" ? 1 : 0,
+    });
+    await page.route(base + "/prod/temp", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ items: [calls === 0 ? item("temp") : item("keep_pending", "校验失败")] }),
+      }),
+    );
+    await page.route(base + "/lib/roots", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify(["S:/lib"]) }),
+    );
+    await page.route(base + "/vault/tree*", (route) =>
+      route.fulfill({ contentType: "application/json", body: "[]" }),
+    );
+    await page.route(base + "/prod/temp/keep", (route) => {
+      calls += 1;
+      if (calls === 1) {
+        route.fulfill({
+          status: 403,
+          contentType: "application/json",
+          body: JSON.stringify({ detail: "目标目录不在已接入的素材库内" }),
+        });
+        return;
+      }
+      route.fulfill({
+        status: 500,
+        contentType: "application/json",
+        body: JSON.stringify({ detail: "校验失败", state: "keep_pending" }),
+      });
+    });
+
+    await page.locator('header [data-action="history-panel"]').click();
+    await page.locator('.histViews [data-action="show-assets"]').click();
+    await page.locator(".assetCard").first().waitFor({ timeout: 5000 });
+    await page.locator('[data-action="keep-asset"]').first().click();
+    await page.waitForFunction(() => document.querySelector("#keepRoot")?.options.length > 0);
+    await page.locator("#keepGo").click();
+    await page.waitForFunction(() => (document.querySelector("#keepState")?.textContent || "").includes("403"));
+    ok((await page.locator("#keepState").innerText()).includes("不在已接入的素材库内"), "403 指向素材库目录问题");
+
+    await page.locator("#keepGo").click();
+    await page.waitForFunction(() => (document.querySelector("#keepState")?.textContent || "").includes("500"));
+    ok((await page.locator("#keepState").innerText()).includes("待归档"), "500 提示已落到待归档");
+    await page.locator("dialog#keep [data-action='close-dialog']").click();
+    // 记录已从 temp 移到 keep_pending，切到「全部状态」才能看到它。
+    await page.locator('.historyView select[data-change="asset-state"]').selectOption("");
+    await page.waitForTimeout(300);
+    const hint = await page.locator(".assetHint").first().innerText();
+    ok(hint.includes("校验失败") && hint.includes("重试保留"), "刷新后卡片展示原因与重试入口：" + hint);
+  }, { nodes: [] });
 
   await browser.close();
   return counts;

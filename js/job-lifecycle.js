@@ -345,6 +345,7 @@ export function jobFeedback(node) {
  * @property {() => boolean} isManagedLocked
  * @property {(board: any, nodeId: string) => boolean} isInActiveBatch
  * @property {(board: any, node: any) => boolean} onNodeCompleted
+ * @property {(board: any, node: any) => void} [onNodeSettled]
  * @property {(kind: string) => any} getAdapter
  * @property {(node: any, getNode: (id: string) => any) => string} validateUpstreamReady
  * @property {(node: any, studio?: any) => any} estimateLocalPressure
@@ -568,6 +569,7 @@ export function createJobController(ports) {
         n.failed = res.error || "生成失败";
         n.msg = "失败 · " + n.failed;
       }
+      ports.onNodeSettled?.(board, n);
       notifyJobResult(n, false, jobId);
       return;
     }
@@ -591,6 +593,7 @@ export function createJobController(ports) {
       n.failed = null;
       n.finishedAt = Date.now();
       n.msg = `已完成 · ${Math.round(res.elapsedSec || 0)} 秒`;
+      ports.onNodeSettled?.(board, n);
       if (board === ports.getCurrentBoard()) ports.draw();
       const children = board.nodes.filter(
         (x) => x.links.includes(n.id) && ["seedvr", "hd", "upscale"].includes(x.k),

@@ -117,10 +117,11 @@ export async function runTakeCompareSuite({ base, chromePath }) {
       await dialog.waitFor({ state: "detached" });
       eq(await opener.evaluate(b => document.activeElement === b), true, "Esc 释放预览并恢复焦点");
       await page.locator('#shot [data-action="details"]').click();
-      const flow = page.locator('[data-change="switch-kind"]');
-      await flow.selectOption("video");
+      // 属性栏的工作流下拉改用官方工作流令牌（group/workflow），不再按节点种类切换。
+      const flow = page.locator('[data-change="workflow"]');
+      await flow.selectOption("video/standard");
       eq(await opener.count(), 0, "切换工作流不混用版本");
-      await flow.selectOption("image");
+      await flow.selectOption("image/standard");
       eq((await node()).path, takes[1].path, "切回原工作流保留选片");
       eq(posts, 0, "选片与复用均不提交任务");
       eq(errors, [], "无脚本异常");

@@ -11,7 +11,9 @@ import {
   api,
   callTool,
   isLocalUrl,
+  libApi,
   prod,
+  vaultApi,
   visiblePoll,
 } from "./api.js";
 import {
@@ -42,12 +44,13 @@ import {
   imagesForNode,
   insertionPoint,
   pictureIndex,
-  isAllowedConnection,
+  connectionRule,
   isGen,
   isSpecial,
   normalizePromptTags,
   reorderPicture,
   repairLegacyBoard,
+  storyStrictOf,
   toggleConnection,
 } from "./board-graph.js";
 import {
@@ -55,8 +58,10 @@ import {
   PREP_TABS,
   SHOT_SECONDS,
   STORY_SKILL,
+  backfillMaterialNode,
   childrenOf,
   createShotNodes,
+  createShotVideoNodes,
   parseMarkdownImport,
   parseShots,
   placeShotPairs,
@@ -77,6 +82,60 @@ import {
   parseScenes,
   shotAnchorLine,
 } from "./consistency.js";
+import {
+  EXPAND_INSTRUCTION,
+  STRUCTURE_INSTRUCTION,
+  checkExpand,
+  parseExpand,
+} from "./prompts.js";
+import {
+  checkSixPart,
+  lintSlop,
+  promptEntities,
+  slopSummary,
+} from "./slop.js";
+import {
+  initialWriterFlow,
+  writerCanApply,
+  writerCanChain,
+  writerDirty,
+  writerEvent,
+} from "./writer-flow.js";
+import {
+  ASSET_CATEGORIES,
+  ASSET_ROLES,
+  ASSET_STATES,
+  ASSET_STATE_FILTERS,
+  assetBadges,
+  assetCategoryOf,
+  assetRecord,
+  buildMaterialIndex,
+  canKeepAsset,
+  countAssets,
+  demoAssets,
+  filterAssets,
+  formatBytes,
+  formatMaterials,
+  groupAssets,
+  keepErrorMessage,
+  keepHintOf,
+  keepSummaryOf,
+  leaseLabel,
+  materialUsesOf,
+  normalizeAssetCard,
+  resolveShotMaterials,
+  serializeAssetCards,
+  targetDirOf,
+} from "./materials.js";
+import {
+  ensureMaterialNode,
+  ensureReferenceNode,
+  libraryMaterialEntry,
+  materialGaps,
+  materialNodeOf,
+  mergeMaterialIndex,
+  tempMaterialEntry,
+} from "./material-gaps.js";
 import {
   SHOT_ASPECTS,
   SHOT_MODE_OPTIONS,
@@ -101,8 +160,11 @@ import {
   syncCollection,
 } from "./collection.js";
 import {
+  WORKFLOW_GROUPS,
+  workflowForKind,
   workflowForNode,
   workflowForRestore,
+  workflowGroup,
   workflowHint,
   workflowPayloadFields,
   workflowRestoreStripFields,
@@ -127,6 +189,7 @@ import {
   EngineStatusStore,
   estimateLocalPressure,
   getAdapter,
+  serviceLight,
   validateUpstreamReady,
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
@@ -152,7 +215,6 @@ import { createLibraryController, createProviderController } from "./panel-contr
 import { createSnapshotPanel } from "./snapshots.js";
 import { mountRecoveryUI } from "./board-recovery-ui.js";
 import { TAIL_FRAME_AT, addTailFrameAsset, findTailFrameAsset } from "./frame-assets.js";
-import { promptModeForTarget } from "./prompt-format.js";
 import {
   builtinTemplateCatalog,
   searchPromptTemplates,
@@ -569,9 +631,24 @@ function sizeCard(cardEl, n) {
       const minimum = measureMinimum(cardEl);
       if (minimum) cardEl.style.minWidth = minimum;
     }
-    cardEl.style.width = n.width + "px";
   }
-  if (n.height) cardEl.style.minHeight = n.height + "px";
+  applyNodeSize(cardEl, n);
+}
+
+function applyNodeSize(cardEl, n) {
+  if (!cardEl) return;
+  cardEl.style.width = n.width ? n.width + "px" : "";
+  // Work nodes (AI 创作, 分镜集合, 剪辑台, 场景) take an exact height and scroll
+  // their body; the other cards keep min-height so content can grow them.
+  const sized = Boolean(n.height) && cardEl.classList.contains("workNode");
+  cardEl.classList.toggle("is-sized", sized);
+  if (sized) {
+    cardEl.style.height = n.height + "px";
+    cardEl.style.minHeight = "";
+  } else {
+    cardEl.style.height = "";
+    cardEl.style.minHeight = n.height ? n.height + "px" : "";
+  }
 }
 
 function measureMinimum(cardEl) {
@@ -905,19 +982,71 @@ function positionPicker() {
   nodePicker.style.top = Math.max(gap, Math.min(top, innerHeight - nodePicker.offsetHeight - gap)) + "px";
 }
 
+// Workflow groups collapse into one picker entry: the group is the node kind,
+// its submenu picks which official workflow that node starts with.
+function pickerEntries() {
+  const anchors = new Map();
+  const covered = new Set();
+  for (const group of WORKFLOW_GROUPS) {
+    const anchor = group.kind || group.workflows[0]?.kind;
+    if (anchor) anchors.set(anchor, group);
+    for (const workflow of group.workflows) covered.add(workflow.kind);
+  }
+  const entries = [];
+  for (const kind of Object.keys(names)) {
+    const group = anchors.get(kind);
+    if (group) entries.push({ group: group.id });
+    else if (!covered.has(kind) && kind !== COLLECTION_KIND) entries.push({ kind });
+  }
+  return entries;
+}
+
+function renderNodePicker(groupId = null, focus = true) {
+  const group = groupId ? workflowGroup(groupId) : null;
+  if (group) {
+    nodePicker.innerHTML =
+      `<button class="pickerBack" data-action="picker-back" title="返回节点列表" aria-label="返回节点列表">${icon("arrow-left")}返回</button>` +
+      `<small class="pickerTitle">${esc(group.label)} · 选择工作流</small>` +
+      group.workflows
+        .map((workflow) =>
+          actionBtn("insert-node", workflow.title, glyph[workflow.kind] || "box", {
+            arg: workflow.kind,
+            workflow: `${group.id}/${workflow.id}`,
+          }),
+        )
+        .join("");
+  } else {
+    nodePicker.innerHTML = pickerEntries()
+      .map((entry) => {
+        if (entry.group) {
+          const item = workflowGroup(entry.group);
+          const anchor = item.kind || item.workflows[0]?.kind;
+          return actionBtn("picker-group", `${item.label} ›`, glyph[anchor] || "box", { arg: item.id });
+        }
+        return actionBtn("insert-node", names[entry.kind], glyph[entry.kind] || "box", { arg: entry.kind });
+      })
+      .join("");
+  }
+  icons();
+  if (focus) {
+    const first = nodePicker.querySelector("button");
+    if (first instanceof HTMLButtonElement) {
+      // 弹层打开时浏览器只认 autofocus，直接 focus 会被随后的弹层聚焦覆盖。
+      if (nodePicker.matches(":popover-open")) first.focus({ preventScroll: true });
+      else first.autofocus = true;
+    }
+  }
+  requestAnimationFrame(() => {
+    if (nodePicker.matches(":popover-open")) positionPicker();
+  });
+}
+
 nodePicker.addEventListener("beforetoggle", event => {
   if (event.newState !== "open") return;
   dismissChoices();
   togglePositions(false);
   // The storyboard collection is created by the split flow, not by hand.
-  nodePicker.innerHTML = Object.keys(names)
-    .filter((k) => k !== COLLECTION_KIND)
-    .map(k => actionBtn("insert-node", names[k], glyph[k] || "box", { arg: k })).join("");
-  icons();
-  nodePicker.firstElementChild.autofocus = true;
-  requestAnimationFrame(() => {
-    if (nodePicker.matches(":popover-open")) positionPicker();
-  });
+  renderNodePicker();
 });
 nodePicker.addEventListener("focusout", e => {
   if (e.relatedTarget && !nodePicker.contains(e.relatedTarget)) nodePicker.hidePopover();
@@ -1117,18 +1246,25 @@ function placeNearControl(n, pointer, source) {
   persistAndCheck();
 }
 
-function addNode(k, pointer) {
+function addNode(k, pointer, workflow = "") {
   if (k === "file") return pick();
   const B = store.current;
   snapshot();
   const a = get(selected);
+  const linkable =
+    a &&
+    (isGen({ k }) || k === "cut" || k === "story") &&
+    connectionRule(B, a, { k, links: [] }).ok;
   const n = createNode(
     k,
     a ? a.x + 470 : 100 - B.x / B.z,
     a ? a.y : 115 - B.y / B.z,
-    a && (isGen({ k }) || k === "cut" || k === "story") && isAllowedConnection(a, k) ? [a.id] : [],
+    linkable ? [a.id] : [],
     uid,
   );
+  const group = workflow ? workflowGroup(String(workflow).split("/")[0]) : null;
+  const picked = group?.workflows.find((item) => item.id === String(workflow).slice(group.id.length + 1));
+  if (group?.param && picked) n.p[group.param] = picked.value;
   while (B.nodes.some((m) => Math.abs(m.x - n.x) < 340 && Math.abs(m.y - n.y) < 215)) {
     n.y += 260;
   }
@@ -1140,20 +1276,28 @@ function addNode(k, pointer) {
   else fit();
 }
 
-function removeNode(id) {
-  const target = get(id);
-  if (!target) return;
-  if (target.batch) return toast("请先结束托管");
-  if (target.submissionId) return toast("请先核对任务提交结果");
-  if (target.job || target.busy) return toast("请先取消任务");
+function removeNodes(ids) {
+  const targets = [...new Set(ids)].map(get).filter(Boolean);
+  if (!targets.length) return;
+  targets.forEach((n) => clearValidation(n.id));
+  if (targets.some((n) => n.batch)) return toast("请先结束托管");
+  if (targets.some((n) => n.submissionId)) return toast("请先核对任务提交结果");
+  if (targets.some((n) => n.job || n.busy)) return toast("请先取消任务");
   snapshot();
-  store.current.nodes = store.current.nodes.filter((n) => n.id !== id);
+  const gone = new Set(targets.map((n) => n.id));
+  store.current.nodes = store.current.nodes.filter((n) => !gone.has(n.id));
   store.current.nodes.forEach((n) => {
-    n.links = n.links.filter((x) => x !== id);
+    n.links = n.links.filter((x) => !gone.has(x));
   });
-  if (panel.dataset.node === id && panel.classList.contains("editor")) panel.hidden = true;
+  if (gone.has(panel.dataset.node) && panel.classList.contains("editor")) panel.hidden = true;
+  if (selected && gone.has(selected)) selected = undefined;
+  for (const id of gone) marked.delete(id);
   store.notify("remove");
   draw();
+}
+
+function removeNode(id) {
+  removeNodes([id]);
 }
 
 function duplicateNode(id) {
@@ -1418,8 +1562,15 @@ function longPlanHtml(n, id) {
 }
 
 function storyAudit(n) {
+  const source = shotSource(n) || "";
+  // Meta lines like 「- 时长：4 秒」 must not count as shot prose, otherwise
+  // TOO_SHORT fires on shots that are actually fine.
+  const blocks = parseStoryboard(source);
+  const shots = blocks.length
+    ? blocks.map((shot) => ({ number: shot.number, text: shot.prompt }))
+    : parseShots(source);
   return auditShots({
-    shots: parseShots(shotSource(n) || ""),
+    shots,
     cast: parseCast(n.cast),
     scenes: parseScenes(n.scenes),
     sceneId: n.sceneId,
@@ -1577,9 +1728,16 @@ function shotRefsCell(n, index, shot) {
 
 function shotRowsHtml(n) {
   const id = n.id;
-  const rows = storyShots(n)
+  const shots = storyShots(n);
+  const cards = assetCardList(n);
+  const assets = materialIndex();
+  const rows = shots
     .map((shot, index) => {
       const label = `镜头 ${shot.number}`;
+      const missing = resolveShotMaterials(shot, { cards, index: assets }).missing;
+      const missNote = missing.length
+        ? `<small class="shotMiss" title="${esc(missing.map((m) => `${m.name}：${m.reason}`).join("；"))}">缺失 ${missing.length}：${esc(missing.map((m) => m.name).join("、"))}</small>`
+        : "";
       return `<tr>
       <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
       <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
@@ -1587,22 +1745,188 @@ function shotRowsHtml(n) {
       <td><input value="${esc(shot.resolution)}" aria-label="${label}分辨率" title="像素档位，如 0.5；或 960x544" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="resolution"></td>
       <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
       <td><textarea rows="3" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
+      <td><input class="shotMaterials" value="${esc(formatMaterials(shot.materials))}" placeholder="角色·林默｜必需｜参考" title="用「；」分隔多个素材：类型·名称｜必需性｜用途｜顺序" aria-label="${label}素材" data-change="shot-material" data-node="${id}" data-idx="${index}">${missNote}</td>
       <td>${shotRefsCell(n, index, shot)}</td>
       <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
     </tr>`;
     })
     .join("");
-  return rows || `<tr><td colspan="8" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
+  return rows || `<tr><td colspan="9" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
+}
+
+function assetCardList(n) {
+  return (Array.isArray(n.assets) ? n.assets : []).map(normalizeAssetCard);
+}
+
+// ---------- External material index (/prod/temp + media library) ----------
+
+const externalMaterial = { key: "", entries: [], loading: false, at: 0 };
+
+function materialIndex() {
+  return mergeMaterialIndex(buildMaterialIndex(store.current.nodes), externalMaterial.entries || []);
+}
+
+// Names worth searching: declaration names plus card names and aliases.
+function materialQueriesOf(story) {
+  const cards = assetCardList(story);
+  const names = new Set();
+  for (const shot of storyShots(story)) {
+    for (const use of materialUsesOf(shot)) {
+      if (use.name) names.add(use.name);
+      const card =
+        cards.find((c) => c.key === use.key) || cards.find((c) => c.name === use.name);
+      if (card?.name) names.add(card.name);
+      for (const alias of card?.aliases || []) names.add(alias);
+    }
+  }
+  return [...names].filter(Boolean).slice(0, 12);
+}
+
+function scheduleExternalMaterials(story) {
+  const queries = materialQueriesOf(story);
+  if (!queries.length || externalMaterial.loading) return;
+  const key = queries.join("|");
+  if (externalMaterial.key === key && Date.now() - externalMaterial.at < 60000) return;
+  externalMaterial.loading = true;
+  externalMaterial.key = key;
+  void (async () => {
+    let entries = [];
+    try {
+      entries = await loadExternalMaterials(queries);
+    } catch {
+      entries = [];
+    }
+    const seen = new Set(externalMaterial.entries.map((entry) => entry.assetId));
+    externalMaterial.entries = [
+      ...externalMaterial.entries,
+      ...entries.filter((entry) => !seen.has(entry.assetId)),
+    ];
+    externalMaterial.at = Date.now();
+    externalMaterial.loading = false;
+    draw();
+  })();
+}
+
+async function loadExternalMaterials(queries) {
+  const entries = [];
+  const seen = new Set();
+  try {
+    const data = await api("/prod/temp", undefined, "GET", fetch);
+    for (const item of data?.items || []) {
+      const entry = tempMaterialEntry(item);
+      if (entry && !seen.has(entry.assetId)) {
+        seen.add(entry.assetId);
+        entries.push(entry);
+      }
+    }
+  } catch {}
+  let roots = [];
+  try {
+    roots = await libApi("roots");
+  } catch {
+    roots = [];
+  }
+  for (const root of (Array.isArray(roots) ? roots : []).slice(0, 4)) {
+    for (const query of queries) {
+      const search = new URLSearchParams({ root, q: query });
+      try {
+        const data = await libApi("search?" + search.toString());
+        for (const item of data?.items || []) {
+          const entry = libraryMaterialEntry(item);
+          if (entry && !seen.has(entry.assetId)) {
+            seen.add(entry.assetId);
+            entries.push(entry);
+          }
+        }
+      } catch {}
+    }
+  }
+  return entries;
+}
+
+// 素材卡「生成」列: `图片：灰底三视图` / `建模：钥匙 .blend` / `视频：…`.
+function parseGenerateCell(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const hit = raw.match(/^(图片|建模|视频)\s*[：:]\s*(.*)$/);
+  if (!hit) return { kind: "image", prompt: raw, refKeys: [] };
+  const kind = hit[1] === "建模" ? "model3d" : hit[1] === "视频" ? "video" : "image";
+  return { kind, prompt: hit[2].trim(), refKeys: [] };
+}
+
+// 素材卡: defined once per story, referenced by key from each shot row.
+function assetCardsHtml(n) {
+  const cards = assetCardList(n);
+  const rows = cards
+    .map((card, i) => `<tr>
+      <td><code>${esc(card.key)}</code></td>
+      <td><select aria-label="素材类型" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="role">${optionsHtml(Object.fromEntries(ASSET_ROLES.map((role) => [role, role])), card.role)}</select></td>
+      <td><input value="${esc(card.name)}" placeholder="林默" aria-label="素材名称" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="name"></td>
+      <td><input value="${esc(card.aliases.join("、"))}" placeholder="别名" aria-label="素材别名" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="aliases"></td>
+      <td><input value="${esc(card.brief)}" placeholder="外形 / 光向 / 材质" aria-label="素材锚点" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="brief"></td>
+      <td><input value="${esc(card.views.join("、"))}" placeholder="正、侧" aria-label="建议视图" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="views"></td>
+      <td><select aria-label="默认必需性" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="requirement">${optionsHtml({ 必需: "必需", 可选: "可选" }, card.requirement)}</select></td>
+      <td><input value="${esc(card.generate ? `${card.generate.kind === "model3d" ? "建模" : card.generate.kind === "video" ? "视频" : "图片"}：${card.generate.prompt}` : "")}" placeholder="图片：灰底三视图…" aria-label="生成提示词" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="generate"></td>
+      <td><button title="移除素材卡" aria-label="移除素材卡" data-action="remove-asset-card" data-node="${n.id}" data-idx="${i}">${icon("x")}</button></td>
+    </tr>`)
+    .join("");
+  const unused = cards.length ? "" : `<tr><td colspan="9" class="shotEmpty">还没有素材卡。分镜行里的「素材」列可以直接写「角色·林默｜必需｜参考」，这张表用来集中维护外形锚点与生成提示词。</td></tr>`;
+  return `<div class="assetCardBlock"><div class="prepHeading"><strong>素材卡 · ${cards.length}</strong><div class="sp"></div>${actionBtn("add-asset-card", "添加素材", "plus", { node: n.id })}</div>
+    <div class="shotTableWrap"><table class="assetCardTable" aria-label="素材卡"><thead><tr><th>键</th><th>类型</th><th>名称</th><th>别名</th><th>锚点</th><th>视图</th><th>默认</th><th>生成</th><th></th></tr></thead><tbody>${rows || unused}</tbody></table></div>
+    <small>键由「类型·名称」派生（如 <code>char.林默</code>），分镜行的素材声明按这个键引用；改了名称会重新派生键，已绑定的节点需要在分镜行同步。素材卡暂存在画布节点里，Markdown 区块的迁移留到下一阶段。</small>
+    ${cards.length ? `<details class="assetCardsMd"><summary>素材卡 MD</summary><textarea readonly rows="4" aria-label="素材卡 MD">${esc(serializeAssetCards(cards))}</textarea></details>` : ""}</div>`;
 }
 
 function shotTableHtml(n) {
   const id = n.id;
+  const gaps = materialGaps(storyShots(n), {
+    cards: assetCardList(n),
+    index: materialIndex(),
+    nodes: store.current.nodes,
+    storyId: id,
+  });
+  scheduleExternalMaterials(n);
   return `<div class="shotTableWrap"><table class="shotTable" aria-label="分镜表">
-    <thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>分辨率</th><th>模式</th><th>提示词</th><th>参考</th><th>状态</th></tr></thead>
+    <thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>分辨率</th><th>模式</th><th>提示词</th><th>素材</th><th>参考</th><th>状态</th></tr></thead>
     <tbody>${shotRowsHtml(n)}</tbody>
   </table></div>
-  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 参考 / 状态 / 产物 / 键。画幅、分辨率与时长会直接写入下游视频节点，不用重复填。</small>
-  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>`;
+  ${materialGapSectionHtml(n, gaps)}
+  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 素材 / 参考 / 状态 / 产物 / 键。素材列写「类型·名称｜必需性｜用途｜顺序」，用「；」分隔多个。</small>
+  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>
+  ${assetCardsHtml(n)}`;
+}
+
+function materialGapSectionHtml(n, gaps) {
+  if (!gaps.length) return "";
+  const kindLabel = (gap) =>
+    gap.generate?.kind === "model3d"
+      ? "3D"
+      : gap.generate?.kind === "video"
+        ? "视频"
+        : "图片";
+  const rows = gaps
+    .map((gap) => {
+      const state = {
+        missing: "",
+        idle: gap.nodeKind === "scene" ? "节点待搭建" : "节点待生成",
+        running: "生成中",
+        failed: "上次失败",
+        ready: "已产出",
+      }[gap.nodeState];
+      const action =
+        gap.nodeState === "running"
+          ? '<span class="gapState">生成中…</span>'
+          : gap.canGenerate
+            ? `<button data-action="material-gap-gen" data-node="${n.id}" data-arg="${esc(gap.key)}">${gap.nodeState === "failed" ? "重试" : gap.nodeId ? "生成" : `建${kindLabel(gap)}节点`}</button>`
+            : gap.nodeKind === "scene" && gap.nodeState !== "missing"
+              ? `<button data-action="jump" data-node="${gap.nodeId}">定位节点</button>`
+              : `<span class="gapState">${gap.generate?.prompt ? "已产出" : "缺生成提示词"}</span>`;
+      return `<li><div><b>${esc(gap.role)}·${esc(gap.name)}</b><small>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")} · ${esc(state || gap.reasons[0] || "")}</small></div>${action}</li>`;
+    })
+    .join("");
+  return `<section class="materialGaps"><div class="prepHeading"><strong>待生成素材 · ${gaps.length}</strong><div class="sp"></div><button data-action="material-gap-all" data-node="${n.id}">全部生成</button></div>
+    <ul>${rows}</ul>
+    <small>按素材卡「生成」列建图片 / 建模 / 视频节点；同一 assetKey 只建一个节点，产出后自动回填镜头与视频节点。建模节点建好后在节点上搭建场景。</small></section>`;
 }
 
 function materialName(ref) {
@@ -1679,7 +2003,8 @@ function bindPortTarget(set, port, target) {
   target.sbKey = shot.key;
   const text = target.links.map(get).find((node) => node?.k === "text");
   if (!text) {
-    const node = createNode("text", target.x - 400, target.y, [story.id], uid);
+    const parent = storyStrictOf(store.current) ? [] : [story.id];
+    const node = createNode("text", target.x - 400, target.y, parent, uid);
     Object.assign(node, {
       text: shotNodeText(story, shot),
       shot: `镜头 ${shot.number}`,
@@ -1712,7 +2037,8 @@ function makePortPair(set, port, x, y) {
   const story = get(set.owner);
   const shot = port.item;
   if (!story || !shot) return null;
-  const text = createNode("text", x, y, [story.id], uid);
+  const parent = storyStrictOf(store.current) ? [] : [story.id];
+  const text = createNode("text", x, y, parent, uid);
   const video = createNode("video", x + 380, y, [text.id], uid);
   for (const node of [text, video]) {
     Object.assign(node, {
@@ -1740,14 +2066,26 @@ function collectionCardHtml(set) {
   const shots = storyShots(story);
   const ports = collectionPorts(set, shots);
   const picks = collectionPicks.get(set.id) || new Set();
+  const cards = assetCardList(story);
+  const assets = materialIndex();
+  const states = new Map(
+    shots.map((shot) => [shot.key, resolveShotMaterials(shot, { cards, index: assets })]),
+  );
+  const missingRows = shots.flatMap((shot) =>
+    (states.get(shot.key)?.missing || []).map((item) => ({ shot, item })),
+  );
   const list = shots
     .map((shot) => {
       const media = /^\d+(?:\.\d+)?$/.test(shot.resolution)
         ? `${shot.resolution} MP`
         : shot.resolution;
+      const missing = states.get(shot.key)?.missing || [];
+      const missNote = missing.length
+        ? `<small class="setMiss">缺 ${missing.length}：${esc(missing.map((m) => m.name).join("、"))}</small>`
+        : "";
       return `<div class="setShotRow">
       <input type="checkbox" ${picks.has(shot.key) ? "checked" : ""} aria-label="选择镜头 ${shot.number}" data-change="set-pick" data-node="${set.id}" data-key="${esc(shot.key)}">
-      <div class="setShotBody"><b>镜头 ${shot.number}</b>${shot.nodes.length ? '<span class="setBadge">已拆出</span>' : ""}<small>${shot.seconds} 秒 · ${esc(shot.aspect)} · ${esc(media)} · ${esc(SHOT_STATUS[shot.status])} · ${esc(SHOT_MODE_OPTIONS[shot.mode] || "")}</small><p>${esc(shot.prompt.slice(0, 120))}${shot.prompt.length > 120 ? "…" : ""}</p></div>
+      <div class="setShotBody"><b>镜头 ${shot.number}</b>${shot.nodes.length ? '<span class="setBadge">已拆出</span>' : ""}<small>${shot.seconds} 秒 · ${esc(shot.aspect)} · ${esc(media)} · ${esc(SHOT_STATUS[shot.status])} · ${esc(SHOT_MODE_OPTIONS[shot.mode] || "")}</small><p>${esc(shot.prompt.slice(0, 120))}${shot.prompt.length > 120 ? "…" : ""}</p>${missNote}</div>
       <button data-action="set-split" data-node="${set.id}" data-key="${esc(shot.key)}">拆出</button>
     </div>`;
     })
@@ -1779,9 +2117,10 @@ function collectionCardHtml(set) {
     <div class="workBtns"><button data-action="ports-make" data-node="${set.id}">一键生成并接入</button><button data-action="ports-sync" data-node="${set.id}">同步已连接</button></div>
     <small>输出口按镜头键绑定，不按顺序；改镜号或增删镜头后已连的线仍指向原镜头。手动拖端口或一键生成都会把时长、画幅、分辨率写进视频节点。</small></section>
     <section class="setShots"><div class="prepHeading"><strong>镜头 · ${shots.length}</strong><div class="sp"></div>
-      <button data-action="set-split-picked" data-node="${set.id}">拆出选中</button><button data-action="set-split-all" data-node="${set.id}">全部拆出</button></div>
+      <button data-action="set-video-batch" data-node="${set.id}">生成视频节点</button><button data-action="set-split-picked" data-node="${set.id}">拆出选中</button><button data-action="set-split-all" data-node="${set.id}">全部拆出</button></div>
       <div class="setShotList">${list || '<small class="shotEmpty">还没有分镜。先在上游创作节点生成分镜。</small>'}</div>
-      <small>拆出会按镜头键复用已有节点并更新提示词与媒体参数，只清理上一次由分镜创建、这次已不存在的节点。</small></section>`;
+      <small>「生成视频节点」一镜一个、不建提示词节点，按镜头键复用；「拆出」保留旧版提示词节点，两者都只清理自己创建且已不存在的节点。</small>
+      ${missingRows.length ? `<div class="setMissing"><strong>素材缺失 · ${missingRows.length}</strong><ul>${missingRows.map(({ shot, item }) => `<li>镜头 ${shot.number} · ${esc(item.role)}·${esc(item.name)}（${esc(item.requirement)}）· ${esc(item.reason)}</li>`).join("")}</ul><small>缺失不阻塞其它镜头；补齐素材后重新点「生成视频节点」即可更新参考。</small></div>` : ""}</section>`;
 }
 
 function prepWorkspaceHtml(n, b, area) {
@@ -1820,7 +2159,7 @@ function prepWorkspaceHtml(n, b, area) {
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
-    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}<div class="sp"></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${b("auto", "启动托管", "play")}${b("scene", "搭建场景", "box")}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
     <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
@@ -1876,8 +2215,18 @@ function workCardHtml(n, band, grip) {
   let body = "";
   if (n.k === "story") {
     const shots = childrenOf(n, get);
+    // Legacy boards keep their素材 wires; new boards start without them.
+    const legacyLinks = storyStrictOf(store.current)
+      ? []
+      : (n.links || []).filter((id) => {
+          const a = get(id);
+          return a && !isSpecial(a.k);
+        });
     body =
       prepWorkspaceHtml(n, b, area) +
+      (legacyLinks.length
+        ? `<div class="legacyNote" role="note">旧版素材连线 · ${legacyLinks.length} 条：本画布保留可用，但新画布不再允许把素材连进创作台；改用素材卡的 assetKey 引用即可。</div>`
+        : "") +
       `<details class="skillInfo"><summary>导演技能 · 剧本拆解　已启用</summary><pre>${esc(Object.values(STORY_SKILL).join("\n\n"))}</pre></details>` +
       `${n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""}
       <details ${shots.length || n.batch ? "open" : ""}><summary>托管与审核 · ${shots.length} 镜</summary>
@@ -1889,7 +2238,7 @@ function workCardHtml(n, band, grip) {
             `<div class="shotRow"><input type="checkbox" ${a.skip ? "" : "checked"} ${n.batch && !n.batch.selecting ? "disabled" : ""} data-change="shot-skip" data-node="${id}" data-shot="${a.id}">${actionBtn("jump", a.shot, "focus", { node: a.video })}${actionBtn("prioritize", "前移", "arrow-up", { node: id, idx: i })}${b("single", "单镜", "play", a.id)}</div>`,
         )
         .join("")}
-      </details><div class="workBtns">${b("auto", "启动托管", "play")}${n.batch ? b("continue", "批准并继续", "check") + b("end", "结束托管", "square") : ""}${b("scene", "搭建场景", "box")}</div>`;
+      </details>${n.batch ? `<div class="workBtns">${b("continue", "批准并继续", "check")}${b("end", "结束托管", "square")}</div>` : ""}`;
   } else if (n.k === COLLECTION_KIND) {
     body = collectionCardHtml(n);
   } else if (n.k === "scene") {
@@ -1903,7 +2252,79 @@ function workCardHtml(n, band, grip) {
   const titleExtra = n.k === COLLECTION_KIND
     ? `<span class="nodeRefs">${collectionShots(n).length} 镜 · ${n.ports?.length || n.portCount || 0} 口</span>`
     : "";
-  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}${grip}</article>`;
+  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}<div class="workBody">${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</div>${grip}</article>`;
+}
+
+// A node's workflow token names either an official workflow (group/id) or a
+// plain node kind that no workflow group owns.
+function nodeWorkflowToken(n) {
+  const group = workflowForKind(n?.k);
+  const workflow = workflowForNode(n);
+  if (!group || !workflow) return `node/${n?.k || ""}`;
+  return `${group.id}/${workflow.id}`;
+}
+
+// One dropdown covers every official workflow plus the remaining node kinds, so
+// switching 文生 / 首尾帧 / 多参合拍 never requires deleting the card.
+function workflowSelectHtml(n) {
+  const current = nodeWorkflowToken(n);
+  const covered = new Set();
+  for (const group of WORKFLOW_GROUPS) {
+    for (const workflow of group.workflows) covered.add(workflow.kind);
+  }
+  const groups = WORKFLOW_GROUPS.map((group) => {
+    const options = group.workflows
+      .map((workflow) => {
+        const value = `${group.id}/${workflow.id}`;
+        return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(workflow.title)}</option>`;
+      })
+      .join("");
+    return `<optgroup label="${esc(group.label)}">${options}</optgroup>`;
+  }).join("");
+  const leaves = Object.entries(names)
+    .slice(2)
+    .filter(([kind]) => !isSpecial(kind) && !covered.has(kind))
+    .map(([kind, label]) => {
+      const value = `node/${kind}`;
+      return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(label)}</option>`;
+    })
+    .join("");
+  return `${groups}${leaves ? `<optgroup label="其他节点">${leaves}</optgroup>` : ""}`;
+}
+
+function switchWorkflow(id, token) {
+  const raw = String(token || "");
+  const slash = raw.indexOf("/");
+  if (slash < 0) return;
+  const scope = raw.slice(0, slash);
+  const rest = raw.slice(slash + 1);
+  if (scope === "node") return switchKind(id, rest);
+  const group = workflowGroup(scope);
+  const workflow = group?.workflows.find((item) => item.id === rest);
+  if (!group || !workflow) return;
+  const kind = workflow.kind || group.kind;
+  const current = get(id);
+  if (!current) return;
+  clearValidation(id);
+  if (current.k !== kind) {
+    switchKind(id, kind);
+    const next = get(id);
+    if (!next) return;
+    if (group.param) {
+      next.p[group.param] = workflow.value;
+      store.notify("switch-kind");
+      draw();
+    }
+    if (panel.dataset.node === id) inspector.details(id);
+    return;
+  }
+  if (group.param && current.p[group.param] !== workflow.value) {
+    snapshot();
+    current.p[group.param] = workflow.value;
+    store.notify("switch-kind");
+    draw();
+  }
+  if (panel.dataset.node === id) inspector.details(id);
 }
 
 // Inline prompt state lives on the linked text node when there is one,
@@ -1932,8 +2353,7 @@ function markValidation(n, message, field = "") {
   toast(message);
 }
 
-function kindLabel(n) {
-  const p = n.p || {};
+function kindLabel(n) {  const p = n.p || {};
   if (n.k === "text") return "PROMPT";
   if (n.k === "file") {
     if (!n.path) return "REFERENCE";
@@ -1961,6 +2381,20 @@ function nodeTitle(text, type, id, menu, kind = menu, hint = "", extra = "") {
 
 function resizeGrip(n) {
   return `<button class="resizeHandle ${n.k === "text" ? "grip" : ""}" data-resize="1" aria-label="调整${esc(names[n.k])}节点大小" title="拖动调整宽高，双击恢复"><svg viewBox="0 0 16 16" width="16" height="16"><path d="M3 13L13 3M9 13L13 9" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg></button>`;
+}
+
+// Material snapshot of a batch-generated video: matched refs plus the misses
+// that need a human decision.
+function materialLineHtml(n) {
+  const refs = Array.isArray(n.materialRefs) ? n.materialRefs : [];
+  const missing = Array.isArray(n.materialMissing) ? n.materialMissing : [];
+  const stale = n.materialStale === true;
+  if (!refs.length && !missing.length && !stale) return "";
+  const reasons = missing.map((m) => `${m.name}：${m.reason}`).join("；");
+  const names = missing
+    .map((m) => `${m.name}${m.requirement === "可选" ? "（可选）" : ""}`)
+    .join("、");
+  return `<div class="materialLine${missing.length ? " missing" : ""}${stale ? " stale" : ""}">${stale ? '<span class="matStale">素材已更新 · 待同步</span>' : ""}<span>参考 ${refs.length}</span>${missing.length ? `<span class="matMissingText" title="${esc(reasons)}">缺 ${missing.length}：${esc(names)}</span>` : ""}</div>`;
 }
 
 function cardHtml(n, band, pictures) {
@@ -2018,7 +2452,7 @@ function cardHtml(n, band, pictures) {
             ["hd", "image", "video", "mie", "seedvr"].includes(k)
               ? { hd: "target_mp", image: "megapixels", seedvr: "resolution" }[k] || "mp"
               : "",
-          )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${chainHtml(n)}${foot}`;
+          )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${k === "video" ? materialLineHtml(n) : ""}${chainHtml(n)}${foot}`;
 
   const titleText = n.shot || workflowTitle(n) || names[k];
   return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}${issue ? " invalid" : ""}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k, workflowHint(n))}${body}${
@@ -2135,7 +2569,7 @@ function draw() {
   const band = readPref("grabMode") !== "title"
     ? '<div class="dragBand" title="拖动节点 · 右键打开菜单"></div>' : "";
   const pictures = pictureIndex(B);
-  const { changed, restoreEditor } = renderCards(B.nodes, (node) => cardHtml(node, band, pictures));
+  const { changed, restoreEditor, restoreScroll } = renderCards(B.nodes, (node) => cardHtml(node, band, pictures));
   for (const node of B.nodes) {
     if (node.k !== "text" && !isSpecial(node.k)) continue;
     const card = el(node);
@@ -2173,13 +2607,13 @@ function draw() {
     card.style.left = node.x + "px";
     card.style.top = node.y + "px";
     if (node.width && !card.style.minWidth) sizing.add(card);
-    card.style.width = node.width ? node.width + "px" : "";
-    card.style.minHeight = node.height ? node.height + "px" : "";
+    applyNodeSize(card, node);
     if (node.k === "scene") paintScene(node);
   }
   transform();
   icons();
   applyMinimums([...sizing]);
+  restoreScroll?.();
   for (const n of B.nodes) {
     if (!isGen(n)) continue;
     const cached = pressureCache.get(n);
@@ -2384,7 +2818,7 @@ function startResizeNode(e, grip) {
       moved = true;
     }
     n.width = Math.max(1, Math.round(width + (event.clientX - e.clientX) / z));
-    n.height = Math.max(1, Math.round(height + (event.clientY - e.clientY) / z));
+    n.height = Math.max(120, Math.round(height + (event.clientY - e.clientY) / z));
     sizeCard(cardEl, n);
     lines();
   };
@@ -2412,7 +2846,7 @@ view.addEventListener("wheel", (e) => {
     e.preventDefault();
     return;
   }
-  if (e.target.closest("textarea,select,.workNode details,.clipList,.timeline,.prepRefs")) return;
+  if (e.target.closest("textarea,select,.workNode details,.clipList,.timeline,.prepRefs,.is-sized .workBody")) return;
   e.preventDefault();
   const { x, y } = viewPoint(e);
   zoom(e.deltaY > 0 ? 0.91 : 1.1, x, y);
@@ -2426,14 +2860,18 @@ function dismissChoices() {
 function nodeMenu(e, source = null, reverse = false, port = "") {
   const x = e.clientX;
   const y = e.clientY;
-  const keys = Object.keys(names).filter(
-    (k) => k !== COLLECTION_KIND &&
-      (!source || (reverse ? isAllowedConnection({ k }, source.k) : isAllowedConnection(source, k))),
-  );
+  const allowed = (k) => {
+    if (!source) return true;
+    const candidate = { k, links: [] };
+    const [from, to] = reverse ? [candidate, source] : [source, candidate];
+    return connectionRule(store.current, from, to).ok;
+  };
+  const keys = Object.keys(names).filter((k) => k !== COLLECTION_KIND && allowed(k));
   pendingMenu = { ...boardPoint(viewPoint(e)), source, reverse, port };
-  choices.innerHTML =
-    `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>` +
-    keys.map((k) => actionBtn("place-node", names[k], glyph[k] || "box", { arg: k })).join("");
+  const head = `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>`;
+  choices.innerHTML = keys.length
+    ? head + keys.map((k) => actionBtn("place-node", names[k], glyph[k] || "box", { arg: k })).join("")
+    : head + '<small class="menuEmpty">这里没有可连接的节点类型</small>';
   choices.hidden = false;
   icons();
   choices.style.left = Math.max(8, Math.min(innerWidth - choices.offsetWidth - 8, x + 6)) + "px";
@@ -2447,8 +2885,15 @@ function placeNode(k) {
   dismissChoices();
   if (source && get(source.id) !== source) return;
   snapshot();
-  const n = createNode(k, x - (reverse ? 390 : 0), y - 40, source && !reverse ? [source.id] : [], uid);
-  if (source && reverse) source.links.push(n.id);
+  const linkable =
+    source &&
+    connectionRule(
+      B,
+      reverse ? { k, links: [] } : source,
+      reverse ? source : { k, links: [] },
+    ).ok;
+  const n = createNode(k, x - (reverse ? 390 : 0), y - 40, source && !reverse && linkable ? [source.id] : [], uid);
+  if (source && reverse && linkable) source.links.push(n.id);
   B.nodes.push(n);
   if (source && port && isCollection(source)) {
     const entry = collectionPorts(source, collectionShots(source)).find((p) => p.id === port);
@@ -2504,6 +2949,7 @@ const countMark = document.createElement("div");
 countMark.id = "selectionInfo";
 countMark.hidden = true;
 document.body.append(countMark);
+const deleteSelected = toolbar.querySelector("#deleteSelected");
 
 // Only the primary action needs a glyph. Move it with the selection instead
 // of cloning another SVG for every generation node in a large project.
@@ -2530,6 +2976,11 @@ function reflectSelection() {
   else if (!primary) runGlyph.remove();
   countMark.hidden = marked.size < 2;
   countMark.textContent = `已选 ${marked.size} 个节点　·　拖动顶部一起移动　·　Esc 取消`;
+  if (deleteSelected instanceof HTMLButtonElement) {
+    deleteSelected.hidden = marked.size < 2;
+    deleteSelected.title = marked.size > 1 ? `删除所选的 ${marked.size} 个节点` : "删除所选节点";
+    deleteSelected.setAttribute("aria-label", deleteSelected.title);
+  }
 
   // Copy, import and node creation can change the selection directly before draw().
   inspector.syncSelection(get(selected));
@@ -2729,12 +3180,13 @@ window.addEventListener("pointerup", (e) => {
     } else if (source && to && isCollection(source)) {
       const entry = collectionPorts(source, collectionShots(source)).find((p) => p.id === port);
       snapshot();
+      const rule = connectionRule(store.current, source, to);
       if (!entry?.item) {
         store.discardSnapshot();
         toast("请把线拖到输出口圆点上，并为该输出口选择镜头");
-      } else if (!isAllowedConnection(source, to.k)) {
+      } else if (!rule.ok) {
         store.discardSnapshot();
-        toast("输出口只能接到可接收提示词的生成节点");
+        toast(rule.reason || "输出口只能接到可接收提示词的生成节点");
       } else if (bindPortTarget(source, entry, to)) {
         syncCollection(source, collectionShots(source));
         clearValidation(to.id);
@@ -2746,7 +3198,8 @@ window.addEventListener("pointerup", (e) => {
     } else if (target) {
       const [a, b] = temp.reverse ? [target, temp.n] : [temp.n, target];
       snapshot();
-      if (toggleConnection(store.current, a.id, b.id)) {
+      const rule = connectionRule(store.current, a, b);
+      if (rule.ok && toggleConnection(store.current, a.id, b.id)) {
         clearValidation(b.id);
         if (!panel.hidden && panel.classList.contains("editor") && panel.dataset.node === b.id) {
           details(b.id);
@@ -2754,7 +3207,7 @@ window.addEventListener("pointerup", (e) => {
         store.notify("connect");
       } else {
         store.discardSnapshot();
-        toast("节点不兼容或连接会形成回路");
+        toast(rule.reason || "节点不兼容或连接会形成回路");
       }
     }
     temp = null;
@@ -2947,6 +3400,20 @@ const jobs = createJobController({
   isManagedLocked: () => Boolean(director.lock?.n?.batch),
   isInActiveBatch: (board, nodeId) => director.isNodeInActiveBatch(board, nodeId),
   onNodeCompleted: (board, node) => director.onNodeCompleted(board, node),
+  onNodeSettled: (board, node) => {
+    const story = node?.owner
+      ? board.nodes.find((item) => item.id === node.owner && item.k === "story")
+      : null;
+    const result = story && node.materialKey ? backfillMaterialNode(board, story, node) : null;
+    if (result && board === store.current && (result.updated || result.stale)) {
+      draw();
+      save();
+      if (result.stale) {
+        toast(`素材已产出 · 更新 ${result.updated} 个视频节点，${result.stale} 个已有产物待同步`);
+      }
+    }
+    void advanceMaterialQueue();
+  },
   getAdapter,
   validateUpstreamReady,
   estimateLocalPressure,
@@ -3288,7 +3755,7 @@ function preferences() {
     </div>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
-    <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.4.15。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
+    <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.5.0。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
   );
   preferencesDialog.setAttribute("aria-label", "全局设置");
   const tabs = preferencesDialog.querySelectorAll('[role="tab"]');
@@ -3438,84 +3905,186 @@ function writePrompt(id, method = "write") {
   const n = get(id);
   const targets = promptTargets(id);
   const pictures = pictureIndex(store.current);
+  let flow = initialWriterFlow({ step: method === "structure" ? "structure" : "expand" });
   const d = modalStart(
     "writer",
-    method === "write" ? "AI 扩写" : "六段结构化提示词",
+    "提示词 · 扩写与结构化",
     `<div class="row"><select id="writingTarget" data-glass-field>${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
     <button data-action="writer-model-settings">模型设置</button></div>
     <label id="writerInfo"></label>
+    <div class="prepTabs" id="writerTabs" role="group" aria-label="提示词步骤"><button data-step="expand" aria-pressed="true">扩写</button><button data-step="structure" aria-pressed="false">结构化</button></div>
     <textarea id="draft" rows="11"></textarea>
     <small id="writeState"></small>
-    <div class="row"><button id="aiGo">${method === "write" ? "开始扩写" : "AI 细化六段"}</button><button id="applyDraft" class="dark">应用到节点</button></div>`,
+    <div class="row"><button id="aiGo">开始扩写</button><button id="writerLocal" hidden>用本地模板</button><button id="writerChain" hidden>接着结构化 →</button><button id="applyDraft" class="dark">应用到节点</button></div>
+    <small id="writerLint" role="status"></small>`,
   );
   const draft = $("#draft");
   const state = $("#writeState");
+  const lintBox = $("#writerLint");
   const apply = $("#applyDraft");
   const go = $("#aiGo");
   const target = $("#writingTarget");
+  const local = $("#writerLocal");
+  const chain = $("#writerChain");
+  const tabs = $("#writerTabs");
 
-  function init() {
-    const pics = target.value ? imagesForNode(store.current, get(target.value)) : [];
-    draft.value =
-      method === "write"
-        ? n.text || ""
-        : buildSixPartDraft(normalizePromptTags(n.text || ""), pics.length);
-    state.textContent =
-      method === "write"
-        ? "原文保留到你点击应用。点击开始扩写会使用关联图片。"
-        : "已生成可编辑的本地模板，默认每张图对应一个主体。可直接应用或调用模型细化。";
+  const targetNode = () => get(target.value);
+  const pics = () => {
+    const t = targetNode();
+    return t ? imagesForNode(store.current, t) : [];
+  };
+  const localTemplate = (text = n.text || "") =>
+    buildSixPartDraft(normalizePromptTags(text), pics().length);
+
+  function issuesFor(text) {
+    if (!text.trim()) return [];
+    const list = lintSlop(text);
+    if (flow.step === "structure") {
+      const result = checkSixPart(text, { images: pics().length, entities: promptEntities(n.text || "") });
+      list.unshift(...result.issues.map((issue) => ({ ...issue, level: "error" })));
+    }
+    return list;
   }
-  target.addEventListener("change", init);
-  init();
+
+  function paintLint(list = issuesFor(flow.draft)) {
+    const { errors, warnings } = slopSummary(list);
+    const blocked = list.find((issue) => issue.level === "error");
+    lintBox.textContent = blocked
+      ? `阻断：${blocked.message}`
+      : warnings
+        ? `建议：${list.filter((issue) => issue.level === "warn").map((issue) => issue.message).join("；")}`
+        : "";
+    lintBox.dataset.level = blocked ? "error" : warnings ? "warn" : "";
+  }
+
+  function paint() {
+    for (const button of tabs.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.step === flow.step));
+    }
+    go.textContent = flow.step === "expand" ? "开始扩写" : "AI 细化六段";
+    local.hidden = flow.step !== "structure";
+    chain.hidden = !writerCanChain(flow);
+    apply.disabled = !writerCanApply(flow);
+    apply.textContent = flow.applied && !writerDirty(flow) ? "已应用" : "应用到节点";
+    if (draft.value !== flow.draft) draft.value = flow.draft;
+    state.textContent =
+      flow.notice ||
+      (flow.step === "expand"
+        ? "扩写只补可见信息：主体、动作、陈设、光、运动。先扩写再结构化，草稿会保留。"
+        : "六段键名与枚举保持英文，内容用中文。草稿为空时可用本地模板兜底。");
+    paintLint();
+  }
+
+  function switchStep(step) {
+    if (step === flow.step) return;
+    if (writerDirty(flow) && flow.draft.trim() && !confirm("当前草稿未应用，仍要切换吗？")) return;
+    flow = writerEvent(flow, { type: "tab", step });
+    if (step === "structure" && !flow.draft.trim()) flow = { ...flow, draft: localTemplate() };
+    paint();
+  }
+
+  tabs.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-step]");
+    if (button) switchStep(button.dataset.step);
+  });
+
+  target.addEventListener("change", () => {
+    if (writerDirty(flow) && flow.draft.trim() && !confirm("当前草稿未应用，仍要切换目标节点吗？")) return;
+    flow = initialWriterFlow({ step: flow.step });
+    flow = { ...flow, draft: flow.step === "structure" ? localTemplate() : n.text || "" };
+    paint();
+  });
+
+  draft.addEventListener("input", () => {
+    flow = writerEvent(flow, { type: "edit", draft: draft.value });
+    paint();
+  });
+
+  chain.addEventListener("click", () => {
+    flow = writerEvent(flow, { type: "chain" });
+    paint();
+  });
+
+  local.addEventListener("click", () => {
+    flow = writerEvent(flow, { type: "structure-done", draft: localTemplate(flow.draft || n.text || "") });
+    flow = { ...flow, notice: "已用本地模板打包，六段可继续手改或再让模型细化。" };
+    paint();
+  });
+
+  flow = { ...flow, draft: flow.step === "structure" ? localTemplate() : n.text || "" };
+  paint();
   $("#writerInfo").textContent = "读取模型设置中…";
   checkModel();
+
   apply.addEventListener("click", () => {
-    if (!draft.value.trim()) return;
+    const text = flow.draft.trim();
+    if (!text) return;
+    const blocking = issuesFor(text).filter((issue) => issue.level === "error");
+    if (blocking.length) {
+      state.textContent = `未通过校验：${blocking[0].message}`;
+      return;
+    }
+    const parsed = flow.step === "expand" ? parseExpand(text) : null;
+    const value = parsed?.prompt || text;
     snapshot();
-    n.text = draft.value.trim();
+    n.text = value;
     store.notify("apply-prompt");
     draw();
-    d.close();
+    flow = writerEvent(flow, { type: "apply" });
+    flow = { ...flow, notice: `已应用到节点${parsed?.added ? `，补充项：${parsed.added}` : ""}。可继续修改后再应用一次。` };
+    paint();
   });
+
   go.addEventListener("click", async () => {
-    const t = get(target.value);
-    const pics = t ? imagesForNode(store.current, t) : [];
-    const raw = normalizePromptTags(draft.value.trim());
-    if (!raw && !pics.length) {
+    const t = targetNode();
+    const refs = t ? imagesForNode(store.current, t) : [];
+    const raw = normalizePromptTags(flow.draft.trim());
+    if (!raw && !refs.length) {
       state.textContent = "请先输入描述或接入参考图";
       return;
     }
     go.disabled = apply.disabled = target.disabled = true;
+    const step = flow.step;
+    flow = writerEvent(flow, { type: step === "expand" ? "expand-start" : "structure-start" });
     try {
       const c = await callTool("config");
       const issue = modelIssue(c);
       if (issue) throw Error(issue + "，请打开模型设置");
       const cloud = !isLocalUrl(c.base);
-      const polish = t?.k === "swap" || !pics.length;
+      const polish = t?.k === "swap" || !refs.length;
       if (
         cloud &&
         !confirm(
-          `将把当前草稿和 ${polish ? 0 : pics.length} 张参考图发送到 ${new URL(c.base).host}，可能产生费用。继续吗？`,
+          `将把当前草稿和 ${polish ? 0 : refs.length} 张参考图发送到 ${new URL(c.base).host}，可能产生费用。继续吗？`,
         )
       ) {
+        flow = writerEvent(flow, { type: step === "expand" ? "expand-fail" : "structure-fail", notice: "已取消" });
         return;
       }
       state.textContent = "写词中，首次加载本地模型需要一些时间…";
-      const mode = method === "structure" ? "video_multiref" : promptModeForTarget(t, pics.length);
+      const mode =
+        step === "structure"
+          ? "video_multiref"
+          : t?.k === "image"
+            ? "image"
+            : t?.p.video_submode === "fl2va"
+              ? "video_fl2va"
+              : refs.length
+                ? "video_multiref"
+                : "video_standard";
+      const instruction = step === "expand" ? EXPAND_INSTRUCTION : STRUCTURE_INSTRUCTION;
+      const body = `${instruction}\n\n${raw}`;
       const args = polish
         ? {
-            mode: mode === "video_standard" ? "video_base" : mode,
+            mode: t?.k === "swap" ? "swap" : mode === "video_standard" ? "video_base" : mode,
             seconds: +t?.p.seconds || 5,
-            raw_text: raw,
+            raw_text: body,
           }
         : {
             mode,
             seconds: +t?.p.seconds || 5,
-            images: (await prepareMedia({ ref_images: pics.map((x) => x.path) })).ref_images,
-            user_text:
-              method === "structure"
-                ? "严格按以下六个字段返回完整提示词，保留全部英文标题和图像编号。\n" + raw
-                : raw,
+            images: (await prepareMedia({ ref_images: refs.map((x) => x.path) })).ref_images,
+            user_text: body,
           };
       const res = await callTool("write", {
         ...c,
@@ -3524,12 +4093,31 @@ function writePrompt(id, method = "write") {
         args,
       });
       if (!res.prompt) throw Error("模型未返回提示词");
-      draft.value = res.prompt;
-      state.textContent = "已生成，请检查后应用。";
+      const reply = String(res.prompt).trim();
+      if (step === "expand") {
+        const gate = checkExpand(raw, reply);
+        flow = writerEvent(flow, {
+          type: "expand-done",
+          draft: reply,
+          notice: gate.issues.find((issue) => issue.level === "warn")?.message || "已扩写，可继续修改或接着结构化。",
+        });
+      } else {
+        const result = checkSixPart(reply, { images: refs.length, entities: promptEntities(n.text || "") });
+        flow = writerEvent(flow, {
+          type: "structure-done",
+          draft: reply,
+          notice: result.ok ? "六段校验通过，可应用到节点。" : `六段校验：${result.issues[0].message}`,
+        });
+      }
     } catch (e) {
-      state.textContent = e.message;
+      flow = writerEvent(flow, {
+        type: step === "expand" ? "expand-fail" : "structure-fail",
+        notice: e.message,
+      });
     } finally {
-      go.disabled = apply.disabled = target.disabled = false;
+      go.disabled = false;
+      target.disabled = false;
+      paint();
     }
   });
 }
@@ -4042,6 +4630,7 @@ const inspector = createInspectorController({
   },
   getHistoryOpener: () => historyOpener,
   focusEl: (sel) => $(sel),
+  workflowSelect: (node) => workflowSelectHtml(node),
 });
 
 const {
@@ -4115,6 +4704,11 @@ const {
 let records = [];
 let deletedItems = [];
 let historyIssues = [];
+let historyPicked = new Set();
+let trashPicked = new Set();
+let historyRecycle = false;
+let historyBulkBusy = false;
+let historyBulkMessage = "";
 let historyOpener = $('header [data-action="history-panel"]');
 
 function showHistory(html) {
@@ -4190,6 +4784,9 @@ async function historyPanel(limit = 24, recycle = false) {
     records = data.records;
     deletedItems = data.trash;
     historyIssues = data.issues;
+    // A refresh rebuilds every row, so stale picks would point at other files.
+    historyPicked.clear();
+    trashPicked.clear();
     paintHistory(limit, recycle && deletedItems !== null);
   } catch (error) {
     if (signal.aborted || panel.hidden) return;
@@ -4201,15 +4798,223 @@ async function historyPanel(limit = 24, recycle = false) {
   }
 }
 
+// 历史面板只有三个视图：记录 / 资产 / 回收区；资产页是只读清单，不新增顶栏入口。
+function historyViewBar(view) {
+  const trash = deletedItems === null ? "" : ` ${deletedItems.length}`;
+  const tab = (action, label, pressed, extra = "") =>
+    `<button data-action="${action}" ${extra} aria-pressed="${pressed}">${label}</button>`;
+  return `<div class="histViews" role="group" aria-label="历史视图">${tab("show-records", "记录", view === "records")}${tab("show-assets", "资产", view === "assets")}${tab("toggle-recycle", `回收区${trash}`, view === "recycle", 'data-recycle="1"')}</div>`;
+}
+
+let assetRecords = [];
+let assetMocked = false;
+let assetCategory = "";
+let assetState = "temp";
+const assetBusy = new Set();
+
+async function assetsPanel() {
+  closeLib(false);
+  showHistory(`${historyViewBar("assets")}<p role="status">正在读取临时素材…</p>`);
+  try {
+    const data = await api("/prod/temp", undefined, "GET", fetch);
+    assetRecords = Array.isArray(data) ? data : (data?.items ?? []);
+    assetMocked = false;
+  } catch {
+    // 只有接口不可用时才退回示例数据，并在页面顶部标注。
+    assetRecords = demoAssets();
+    assetMocked = true;
+  }
+  paintAssets();
+}
+
+function assetCardHtml(record) {
+  const view = assetRecord(record);
+  const hint = keepHintOf(record);
+  const badges = assetBadges(record)
+    .map((badge) => `<span class="assetBadge">${esc(badge.label)}</span>`)
+    .join("");
+  const size = formatBytes(view.bytes);
+  const bytes = size ? `<span class="assetSize">${esc(size)}</span>` : "";
+  const lease = leaseLabel(view.leaseCount);
+  const keepable = canKeepAsset(record);
+  const busy = assetBusy.has(view.id);
+  const kept = view.state === "kept" && view.keep;
+  const keep = keepable
+    ? `<button data-action="${hint.action === "keep-retry" ? "keep-retry" : "keep-asset"}" data-arg="${esc(view.id)}" ${busy ? "disabled" : ""}>${busy ? "保留中…" : hint.action === "keep-retry" ? "重试保留" : "保留"}</button>`
+    : "";
+  const hintRow =
+    !kept && (hint.reason || hint.next)
+      ? `<div class="assetHint" data-tone="${esc(hint.tone)}">${hint.reason ? `<b>${esc(hint.reason)}</b>` : ""}${hint.next ? `<span>${esc(hint.next)}</span>` : ""}</div>`
+      : "";
+  const keptRow = kept
+    ? `<div class="assetKept" data-tone="ok"><b>${esc(view.keep.mediaPath || view.keep.targetDir || "已入库")}</b><span>摘要 ${esc((view.keep.digest || view.digest || "").slice(0, 12) || "—")}</span></div>`
+    : "";
+  return `<div class="assetCard" data-cat="${assetCategoryOf(record)}" data-state="${view.state}">
+      <div class="assetCardHead"><strong title="${esc(view.name)}">${esc(view.name)}</strong><span class="assetState" data-state="${view.state}">${esc(ASSET_STATES[view.state])}</span></div>
+      <small class="assetPath" title="${esc(view.path)}">${esc(view.path)}</small>
+      <div class="assetBadges">${badges || '<span class="assetBadge">无参数</span>'}${bytes}${lease ? `<span class="assetBadge">${esc(lease)}</span>` : ""}</div>
+      ${hintRow}${keptRow}
+      <div class="assetFoot"><span>${view.meta ? "含参数快照" : "无侧车"}</span><span>${esc(view.job?.engine || "")}</span>${keep}</div>
+    </div>`;
+}
+
+function paintAssets(category = assetCategory) {
+  assetCategory = category;
+  const counts = countAssets(assetRecords);
+  const shown = filterAssets(assetRecords, { category, state: assetState });
+  const groups = groupAssets(shown);
+  const tabs = Object.entries(ASSET_CATEGORIES)
+    .map(
+      ([key, label]) =>
+        `<button data-action="asset-category" data-arg="${key}" aria-pressed="${category === key}">${label} · ${counts[key]}</button>`,
+    )
+    .join("");
+  const bars = `<div class="assetBar"><div class="assetGroups" role="group" aria-label="素材分类"><button data-action="asset-category" data-arg="" aria-pressed="${category === ""}">全部 · ${assetRecords.length}</button>${tabs}</div>
+    <select aria-label="按状态筛选" data-change="asset-state">${optionsHtml(Object.fromEntries([["", "全部状态"], ...ASSET_STATE_FILTERS.map((s) => [s, ASSET_STATES[s]])]), assetState)}</select></div>`;
+  const body = category
+    ? `<div class="assetList">${shown.map(assetCardHtml).join("")}</div>`
+    : Object.entries(ASSET_CATEGORIES)
+        .map(([key, label]) => {
+          const rows = groups[key].map(assetCardHtml).join("");
+          return rows ? `<h3>${label} · ${groups[key].length}</h3><div class="assetList">${rows}</div>` : "";
+        })
+        .join("");
+  const notice = assetMocked
+    ? '<div class="assetNotice">本地服务没有返回 /prod/temp，以下为示例数据；接入后同一视图直接读真实清单。</div>'
+    : "";
+  const empty = `<div class="assetList"><p>没有符合条件的临时素材。${assetState ? "可以切到「全部状态」再看看。" : "生成完成后会出现在这里。"}</p></div>`;
+  showHistory(`${historyViewBar("assets")}${notice}${bars}<div class="historyActivity" role="status"></div>${body || empty}`);
+  panel.classList.remove("matrix");
+  syncHistoryActions();
+  icons();
+}
+
+/**
+ * 保留入库：目录选择复用 /lib/roots 与 /vault/tree，和后端一样只允许
+ * 素材库根目录内的绝对路径。
+ */
+function keepAsset(id) {
+  const record = assetRecords.find((item) => item.id === id);
+  if (!record) return;
+  const view = assetRecord(record);
+  const d = modalStart(
+    "keep",
+    `保留入库 · ${view.name}`,
+    `<label for="keepRoot">素材库目录</label>
+    <select id="keepRoot"><option value="">读取中…</option></select>
+    <label for="keepFolder">子目录</label>
+    <select id="keepFolder"><option value="">（根目录）</option></select>
+    <label for="keepPath">目标路径</label>
+    <input id="keepPath" readonly value="">
+    <small id="keepState"></small>
+    <div class="row"><button id="keepGo" class="dark" ${assetBusy.has(view.id) ? "disabled" : ""}>${assetBusy.has(view.id) ? "保留中…" : "开始保留"}</button></div>
+    <small id="keepTail"></small>`,
+  );
+  const rootSel = $("#keepRoot");
+  const folderSel = $("#keepFolder");
+  const pathBox = $("#keepPath");
+  const state = $("#keepState");
+  const tail = $("#keepTail");
+  const go = $("#keepGo");
+  const paintPath = () => {
+    pathBox.value = targetDirOf(rootSel.value, folderSel.value);
+  };
+  const loadFolders = async () => {
+    folderSel.innerHTML = '<option value="">（根目录）</option>';
+    paintPath();
+    if (!rootSel.value) return;
+    folderSel.disabled = true;
+    try {
+      const folders = await vaultApi(`tree?${new URLSearchParams({ root: rootSel.value })}`);
+      const list = (Array.isArray(folders) ? folders : []).sort((a, b) =>
+        a.localeCompare(b, "zh-CN", { numeric: true }),
+      );
+      folderSel.insertAdjacentHTML(
+        "beforeend",
+        list.map((folder) => `<option value="${esc(folder)}">${esc(folder)}</option>`).join(""),
+      );
+    } catch {
+      state.textContent = "读取子目录失败，可先保留到根目录，或稍后重试。";
+    } finally {
+      folderSel.disabled = false;
+    }
+  };
+  libApi("roots")
+    .then((list) => {
+      d.dataset.roots = String(list.length);
+      rootSel.innerHTML = (list || []).map((root) => `<option value="${esc(root)}">${esc(root)}</option>`).join("");
+      if (!list?.length) {
+        state.textContent = "还没有接入素材库目录，请先在素材库里接入一个目录。";
+        go.disabled = true;
+      }
+      paintPath();
+      return loadFolders();
+    })
+    .catch(() => {
+      state.textContent = "读取素材库目录失败，请确认画布服务仍在运行。";
+      go.disabled = true;
+    });
+  d.addEventListener("change", (event) => {
+    if (event.target === rootSel) {
+      loadFolders();
+    } else if (event.target === folderSel) {
+      paintPath();
+    }
+  });
+  go.addEventListener("click", async () => {
+    const targetDir = targetDirOf(rootSel.value, folderSel.value);
+    if (!targetDir) {
+      state.textContent = "请先选择素材库目录。";
+      return;
+    }
+    assetBusy.add(view.id);
+    go.disabled = true;
+    go.textContent = "保留中…";
+    state.textContent = `正在复制到 ${targetDir}…`;
+    try {
+      const res = await api("/prod/temp/keep", { assetId: view.id, targetDir }, "POST", fetch);
+      const summary = keepSummaryOf(res.item || {});
+      state.textContent = summary.targetPath
+        ? `已保留：${summary.targetPath}`
+        : "已保留到素材库。";
+      tail.textContent = summary.digest ? `摘要 ${summary.digest.slice(0, 16)}` : "";
+      const index = assetRecords.findIndex((item) => item.id === view.id);
+      if (index >= 0 && res.item) assetRecords[index] = res.item;
+      paintAssets();
+    } catch (e) {
+      state.textContent = keepErrorMessage(e.status, e.detail || e.message);
+      if (e.status === 500) {
+        // 复制失败时后端已落 keep_pending，刷新一次让卡片显示原因与下一步。
+        try {
+          const data = await api("/prod/temp", undefined, "GET", fetch);
+          assetRecords = Array.isArray(data) ? data : (data?.items ?? []);
+          paintAssets();
+        } catch {
+          assetRecords = assetRecords.map((item) => (item.id === view.id ? { ...item, state: "keep_pending", lastError: e.detail || e.message } : item));
+          paintAssets();
+        }
+      }
+    } finally {
+      assetBusy.delete(view.id);
+      go.disabled = false;
+      go.textContent = "开始保留";
+    }
+  });
+}
+
 function paintHistory(limit = 24, recycle = false) {
   historyLimit = limit;
+  // 没有回收区数据时不允许进入该视图，避免用一个空清单替换掉真实状态。
+  historyRecycle = recycle = recycle && deletedItems !== null;
   const oldScroll = panel.scrollTop;
   const grid = readPref("historyMode") === "grid";
   const group = readPref("historyGroup") || "day";
-  const toggle = deletedItems === null ? '<button disabled>回收区不可用</button>' :
-    actionBtn("toggle-recycle", recycle ? "返回" : `回收区 ${deletedItems.length}`, "archive", { recycle: recycle ? "" : "1" });
-  let html = recycle ? '<div class="histBack">' + toggle + '</div>' :
-    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${toggle}</div>`;
+  const bulk = `<div class="histBulk" hidden><span role="status"></span>${recycle
+    ? actionBtn("restore-selected", "恢复所选", "undo") + actionBtn("purge-selected", "永久删除", "trash-2")
+    : actionBtn("trash-selected", "移入回收区", "trash-2")}${actionBtn("clear-pick", "取消选择", "x")}</div>`;
+  const views = historyViewBar(recycle ? "recycle" : "records");
+  let html = views + (recycle ? "" :
+    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select></div>`) + bulk;
   if (!recycle) {
     html += '<div class="historyJobs"></div>';
     const message = historyIssues.length ? historyIssues.map(esc).join(" · ") :
@@ -4220,13 +5025,13 @@ function paintHistory(limit = 24, recycle = false) {
   html += '<div class="historyActivity" role="status"></div>';
   let prev = "";
   if (recycle) {
-    html +=
-      deletedItems
-        .map(
-          (r, i) =>
-            `<p>${esc(r.path.split(/[\\/]/).pop())}</p>${actionBtn("restore-asset", "恢复原文件", "undo", { idx: i })}`,
-        )
-        .join("") || "<p>回收区为空</p>";
+    html += deletedItems.map((r, i) => {
+      const name = r.name || String(r.path || "").split(/[\\/]/).pop();
+      const preview = r.url
+        ? mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')
+        : "";
+      return `<div class="trashItem take"><label class="historyPick" title="选择"><input type="checkbox" data-change="trash-pick" data-idx="${i}" ${trashPicked.has(r.id) ? "checked" : ""} aria-label="选择 ${esc(name)}"></label>${preview}<p>${esc(name)}</p><small title="${esc(r.path)}">${esc(r.path)}</small><div class="takeTools">${actionBtn("restore-asset", "恢复原文件", "undo", { idx: i })}<button title="永久删除" aria-label="永久删除" data-action="purge-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+    }).join("") || "<p>回收区为空</p>";
   } else {
     records.slice(0, limit).forEach((r, i) => {
       const d = new Date(dateOf(r));
@@ -4240,7 +5045,9 @@ function paintHistory(limit = 24, recycle = false) {
         html += `${prev ? "</div>" : ""}<h3>${key}</h3><div class="historyItems">`;
         prev = key;
       }
-      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+      const pickable = typeof r.path === "string" && r.path && deletedItems !== null;
+      const picked = historyPicked.has(historyKeyOf(r));
+      html += `<div class="take"><label class="historyPick" title="${pickable ? "选择" : "此记录没有可回收的原文件"}"><input type="checkbox" data-change="history-pick" data-idx="${i}" ${picked ? "checked" : ""} ${pickable ? "" : "disabled"} aria-label="选择 ${esc(r.label)}"></label>${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
     });
     if (prev) html += "</div>";
     if (records.length > limit) {
@@ -4248,9 +5055,10 @@ function paintHistory(limit = 24, recycle = false) {
     }
   }
   showHistory(html);
-  panel.querySelector(recycle ? ".histBack button" : ".histBar select").focus({ preventScroll: true });
+  panel.querySelector(recycle ? '.histViews button[aria-pressed="true"]' : ".histBar select").focus({ preventScroll: true });
   panel.classList.toggle("matrix", grid && !recycle);
   syncHistoryActions();
+  updateHistoryBulk();
   updateHistoryJobs();
   if (limit > 24) panel.scrollTop = oldScroll;
 }
@@ -4260,15 +5068,139 @@ const historyActions = createHistoryActions(syncHistoryActions);
 function syncHistoryActions() {
   const activity = panel.querySelector(".historyActivity");
   if (!activity || panel.hidden) return;
-  activity.textContent = historyActions.messages().join(" · ");
-  const tools = panel.querySelectorAll('[data-action="drop-asset"], [data-action="reuse-record"], [data-action="restore-asset"], [data-action="restore-take"]');
+  activity.textContent = historyBulkBusy ? historyBulkMessage : historyActions.messages().join(" · ");
+  const tools = panel.querySelectorAll('[data-action="drop-asset"], [data-action="reuse-record"], [data-action="restore-asset"], [data-action="purge-asset"], [data-action="restore-take"]');
   for (const button of tools) {
     if (!(button instanceof HTMLButtonElement)) continue;
     const { action, idx } = button.dataset;
-    const file = (action === "restore-asset" ? deletedItems : records)[idx];
-    button.disabled = historyActions.busy(file) ||
+    const file = (action === "restore-asset" || action === "purge-asset" ? deletedItems : records)[idx];
+    button.disabled = historyBulkBusy || !file || historyActions.busy(file) ||
       (action === "drop-asset" && (!file.path || deletedItems === null));
   }
+}
+
+function historyKeyOf(r) {
+  return historyPath(r?.path) || r?.url || "";
+}
+
+// Picks are keyed by path (records) or archive id (trash), so a repaint after
+// layout or group changes keeps the same rows selected.
+function updateHistoryBulk() {
+  const bar = panel.querySelector(".histBulk");
+  if (!bar) return;
+  if (historyRecycle) {
+    const valid = new Set(deletedItems.map(item => item.id));
+    for (const id of [...trashPicked]) if (!valid.has(id)) trashPicked.delete(id);
+  } else {
+    const valid = new Set(records.map(historyKeyOf).filter(Boolean));
+    for (const key of [...historyPicked]) if (!valid.has(key)) historyPicked.delete(key);
+  }
+  const count = historyRecycle ? trashPicked.size : historyPicked.size;
+  bar.hidden = count === 0;
+  const label = bar.querySelector("span");
+  if (label) label.textContent = `已选 ${count} 项`;
+  for (const button of bar.querySelectorAll("button")) {
+    if (button instanceof HTMLButtonElement) button.disabled = historyBulkBusy;
+  }
+}
+
+async function trashSelected() {
+  if (!isBoardWriter() || session.state.saveFailed) return toast("请在已保存最新修改的画布页中管理文件");
+  if (deletedItems === null || historyBulkBusy) return;
+  const picked = records.filter(r => historyPicked.has(historyKeyOf(r)));
+  if (!picked.length) return;
+  if (picked.some(r => typeof r.path !== "string" || !r.path)) {
+    return toast("所选包含没有原文件的记录");
+  }
+  if (picked.some(r => mediaPaths(store.db.boards).some(p => historyPath(p) === historyPath(r.path)))) {
+    return toast("所选文件仍被画布使用，请先移除对应节点或结果");
+  }
+  historyBulkBusy = true;
+  historyBulkMessage = "正在移入回收区…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", {
+      items: picked.map(r => ({ path: r.path, taskId: r.taskId || "", source: r.source || "" })),
+    });
+    const missing = Array.isArray(res?.missing) ? res.missing : [];
+    for (const item of missing) {
+      if (item?.source === "studio" && item.taskId) {
+        await api("/t/api/history/" + encodeURIComponent(item.taskId), undefined, "DELETE").catch(() => {});
+      }
+    }
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能移入回收区`);
+    historyPicked.clear();
+    trashPicked.clear();
+  } catch {
+    toast("暂时无法确认回收操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+  return historyPanel(historyLimit, false);
+}
+
+async function restoreSelected() {
+  if (historyBulkBusy) return;
+  const picked = deletedItems.filter(item => trashPicked.has(item.id));
+  if (!picked.length) return;
+  historyBulkBusy = true;
+  historyBulkMessage = "正在恢复所选…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", { restore: picked.map(item => item.id) });
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能恢复`);
+    trashPicked.clear();
+  } catch {
+    toast("暂时无法确认恢复操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+  return historyPanel(historyLimit, true);
+}
+
+// Purging is irreversible, so the archive row is the only way in and Studio's
+// own history row is deleted with it.
+async function purgeAssets(items) {
+  if (historyBulkBusy) return;
+  const picked = items.filter(Boolean);
+  if (!picked.length) return;
+  if (!confirm(`永久删除所选 ${picked.length} 项？回收区文件会被彻底移除，无法恢复。`)) return;
+  historyBulkBusy = true;
+  historyBulkMessage = "正在永久删除…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", { purge: picked.map(item => item.id) });
+    const purged = Array.isArray(res?.purged) ? res.purged : [];
+    for (const item of purged) {
+      if (item?.source === "studio" && item.taskId) {
+        await api("/t/api/history/" + encodeURIComponent(item.taskId), undefined, "DELETE").catch(() => {});
+      }
+    }
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能永久删除`);
+    for (const item of picked) trashPicked.delete(item.id);
+  } catch {
+    toast("暂时无法确认删除操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+  return historyPanel(historyLimit, true);
+}
+
+function purgeAsset(i) {
+  return purgeAssets([deletedItems[i]]);
+}
+
+function purgeSelected() {
+  return purgeAssets(deletedItems.filter(item => trashPicked.has(item.id)));
 }
 
 function restoreTake(i) {
@@ -4386,7 +5318,7 @@ async function moveHistoryAsset(payload) {
     toast("暂时无法确认回收操作，请核对文件");
   }
   if (panel.hidden || !panel.classList.contains("historyView")) return;
-  return historyPanel(historyLimit, !!panel.querySelector(".histBack"));
+  return historyPanel(historyLimit, historyRecycle);
 }
 
 const refreshAll = visiblePoll(async () => {
@@ -4396,9 +5328,13 @@ const refreshAll = visiblePoll(async () => {
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
   queuePressure(source !== pressureSource);
   pressureSource = source;
-  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
+  const light = serviceLight(statusStore.ports);
+  const healthEl = $("#health");
+  healthEl.innerHTML = `<span class="dot ${light}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
+  healthEl.classList.toggle("online", light === "online");
   renderCanvasHints();
-  return !health.ok || !studio.version;
+  // Keep the service lamp live: an outage after a healthy start must show too.
+  return true;
 }, 15000);
 
 async function syncServices() {
@@ -4427,11 +5363,25 @@ function paintServices() {
   const { studio, health } = statusStore;
   const describe = info => info?.ok === false ? "未连接" :
     info?.version || (info?.ok ? "已连接" : "未连接");
+  // One lamp per service: green when connected, red when the probe says offline.
+  const mark = (id, ok) => {
+    const row = $("#" + id)?.closest("div");
+    if (!row) return;
+    row.classList.toggle("svc-online", ok === true);
+    row.classList.toggle("svc-offline", ok === false);
+  };
   $("#studioState").textContent = describe(studio);
   $("#mieState").textContent = describe(health.engine);
   $("#comfyState").textContent = describe(health.comfy);
+  mark("studioState", studio?.ok === true || !!studio?.version);
+  mark("mieState", health.engine?.ok === true);
+  mark("comfyState", health.comfy?.ok === true);
   const warnings = $("#serviceWarnings");
-  warnings.textContent = health.warnings?.join("\n") || "";
+  const missingModels = health.warnings || [];
+  const connected = health.comfy?.ok && health.engine?.ok;
+  warnings.textContent = missingModels.length
+    ? `${connected ? "服务已连接 · 模型缺失（影响 Mie 高清重建）：" : "Mie 未就绪："}\n${missingModels.join("\n")}`
+    : "";
   warnings.hidden = !warnings.textContent;
 }
 
@@ -4439,7 +5389,7 @@ statusStore.subscribe(paintServices);
 
 function servicesPanel() {
   const service = (label, id, href) =>
-    `<div><dt><a target="_blank" rel="noopener" href="${href}">${label} ↗</a></dt><dd id="${id}"></dd></div>`;
+    `<div><dt><span class="svcDot" aria-hidden="true"></span><a target="_blank" rel="noopener" href="${href}">${label} ↗</a></dt><dd id="${id}"></dd></div>`;
   show(
     "本地服务",
     `<section class="serviceCheck">
@@ -4682,6 +5632,121 @@ function splitShotsOnCanvas(n, options = {}) {
   return summary;
 }
 
+// 分镜节点一键生成：一镜一个视频节点，不建提示词节点；重复执行只更新自己建的那批。
+function batchShotVideos(set, story) {
+  snapshot();
+  const refNodes = [];
+  const { created, summary } = createShotVideoNodes(store.current, story, get, uid, set, {
+    external: externalMaterial.entries,
+    ensureRef: (ref) => {
+      const node = ensureReferenceNode(store.current, ref, uid);
+      if (!refNodes.includes(node)) refNodes.push(node);
+      return node.id;
+    },
+  });
+  const width = el(set)?.offsetWidth || 560;
+  let y = set.y;
+  for (const video of created) {
+    const height = el(video)?.offsetHeight || 240;
+    const spot = freeSpot(set.x + width + 140, y, 380, height);
+    video.x = spot.x;
+    video.y = spot.y;
+    y = spot.y + height + 60;
+  }
+  if (refNodes.length) {
+    let x = story.x;
+    let refY = story.y + (el(story)?.offsetHeight || 700) + 80;
+    for (const node of refNodes) {
+      const spot = freeSpot(x, refY, 300, 220);
+      node.x = spot.x;
+      node.y = spot.y;
+      x = spot.x + 340;
+    }
+  }
+  syncCollection(set, storyShots(story));
+  store.notify("set-video-batch");
+  draw();
+  save();
+  return summary;
+}
+
+// ---------- Material gap generation queue ----------
+
+const materialQueue = [];
+let materialQueueRunning = false;
+
+function hasLiveJob() {
+  return store.current.nodes.some((node) => node.job || node.submissionId || node.busy);
+}
+
+async function advanceMaterialQueue() {
+  if (materialQueueRunning) return;
+  materialQueueRunning = true;
+  try {
+    while (materialQueue.length) {
+      if (hasLiveJob()) return;
+      const id = materialQueue.shift();
+      const node = get(id);
+      if (!node || node.completed || node.path) continue;
+      try {
+        await runNode(id, store.current, "");
+      } catch {
+        continue;
+      }
+      if (!node.job && !node.busy && !node.submissionId) continue;
+      return;
+    }
+  } finally {
+    materialQueueRunning = false;
+  }
+}
+
+async function generateMaterials(storyId, key, all) {
+  const story = get(storyId);
+  if (story?.k !== "story") return toast("来源创作台已删除");
+  const gaps = materialGaps(storyShots(story), {
+    cards: assetCardList(story),
+    index: materialIndex(),
+    nodes: store.current.nodes,
+    storyId: story.id,
+  });
+  const targets = all ? gaps : gaps.filter((gap) => gap.key === key);
+  const ready = targets.filter((gap) => gap.canGenerate);
+  const blocked = targets.length - ready.length;
+  if (!ready.length) {
+    return toast(blocked ? "这些素材暂时不能生成（缺生成提示词或正在生成）" : "没有待生成的素材");
+  }
+  snapshot();
+  const created = [];
+  for (const gap of ready) {
+    const { node, created: fresh } = ensureMaterialNode(store.current, story, gap, uid);
+    if (fresh) created.push(node);
+  }
+  if (created.length) {
+    let x = story.x;
+    const baseY = story.y + (el(story)?.offsetHeight || 700) + 80;
+    for (const node of created) {
+      const spot = freeSpot(x, baseY, 320, 240);
+      node.x = spot.x;
+      node.y = spot.y;
+      x = spot.x + 360;
+    }
+  }
+  store.notify("material-gen");
+  draw();
+  save();
+  let queued = 0;
+  for (const gap of ready) {
+    const node = materialNodeOf(store.current.nodes, story.id, gap.key);
+    if (!node || node.k === "scene") continue;
+    materialQueue.push(node.id);
+    queued += 1;
+  }
+  void advanceMaterialQueue();
+  const built = created.length ? `新建 ${created.length} 个节点` : "复用已有节点";
+  toast(`素材生成 · ${built}${queued ? ` · 排队 ${queued}` : ""}${blocked ? ` · 跳过 ${blocked}` : ""}`);
+}
+
 const director = new DirectorEngine({
   board: {
     getBoard: () => store.current,
@@ -4855,7 +5920,14 @@ document.addEventListener("click", (e) => {
       }
       if (!panel.hidden && !editorOpen()) closePanel();
       return addNode(arg, { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2,
-        docked: action === "insert-node" || toolbar.contains(btn) });
+        docked: action === "insert-node" || toolbar.contains(btn) }, btn.dataset.workflow || "");
+    }
+    case "picker-group": return renderNodePicker(String(arg));
+    case "picker-back": return renderNodePicker();
+    case "remove-selected": {
+      const ids = new Set(marked);
+      if (selected) ids.add(selected);
+      return removeNodes([...ids]);
     }
     case "undo": return undo();
     case "redo": return redo();
@@ -5018,12 +6090,42 @@ document.addEventListener("click", (e) => {
     case "jump-job": return jumpToJob(Number(arg), nodeId);
     case "reload-history": return historyPanel(historyLimit);
     case "toggle-recycle": return paintHistory(24, Boolean(recycle));
+    case "show-records": return paintHistory(historyLimit, false);
+    case "show-assets": return assetsPanel();
+    case "asset-category": return paintAssets(arg || "");
+    case "keep-asset":
+    case "keep-retry": return keepAsset(arg || "");
+    case "add-asset-card": {
+      const n = get(nodeId);
+      if (!n) return;
+      snapshot();
+      const cards = assetCardList(n);
+      cards.push(normalizeAssetCard({ role: "角色", name: `新素材${cards.length + 1}` }));
+      n.assets = cards;
+      save();
+      return draw();
+    }
+    case "remove-asset-card": {
+      const n = get(nodeId);
+      if (!n) return;
+      snapshot();
+      const cards = assetCardList(n);
+      cards.splice(Number(idx), 1);
+      n.assets = cards;
+      save();
+      return draw();
+    }
     case "more-history": return paintHistory(historyLimit + 24);
     case "reuse-record": return reuseRecord(Number(idx), false);
     case "reuse-prompt": return reuseRecord(Number(idx), true);
     case "restore-take": return restoreTake(Number(idx));
     case "drop-asset": return dropAsset(Number(idx));
     case "restore-asset": return restoreAsset(Number(idx));
+    case "purge-asset": return purgeAsset(Number(idx));
+    case "trash-selected": return trashSelected();
+    case "restore-selected": return restoreSelected();
+    case "purge-selected": return purgeSelected();
+    case "clear-pick": historyPicked.clear(); trashPicked.clear(); return paintHistory(historyLimit, historyRecycle);
     case "new-work": return newWork(arg);
     case "existing-videos": return director.adoptExistingVideos();
     case "read-book":
@@ -5143,6 +6245,26 @@ document.addEventListener("click", (e) => {
       draw();
       toast(count ? `已同步 ${count} 个视频节点` : "没有可同步的连接");
       return save();
+    }
+    case "material-gap-gen":
+      return generateMaterials(nodeId, arg || "", false);
+    case "material-gap-all":
+      return generateMaterials(nodeId, "", true);
+    case "set-video-batch": {
+      const set = get(nodeId);
+      const story = get(set?.owner);
+      if (!isCollection(set) || !story) return toast("来源分镜节点已删除");
+      let summary;
+      try {
+        summary = batchShotVideos(set, story);
+      } catch (e) {
+        store.discardSnapshot();
+        return toast(e.message);
+      }
+      const bits = [`新建 ${summary.created}`, `更新 ${summary.reused}`];
+      if (summary.removed) bits.push(`清理 ${summary.removed}`);
+      if (summary.missingCount) bits.push(`缺素材 ${summary.missingCount}`);
+      return toast(`视频节点 · ${bits.join(" · ")}`);
     }
     case "set-split":
     case "set-split-picked":
@@ -5283,7 +6405,50 @@ document.addEventListener("change", async (e) => {
       });
       return;
     }
+    case "shot-material": {
+      const n = get(nodeId);
+      if (!n) return;
+      // Normalize back into the field so `角色·林默|必需` turns into the canonical
+      // 「｜」form without a redraw, and MD stays the only persisted text.
+      const shot = patchShot(n, target.dataset.idx, { materials: target.value });
+      const normalized = shot ? formatMaterials(shot.materials) : "";
+      if (target.value !== normalized) target.value = normalized;
+      return;
+    }
+    case "asset-state": {
+      assetState = target.value;
+      paintAssets();
+      return;
+    }
+    case "asset-card": {
+      const n = get(nodeId);
+      if (!n) return;
+      const cards = assetCardList(n);
+      const card = cards[Number(target.dataset.idx)];
+      if (!card) return;
+      const field = target.dataset.field;
+      const next = { ...card };
+      if (field === "aliases" || field === "views") {
+        next[field] = String(target.value)
+          .split(/[、,，/]+/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+      } else if (field === "generate") {
+        next.generate = parseGenerateCell(target.value);
+      } else {
+        next[field] = target.value;
+      }
+      // Renaming or re-typing a card re-derives its key; the shot rows that
+      // already reference the old key are left untouched on purpose.
+      const key = field === "name" || field === "role" ? "" : next.key;
+      cards[Number(target.dataset.idx)] = normalizeAssetCard({ ...next, key });
+      n.assets = cards;
+      save();
+      draw();
+      return;
+    }
     case "switch-kind": return switchKind(nodeId, target.value);
+    case "workflow": return switchWorkflow(nodeId, target.value);
     case "order-pic": {
       snapshot();
       if (reorderPicture(store.current, nodeId, Number(from), Number(target.value))) {
@@ -5469,6 +6634,20 @@ document.addEventListener("change", async (e) => {
     case "lib-kind": return listAssets();
     case "history-mode": writePref("historyMode", target.value); return paintHistory(historyLimit);
     case "history-group": writePref("historyGroup", target.value); return paintHistory(historyLimit);
+    case "history-pick": {
+      const r = records[Number(idx)];
+      if (!r) return;
+      if (target.checked) historyPicked.add(historyKeyOf(r));
+      else historyPicked.delete(historyKeyOf(r));
+      return updateHistoryBulk();
+    }
+    case "trash-pick": {
+      const item = deletedItems[Number(idx)];
+      if (!item) return;
+      if (target.checked) trashPicked.add(item.id);
+      else trashPicked.delete(item.id);
+      return updateHistoryBulk();
+    }
   }
 });
 

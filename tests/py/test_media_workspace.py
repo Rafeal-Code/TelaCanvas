@@ -326,6 +326,47 @@ class MediaWorkspaceTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.ws.resolve_generated_source(mie_png)
 
+    def test_trash_bulk_purge_tombstones_and_preview_url(self) -> None:
+        outputs = self.tela / "outputs" / "videos"
+        first = outputs / "bulk_a.mp4"
+        second = outputs / "bulk_b.mp4"
+        first.write_bytes(b"a")
+        second.write_bytes(b"b")
+
+        moved = self.ws.archive_or_restore({"items": [str(first), str(second)]})
+        self.assertEqual(len(moved["moved"]), 2)
+        self.assertFalse(first.exists())
+
+        trash = self.ws.production_catalog()["trash"]
+        self.assertEqual({item["name"] for item in trash}, {"bulk_a.mp4", "bulk_b.mp4"})
+        entry = next(item for item in trash if item["name"] == "bulk_a.mp4")
+        self.assertEqual(entry["url"], f"/prod/trashfile/{entry['id']}.mp4")
+        self.assertEqual(self.ws.resolve_trash_file(entry["id"] + ".mp4").read_bytes(), b"a")
+        with self.assertRaises(ValueError):
+            self.ws.resolve_trash_file("../bulk_a.mp4")
+
+        # Purge removes the payload but leaves a tombstone so history can show it.
+        purged = self.ws.archive_or_restore({"purge": [entry["id"], "not-a-key"]})
+        self.assertEqual(purged["purged"][0]["id"], entry["id"])
+        self.assertEqual(purged["errors"][0]["id"], "not-a-key")
+        self.assertFalse((self.ws.trash_dir / (entry["id"] + ".mp4")).exists())
+        self.assertIn(str(first), self.ws.production_catalog()["purged"])
+
+        # Restoring the rest is bulk too, and repopulates the original path.
+        rest = self.ws.archive_or_restore(
+            {"restore": [item["id"] for item in trash if item["id"] != entry["id"]]}
+        )
+        self.assertEqual(len(rest["restored"]), 1)
+        self.assertTrue(second.is_file())
+        self.assertEqual(self.ws.production_catalog()["trash"], [])
+
+    def test_trash_archive_marks_missing_files_as_purged(self) -> None:
+        gone = self.tela / "outputs" / "videos" / "gone.mp4"
+        moved = self.ws.archive_or_restore({"items": [str(gone)]})
+        self.assertEqual(moved["moved"], [])
+        self.assertTrue(moved["missing"][0]["missing"])
+        self.assertIn(str(gone), self.ws.production_catalog()["purged"])
+
     def test_thumbnail_and_story_material_composite_alpha_to_white(self) -> None:
         img = self.lib_root / "alpha.png"
         make_rgba_png(img)

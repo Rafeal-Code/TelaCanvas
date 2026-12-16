@@ -10,6 +10,7 @@ import {
   computeCustomVideoSize,
   computeLayout,
   computeNativeSize,
+  connectionRule,
   computeSeedOutput,
   contrastWarnings,
   createBoard,
@@ -25,6 +26,7 @@ import {
   pictureIndex,
   reorderPicture,
   repairLegacyBoard,
+  storyStrictOf,
   toggleConnection,
   validateClipEdits,
   validateSceneBoxes,
@@ -69,6 +71,35 @@ test("canConnect enforces compatibility and rejects cycles", () => {
   assert.equal(toggleConnection(b, seed.id, cut.id), true);
   assert.deepEqual(cut.links, []);
   assert.equal(toggleConnection(b, seed.id, vid.id), false);
+});
+
+test("新画布创作台只连分镜节点，旧画布保留既有素材连线", () => {
+  const story = createNode("story", 0, 0);
+  const file = createNode("file", 0, 0);
+  const set = { id: "set-1", k: "shotset", links: [], p: {} };
+  const video = { id: "v-1", k: "video", links: [], p: {} };
+  const strict = { storyStrict: true, nodes: [story, file, set, video] };
+  const legacy = { nodes: [story, file, set, video] };
+
+  assert.equal(storyStrictOf(strict), true);
+  assert.equal(storyStrictOf(legacy), false);
+  assert.equal(createBoard("video").storyStrict, true, "新建画布默认收敛");
+
+  const blocked = connectionRule(strict, file, story);
+  assert.equal(blocked.ok, false);
+  assert.match(blocked.reason, /创作台.*分镜节点/);
+  assert.equal(connectionRule(legacy, file, story).ok, true, "旧画布继续接受素材连线");
+
+  assert.equal(connectionRule(strict, story, set).ok, true, "创作台到分镜节点是唯一结构边");
+  const outbound = connectionRule(strict, story, video);
+  assert.equal(outbound.ok, false);
+  assert.match(outbound.reason, /分镜节点/);
+  assert.equal(connectionRule(legacy, story, video).ok, false, "出边在旧画布同样禁止");
+  assert.equal(connectionRule(strict, file, set).ok, false, "分镜节点只接收创作台");
+
+  // 已存在的旧连线永远可以断开，不会被新规则卡住。
+  story.links = [file.id];
+  assert.equal(connectionRule(strict, file, story).ok, true, "已有连线允许移除");
 });
 
 test("computeLayout handles DAGs and tolerates malformed cycles without stack overflow", () => {

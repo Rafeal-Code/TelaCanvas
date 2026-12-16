@@ -106,19 +106,20 @@ export async function runHistorySuite({ base, chromePath }) {
     await shot(p, "moving");
     leave.resolve();
     await p.getByRole("button", { name: "回收区 1" }).click();
-    eq(await p.locator("aside.historyView p").innerText(), "雾中列车.mp4", "回收的是所选文件");
+    await p.locator(".trashItem").waitFor();
+    eq((await p.locator(".trashItem p").textContent()).trim(), "雾中列车.mp4", "回收的是所选文件");
     const undo = p.locator('[data-action="restore-asset"]');
     const restoring = p.waitForRequest(base + "/prod/trash");
     await undo.click();
     await restoring;
-    await p.getByRole("button", { name: "返回", exact: true }).click();
+    await p.getByRole("button", { name: "记录", exact: true }).click();
     await p.getByRole("button", { name: "回收区 1" }).click();
     eq(await undo.isDisabled(), true, "重新进入回收区不重复恢复");
     await undo.dispatchEvent("click");
     restore.resolve();
     await p.getByText("回收区为空").waitFor();
     eq(moves, [{ path: "D:/renders/雾中列车.mp4" }, { restore: "A" }], "仅发生模拟移动与恢复");
-    await p.getByRole("button", { name: "返回", exact: true }).click();
+    await p.getByRole("button", { name: "记录", exact: true }).click();
     eq(await p.locator(".take").count(), 1, "恢复后重新可见");
     let task = { id: "另一个任务", params: { prompt: "其他内容" } };
     await p.route(base + "/t/api/history/*", r => r.fulfill({ json: { task } }));
@@ -190,6 +191,75 @@ export async function runHistorySuite({ base, chromePath }) {
     await q.close();
     eq(errors, [], "没有未处理异常");
     pass("跨画布队列进度与跳转");
+    const bulk = await open(1280, 760, "dark");
+    const bulkMoves = [];
+    const deletes = [];
+    const purged = [];
+    let archive = [];
+    const clip = name => ({ id: "t" + name, kind: "video", result_url: "/" + name + ".mp4",
+      title: name, result: { path: "D:/renders/" + name + ".mp4" }, prompt: name });
+    await bulk.route(studio, r => r.fulfill({ json: { items: [clip("a"), clip("b")] } }));
+    await bulk.route(base + "/m/api/sessions", r => r.fulfill({ json: [] }));
+    await bulk.route(base + "/prod/catalog", r => r.fulfill({ json: { items: [], trash: archive, purged } }));
+    await bulk.route(base + "/prod/trash", async r => {
+      const data = r.request().postDataJSON();
+      bulkMoves.push(data);
+      if (data.items) {
+        for (const item of data.items) {
+          archive.push({ id: "A" + archive.length, name: item.path.split("/").pop(), path: item.path,
+            url: "/prod/trashfile/a.mp4", source: item.source, taskId: item.taskId });
+        }
+      } else if (data.restore) {
+        archive = archive.filter(item => !data.restore.includes(item.id));
+      } else if (data.purge) {
+        const rows = archive.filter(item => data.purge.includes(item.id));
+        purged.push(...rows.map(row => row.path));
+        archive = archive.filter(item => !data.purge.includes(item.id));
+        return r.fulfill({ json: { purged: rows } });
+      }
+      return r.fulfill({ json: {} });
+    });
+    bulk.on("request", request => {
+      if (request.method() === "DELETE") deletes.push(new URL(request.url()).pathname);
+    });
+    await bulk.goto(base);
+    await bulk.locator(btn).click();
+    const picks = bulk.locator(".historyItems .historyPick input");
+    await picks.first().waitFor();
+    eq(await picks.count(), 2, "两条记录都可选");
+    await picks.nth(0).check();
+    await picks.nth(1).check();
+    eq((await bulk.locator(".histBulk span").innerText()).trim(), "已选 2 项", "批量栏显示选择数");
+    await bulk.locator('[data-action="trash-selected"]').click();
+    await bulk.getByRole("button", { name: "回收区 2" }).waitFor();
+    eq(bulkMoves.length, 1, "一次提交批量回收");
+    eq(bulkMoves[0].items.map(item => item.taskId).sort(), ["ta", "tb"], "带上 Studio 任务编号");
+    eq(await bulk.locator(".histBulk").isHidden(), true, "完成后清空选择");
+    eq(await bulk.locator(issue).innerText(), "还没有生成结果", "回收的记录不再出现");
+    await bulk.getByRole("button", { name: "回收区 2" }).click();
+    eq(await bulk.locator(".trashItem").count(), 2, "回收区列出两项");
+    eq((await bulk.locator(".trashItem p").first().textContent()).trim(), "a.mp4", "显示原文件名");
+    await bulk.locator(".trashItem").nth(1).locator(".historyPick input").check();
+    eq((await bulk.locator(".histBulk span").innerText()).trim(), "已选 1 项", "回收区选择计数");
+    bulk.on("dialog", dialog => dialog.accept());
+    await bulk.locator('[data-action="purge-selected"]').click();
+    await bulk.waitForFunction(() => document.querySelectorAll(".trashItem").length === 1);
+    eq(bulkMoves.at(-1).purge, ["A1"], "永久删除所选项");
+    eq(deletes, ["/t/api/history/tb"], "同时删掉 Studio 的历史行");
+    eq((await bulk.locator(".trashItem p").textContent()).trim(), "a.mp4", "其余文件仍在回收区");
+    await bulk.getByRole("button", { name: "记录", exact: true }).click();
+    await bulk.getByRole("button", { name: "回收区 1" }).waitFor();
+    eq(await bulk.locator(issue).innerText(), "还没有生成结果", "已删除与已回收的记录都不出现");
+    await bulk.getByRole("button", { name: "回收区 1" }).click();
+    await bulk.locator(".trashItem .historyPick input").check();
+    await bulk.locator('[data-action="restore-selected"]').click();
+    await bulk.getByText("回收区为空").waitFor();
+    eq(bulkMoves.at(-1).restore, ["A0"], "恢复所选项");
+    await bulk.getByRole("button", { name: "记录", exact: true }).click();
+    eq(await bulk.locator(".take").count(), 1, "恢复后记录重新可见");
+    eq((await bulk.locator(".take small").textContent()).includes("a"), true, "恢复的是被回收的那条");
+    await bulk.close();
+    pass("回收区批量移入、永久删除与恢复");
     return counts;
   } finally {
     await browser.close();

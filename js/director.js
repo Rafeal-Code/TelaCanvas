@@ -3,6 +3,12 @@
 import { clipList, createNode, isPic, validateClipEdits, validateSceneBoxes } from "./board-graph.js";
 import { applyShotToNode } from "./collection.js";
 import { advanceOutput, runBatch, shotRecord, startBatch } from "./director-batch.js";
+import { mergeMaterialIndex } from "./material-gaps.js";
+import {
+  buildMaterialIndex,
+  normalizeAssetCard,
+  resolveShotMaterials,
+} from "./materials.js";
 export { childrenOf, shotRecord } from "./director-batch.js";
 import { parseStoryboard } from "./storyboard.js";
 import {
@@ -591,7 +597,11 @@ export function createShotNodes(board, storyNode, getNode, idGen, options = {}) 
       refs: picked.map((r) => r.id),
       sceneId,
     });
-    s.links = [storyNode.id, ...(s.links || []).filter((id) => id !== storyNode.id)];
+    // Strict boards keep the creation desk wire-free: the prompt node stays
+    // attached to the video node only, never back into the story card.
+    s.links = board.storyStrict
+      ? (s.links || []).filter((id) => id !== storyNode.id)
+      : [storyNode.id, ...(s.links || []).filter((id) => id !== storyNode.id)];
     Object.assign(v, {
       owner: storyNode.id,
       createdBy: "storyboard",
@@ -662,6 +672,158 @@ export function createShotNodes(board, storyNode, getNode, idGen, options = {}) 
     });
   }
   return { pairs, created: createdPairs, existing, summary };
+}
+
+/**
+ * One video node per shot, prompt inlined on the node (no prompt node).
+ * Only nodes this batch created are reused or removed; manual nodes never are.
+ * Missing materials are recorded on the video node instead of blocking.
+ */
+export function createShotVideoNodes(board, storyNode, getNode, idGen, setNode = null, options = {}) {
+  const source = shotSource(storyNode);
+  const all = parseStoryboard(source);
+  if (!all.length) throw Error("未识别到分镜，请先写分镜或点「生成分镜」");
+  if (all.length > MANUAL_SHOT_LIMIT) {
+    throw Error(`一次最多生成 ${MANUAL_SHOT_LIMIT} 镜，当前有 ${all.length} 镜，请分批处理`);
+  }
+  const empty = all.find((shot) => !shot.prompt);
+  if (empty) {
+    throw Error(`镜头 ${empty.number} 缺少内容，请先在分镜表里补提示词`);
+  }
+  const only = options.only ? new Set(options.only) : null;
+  const shots = only ? all.filter((shot) => only.has(shot.key)) : all;
+  const cards = (Array.isArray(storyNode.assets) ? storyNode.assets : []).map(normalizeAssetCard);
+  const index = mergeMaterialIndex(buildMaterialIndex(board.nodes), options.external || []);
+  const existing = new Map();
+  for (const node of board.nodes) {
+    if (node.k !== "video" || node.createdBy !== "storyboard" || node.sbFrom !== "batch") continue;
+    if (node.owner !== storyNode.id || !node.sbKey) continue;
+    existing.set(node.sbKey, node);
+  }
+  const summary = {
+    shots: shots.length,
+    total: all.length,
+    created: 0,
+    reused: 0,
+    removed: 0,
+    refs: 0,
+    missingCount: 0,
+    missing: [],
+  };
+  const created = [];
+  const alive = (id) => (typeof getNode === "function" ? Boolean(getNode(id)) : true);
+  for (const shot of shots) {
+    let video = existing.get(shot.key);
+    const fresh = !video;
+    if (!video) {
+      video = createNode("video", 0, 0, [], idGen);
+      board.nodes.push(video);
+      created.push(video);
+      existing.set(shot.key, video);
+    }
+    // Links produced by an earlier run are replaced; anything else is manual
+    // and stays on the node.
+    const autoIds = new Set(
+      (video.materialRefs || [])
+        .map((ref) => String(ref.assetId || ""))
+        .filter((id) => id.startsWith("node:"))
+        .map((id) => id.slice(5)),
+    );
+    const manual = (video.links || []).filter((id) => !autoIds.has(id) && alive(id));
+    const resolved = resolveShotMaterials(shot, { cards, index });
+    const refs = [];
+    for (const ref of resolved.refs) {
+      const nodeId = ref.nodeId || (options.ensureRef ? options.ensureRef(ref) : "");
+      if (!nodeId) continue;
+      refs.push({ ...ref, nodeId });
+    }
+    Object.assign(video, {
+      shot: `镜头 ${shot.number}`,
+      owner: storyNode.id,
+      createdBy: "storyboard",
+      sbFrom: "batch",
+      sbKey: shot.key,
+      materialRefs: refs,
+      materialMissing: resolved.missing,
+    });
+    if (setNode?.id) video.sbSource = setNode.id;
+    else delete video.sbSource;
+    video.links = [...new Set([...manual, ...refs.map((ref) => ref.nodeId)])];
+    video.p = { ...(video.p || {}), prompt: shot.prompt };
+    applyShotToNode(shot, video);
+    if (fresh) summary.created += 1;
+    else summary.reused += 1;
+    summary.refs += resolved.refs.length;
+    if (resolved.missing.length) {
+      summary.missing.push({ key: shot.key, number: shot.number, items: resolved.missing });
+      summary.missingCount += resolved.missing.length;
+    }
+  }
+  if (!only) {
+    // Rebuild only this batch: batch nodes whose shot disappeared are dropped,
+    // manual nodes and port-bound nodes stay untouched.
+    const wanted = new Set(all.map((shot) => shot.key));
+    const gone = board.nodes.filter(
+      (node) =>
+        node.k === "video" &&
+        node.createdBy === "storyboard" &&
+        node.sbFrom === "batch" &&
+        node.owner === storyNode.id &&
+        node.sbKey &&
+        !wanted.has(node.sbKey),
+    );
+    if (gone.length) {
+      const ids = new Set(gone.map((node) => node.id));
+      board.nodes = board.nodes.filter((node) => !ids.has(node.id));
+      for (const node of board.nodes) {
+        if (node.links?.some((id) => ids.has(id))) {
+          node.links = node.links.filter((id) => !ids.has(id));
+        }
+      }
+      summary.removed = gone.length;
+    }
+  }
+  return { created, summary };
+}
+
+/**
+ * After a material node produces a file, refresh every material-aware video
+ * node of the same storyboard. Existing takes are only flagged, never relinked.
+ */
+export function backfillMaterialNode(board, storyNode, materialNode) {
+  const result = { updated: 0, stale: 0 };
+  if (!storyNode || !materialNode?.materialKey || !materialNode.path) return result;
+  const shots = new Map(
+    parseStoryboard(shotSource(storyNode)).map((shot) => [shot.key, shot]),
+  );
+  if (!shots.size) return result;
+  const cards = (Array.isArray(storyNode.assets) ? storyNode.assets : []).map(normalizeAssetCard);
+  const index = buildMaterialIndex(board.nodes);
+  for (const video of board.nodes) {
+    if (video.k !== "video" || video.owner !== storyNode.id || !video.sbKey) continue;
+    if (video.sbFrom !== "batch" && !Array.isArray(video.materialRefs)) continue;
+    const shot = shots.get(video.sbKey);
+    if (!shot) continue;
+    if (video.completed || video.path || video.url) {
+      if (video.materialStale !== true) {
+        video.materialStale = true;
+        result.stale += 1;
+      }
+      continue;
+    }
+    const autoIds = new Set(
+      (video.materialRefs || []).map((ref) => ref.nodeId).filter(Boolean),
+    );
+    const manual = (video.links || []).filter((id) => !autoIds.has(id));
+    const resolved = resolveShotMaterials(shot, { cards, index });
+    const refs = resolved.refs.filter((ref) => ref.nodeId);
+    video.links = [...new Set([...manual, ...refs.map((ref) => ref.nodeId)])];
+    video.materialRefs = refs;
+    video.materialMissing = resolved.missing;
+    delete video.materialStale;
+    result.updated += 1;
+  }
+  return result;
 }
 
 export function placeShotPairs(storyNode, pairs, existing, measure) {

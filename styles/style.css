@@ -157,6 +157,10 @@ nav {
 nav > button {
   padding: 11px;
 }
+/* 删除所选只在多选时出现，按钮的 flex 布局会盖掉 hidden 的默认样式。 */
+nav > button[hidden] {
+  display: none;
+}
 nav:is([data-side="top"], [data-side="bottom"]) {
   left: 50%;
   transform: translateX(-50%);
@@ -1158,6 +1162,26 @@ dialog .title {
 dialog h3 {
   font-size: 1em;
 }
+/* 弹窗内按需出现的按钮（用本地模板 / 接着结构化）要真的隐藏。 */
+dialog button[hidden] {
+  display: none;
+}
+#writerTabs {
+  margin: var(--space-2) 0;
+}
+#writerLint {
+  display: block;
+  min-height: 1.2em;
+  margin-top: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+#writerLint[data-level="error"] {
+  color: var(--danger);
+}
+#writerLint[data-level="warn"] {
+  color: var(--warning);
+}
 dialog input[type="range"] {
   accent-color: var(--accent);
 }
@@ -1177,6 +1201,11 @@ dialog input[type="range"] {
 #choices small {
   display: block;
   padding: 6px 10px;
+}
+#choices .menuEmpty {
+  color: var(--mut);
+  font-size: 12px;
+  line-height: 1.5;
 }
 aside.boards {
   z-index: 5;
@@ -2027,6 +2056,62 @@ aside.matrix {
 .takeTools button:last-child {
   margin-left: auto;
 }
+.take {
+  position: relative;
+}
+.historyPick {
+  position: absolute;
+  z-index: 2;
+  top: var(--space-2);
+  left: var(--space-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--sheet) 82%, transparent);
+}
+.historyPick input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--focus);
+}
+.histBulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  font-size: var(--text-sm);
+}
+.histBulk[hidden] {
+  display: none;
+}
+.histBulk span {
+  margin-inline-end: auto;
+  color: var(--muted);
+}
+.histBulk button {
+  width: auto;
+  white-space: nowrap;
+}
+.trashItem {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+.trashItem p {
+  margin: var(--space-1) 0 0;
+  word-break: break-all;
+}
+.trashItem small {
+  padding: 0;
+  color: var(--muted);
+}
 .take .media {
   aspect-ratio: 16/9;
   object-fit: contain;
@@ -2825,6 +2910,7 @@ aside.historyView > .title {
   border-top: thin solid var(--line);
   padding-block: var(--space-3) var(--space-1);
   margin-top: var(--space-3);
+  flex-wrap: wrap;
 }
 .prepFlow select {
   width: 9em;
@@ -3857,12 +3943,48 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   height: 6px;
   background: var(--faint);
 }
-:root body #health .dot.ok {
-  background: var(--action);
-  box-shadow: 0 0 0 3px var(--accent-soft);
+:root body #health .dot.ok,
+:root body #health .dot.online {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
 }
+:root body #health .dot.partial {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 18%, transparent);
+}
+:root body #health .dot.offline {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+}
+:root body header #health.online,
+:root body header #health.online .version { color: var(--success); }
 :root body header #stats:hover {
   background: var(--hover);
+}
+/* Service rows: the dot, the link and the state share one colour. */
+.serviceCheck .svcDot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: var(--space-2);
+  border-radius: 50%;
+  background: var(--faint);
+}
+.serviceCheck dl > div.svc-online .svcDot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
+}
+.serviceCheck dl > div.svc-offline .svcDot {
+  background: var(--danger);
+}
+:root body .serviceCheck dl > div.svc-online dt,
+:root body .serviceCheck dl > div.svc-online dt a {
+  color: var(--success);
+}
+:root body .serviceCheck dl > div.svc-offline dt,
+:root body .serviceCheck dl > div.svc-offline dt a {
+  color: var(--danger);
 }
 /* Keep commands, optional guidance and zoom in separate flex slots. */
 .canvasTools {
@@ -4394,7 +4516,7 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 }
 .shotTable {
   width: 100%;
-  min-width: 44em;
+  min-width: 54em;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: var(--text-sm);
@@ -4413,12 +4535,13 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   white-space: nowrap;
 }
 .shotTable thead th:nth-child(1) { width: 5%; }
-.shotTable thead th:nth-child(2) { width: 7%; }
-.shotTable thead th:nth-child(3) { width: 8%; }
-.shotTable thead th:nth-child(4) { width: 9%; }
-.shotTable thead th:nth-child(5) { width: 12%; }
-.shotTable thead th:nth-child(7) { width: 18%; }
-.shotTable thead th:nth-child(8) { width: 10%; }
+.shotTable thead th:nth-child(2) { width: 6%; }
+.shotTable thead th:nth-child(3) { width: 7%; }
+.shotTable thead th:nth-child(4) { width: 8%; }
+.shotTable thead th:nth-child(5) { width: 11%; }
+.shotTable thead th:nth-child(7) { width: 14%; }
+.shotTable thead th:nth-child(8) { width: 15%; }
+.shotTable thead th:nth-child(9) { width: 9%; }
 .shotTable tbody tr:hover { background: var(--control-fill); }
 .shotTable :is(input, select, textarea) {
   width: 100%;
@@ -4568,6 +4691,106 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   color: var(--key-text);
   font-size: var(--text-xs);
 }
+.setMiss,
+.shotMiss {
+  display: block;
+  margin-top: 2px;
+  color: var(--warning);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.setMissing {
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: var(--text-xs);
+}
+.setMissing ul {
+  margin: var(--space-1) 0;
+  padding-inline-start: 1.2em;
+  color: var(--muted);
+  line-height: 1.6;
+}
+.setMissing small {
+  color: var(--muted);
+}
+.legacyNote {
+  margin-block: var(--space-2);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-inline-start: 3px solid var(--warning);
+  border-radius: var(--radius-xs);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+.materialLine {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--muted);
+  font-size: 11px;
+}
+.materialLine.missing {
+  color: var(--warning);
+}
+.materialLine.stale {
+  color: var(--accent);
+}
+.matMissingText {
+  overflow-wrap: anywhere;
+}
+.matStale {
+  font-weight: 600;
+}
+.materialGaps {
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+}
+.materialGaps ul {
+  margin: var(--space-1) 0;
+  padding: 0;
+  list-style: none;
+}
+.materialGaps li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding-block: var(--space-1);
+  border-top: thin solid var(--line);
+}
+.materialGaps li:first-child {
+  border-top: none;
+}
+.materialGaps li div {
+  min-width: 0;
+}
+.materialGaps li small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.materialGaps li button {
+  flex: none;
+  width: auto;
+  justify-content: center;
+}
+.materialGaps > small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+.gapState {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
+}
 .setPorts .prepHeading,
 .setShots .prepHeading {
   flex-wrap: wrap;
@@ -4598,12 +4821,14 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   line-height: 1.5;
   color: var(--muted);
 }
-.shotMd summary {
+.shotMd summary,
+.assetCardsMd summary {
   cursor: pointer;
   font-size: var(--text-sm);
   color: var(--muted);
 }
-.shotMd textarea {
+.shotMd textarea,
+.assetCardsMd textarea {
   min-height: 9em;
   font-family: var(--mono, ui-monospace, monospace);
   font-size: var(--text-xs);
@@ -4671,3 +4896,224 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   appearance: none;
   margin: 0;
 }
+
+/* ---------- 素材卡与资产页 ---------- */
+
+.assetCardBlock { margin-top: var(--space-3); }
+.assetCardBlock .prepHeading { margin-bottom: var(--space-1); }
+.assetCardTable {
+  width: 100%;
+  min-width: 52em;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-sm);
+}
+.assetCardTable th,
+.assetCardTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: thin solid var(--line);
+  text-align: start;
+  vertical-align: middle;
+  font-weight: 400;
+}
+.assetCardTable thead th { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
+.assetCardTable thead th:nth-child(1) { width: 13%; }
+.assetCardTable thead th:nth-child(2) { width: 7%; }
+.assetCardTable thead th:nth-child(3) { width: 11%; }
+.assetCardTable thead th:nth-child(4) { width: 11%; }
+.assetCardTable thead th:nth-child(5) { width: 18%; }
+.assetCardTable thead th:nth-child(6) { width: 10%; }
+.assetCardTable thead th:nth-child(7) { width: 8%; }
+.assetCardTable thead th:nth-child(9) { width: 3%; }
+.assetCardTable code { font-size: var(--text-xs); color: var(--muted); }
+.assetCardTable :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1);
+  border: thin solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.assetCardTable :is(input, select):hover { border-color: var(--line); }
+.assetCardTable :is(input, select):focus {
+  border-color: var(--key);
+  background: var(--node);
+  outline: none;
+}
+.assetCardTable .shotEmpty { padding: var(--space-3); color: var(--muted); line-height: 1.6; }
+.assetCardBlock > small { display: block; margin-top: var(--space-1); color: var(--muted); line-height: 1.7; }
+
+.histViews {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  padding: 3px;
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: var(--control-fill);
+}
+.histViews button {
+  flex: 1;
+  justify-content: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.histViews button[aria-pressed="true"] {
+  background: var(--node);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px #0000000f;
+}
+
+.assetBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.assetGroups { display: flex; flex-wrap: wrap; gap: var(--space-1); flex: 1; }
+.assetGroups button {
+  flex: 0 0 auto;
+  width: auto;
+  padding: var(--space-1) var(--space-2);
+  border: thin solid var(--line);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.assetGroups button[aria-pressed="true"] {
+  border-color: var(--key-text);
+  color: var(--key-text);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.assetBar select { width: auto; min-width: 8em; font-size: var(--text-xs); }
+.assetNotice {
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
+  border: thin dashed var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.7;
+}
+.assetList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15em, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.assetCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: var(--node);
+  min-width: 0;
+}
+.assetCardHead { display: flex; align-items: center; gap: var(--space-1); }
+.assetCardHead strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.assetState {
+  flex: none;
+  padding: 1px var(--space-1);
+  border-radius: 999px;
+  font-size: var(--text-2xs, 11px);
+  background: var(--control-fill);
+  color: var(--muted);
+}
+.assetState[data-state="temp"] { color: #8a5a00; background: #f7ecd7; }
+.assetState[data-state="keep_pending"] { color: #7a4d00; background: #f6e3bd; }
+.assetState[data-state="kept"] { color: #1f6b3a; background: #dff2e5; }
+.assetState[data-state="protected"] { color: #1f4f7a; background: #ddeaf7; }
+.assetState[data-state="delete_failed"] { color: #8c2f22; background: #f9e0da; }
+.assetPath {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.assetBadges { display: flex; flex-wrap: wrap; gap: 4px; }
+.assetBadge {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--control-fill);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.assetFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.assetFoot button {
+  flex: none;
+  width: auto;
+  justify-content: center;
+  padding: 2px 8px;
+  min-height: calc(var(--space-8) - var(--space-2));
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: 11px;
+  color: var(--key-text);
+  background: var(--control-fill);
+}
+.assetFoot button:hover:not(:disabled) {
+  border-color: var(--key-text);
+}
+.assetFoot button:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+.assetSize {
+  font-variant-numeric: tabular-nums;
+}
+.assetHint,
+.assetKept {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: var(--control-fill);
+  font-size: 11px;
+  line-height: 1.5;
+}
+.assetHint b,
+.assetKept b {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.assetHint span,
+.assetKept span {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.assetHint[data-tone="error"] { background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.assetHint[data-tone="pending"] { background: color-mix(in srgb, var(--warning) 14%, transparent); }
+.assetHint[data-tone="busy"] { background: color-mix(in srgb, var(--key-text) 8%, transparent); }
+.assetKept[data-tone="ok"] { background: color-mix(in srgb, var(--success) 12%, transparent); }
+.assetState[data-state="deleting"] { color: #5a4a00; background: #efe7c8; }
+.assetState[data-state="missing"] { color: #6b4a8c; background: #ece0f7; }

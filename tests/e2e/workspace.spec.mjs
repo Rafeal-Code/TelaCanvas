@@ -109,13 +109,45 @@ export async function runWorkspaceSuite({ base, chromePath }) {
         "默认创作节点保持双栏，旧宽度单栏无溢出");
       await page.locator('.prepTabs [data-tab="md"]').press("Enter");
       eq(await page.locator('.prepTabs [aria-pressed="true"]').getAttribute("data-tab"), "md", "键盘进入分镜");
-      const script = page.locator('[data-prep="md"] textarea');
+      eq(await page.locator('.prepManuscript [data-prep="md"]').evaluate(el => {
+        const note = el.querySelector(".shotNote");
+        return { direction: getComputedStyle(el).flexDirection, wide: note.offsetWidth > el.clientWidth / 2 };
+      }), { direction: "column", wide: true }, "分镜说明横排在表格下方，不挤成竖列");
+      await page.locator(".shotMd summary").click();
+      const script = page.locator(".shotMd textarea");
       await script.fill("镜头 1：站台上的钟。");
       await page.locator('.prepTabs [data-tab="script"]').press("Enter");
       await page.locator('.prepTabs [data-tab="md"]').press("Enter");
       eq(await script.inputValue(), "镜头 1：站台上的钟。", "切换工作区保留输入");
       await page.locator(".loadMD input").focus();
       eq(await page.locator(".loadMD").evaluate(el => el.matches(":focus-within")), true, "键盘可聚焦读入 MD");
+      const storyId = await page.locator("article.workNode.story").getAttribute("id");
+      await page.evaluate(id => {
+        const app = window.telaCanvas, node = app.getNode(id);
+        node.width = 520;
+        node.height = 220;
+        app.draw();
+      }, storyId);
+      eq(await page.locator("article.workNode.story").evaluate(card => {
+        const body = card.querySelector(".workBody");
+        return { height: card.offsetHeight, scrolls: body.scrollHeight > body.clientHeight,
+          overflow: getComputedStyle(body).overflowY };
+      }), { height: 220, scrolls: true, overflow: "auto" }, "AI 创作节点可缩到内容以下并在卡片内滚动");
+      eq(await page.evaluate(id => {
+        const app = window.telaCanvas, card = document.getElementById(id);
+        card.querySelector(".workBody").scrollTop = 200;
+        app.getNode(id).note = "重绘后保留滚动";
+        app.draw();
+        return document.getElementById(id).querySelector(".workBody").scrollTop;
+      }, storyId), 200, "重绘节点后保留内容区滚动位置");
+      eq(await page.evaluate(async id => {
+        const app = window.telaCanvas, before = app.getBoard().z;
+        const body = document.getElementById(id).querySelector(".workBody");
+        const box = body.getBoundingClientRect();
+        body.dispatchEvent(new WheelEvent("wheel", { deltaY: 120, bubbles: true, cancelable: true,
+          clientX: box.left + box.width / 2, clientY: box.top + box.height / 2 }));
+        return app.getBoard().z === before;
+      }, storyId), true, "滚轮在缩小的节点内容区滚动，不缩放画布");
       eq(errors, [], "创作区无浏览器异常");
       counts.cases++;
       console.log("PASS 创作区布局与键盘操作 · " + (narrow ? "旧宽度深色 2x" : "默认浅色"));
