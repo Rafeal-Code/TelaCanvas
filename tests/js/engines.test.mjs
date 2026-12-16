@@ -11,8 +11,17 @@ import {
   mieAdapter,
   parseProgressText,
   seedvrAdapter,
+  serviceLight,
   studioAdapter,
 } from "../../js/engines.js";
+
+test("serviceLight reports all, some and none of the four local services", () => {
+  const all = { 17860: true, 17870: true, 8191: true, 8192: true };
+  assert.equal(serviceLight(all), "online");
+  assert.equal(serviceLight({ ...all, 8192: false }), "partial");
+  assert.equal(serviceLight({}), "offline");
+  assert.equal(serviceLight(), "offline");
+});
 
 test("getAdapter routes node kinds symmetrically to Studio, Mie, and SeedVR2 adapters", () => {
   assert.equal(getAdapter("video"), studioAdapter);

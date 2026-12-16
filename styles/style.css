@@ -3823,12 +3823,48 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   height: 6px;
   background: var(--faint);
 }
-:root body #health .dot.ok {
+:root body #health .dot.ok,
+:root body #health .dot.online {
   background: var(--action);
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
+:root body #health .dot.partial {
+  background: var(--warning);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--warning) 18%, transparent);
+}
+:root body #health .dot.offline {
+  background: var(--danger);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--danger) 18%, transparent);
+}
+:root body header #health.online,
+:root body header #health.online .version { color: var(--success); }
 :root body header #stats:hover {
   background: var(--hover);
+}
+/* Service rows: the dot, the link and the state share one colour. */
+.serviceCheck .svcDot {
+  display: inline-block;
+  flex: none;
+  width: 8px;
+  height: 8px;
+  margin-inline-end: var(--space-2);
+  border-radius: 50%;
+  background: var(--faint);
+}
+.serviceCheck dl > div.svc-online .svcDot {
+  background: var(--success);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--success) 18%, transparent);
+}
+.serviceCheck dl > div.svc-offline .svcDot {
+  background: var(--danger);
+}
+:root body .serviceCheck dl > div.svc-online dt,
+:root body .serviceCheck dl > div.svc-online dt a {
+  color: var(--success);
+}
+:root body .serviceCheck dl > div.svc-offline dt,
+:root body .serviceCheck dl > div.svc-offline dt a {
+  color: var(--danger);
 }
 /* Keep commands, optional guidance and zoom in separate flex slots. */
 .canvasTools {

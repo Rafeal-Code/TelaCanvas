@@ -130,6 +130,7 @@ import {
   EngineStatusStore,
   estimateLocalPressure,
   getAdapter,
+  serviceLight,
   validateUpstreamReady,
 } from "./engines.js";
 import { createSetupView } from "./setup-view.js";
@@ -3417,7 +3418,7 @@ function preferences() {
     </div>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
-    <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.4.15。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
+    <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.5.0。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
   );
   preferencesDialog.setAttribute("aria-label", "全局设置");
   const tabs = preferencesDialog.querySelectorAll('[role="tab"]');
@@ -4351,7 +4352,10 @@ const refreshAll = visiblePoll(async () => {
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
   queuePressure(source !== pressureSource);
   pressureSource = source;
-  $("#health").innerHTML = `<span class="dot ${studio.version && health.ok ? "ok" : ""}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
+  const light = serviceLight(statusStore.ports);
+  const healthEl = $("#health");
+  healthEl.innerHTML = `<span class="dot ${light}"></span>服务${studio.version ? `<span class="version">${esc(studio.version)}</span>` : ""}`;
+  healthEl.classList.toggle("online", light === "online");
   renderCanvasHints();
   return !health.ok || !studio.version;
 }, 15000);
@@ -4382,11 +4386,25 @@ function paintServices() {
   const { studio, health } = statusStore;
   const describe = info => info?.ok === false ? "未连接" :
     info?.version || (info?.ok ? "已连接" : "未连接");
+  // One lamp per service: green when connected, red when the probe says offline.
+  const mark = (id, ok) => {
+    const row = $("#" + id)?.closest("div");
+    if (!row) return;
+    row.classList.toggle("svc-online", ok === true);
+    row.classList.toggle("svc-offline", ok === false);
+  };
   $("#studioState").textContent = describe(studio);
   $("#mieState").textContent = describe(health.engine);
   $("#comfyState").textContent = describe(health.comfy);
+  mark("studioState", studio?.ok === true);
+  mark("mieState", health.engine?.ok === true);
+  mark("comfyState", health.comfy?.ok === true);
   const warnings = $("#serviceWarnings");
-  warnings.textContent = health.warnings?.join("\n") || "";
+  const missingModels = health.warnings || [];
+  const connected = health.comfy?.ok && health.engine?.ok;
+  warnings.textContent = missingModels.length
+    ? `${connected ? "服务已连接 · 模型缺失（影响 Mie 高清重建）：" : "Mie 未就绪："}\n${missingModels.join("\n")}`
+    : "";
   warnings.hidden = !warnings.textContent;
 }
 
@@ -4394,7 +4412,7 @@ statusStore.subscribe(paintServices);
 
 function servicesPanel() {
   const service = (label, id, href) =>
-    `<div><dt><a target="_blank" rel="noopener" href="${href}">${label} ↗</a></dt><dd id="${id}"></dd></div>`;
+    `<div><dt><span class="svcDot" aria-hidden="true"></span><a target="_blank" rel="noopener" href="${href}">${label} ↗</a></dt><dd id="${id}"></dd></div>`;
   show(
     "本地服务",
     `<section class="serviceCheck">
