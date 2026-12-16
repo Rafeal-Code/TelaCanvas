@@ -79,7 +79,6 @@ const DEMO_NODES = [
   },
   { id: "demo-text", k: "text", x: 1020, y: 40, links: [], p: {}, text: "霓虹雨夜，镜头缓慢推进，湿润路面反射招牌。" },
   { id: "demo-ref", k: "file", assetKey: "char.林默", assetName: "林默", x: 1020, y: 300, path: "E:/preview/ref.png", url: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='152' height='96'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2367e8f9'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='152' height='96' fill='url(%23g)'/%3E%3Ccircle cx='112' cy='30' r='14' fill='%23fff' opacity='.55'/%3E%3C/svg%3E", links: [], p: {} },
-  { id: "demo-ref2", k: "file", assetKey: "loc.s1", assetName: "S1 站台·夜", x: 1020, y: 520, path: "E:/preview/station.png", url: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='152' height='96'%3E%3Crect width='152' height='96' fill='%2318202e'/%3E%3Crect y='40' width='152' height='2' fill='%2367e8f9'/%3E%3C/svg%3E", links: [], p: {} },
   { id: "demo-set", k: "shotset", x: 980, y: 900, links: [], p: {}, owner: "demo-story", createdBy: "storyboard", portCount: 3, ports: [] },
   { id: "demo-video", k: "video", x: 1430, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" } },
   { id: "demo-extend", k: "video", x: 1430, y: 380, links: ["demo-text"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "extend" } },
@@ -91,7 +90,7 @@ const DEMO_NODES = [
 
 const BOOTSTRAP = `<script>
 (() => {
-  if (localStorage.getItem("telaPreviewSeed") !== "storyboard-2") {
+  if (localStorage.getItem("telaPreviewSeed") !== "storyboard-3") {
     localStorage.setItem("telaBoards", JSON.stringify({
       index: 0,
       boards: [{
@@ -103,7 +102,7 @@ const BOOTSTRAP = `<script>
         nodes: ${JSON.stringify(DEMO_NODES)},
       }],
     }));
-    localStorage.setItem("telaPreviewSeed", "storyboard-2");
+    localStorage.setItem("telaPreviewSeed", "storyboard-3");
   }
   localStorage.setItem("themeChoice", "dark");
 })();
@@ -350,6 +349,29 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/lib/roots") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     return res.end(JSON.stringify([PREVIEW_VAULT]));
+  }
+  // 素材库按名搜索：预览里只放一张 S1 场景图，演示扩源索引与只读引用节点。
+  if (url.pathname === "/lib/search") {
+    const q = String(url.searchParams.get("q") || "").trim().toLowerCase();
+    const items =
+      q && ("s1".includes(q) || q.includes("s1"))
+        ? [
+            {
+              name: "S1.png",
+              path: `${PREVIEW_VAULT}/shots/S1.png`,
+              rel: "shots/S1.png",
+              kind: "image",
+              url: "/lib/file/preview/S1.png",
+            },
+          ]
+        : [];
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ items, total: items.length }));
+  }
+  if (url.pathname.startsWith("/lib/file/")) {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="152" height="96"><rect width="152" height="96" fill="#18202e"/><rect y="40" width="152" height="2" fill="#67e8f9"/><text x="12" y="70" fill="#cbd5e1" font-family="sans-serif" font-size="13">S1 素材库</text></svg>`;
+    res.writeHead(200, { "Content-Type": "image/svg+xml", "Cache-Control": "no-store" });
+    return res.end(svg);
   }
   if (url.pathname === "/vault/tree") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });

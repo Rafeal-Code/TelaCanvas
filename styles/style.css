@@ -4580,8 +4580,60 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 .materialLine.missing {
   color: var(--warning);
 }
+.materialLine.stale {
+  color: var(--accent);
+}
 .matMissingText {
   overflow-wrap: anywhere;
+}
+.matStale {
+  font-weight: 600;
+}
+.materialGaps {
+  margin-top: var(--space-2);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+}
+.materialGaps ul {
+  margin: var(--space-1) 0;
+  padding: 0;
+  list-style: none;
+}
+.materialGaps li {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+  justify-content: space-between;
+  padding-block: var(--space-1);
+  border-top: thin solid var(--line);
+}
+.materialGaps li:first-child {
+  border-top: none;
+}
+.materialGaps li div {
+  min-width: 0;
+}
+.materialGaps li small {
+  display: block;
+  color: var(--muted);
+  font-size: 11px;
+  overflow-wrap: anywhere;
+}
+.materialGaps li button {
+  flex: none;
+  width: auto;
+  justify-content: center;
+}
+.materialGaps > small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.6;
+}
+.gapState {
+  flex: none;
+  color: var(--muted);
+  font-size: 11px;
 }
 .setPorts .prepHeading,
 .setShots .prepHeading {

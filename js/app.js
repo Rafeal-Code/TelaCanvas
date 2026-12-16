@@ -58,6 +58,7 @@ import {
   PREP_TABS,
   SHOT_SECONDS,
   STORY_SKILL,
+  backfillMaterialNode,
   childrenOf,
   createShotNodes,
   createShotVideoNodes,
@@ -120,11 +121,21 @@ import {
   keepHintOf,
   keepSummaryOf,
   leaseLabel,
+  materialUsesOf,
   normalizeAssetCard,
   resolveShotMaterials,
   serializeAssetCards,
   targetDirOf,
 } from "./materials.js";
+import {
+  ensureMaterialNode,
+  ensureReferenceNode,
+  libraryMaterialEntry,
+  materialGaps,
+  materialNodeOf,
+  mergeMaterialIndex,
+  tempMaterialEntry,
+} from "./material-gaps.js";
 import {
   SHOT_ASPECTS,
   SHOT_MODE_OPTIONS,
@@ -1712,7 +1723,7 @@ function shotRowsHtml(n) {
   const id = n.id;
   const shots = storyShots(n);
   const cards = assetCardList(n);
-  const assets = buildMaterialIndex(store.current.nodes);
+  const assets = materialIndex();
   const rows = shots
     .map((shot, index) => {
       const label = `镜头 ${shot.number}`;
@@ -1738,6 +1749,92 @@ function shotRowsHtml(n) {
 
 function assetCardList(n) {
   return (Array.isArray(n.assets) ? n.assets : []).map(normalizeAssetCard);
+}
+
+// ---------- External material index (/prod/temp + media library) ----------
+
+const externalMaterial = { key: "", entries: [], loading: false, at: 0 };
+
+function materialIndex() {
+  return mergeMaterialIndex(buildMaterialIndex(store.current.nodes), externalMaterial.entries || []);
+}
+
+// Names worth searching: declaration names plus card names and aliases.
+function materialQueriesOf(story) {
+  const cards = assetCardList(story);
+  const names = new Set();
+  for (const shot of storyShots(story)) {
+    for (const use of materialUsesOf(shot)) {
+      if (use.name) names.add(use.name);
+      const card =
+        cards.find((c) => c.key === use.key) || cards.find((c) => c.name === use.name);
+      if (card?.name) names.add(card.name);
+      for (const alias of card?.aliases || []) names.add(alias);
+    }
+  }
+  return [...names].filter(Boolean).slice(0, 12);
+}
+
+function scheduleExternalMaterials(story) {
+  const queries = materialQueriesOf(story);
+  if (!queries.length || externalMaterial.loading) return;
+  const key = queries.join("|");
+  if (externalMaterial.key === key && Date.now() - externalMaterial.at < 60000) return;
+  externalMaterial.loading = true;
+  externalMaterial.key = key;
+  void (async () => {
+    let entries = [];
+    try {
+      entries = await loadExternalMaterials(queries);
+    } catch {
+      entries = [];
+    }
+    const seen = new Set(externalMaterial.entries.map((entry) => entry.assetId));
+    externalMaterial.entries = [
+      ...externalMaterial.entries,
+      ...entries.filter((entry) => !seen.has(entry.assetId)),
+    ];
+    externalMaterial.at = Date.now();
+    externalMaterial.loading = false;
+    draw();
+  })();
+}
+
+async function loadExternalMaterials(queries) {
+  const entries = [];
+  const seen = new Set();
+  try {
+    const data = await api("/prod/temp", undefined, "GET", fetch);
+    for (const item of data?.items || []) {
+      const entry = tempMaterialEntry(item);
+      if (entry && !seen.has(entry.assetId)) {
+        seen.add(entry.assetId);
+        entries.push(entry);
+      }
+    }
+  } catch {}
+  let roots = [];
+  try {
+    roots = await libApi("roots");
+  } catch {
+    roots = [];
+  }
+  for (const root of (Array.isArray(roots) ? roots : []).slice(0, 4)) {
+    for (const query of queries) {
+      const search = new URLSearchParams({ root, q: query });
+      try {
+        const data = await libApi("search?" + search.toString());
+        for (const item of data?.items || []) {
+          const entry = libraryMaterialEntry(item);
+          if (entry && !seen.has(entry.assetId)) {
+            seen.add(entry.assetId);
+            entries.push(entry);
+          }
+        }
+      } catch {}
+    }
+  }
+  return entries;
 }
 
 // 素材卡「生成」列: `图片：灰底三视图` / `建模：钥匙 .blend` / `视频：…`.
@@ -1775,13 +1872,54 @@ function assetCardsHtml(n) {
 
 function shotTableHtml(n) {
   const id = n.id;
+  const gaps = materialGaps(storyShots(n), {
+    cards: assetCardList(n),
+    index: materialIndex(),
+    nodes: store.current.nodes,
+    storyId: id,
+  });
+  scheduleExternalMaterials(n);
   return `<div class="shotTableWrap"><table class="shotTable" aria-label="分镜表">
     <thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>分辨率</th><th>模式</th><th>提示词</th><th>素材</th><th>参考</th><th>状态</th></tr></thead>
     <tbody>${shotRowsHtml(n)}</tbody>
   </table></div>
+  ${materialGapSectionHtml(n, gaps)}
   <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 素材 / 参考 / 状态 / 产物 / 键。素材列写「类型·名称｜必需性｜用途｜顺序」，用「；」分隔多个。</small>
   <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>
   ${assetCardsHtml(n)}`;
+}
+
+function materialGapSectionHtml(n, gaps) {
+  if (!gaps.length) return "";
+  const kindLabel = (gap) =>
+    gap.generate?.kind === "model3d"
+      ? "3D"
+      : gap.generate?.kind === "video"
+        ? "视频"
+        : "图片";
+  const rows = gaps
+    .map((gap) => {
+      const state = {
+        missing: "",
+        idle: gap.nodeKind === "scene" ? "节点待搭建" : "节点待生成",
+        running: "生成中",
+        failed: "上次失败",
+        ready: "已产出",
+      }[gap.nodeState];
+      const action =
+        gap.nodeState === "running"
+          ? '<span class="gapState">生成中…</span>'
+          : gap.canGenerate
+            ? `<button data-action="material-gap-gen" data-node="${n.id}" data-arg="${esc(gap.key)}">${gap.nodeState === "failed" ? "重试" : gap.nodeId ? "生成" : `建${kindLabel(gap)}节点`}</button>`
+            : gap.nodeKind === "scene" && gap.nodeState !== "missing"
+              ? `<button data-action="jump" data-node="${gap.nodeId}">定位节点</button>`
+              : `<span class="gapState">${gap.generate?.prompt ? "已产出" : "缺生成提示词"}</span>`;
+      return `<li><div><b>${esc(gap.role)}·${esc(gap.name)}</b><small>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")} · ${esc(state || gap.reasons[0] || "")}</small></div>${action}</li>`;
+    })
+    .join("");
+  return `<section class="materialGaps"><div class="prepHeading"><strong>待生成素材 · ${gaps.length}</strong><div class="sp"></div><button data-action="material-gap-all" data-node="${n.id}">全部生成</button></div>
+    <ul>${rows}</ul>
+    <small>按素材卡「生成」列建图片 / 建模 / 视频节点；同一 assetKey 只建一个节点，产出后自动回填镜头与视频节点。建模节点建好后在节点上搭建场景。</small></section>`;
 }
 
 function materialName(ref) {
@@ -1922,7 +2060,7 @@ function collectionCardHtml(set) {
   const ports = collectionPorts(set, shots);
   const picks = collectionPicks.get(set.id) || new Set();
   const cards = assetCardList(story);
-  const assets = buildMaterialIndex(store.current.nodes);
+  const assets = materialIndex();
   const states = new Map(
     shots.map((shot) => [shot.key, resolveShotMaterials(shot, { cards, index: assets })]),
   );
@@ -2243,12 +2381,13 @@ function resizeGrip(n) {
 function materialLineHtml(n) {
   const refs = Array.isArray(n.materialRefs) ? n.materialRefs : [];
   const missing = Array.isArray(n.materialMissing) ? n.materialMissing : [];
-  if (!refs.length && !missing.length) return "";
+  const stale = n.materialStale === true;
+  if (!refs.length && !missing.length && !stale) return "";
   const reasons = missing.map((m) => `${m.name}：${m.reason}`).join("；");
   const names = missing
     .map((m) => `${m.name}${m.requirement === "可选" ? "（可选）" : ""}`)
     .join("、");
-  return `<div class="materialLine${missing.length ? " missing" : ""}"><span>参考 ${refs.length}</span>${missing.length ? `<span class="matMissingText" title="${esc(reasons)}">缺 ${missing.length}：${esc(names)}</span>` : ""}</div>`;
+  return `<div class="materialLine${missing.length ? " missing" : ""}${stale ? " stale" : ""}">${stale ? '<span class="matStale">素材已更新 · 待同步</span>' : ""}<span>参考 ${refs.length}</span>${missing.length ? `<span class="matMissingText" title="${esc(reasons)}">缺 ${missing.length}：${esc(names)}</span>` : ""}</div>`;
 }
 
 function cardHtml(n, band, pictures) {
@@ -3252,6 +3391,20 @@ const jobs = createJobController({
   isManagedLocked: () => Boolean(director.lock?.n?.batch),
   isInActiveBatch: (board, nodeId) => director.isNodeInActiveBatch(board, nodeId),
   onNodeCompleted: (board, node) => director.onNodeCompleted(board, node),
+  onNodeSettled: (board, node) => {
+    const story = node?.owner
+      ? board.nodes.find((item) => item.id === node.owner && item.k === "story")
+      : null;
+    const result = story && node.materialKey ? backfillMaterialNode(board, story, node) : null;
+    if (result && board === store.current && (result.updated || result.stale)) {
+      draw();
+      save();
+      if (result.stale) {
+        toast(`素材已产出 · 更新 ${result.updated} 个视频节点，${result.stale} 个已有产物待同步`);
+      }
+    }
+    void advanceMaterialQueue();
+  },
   getAdapter,
   validateUpstreamReady,
   estimateLocalPressure,
@@ -5149,7 +5302,15 @@ function splitShotsOnCanvas(n, options = {}) {
 // 分镜节点一键生成：一镜一个视频节点，不建提示词节点；重复执行只更新自己建的那批。
 function batchShotVideos(set, story) {
   snapshot();
-  const { created, summary } = createShotVideoNodes(store.current, story, get, uid, set);
+  const refNodes = [];
+  const { created, summary } = createShotVideoNodes(store.current, story, get, uid, set, {
+    external: externalMaterial.entries,
+    ensureRef: (ref) => {
+      const node = ensureReferenceNode(store.current, ref, uid);
+      if (!refNodes.includes(node)) refNodes.push(node);
+      return node.id;
+    },
+  });
   const width = el(set)?.offsetWidth || 560;
   let y = set.y;
   for (const video of created) {
@@ -5159,11 +5320,98 @@ function batchShotVideos(set, story) {
     video.y = spot.y;
     y = spot.y + height + 60;
   }
+  if (refNodes.length) {
+    let x = story.x;
+    let refY = story.y + (el(story)?.offsetHeight || 700) + 80;
+    for (const node of refNodes) {
+      const spot = freeSpot(x, refY, 300, 220);
+      node.x = spot.x;
+      node.y = spot.y;
+      x = spot.x + 340;
+    }
+  }
   syncCollection(set, storyShots(story));
   store.notify("set-video-batch");
   draw();
   save();
   return summary;
+}
+
+// ---------- Material gap generation queue ----------
+
+const materialQueue = [];
+let materialQueueRunning = false;
+
+function hasLiveJob() {
+  return store.current.nodes.some((node) => node.job || node.submissionId || node.busy);
+}
+
+async function advanceMaterialQueue() {
+  if (materialQueueRunning) return;
+  materialQueueRunning = true;
+  try {
+    while (materialQueue.length) {
+      if (hasLiveJob()) return;
+      const id = materialQueue.shift();
+      const node = get(id);
+      if (!node || node.completed || node.path) continue;
+      try {
+        await runNode(id, store.current, "");
+      } catch {
+        continue;
+      }
+      if (!node.job && !node.busy && !node.submissionId) continue;
+      return;
+    }
+  } finally {
+    materialQueueRunning = false;
+  }
+}
+
+async function generateMaterials(storyId, key, all) {
+  const story = get(storyId);
+  if (story?.k !== "story") return toast("来源创作台已删除");
+  const gaps = materialGaps(storyShots(story), {
+    cards: assetCardList(story),
+    index: materialIndex(),
+    nodes: store.current.nodes,
+    storyId: story.id,
+  });
+  const targets = all ? gaps : gaps.filter((gap) => gap.key === key);
+  const ready = targets.filter((gap) => gap.canGenerate);
+  const blocked = targets.length - ready.length;
+  if (!ready.length) {
+    return toast(blocked ? "这些素材暂时不能生成（缺生成提示词或正在生成）" : "没有待生成的素材");
+  }
+  snapshot();
+  const created = [];
+  for (const gap of ready) {
+    const { node, created: fresh } = ensureMaterialNode(store.current, story, gap, uid);
+    if (fresh) created.push(node);
+  }
+  if (created.length) {
+    let x = story.x;
+    const baseY = story.y + (el(story)?.offsetHeight || 700) + 80;
+    for (const node of created) {
+      const spot = freeSpot(x, baseY, 320, 240);
+      node.x = spot.x;
+      node.y = spot.y;
+      x = spot.x + 360;
+    }
+  }
+  store.notify("material-gen");
+  draw();
+  save();
+  let queued = 0;
+  for (const gap of ready) {
+    const node = materialNodeOf(store.current.nodes, story.id, gap.key);
+    if (!node || node.k === "scene") continue;
+    materialQueue.push(node.id);
+    queued += 1;
+  }
+  void advanceMaterialQueue();
+  const built = created.length ? `新建 ${created.length} 个节点` : "复用已有节点";
+  toast(`素材生成 · ${built}${queued ? ` · 排队 ${queued}` : ""}${blocked ? ` · 跳过 ${blocked}` : ""}`);
 }
 
 const director = new DirectorEngine({
@@ -5607,6 +5855,10 @@ document.addEventListener("click", (e) => {
       toast(count ? `已同步 ${count} 个视频节点` : "没有可同步的连接");
       return save();
     }
+    case "material-gap-gen":
+      return generateMaterials(nodeId, arg || "", false);
+    case "material-gap-all":
+      return generateMaterials(nodeId, "", true);
     case "set-video-batch": {
       const set = get(nodeId);
       const story = get(set?.owner);

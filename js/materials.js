@@ -356,6 +356,10 @@ export function resolveShotMaterials(shot, { cards = [], index = [], limit = MAT
       name: base.name || entry.name,
       usage: base.usage,
       requirement: base.requirement,
+      kind: entry.kind,
+      path: entry.path,
+      url: entry.url || "",
+      source: entry.source || "",
     });
   }
   return { refs, missing };

@@ -12,6 +12,7 @@ import {
   parseMarkdownImport,
   parseShots,
   planLongVideo,
+  backfillMaterialNode,
   createShotVideoNodes,
   prepExport,
   prepRequest,
@@ -635,4 +636,56 @@ test("分镜一键生成：一镜一个视频节点，重复执行只更新自�
   assert.equal(third.summary.removed, 1);
   assert.equal(board.nodes.filter((node) => node.sbFrom === "batch").length, 1);
   assert.ok(board.nodes.includes(manual));
+});
+
+test("素材产出后回填视频参考，已有产物只标待同步", () => {
+  const md = `## 镜头 1
+- 时长：5 秒
+- 模式：多参合拍
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S1
+
+雨夜站台，林默回头。
+
+## 镜头 2
+- 时长：5 秒
+- 模式：多参合拍
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S2
+
+林默走进雨里。`;
+  const story = {
+    id: "story-1",
+    k: "story",
+    md,
+    assets: [
+      { key: "char.林默", role: "角色", name: "林默", aliases: [], requirement: "必需" },
+    ],
+  };
+  const material = {
+    id: "mat-1",
+    k: "image",
+    materialKey: "mat:story-1:char.林默",
+    assetKey: "char.林默",
+    assetName: "林默",
+    owner: "story-1",
+    createdBy: "material",
+    path: "D:/gen/linmo.png",
+    links: [],
+    p: {},
+  };
+  const fresh = { id: "v1", k: "video", owner: "story-1", sbFrom: "batch", sbKey: "S1", links: [], materialRefs: [], p: {} };
+  const done = {
+    id: "v2", k: "video", owner: "story-1", sbFrom: "batch", sbKey: "S2",
+    links: [], materialRefs: [], completed: true, path: "D:/out/shot2.mp4", p: {},
+  };
+  const board = { nodes: [story, material, fresh, done] };
+  const result = backfillMaterialNode(board, story, material);
+  assert.deepEqual(result, { updated: 1, stale: 1 });
+  assert.deepEqual(fresh.links, ["mat-1"]);
+  assert.equal(fresh.materialRefs.length, 1);
+  assert.equal(fresh.materialMissing.length, 0);
+  assert.equal(done.materialStale, true);
+  assert.deepEqual(done.links, [], "已有产物不自动换参考");
+  assert.equal(done.path, "D:/out/shot2.mp4");
 });

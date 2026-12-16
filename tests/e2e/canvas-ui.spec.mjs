@@ -918,6 +918,138 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ],
   });
 
+  await caseRun("素材缺口扩源与生成节点复用", async (page) => {
+    await page.route("**/prod/temp", (route) =>
+      route.fulfill({
+        json: {
+          items: [
+            {
+              id: "tmp-lin",
+              kind: "image",
+              state: "temp",
+              name: "林默.png",
+              media: { path: "S:/MieTela/outputs/林默.png", ext: ".png", digest: "abc" },
+            },
+          ],
+          counts: {},
+        },
+      }),
+    );
+    await page.route("**/lib/roots", (route) => route.fulfill({ json: [] }));
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForFunction(
+      () => document.querySelectorAll("#story .materialGaps li").length === 1,
+      null,
+      { timeout: 8000 },
+    );
+    const gapText = await page.locator("#story .materialGaps").innerText();
+    ok(gapText.includes("黄铜钥匙"), "缺口汇总保留未命中素材");
+    ok(!gapText.includes("林默"), "临时素材命中后不再列为缺口");
+    ok(gapText.includes("镜头 2"), "缺口记录引用镜头");
+
+    await page.locator('#set [data-action="set-video-batch"]').click();
+    await page.waitForFunction(
+      () => window.telaCanvas.getBoard().nodes.filter((n) => n.sbFrom === "batch").length === 2,
+    );
+    const linked = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      const v1 = nodes.find((n) => n.sbKey === "S1");
+      const ref = nodes.find((n) => n.assetRef === "temp:tmp-lin");
+      return {
+        refs: v1.materialRefs.length,
+        links: v1.links.length,
+        hasRef: Boolean(ref),
+        readOnly: ref?.readOnly,
+        source: ref?.assetSource,
+        path: ref?.path,
+      };
+    });
+    eq(linked.refs, 1, "外部临时素材接入参考");
+    eq(linked.hasRef, true, "建立只读引用节点");
+    eq(linked.readOnly, true, "引用节点只读");
+    eq(linked.source, "temp", "引用节点记录来源");
+    eq(linked.path, "S:/MieTela/outputs/林默.png", "引用节点保留宿主路径");
+
+    await page.locator('#story [data-action="material-gap-all"]').click();
+    await page.waitForFunction(
+      () => window.telaCanvas.getBoard().nodes.some((n) => n.materialKey),
+    );
+    const made = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      return nodes
+        .filter((n) => n.materialKey)
+        .map((n) => ({
+          k: n.k,
+          key: n.materialKey,
+          assetKey: n.assetKey,
+          prompt: n.p.prompt,
+          createdBy: n.createdBy,
+        }));
+    });
+    eq(made.length, 1, "同一 assetKey 只建一个素材节点");
+    eq(made[0].k, "image", "按素材卡生成列建图片节点");
+    eq(made[0].assetKey, "prop.黄铜钥匙");
+    eq(made[0].prompt, "铜钥匙特写", "生成提示词来自素材卡");
+    await page.locator('#story [data-action="material-gap-all"]').click();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(
+        () => window.telaCanvas.getBoard().nodes.filter((n) => n.materialKey).length,
+      ),
+      1,
+      "重复生成复用素材节点",
+    );
+  }, {
+    nodes: [
+      {
+        id: "story",
+        k: "story",
+        x: 40,
+        y: 96,
+        links: [],
+        p: {},
+        md: `## 镜头 1
+- 时长：5 秒
+- 模式：多参合拍
+- 素材：角色·林默｜必需｜参考｜1
+- 键：S1
+
+林默走进雨里。
+
+## 镜头 2
+- 时长：5 秒
+- 模式：多参合拍
+- 素材：道具·黄铜钥匙｜必需｜参考｜1
+- 键：S2
+
+钥匙在掌心转动。`,
+        assets: [
+          { key: "char.林默", role: "角色", name: "林默", aliases: [], requirement: "必需", generate: null },
+          {
+            key: "prop.黄铜钥匙",
+            role: "道具",
+            name: "黄铜钥匙",
+            aliases: [],
+            requirement: "必需",
+            generate: { kind: "image", prompt: "铜钥匙特写" },
+          },
+        ],
+      },
+      {
+        id: "set",
+        k: "shotset",
+        x: 1800,
+        y: 96,
+        links: [],
+        p: {},
+        owner: "story",
+        createdBy: "storyboard",
+        portCount: 3,
+        ports: [],
+      },
+    ],
+  });
+
   await caseRun("节点选择器按工作流分组，插入即带预设", async (page) => {
     const picker = page.locator("#nodePicker");
     await page.locator('[data-action="menu"]').click();

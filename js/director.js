@@ -3,6 +3,7 @@
 import { clipList, createNode, isPic, validateClipEdits, validateSceneBoxes } from "./board-graph.js";
 import { applyShotToNode } from "./collection.js";
 import { advanceOutput, runBatch, shotRecord, startBatch } from "./director-batch.js";
+import { mergeMaterialIndex } from "./material-gaps.js";
 import {
   buildMaterialIndex,
   normalizeAssetCard,
@@ -692,7 +693,7 @@ export function createShotVideoNodes(board, storyNode, getNode, idGen, setNode =
   const only = options.only ? new Set(options.only) : null;
   const shots = only ? all.filter((shot) => only.has(shot.key)) : all;
   const cards = (Array.isArray(storyNode.assets) ? storyNode.assets : []).map(normalizeAssetCard);
-  const index = buildMaterialIndex(board.nodes);
+  const index = mergeMaterialIndex(buildMaterialIndex(board.nodes), options.external || []);
   const existing = new Map();
   for (const node of board.nodes) {
     if (node.k !== "video" || node.createdBy !== "storyboard" || node.sbFrom !== "batch") continue;
@@ -730,18 +731,24 @@ export function createShotVideoNodes(board, storyNode, getNode, idGen, setNode =
     );
     const manual = (video.links || []).filter((id) => !autoIds.has(id) && alive(id));
     const resolved = resolveShotMaterials(shot, { cards, index });
+    const refs = [];
+    for (const ref of resolved.refs) {
+      const nodeId = ref.nodeId || (options.ensureRef ? options.ensureRef(ref) : "");
+      if (!nodeId) continue;
+      refs.push({ ...ref, nodeId });
+    }
     Object.assign(video, {
       shot: `镜头 ${shot.number}`,
       owner: storyNode.id,
       createdBy: "storyboard",
       sbFrom: "batch",
       sbKey: shot.key,
-      materialRefs: resolved.refs,
+      materialRefs: refs,
       materialMissing: resolved.missing,
     });
     if (setNode?.id) video.sbSource = setNode.id;
     else delete video.sbSource;
-    video.links = [...new Set([...manual, ...resolved.refs.map((ref) => ref.nodeId)])];
+    video.links = [...new Set([...manual, ...refs.map((ref) => ref.nodeId)])];
     video.p = { ...(video.p || {}), prompt: shot.prompt };
     applyShotToNode(shot, video);
     if (fresh) summary.created += 1;
@@ -777,6 +784,46 @@ export function createShotVideoNodes(board, storyNode, getNode, idGen, setNode =
     }
   }
   return { created, summary };
+}
+
+/**
+ * After a material node produces a file, refresh every material-aware video
+ * node of the same storyboard. Existing takes are only flagged, never relinked.
+ */
+export function backfillMaterialNode(board, storyNode, materialNode) {
+  const result = { updated: 0, stale: 0 };
+  if (!storyNode || !materialNode?.materialKey || !materialNode.path) return result;
+  const shots = new Map(
+    parseStoryboard(shotSource(storyNode)).map((shot) => [shot.key, shot]),
+  );
+  if (!shots.size) return result;
+  const cards = (Array.isArray(storyNode.assets) ? storyNode.assets : []).map(normalizeAssetCard);
+  const index = buildMaterialIndex(board.nodes);
+  for (const video of board.nodes) {
+    if (video.k !== "video" || video.owner !== storyNode.id || !video.sbKey) continue;
+    if (video.sbFrom !== "batch" && !Array.isArray(video.materialRefs)) continue;
+    const shot = shots.get(video.sbKey);
+    if (!shot) continue;
+    if (video.completed || video.path || video.url) {
+      if (video.materialStale !== true) {
+        video.materialStale = true;
+        result.stale += 1;
+      }
+      continue;
+    }
+    const autoIds = new Set(
+      (video.materialRefs || []).map((ref) => ref.nodeId).filter(Boolean),
+    );
+    const manual = (video.links || []).filter((id) => !autoIds.has(id));
+    const resolved = resolveShotMaterials(shot, { cards, index });
+    const refs = resolved.refs.filter((ref) => ref.nodeId);
+    video.links = [...new Set([...manual, ...refs.map((ref) => ref.nodeId)])];
+    video.materialRefs = refs;
+    video.materialMissing = resolved.missing;
+    delete video.materialStale;
+    result.updated += 1;
+  }
+  return result;
 }
 
 export function placeShotPairs(storyNode, pairs, existing, measure) {
