@@ -8,6 +8,7 @@
 // ones and remove only its own.
 
 import { normalizeText } from "./consistency.js";
+import { formatMaterials, normalizeRequirement, parseMaterials } from "./materials.js";
 import { SHOT_SECONDS } from "./director.js";
 import { workflowGroup } from "./workflows.js";
 
@@ -52,13 +53,14 @@ const REF_BY_TOKEN = new Map(SHOT_REF_KINDS.map((kind) => [kind.token, kind]));
 const LIST_REF_KEYS = new Set(["cast", "scenes"]);
 
 const META_LINE =
-  /^[ \t]*[-*][ \t]*(时长|画幅|分辨率|模式|状态|参考|产物|键)[ \t]*[:：][ \t]*(.*)$/;
+  /^[ \t]*[-*][ \t]*(时长|画幅|分辨率|模式|状态|素材|参考|产物|键)[ \t]*[:：][ \t]*(.*)$/;
 const META_FIELD = {
   时长: "seconds",
   画幅: "aspect",
   分辨率: "resolution",
   模式: "mode",
   状态: "status",
+  素材: "materials",
   参考: "refs",
   产物: "output",
   键: "key",
@@ -208,6 +210,7 @@ export function shotFromBlock(block = {}) {
     status: normalizeShotStatus(block.meta?.status),
     output: String(block.meta?.output || "").trim(),
     refs: parseShotRefs(block.meta?.refs),
+    materials: parseMaterials(block.meta?.materials).items,
     prompt: String(block.text || "").trim(),
     nodes: [],
     origin: "storyboard",
@@ -265,6 +268,9 @@ export function serializeStoryboard(shots = []) {
       ];
       const refs = formatShotRefs(shot.refs);
       if (refs) meta.push(`- 参考：${refs}`);
+      // Material uses are declared per shot; the asset cards own the details.
+      const materials = formatMaterials(shot.materials || []);
+      if (materials) meta.push(`- 素材：${materials}`);
       if (shot.output) meta.push(`- 产物：${shot.output}`);
       // The key is not a creative field: it keeps port wiring stable even when
       // shot numbers are edited, so it is persisted next to the other metadata.
@@ -297,6 +303,13 @@ export function patchStoryboard(source, index, patch = {}) {
       shot.mode = normalizeShotMode(value);
     } else if (key === "status") {
       shot.status = normalizeShotStatus(value);
+    } else if (key === "materials") {
+      // Accept both the parsed list and the raw `角色·林默｜必需｜参考` text.
+      const next = Array.isArray(value) ? value : parseMaterials(value).items;
+      shot.materials = next.map((item) => ({
+        ...item,
+        requirement: normalizeRequirement(item.requirement),
+      }));
     } else if (key === "prompt" || key === "output") {
       shot[key] = String(value ?? "");
     }

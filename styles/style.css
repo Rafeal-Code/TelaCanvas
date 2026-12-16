@@ -4355,7 +4355,7 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 }
 .shotTable {
   width: 100%;
-  min-width: 44em;
+  min-width: 54em;
   border-collapse: collapse;
   table-layout: fixed;
   font-size: var(--text-sm);
@@ -4374,12 +4374,13 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   white-space: nowrap;
 }
 .shotTable thead th:nth-child(1) { width: 5%; }
-.shotTable thead th:nth-child(2) { width: 7%; }
-.shotTable thead th:nth-child(3) { width: 8%; }
-.shotTable thead th:nth-child(4) { width: 9%; }
-.shotTable thead th:nth-child(5) { width: 12%; }
-.shotTable thead th:nth-child(7) { width: 18%; }
-.shotTable thead th:nth-child(8) { width: 10%; }
+.shotTable thead th:nth-child(2) { width: 6%; }
+.shotTable thead th:nth-child(3) { width: 7%; }
+.shotTable thead th:nth-child(4) { width: 8%; }
+.shotTable thead th:nth-child(5) { width: 11%; }
+.shotTable thead th:nth-child(7) { width: 14%; }
+.shotTable thead th:nth-child(8) { width: 15%; }
+.shotTable thead th:nth-child(9) { width: 9%; }
 .shotTable tbody tr:hover { background: var(--control-fill); }
 .shotTable :is(input, select, textarea) {
   width: 100%;
@@ -4559,12 +4560,14 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   line-height: 1.5;
   color: var(--muted);
 }
-.shotMd summary {
+.shotMd summary,
+.assetCardsMd summary {
   cursor: pointer;
   font-size: var(--text-sm);
   color: var(--muted);
 }
-.shotMd textarea {
+.shotMd textarea,
+.assetCardsMd textarea {
   min-height: 9em;
   font-family: var(--mono, ui-monospace, monospace);
   font-size: var(--text-xs);
@@ -4631,4 +4634,174 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 .shotTable input[type="number"]::-webkit-inner-spin-button {
   appearance: none;
   margin: 0;
+}
+
+/* ---------- 素材卡与资产页 ---------- */
+
+.assetCardBlock { margin-top: var(--space-3); }
+.assetCardBlock .prepHeading { margin-bottom: var(--space-1); }
+.assetCardTable {
+  width: 100%;
+  min-width: 52em;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--text-sm);
+}
+.assetCardTable th,
+.assetCardTable td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: thin solid var(--line);
+  text-align: start;
+  vertical-align: middle;
+  font-weight: 400;
+}
+.assetCardTable thead th { font-size: var(--text-xs); color: var(--muted); white-space: nowrap; }
+.assetCardTable thead th:nth-child(1) { width: 13%; }
+.assetCardTable thead th:nth-child(2) { width: 7%; }
+.assetCardTable thead th:nth-child(3) { width: 11%; }
+.assetCardTable thead th:nth-child(4) { width: 11%; }
+.assetCardTable thead th:nth-child(5) { width: 18%; }
+.assetCardTable thead th:nth-child(6) { width: 10%; }
+.assetCardTable thead th:nth-child(7) { width: 8%; }
+.assetCardTable thead th:nth-child(9) { width: 3%; }
+.assetCardTable code { font-size: var(--text-xs); color: var(--muted); }
+.assetCardTable :is(input, select) {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: var(--space-1);
+  border: thin solid transparent;
+  border-radius: var(--radius-xs);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: var(--text-sm);
+}
+.assetCardTable :is(input, select):hover { border-color: var(--line); }
+.assetCardTable :is(input, select):focus {
+  border-color: var(--key);
+  background: var(--node);
+  outline: none;
+}
+.assetCardTable .shotEmpty { padding: var(--space-3); color: var(--muted); line-height: 1.6; }
+.assetCardBlock > small { display: block; margin-top: var(--space-1); color: var(--muted); line-height: 1.7; }
+
+.histViews {
+  display: flex;
+  gap: var(--space-1);
+  margin-bottom: var(--space-2);
+  padding: 3px;
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: var(--control-fill);
+}
+.histViews button {
+  flex: 1;
+  justify-content: center;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  font-size: var(--text-sm);
+  color: var(--muted);
+}
+.histViews button[aria-pressed="true"] {
+  background: var(--node);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: 0 1px 2px #0000000f;
+}
+
+.assetBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.assetGroups { display: flex; flex-wrap: wrap; gap: var(--space-1); flex: 1; }
+.assetGroups button {
+  flex: 0 0 auto;
+  width: auto;
+  padding: var(--space-1) var(--space-2);
+  border: thin solid var(--line);
+  border-radius: 999px;
+  font-size: var(--text-xs);
+  color: var(--muted);
+}
+.assetGroups button[aria-pressed="true"] {
+  border-color: var(--key-text);
+  color: var(--key-text);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+.assetBar select { width: auto; min-width: 8em; font-size: var(--text-xs); }
+.assetNotice {
+  margin-bottom: var(--space-2);
+  padding: var(--space-2);
+  border: thin dashed var(--line);
+  border-radius: var(--radius-ctrl);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.7;
+}
+.assetList {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(15em, 1fr));
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.assetCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border: thin solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: var(--node);
+  min-width: 0;
+}
+.assetCardHead { display: flex; align-items: center; gap: var(--space-1); }
+.assetCardHead strong {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+}
+.assetState {
+  flex: none;
+  padding: 1px var(--space-1);
+  border-radius: 999px;
+  font-size: var(--text-2xs, 11px);
+  background: var(--control-fill);
+  color: var(--muted);
+}
+.assetState[data-state="temp"] { color: #8a5a00; background: #f7ecd7; }
+.assetState[data-state="keep_pending"] { color: #7a4d00; background: #f6e3bd; }
+.assetState[data-state="kept"] { color: #1f6b3a; background: #dff2e5; }
+.assetState[data-state="protected"] { color: #1f4f7a; background: #ddeaf7; }
+.assetState[data-state="delete_failed"] { color: #8c2f22; background: #f9e0da; }
+.assetPath {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.assetBadges { display: flex; flex-wrap: wrap; gap: 4px; }
+.assetBadge {
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--control-fill);
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+.assetFoot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-1);
+  margin-top: auto;
+  color: var(--muted);
+  font-size: 11px;
 }

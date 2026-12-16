@@ -675,6 +675,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 - 分辨率：0.5
 - 模式：文生 / 单图
 - 状态：待生成
+- 素材：角色·林默｜必需｜参考｜1
 - 键：S1
 
 雨夜车站，她回头看向镜头。
@@ -692,7 +693,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   await caseRun("分镜表格与 MD 原文双向同步", async (page) => {
     const table = page.locator("#story .shotTable");
     await table.waitFor({ timeout: 5000 });
-    eq(await table.locator("thead th").count(), 8, "分镜表八列");
+    eq(await table.locator("thead th").count(), 9, "分镜表九列（含素材）");
     eq(await table.locator("tbody tr").count(), 2, "两镜各一行");
     const duration = table.locator('[data-prop="seconds"]').first();
     eq(await duration.inputValue(), "5", "读入镜头时长");
@@ -709,12 +710,68 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("画幅：9:16")),
       "画幅写回 MD",
     );
+
+    const materials = table.locator('[data-change="shot-material"]').first();
+    eq(await materials.inputValue(), "角色·林默｜必需｜参考｜1", "读入素材声明");
+    await materials.fill("场景·S1|必需|参考|1");
+    await materials.blur();
+    await page.waitForTimeout(200);
+    eq(await materials.inputValue(), "场景·S1｜必需｜参考｜1", "半角分隔符归一成全角");
+    ok(
+      await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("- 素材：场景·S1｜必需｜参考｜1")),
+      "素材声明写回 MD",
+    );
+
+    const cards = page.locator("#story .assetCardTable");
+    eq(await cards.locator("tbody tr").count(), 2, "素材卡两行");
+    eq((await cards.locator("tbody tr code").first().innerText()).trim(), "char.林默", "键由类型与名称派生");
+    const nameField = cards.locator('[data-field="name"]').first();
+    await nameField.fill("阿默");
+    await nameField.blur();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(() => window.telaCanvas.getNode("story").assets[0].key),
+      "char.阿默",
+      "改名重新派生键",
+    );
     await page.locator("#story .shotMd > summary").click();
     await page.locator('#story textarea[data-prop="md"]').fill("## 镜头 1\n- 时长：6 秒\n- 键：S1\n\n只留一镜。");
     await page.waitForTimeout(200);
     eq(await table.locator("tbody tr").count(), 1, "改写 MD 后表格就地同步");
     eq(await table.locator('[data-prop="seconds"]').first().inputValue(), "6", "新时长进表格");
-  }, { nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: STORY_MD }] });
+  }, {
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      md: STORY_MD,
+      assets: [
+        {
+          key: "char.林默",
+          role: "角色",
+          name: "林默",
+          aliases: ["阿默"],
+          brief: "黑短发、深灰长风衣",
+          views: ["正", "侧"],
+          requirement: "必需",
+          generate: { kind: "image", prompt: "灰底三视图" },
+        },
+        {
+          key: "loc.s1",
+          role: "场景",
+          name: "S1 站台",
+          aliases: ["站台"],
+          brief: "顶灯冷白",
+          views: ["全景"],
+          requirement: "必需",
+          generate: null,
+        },
+      ],
+    }],
+  });
 
   await caseRun("节点选择器按工作流分组，插入即带预设", async (page) => {
     const picker = page.locator("#nodePicker");
@@ -874,7 +931,39 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(row.wholeCardScene, 1, "卡内没有重复的搭建场景");
     eq(row.audit, true, "托管与审核折叠区保留");
     eq(row.gates, 1, "审核开关仍在折叠区里");
-  }, { nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: STORY_MD }] });
+  }, {
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      md: STORY_MD,
+      assets: [
+        {
+          key: "char.林默",
+          role: "角色",
+          name: "林默",
+          aliases: ["阿默"],
+          brief: "黑短发、深灰长风衣",
+          views: ["正", "侧"],
+          requirement: "必需",
+          generate: { kind: "image", prompt: "灰底三视图" },
+        },
+        {
+          key: "loc.s1",
+          role: "场景",
+          name: "S1 站台",
+          aliases: ["站台"],
+          brief: "顶灯冷白",
+          views: ["全景"],
+          requirement: "必需",
+          generate: null,
+        },
+      ],
+    }],
+  });
 
   await caseRun("提示词弹窗：两个页签一份草稿，扩写→结构化→应用不关窗", async (page) => {
     await page.route("**/tools/config", (route) =>
@@ -945,6 +1034,49 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       { id: "wv", k: "video", x: 440, y: 80, links: ["wr"], p: {} },
     ],
   });
+
+  await caseRun("历史面板三视图与资产页分类筛选", async (page) => {
+    await page.route(base + "/prod/catalog", (route) =>
+      route.fulfill({ contentType: "application/json", body: JSON.stringify({ items: [], trash: [] }) }),
+    );
+    // P2 之前宿主没有 /prod/temp；视图必须降级到同结构的示例数据并标注。
+    await page.route(base + "/prod/temp", (route) =>
+      route.fulfill({ status: 404, contentType: "application/json", body: "{}" }),
+    );
+    await page.locator('header [data-action="history-panel"]').click();
+    const views = page.locator(".historyView .histViews");
+    await views.waitFor({ timeout: 5000 });
+    eq(await views.locator("button").count(), 3, "记录 / 资产 / 回收区三个视图");
+
+    await views.locator('[data-action="show-assets"]').click();
+    const bar = page.locator(".historyView .assetBar");
+    await bar.waitFor({ timeout: 5000 });
+    eq(await page.locator(".assetNotice").count(), 1, "未接 /prod/temp 时标注示例数据");
+    eq(await page.locator(".assetGroups button").count(), 4, "全部 + 建模 / 图像 / 视频");
+    const labels = await page.locator(".assetGroups button").allInnerTexts();
+    ok(
+      labels.some((t) => t.includes("建模 · 1")) &&
+        labels.some((t) => t.includes("图像 · 3")) &&
+        labels.some((t) => t.includes("视频 · 2")),
+      "分类计数：" + labels.join(" / "),
+    );
+    eq(await page.locator(".assetCard").count(), 2, "默认只看临时");
+    eq((await page.locator(".historyView h3").first().innerText()).trim(), "建模 · 1", "按分类分块");
+
+    await bar.locator("select").selectOption("");
+    await page.waitForTimeout(200);
+    eq(await page.locator(".assetCard").count(), 6, "全部状态 6 条");
+    await page.locator('.assetGroups button[data-arg="video"]').click();
+    await page.waitForTimeout(200);
+    eq(await page.locator(".assetCard").count(), 2, "视频分类 2 条");
+    const badges = await page.locator(".assetCard .assetBadge").allInnerTexts();
+    ok(badges.includes("5s") && badges.includes("124 帧"), "视频展示秒数与帧数");
+    ok(badges.includes("基础 928x544"), "超分版本显示基础尺寸");
+
+    await views.locator('[data-action="show-records"]').click();
+    await page.waitForSelector(".histBar", { timeout: 5000 });
+    eq(await page.locator(".histBar").count(), 1, "可回到记录视图");
+  }, { nodes: [] });
 
   await browser.close();
   return counts;

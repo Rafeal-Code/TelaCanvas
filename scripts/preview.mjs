@@ -16,6 +16,7 @@ const DEMO_STORY_MD = `## 镜头 1
 - 时长：5 秒
 - 模式：文生 / 单图
 - 状态：待生成
+- 素材：角色·林默｜必需｜参考｜1；场景·S1｜必需｜参考｜2
 - 参考：角色卡·林默；场景卡·S1
 
 A soaked man in a grey trench coat steps onto the platform, neon signs reflecting on the wet floor, slow push-in, cold top light.
@@ -24,6 +25,7 @@ A soaked man in a grey trench coat steps onto the platform, neon signs reflectin
 - 时长：4 秒
 - 模式：首尾帧
 - 状态：待生成
+- 素材：角色·林默｜必需｜参考｜1；道具·黄铜钥匙｜可选｜参考｜2
 - 参考：角色卡·林默；场景卡·S1；首帧·picture1
 
 Close-up of his hand clutching a torn ticket, rain dripping from the sleeve, shallow depth of field, flickering sign light.`;
@@ -40,6 +42,38 @@ const DEMO_NODES = [
     cast: "林默｜28｜黑短发、左侧眉尾旧疤｜深灰长风衣、白衬衫｜主角",
     scenes: "S1 站台·夜｜顶灯冷白、湿地面反光｜铁栅栏、长椅、电子屏｜站台东侧",
     md: DEMO_STORY_MD,
+    assets: [
+      {
+        key: "char.linmo",
+        role: "角色",
+        name: "林默",
+        aliases: ["阿默"],
+        brief: "黑短发、左侧眉尾旧疤、深灰长风衣",
+        views: ["正", "四分之三", "侧"],
+        requirement: "必需",
+        generate: { kind: "image", prompt: "灰底三视图，冷光，写实" },
+      },
+      {
+        key: "loc.s1",
+        role: "场景",
+        name: "S1 站台·夜",
+        aliases: ["站台"],
+        brief: "顶灯冷白、湿地面反光、铁栅栏",
+        views: ["全景", "中景"],
+        requirement: "必需",
+        generate: { kind: "image", prompt: "雨夜站台全景，冷白顶灯" },
+      },
+      {
+        key: "prop.黄铜钥匙",
+        role: "道具",
+        name: "黄铜钥匙",
+        aliases: ["钥匙"],
+        brief: "齿纹磨损、铜色发暗",
+        views: ["特写"],
+        requirement: "可选",
+        generate: { kind: "model3d", prompt: "黄铜钥匙 .blend + 三视图" },
+      },
+    ],
     textFiles: [{ name: "旁白.md", text: "列车进站时，林默想起了那封没寄出的信。" }],
     prepTab: "md",
   },

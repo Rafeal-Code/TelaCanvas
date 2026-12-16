@@ -97,6 +97,22 @@ import {
   writerEvent,
 } from "./writer-flow.js";
 import {
+  ASSET_CATEGORIES,
+  ASSET_ROLES,
+  ASSET_STATES,
+  ASSET_STATE_FILTERS,
+  assetBadges,
+  assetCategoryOf,
+  assetStateOf,
+  countAssets,
+  demoAssets,
+  filterAssets,
+  formatMaterials,
+  groupAssets,
+  normalizeAssetCard,
+  serializeAssetCards,
+} from "./materials.js";
+import {
   SHOT_ASPECTS,
   SHOT_MODE_OPTIONS,
   SHOT_REF_KINDS,
@@ -1687,22 +1703,61 @@ function shotRowsHtml(n) {
       <td><input value="${esc(shot.resolution)}" aria-label="${label}分辨率" title="像素档位，如 0.5；或 960x544" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="resolution"></td>
       <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
       <td><textarea rows="3" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
+      <td><input class="shotMaterials" value="${esc(formatMaterials(shot.materials))}" placeholder="角色·林默｜必需｜参考" title="用「；」分隔多个素材：类型·名称｜必需性｜用途｜顺序" aria-label="${label}素材" data-change="shot-material" data-node="${id}" data-idx="${index}"></td>
       <td>${shotRefsCell(n, index, shot)}</td>
       <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
     </tr>`;
     })
     .join("");
-  return rows || `<tr><td colspan="8" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
+  return rows || `<tr><td colspan="9" class="shotEmpty">还没有分镜。点「生成分镜」，或在下方 MD 原文按「## 镜头 1」书写。</td></tr>`;
+}
+
+function assetCardList(n) {
+  return (Array.isArray(n.assets) ? n.assets : []).map(normalizeAssetCard);
+}
+
+// 素材卡「生成」列: `图片：灰底三视图` / `建模：钥匙 .blend` / `视频：…`.
+function parseGenerateCell(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return null;
+  const hit = raw.match(/^(图片|建模|视频)\s*[：:]\s*(.*)$/);
+  if (!hit) return { kind: "image", prompt: raw, refKeys: [] };
+  const kind = hit[1] === "建模" ? "model3d" : hit[1] === "视频" ? "video" : "image";
+  return { kind, prompt: hit[2].trim(), refKeys: [] };
+}
+
+// 素材卡: defined once per story, referenced by key from each shot row.
+function assetCardsHtml(n) {
+  const cards = assetCardList(n);
+  const rows = cards
+    .map((card, i) => `<tr>
+      <td><code>${esc(card.key)}</code></td>
+      <td><select aria-label="素材类型" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="role">${optionsHtml(Object.fromEntries(ASSET_ROLES.map((role) => [role, role])), card.role)}</select></td>
+      <td><input value="${esc(card.name)}" placeholder="林默" aria-label="素材名称" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="name"></td>
+      <td><input value="${esc(card.aliases.join("、"))}" placeholder="别名" aria-label="素材别名" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="aliases"></td>
+      <td><input value="${esc(card.brief)}" placeholder="外形 / 光向 / 材质" aria-label="素材锚点" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="brief"></td>
+      <td><input value="${esc(card.views.join("、"))}" placeholder="正、侧" aria-label="建议视图" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="views"></td>
+      <td><select aria-label="默认必需性" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="requirement">${optionsHtml({ 必需: "必需", 可选: "可选" }, card.requirement)}</select></td>
+      <td><input value="${esc(card.generate ? `${card.generate.kind === "model3d" ? "建模" : card.generate.kind === "video" ? "视频" : "图片"}：${card.generate.prompt}` : "")}" placeholder="图片：灰底三视图…" aria-label="生成提示词" data-change="asset-card" data-node="${n.id}" data-idx="${i}" data-field="generate"></td>
+      <td><button title="移除素材卡" aria-label="移除素材卡" data-action="remove-asset-card" data-node="${n.id}" data-idx="${i}">${icon("x")}</button></td>
+    </tr>`)
+    .join("");
+  const unused = cards.length ? "" : `<tr><td colspan="9" class="shotEmpty">还没有素材卡。分镜行里的「素材」列可以直接写「角色·林默｜必需｜参考」，这张表用来集中维护外形锚点与生成提示词。</td></tr>`;
+  return `<div class="assetCardBlock"><div class="prepHeading"><strong>素材卡 · ${cards.length}</strong><div class="sp"></div>${actionBtn("add-asset-card", "添加素材", "plus", { node: n.id })}</div>
+    <div class="shotTableWrap"><table class="assetCardTable" aria-label="素材卡"><thead><tr><th>键</th><th>类型</th><th>名称</th><th>别名</th><th>锚点</th><th>视图</th><th>默认</th><th>生成</th><th></th></tr></thead><tbody>${rows || unused}</tbody></table></div>
+    <small>键由「类型·名称」派生（如 <code>char.林默</code>），分镜行的素材声明按这个键引用；改了名称会重新派生键，已绑定的节点需要在分镜行同步。素材卡暂存在画布节点里，Markdown 区块的迁移留到下一阶段。</small>
+    ${cards.length ? `<details class="assetCardsMd"><summary>素材卡 MD</summary><textarea readonly rows="4" aria-label="素材卡 MD">${esc(serializeAssetCards(cards))}</textarea></details>` : ""}</div>`;
 }
 
 function shotTableHtml(n) {
   const id = n.id;
   return `<div class="shotTableWrap"><table class="shotTable" aria-label="分镜表">
-    <thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>分辨率</th><th>模式</th><th>提示词</th><th>参考</th><th>状态</th></tr></thead>
+    <thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>分辨率</th><th>模式</th><th>提示词</th><th>素材</th><th>参考</th><th>状态</th></tr></thead>
     <tbody>${shotRowsHtml(n)}</tbody>
   </table></div>
-  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 参考 / 状态 / 产物 / 键。画幅、分辨率与时长会直接写入下游视频节点，不用重复填。</small>
-  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>`;
+  <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 素材 / 参考 / 状态 / 产物 / 键。素材列写「类型·名称｜必需性｜用途｜顺序」，用「；」分隔多个。</small>
+  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md"></textarea></details>
+  ${assetCardsHtml(n)}`;
 }
 
 function materialName(ref) {
@@ -4182,19 +4237,85 @@ async function historyPanel(limit = 24, recycle = false) {
   }
 }
 
+// 历史面板只有三个视图：记录 / 资产 / 回收区；资产页是只读清单，不新增顶栏入口。
+function historyViewBar(view) {
+  const trash = deletedItems === null ? "" : ` ${deletedItems.length}`;
+  const tab = (action, label, pressed, extra = "") =>
+    `<button data-action="${action}" ${extra} aria-pressed="${pressed}">${label}</button>`;
+  return `<div class="histViews" role="group" aria-label="历史视图">${tab("show-records", "记录", view === "records")}${tab("show-assets", "资产", view === "assets")}${tab("toggle-recycle", `回收区${trash}`, view === "recycle", 'data-recycle="1"')}</div>`;
+}
+
+let assetRecords = [];
+let assetMocked = false;
+let assetCategory = "";
+let assetState = "temp";
+
+async function assetsPanel() {
+  closeLib(false);
+  showHistory(`${historyViewBar("assets")}<p role="status">正在读取临时素材…</p>`);
+  try {
+    const data = await api("/prod/temp", undefined, "GET", fetch);
+    assetRecords = Array.isArray(data) ? data : (data?.items ?? []);
+    assetMocked = false;
+  } catch {
+    // P2 才接入真实清单；在此之前用同结构的示例数据把视图跑通。
+    assetRecords = demoAssets();
+    assetMocked = true;
+  }
+  paintAssets();
+}
+
+function paintAssets(category = assetCategory) {
+  assetCategory = category;
+  const counts = countAssets(assetRecords);
+  const shown = filterAssets(assetRecords, { category, state: assetState });
+  const groups = groupAssets(shown);
+  const tabs = Object.entries(ASSET_CATEGORIES)
+    .map(([key, label]) => `<button data-action="asset-category" data-arg="${key}" aria-pressed="${category === key}">${label} · ${counts[key]}</button>`)
+    .join("");
+  const bars = `<div class="assetBar"><div class="assetGroups" role="group" aria-label="素材分类"><button data-action="asset-category" data-arg="" aria-pressed="${category === ""}">全部 · ${assetRecords.length}</button>${tabs}</div>
+    <select aria-label="按状态筛选" data-change="asset-state">${optionsHtml(Object.fromEntries([["", "全部状态"], ...ASSET_STATE_FILTERS.map((s) => [s, ASSET_STATES[s]])]), assetState)}</select></div>`;
+  const card = (record) => {
+    const state = assetStateOf(record);
+    const name = record.name || String(record.path || "").split(/[\\/]/).pop() || "未命名";
+    const badges = assetBadges(record).map((badge) => `<span class="assetBadge">${esc(badge.label)}</span>`).join("");
+    return `<div class="assetCard" data-cat="${assetCategoryOf(record)}" data-state="${state}">
+      <div class="assetCardHead"><strong title="${esc(name)}">${esc(name)}</strong><span class="assetState" data-state="${state}">${esc(ASSET_STATES[state])}</span></div>
+      <small class="assetPath" title="${esc(record.path || "")}">${esc(record.path || "")}</small>
+      <div class="assetBadges">${badges || '<span class="assetBadge">无参数</span>'}</div>
+      <div class="assetFoot"><span>${record.meta ? "含参数快照" : "无侧车"}</span><span>${esc(record.job?.engine || "")}</span></div>
+    </div>`;
+  };
+  const body = category
+    ? `<div class="assetList">${shown.map(card).join("")}</div>`
+    : Object.entries(ASSET_CATEGORIES)
+        .map(([key, label]) => {
+          const rows = groups[key].map(card).join("");
+          return rows ? `<h3>${label} · ${groups[key].length}</h3><div class="assetList">${rows}</div>` : "";
+        })
+        .join("");
+  const notice = assetMocked
+    ? '<div class="assetNotice">本地服务还没有 /prod/temp，以下为示例数据；分类、字段与状态筛选已按清单契约实现。</div>'
+    : "";
+  const empty = `<div class="assetList"><p>暂无临时素材。生成完成后会出现在这里。</p></div>`;
+  showHistory(`${historyViewBar("assets")}${notice}${bars}<div class="historyActivity" role="status"></div>${body || empty}`);
+  panel.classList.remove("matrix");
+  syncHistoryActions();
+}
+
 function paintHistory(limit = 24, recycle = false) {
   historyLimit = limit;
-  historyRecycle = recycle;
+  // 没有回收区数据时不允许进入该视图，避免用一个空清单替换掉真实状态。
+  historyRecycle = recycle = recycle && deletedItems !== null;
   const oldScroll = panel.scrollTop;
   const grid = readPref("historyMode") === "grid";
   const group = readPref("historyGroup") || "day";
-  const toggle = deletedItems === null ? '<button disabled>回收区不可用</button>' :
-    actionBtn("toggle-recycle", recycle ? "返回" : `回收区 ${deletedItems.length}`, "archive", { recycle: recycle ? "" : "1" });
   const bulk = `<div class="histBulk" hidden><span role="status"></span>${recycle
     ? actionBtn("restore-selected", "恢复所选", "undo") + actionBtn("purge-selected", "永久删除", "trash-2")
     : actionBtn("trash-selected", "移入回收区", "trash-2")}${actionBtn("clear-pick", "取消选择", "x")}</div>`;
-  let html = recycle ? '<div class="histBack">' + toggle + '</div>' + bulk :
-    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${toggle}</div>` + bulk;
+  const views = historyViewBar(recycle ? "recycle" : "records");
+  let html = views + (recycle ? "" :
+    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select></div>`) + bulk;
   if (!recycle) {
     html += '<div class="historyJobs"></div>';
     const message = historyIssues.length ? historyIssues.map(esc).join(" · ") :
@@ -4235,7 +4356,7 @@ function paintHistory(limit = 24, recycle = false) {
     }
   }
   showHistory(html);
-  panel.querySelector(recycle ? ".histBack button" : ".histBar select").focus({ preventScroll: true });
+  panel.querySelector(recycle ? '.histViews button[aria-pressed="true"]' : ".histBar select").focus({ preventScroll: true });
   panel.classList.toggle("matrix", grid && !recycle);
   syncHistoryActions();
   updateHistoryBulk();
@@ -4498,7 +4619,7 @@ async function moveHistoryAsset(payload) {
     toast("暂时无法确认回收操作，请核对文件");
   }
   if (panel.hidden || !panel.classList.contains("historyView")) return;
-  return historyPanel(historyLimit, !!panel.querySelector(".histBack"));
+  return historyPanel(historyLimit, historyRecycle);
 }
 
 const refreshAll = visiblePoll(async () => {
@@ -5097,6 +5218,29 @@ document.addEventListener("click", (e) => {
     case "jump-job": return jumpToJob(Number(arg), nodeId);
     case "reload-history": return historyPanel(historyLimit);
     case "toggle-recycle": return paintHistory(24, Boolean(recycle));
+    case "show-records": return paintHistory(historyLimit, false);
+    case "show-assets": return assetsPanel();
+    case "asset-category": return paintAssets(arg || "");
+    case "add-asset-card": {
+      const n = get(nodeId);
+      if (!n) return;
+      snapshot();
+      const cards = assetCardList(n);
+      cards.push(normalizeAssetCard({ role: "角色", name: `新素材${cards.length + 1}` }));
+      n.assets = cards;
+      save();
+      return draw();
+    }
+    case "remove-asset-card": {
+      const n = get(nodeId);
+      if (!n) return;
+      snapshot();
+      const cards = assetCardList(n);
+      cards.splice(Number(idx), 1);
+      n.assets = cards;
+      save();
+      return draw();
+    }
     case "more-history": return paintHistory(historyLimit + 24);
     case "reuse-record": return reuseRecord(Number(idx), false);
     case "reuse-prompt": return reuseRecord(Number(idx), true);
@@ -5365,6 +5509,48 @@ document.addEventListener("change", async (e) => {
       patchShot(n, target.dataset.idx, {
         [prop || (change === "shot-mode" ? "mode" : "status")]: target.value,
       });
+      return;
+    }
+    case "shot-material": {
+      const n = get(nodeId);
+      if (!n) return;
+      // Normalize back into the field so `角色·林默|必需` turns into the canonical
+      // 「｜」form without a redraw, and MD stays the only persisted text.
+      const shot = patchShot(n, target.dataset.idx, { materials: target.value });
+      const normalized = shot ? formatMaterials(shot.materials) : "";
+      if (target.value !== normalized) target.value = normalized;
+      return;
+    }
+    case "asset-state": {
+      assetState = target.value;
+      paintAssets();
+      return;
+    }
+    case "asset-card": {
+      const n = get(nodeId);
+      if (!n) return;
+      const cards = assetCardList(n);
+      const card = cards[Number(target.dataset.idx)];
+      if (!card) return;
+      const field = target.dataset.field;
+      const next = { ...card };
+      if (field === "aliases" || field === "views") {
+        next[field] = String(target.value)
+          .split(/[、,，/]+/)
+          .map((x) => x.trim())
+          .filter(Boolean);
+      } else if (field === "generate") {
+        next.generate = parseGenerateCell(target.value);
+      } else {
+        next[field] = target.value;
+      }
+      // Renaming or re-typing a card re-derives its key; the shot rows that
+      // already reference the old key are left untouched on purpose.
+      const key = field === "name" || field === "role" ? "" : next.key;
+      cards[Number(target.dataset.idx)] = normalizeAssetCard({ ...next, key });
+      n.assets = cards;
+      save();
+      draw();
       return;
     }
     case "switch-kind": return switchKind(nodeId, target.value);

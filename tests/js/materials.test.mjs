@@ -1,0 +1,260 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  ASSET_CATEGORIES,
+  ASSET_STATES,
+  ASSET_STATE_FILTERS,
+  assetBadges,
+  assetCategoryOf,
+  assetKeyFor,
+  assetStateOf,
+  canTransitionAsset,
+  countAssets,
+  demoAssets,
+  filterAssets,
+  formatMaterials,
+  groupAssets,
+  materialKeyFor,
+  normalizeAssetCard,
+  parseAssetCards,
+  parseAssetKey,
+  parseAssetMeta,
+  parseMaterials,
+  seedLabel,
+  serializeAssetCards,
+} from "../../js/materials.js";
+import { parseStoryboard, patchStoryboard, serializeStoryboard } from "../../js/storyboard.js";
+
+test("assetKey 由角色前缀与名称派生，变体用 .2 后缀", () => {
+  assert.equal(assetKeyFor("角色", "林默"), "char.林默");
+  assert.equal(assetKeyFor("场景", "S1"), "loc.s1");
+  assert.equal(assetKeyFor("道具", "黄铜钥匙"), "prop.黄铜钥匙");
+  assert.equal(assetKeyFor("风格", "Neon Noir"), "style.neon-noir");
+  assert.equal(assetKeyFor("音频", "雨声"), "audio.雨声");
+  assert.equal(assetKeyFor("模型", "钥匙.blend"), "model.钥匙-blend");
+  assert.equal(assetKeyFor("角色", "林默", 2), "char.林默.2");
+  assert.equal(assetKeyFor("未知", "门"), "prop.门", "未知类型按道具");
+  assert.equal(assetKeyFor("角色", "  "), "char.untitled");
+
+  assert.deepEqual(parseAssetKey("char.林默.2"), { base: "char.林默", variant: 2 });
+  assert.deepEqual(parseAssetKey("char.林默"), { base: "char.林默", variant: 1 });
+  assert.equal(materialKeyFor("story1", "char.林默"), "mat:story1:char.林默", "生成节点的稳定需求键");
+});
+
+test("素材声明按「类型·名称｜必需性｜用途｜顺序」解析，缺省项有默认值", () => {
+  const full = parseMaterials("角色·林默｜必需｜参考｜2；场景·S1｜可选｜风格｜1");
+  assert.deepEqual(full.items.map((x) => [x.key, x.requirement, x.usage, x.order]), [
+    ["loc.s1", "可选", "风格", 1],
+    ["char.林默", "必需", "参考", 2],
+  ]);
+  assert.equal(full.warnings.length, 0);
+
+  const bare = parseMaterials("角色·林默；场景·S1；道具·钥匙");
+  assert.deepEqual(bare.items.map((x) => x.order), [1, 2, 3], "省略顺序时按出现顺序");
+  assert.ok(bare.items.every((x) => x.requirement === "必需"));
+  assert.deepEqual(bare.items.map((x) => x.usage), ["参考", "参考", "参考"]);
+
+  assert.equal(parseMaterials("模型·钥匙").items[0].usage, "模型预览", "用途按类型推断");
+  assert.equal(parseMaterials("音频·雨声").items[0].usage, "音频");
+  assert.equal(parseMaterials("风格·霓虹").items[0].usage, "风格");
+
+  const variant = parseMaterials("角色·林默#2｜必需｜参考").items[0];
+  assert.equal(variant.key, "char.林默.2");
+  assert.equal(variant.name, "林默");
+
+  const unknown = parseMaterials("怪兽·影子");
+  assert.equal(unknown.items[0].role, "道具");
+  assert.match(unknown.warnings[0], /未知素材类型/);
+
+  assert.deepEqual(parseMaterials("无").items, [], "「无」表示本镜没有素材");
+  assert.deepEqual(parseMaterials("").items, []);
+});
+
+test("素材声明可序列化回原文，并兼容半角分隔符", () => {
+  const text = "角色·林默｜必需｜参考｜1；场景·S1｜可选｜参考｜2";
+  const { items } = parseMaterials(text);
+  assert.equal(formatMaterials(items), text);
+  assert.equal(formatMaterials(parseMaterials("角色·林默|必需|参考|1").items), "角色·林默｜必需｜参考｜1");
+});
+
+const MATERIAL_MD = `## 镜头 1
+- 时长：5 秒
+- 画幅：16:9
+- 分辨率：0.5
+- 模式：文生 / 单图
+- 状态：待生成
+- 素材：角色·林默｜必需｜参考｜1；场景·S1｜必需｜参考｜2
+- 参考：角色卡·林默；场景卡·S1
+- 键：S1
+
+林默站在雨夜站台边缘，右手握紧黄铜钥匙。
+
+## 镜头 2
+- 时长：4 秒
+- 画幅：9:16
+- 分辨率：0.5
+- 模式：首帧 / 尾帧
+- 状态：待生成
+- 素材：无
+- 键：S2
+
+列车驶过，灯光扫过玻璃。`;
+
+test("分镜 Markdown 的素材声明与既有表格字段双向同步", () => {
+  const shots = parseStoryboard(MATERIAL_MD);
+  assert.equal(shots.length, 2);
+  assert.deepEqual(shots[0].materials.map((m) => [m.key, m.requirement]), [
+    ["char.林默", "必需"],
+    ["loc.s1", "必需"],
+  ]);
+  assert.deepEqual(shots[0].refs.cast, ["林默"], "旧「参考」照旧解析");
+  assert.equal(shots[0].key, "S1");
+  assert.deepEqual(shots[1].materials, []);
+
+  const md = serializeStoryboard(shots);
+  assert.match(md, /- 素材：角色·林默｜必需｜参考｜1；场景·S1｜必需｜参考｜2/);
+  assert.match(md, /- 参考：角色卡·林默；场景卡·S1/);
+  assert.doesNotMatch(md.split("## 镜头 2")[1], /- 素材：/, "没有素材的镜头不写空声明");
+
+  const again = parseStoryboard(md);
+  assert.deepEqual(
+    again.map((s) => [s.key, s.materials.map((m) => m.key), s.prompt]),
+    shots.map((s) => [s.key, s.materials.map((m) => m.key), s.prompt]),
+    "parse → serialize → parse 稳定",
+  );
+});
+
+test("表格改动写回 MD：素材列接受原文，也接受已解析的列表", () => {
+  const viaText = patchStoryboard(MATERIAL_MD, 1, { materials: "道具·钥匙｜可选｜参考｜1" });
+  assert.match(viaText.md, /- 素材：道具·钥匙｜可选｜参考｜1/);
+  assert.equal(viaText.shots[1].materials[0].key, "prop.钥匙");
+
+  const viaList = patchStoryboard(MATERIAL_MD, 0, { materials: [{ role: "角色", name: "阿默", usage: "参考", order: 1 }] });
+  assert.match(viaList.md, /- 素材：角色·阿默｜必需｜参考｜1/, "缺省必需性补成必需");
+  assert.equal(viaList.shots[0].key, "S1", "改素材不动镜头键");
+});
+
+const CARD_MD = `# 素材卡
+
+| 键 | 类型 | 名称 | 别名 | 锚点 | 视图 | 默认 | 生成 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| char.林默 | 角色 | 林默 | 林默、阿默 | 黑短发、深灰长风衣 | 正、四分之三 | 必需 | 图片：灰底三视图，冷光 |
+| prop.钥匙 | 道具 | 黄铜钥匙 | 钥匙 | 铜色发暗 | 特写 | 可选 | 建模：黄铜钥匙 .blend |`;
+
+test("素材卡按 Markdown 表格解析与回写", () => {
+  const cards = parseAssetCards(CARD_MD);
+  assert.equal(cards.length, 2);
+  assert.deepEqual(cards[0].aliases, ["林默", "阿默"]);
+  assert.deepEqual(cards[0].views, ["正", "四分之三"]);
+  assert.equal(cards[0].requirement, "必需");
+  assert.deepEqual(cards[0].generate, { kind: "image", prompt: "灰底三视图，冷光", refKeys: [] });
+  assert.equal(cards[1].generate.kind, "model3d");
+
+  const back = parseAssetCards(serializeAssetCards(cards));
+  assert.deepEqual(back.map((c) => [c.key, c.role, c.name, c.aliases, c.generate.kind]), [
+    ["char.林默", "角色", "林默", ["林默", "阿默"], "image"],
+    ["prop.钥匙", "道具", "黄铜钥匙", ["钥匙"], "model3d"],
+  ]);
+  assert.deepEqual(parseAssetCards("## 镜头 1\n正文"), [], "没有素材卡区块时返回空");
+});
+
+test("素材卡归一化会派生键，别名与视图接受字符串", () => {
+  const card = normalizeAssetCard({ role: "场景", name: "S1 站台", aliases: "S1、站台", views: "全景/中景" });
+  assert.equal(card.key, "loc.s1-站台");
+  assert.deepEqual(card.aliases, ["S1", "站台"]);
+  assert.deepEqual(card.views, ["全景", "中景"]);
+  assert.equal(card.requirement, "必需");
+  assert.equal(card.generate, null);
+});
+
+test("图像侧车取 size/aspect/megapixels/seed，视频侧车取 size/base_size/seconds/frames/upscaler/audio_mode", () => {
+  const image = parseAssetMeta({
+    kind: "image",
+    created_at: "2026-12-08T14:11:53",
+    checkpoint: "minimax-h3-image-int4.safetensors",
+    size: "2560x1440",
+    aspect: "16:9",
+    megapixels: "4mp",
+    seed: -1,
+    prompt: "灰底三视图",
+    params: { image_submode: "standard", ref_images: ["a.png", "b.jpg"] },
+  });
+  assert.equal(image.size, "2560x1440");
+  assert.equal(image.aspect, "16:9");
+  assert.equal(image.megapixels, "4mp");
+  assert.equal(image.seed, -1);
+  assert.equal(seedLabel(image.seed), "随机", "seed=-1 不是身份");
+  assert.equal(seedLabel(815623), "815623");
+  assert.equal(image.refCount, 2);
+
+  const video = parseAssetMeta({
+    kind: "video",
+    size: "1792x1056",
+    base_size: "928x544",
+    upscaler: "seedvr2",
+    seconds: 5,
+    frames: 124,
+    seed: 42,
+    params: { video_submode: "multiref", audio_mode: "generate", upscaler: "off" },
+  });
+  assert.equal(video.baseSize, "928x544");
+  assert.equal(video.seconds, 5);
+  assert.equal(video.frames, 124);
+  assert.equal(video.upscaler, "seedvr2", "顶层 upscaler 优先");
+  assert.equal(video.audioMode, "generate");
+  assert.equal(video.videoSubmode, "multiref");
+
+  assert.equal(parseAssetMeta("{坏 JSON"), null);
+  assert.equal(parseAssetMeta(null), null);
+});
+
+test("资产分类按 kind 与扩展名判定，分组与状态筛选可组合", () => {
+  assert.equal(assetCategoryOf({ kind: "image" }), "image");
+  assert.equal(assetCategoryOf({ kind: "video" }), "video");
+  assert.equal(assetCategoryOf({ kind: "model" }), "model3d");
+  assert.equal(assetCategoryOf({ path: "outputs/scene_3f9a.blend" }), "model3d", "Blender 场景算建模");
+  assert.equal(assetCategoryOf({ path: "outputs/vid.mp4" }), "video");
+  assert.equal(assetCategoryOf({ path: "outputs/img.png" }), "image");
+
+  const rows = demoAssets();
+  const counts = countAssets(rows);
+  assert.deepEqual(Object.keys(ASSET_CATEGORIES), ["model3d", "image", "video"]);
+  assert.ok(counts.model3d >= 1 && counts.image >= 1 && counts.video >= 1);
+  assert.equal(groupAssets(rows).image.length, counts.image);
+
+  for (const state of ASSET_STATE_FILTERS) {
+    assert.ok(
+      filterAssets(rows, { state }).every((r) => assetStateOf(r) === state),
+      state,
+    );
+  }
+  assert.equal(filterAssets(rows, { category: "video", state: "kept" }).length, 1);
+  assert.equal(assetStateOf({ state: "不认识" }), "temp", "未知状态回落为临时");
+});
+
+test("素材状态只允许设计文档里的迁移", () => {
+  assert.ok(canTransitionAsset("temp", "keep_pending"));
+  assert.ok(canTransitionAsset("keep_pending", "kept"));
+  assert.ok(canTransitionAsset("keep_pending", "temp"), "取消保留回到临时");
+  assert.ok(!canTransitionAsset("kept", "temp"), "已保留是终态");
+  assert.ok(!canTransitionAsset("temp", "kept"), "未选目录不能直接算已保留");
+  assert.ok(canTransitionAsset("delete_failed", "temp"));
+  assert.equal(ASSET_STATES.kept, "已保留");
+});
+
+test("资产徽标按分类展示侧车字段", () => {
+  const rows = demoAssets();
+  const image = rows.find((r) => r.id === "tmp_station");
+  assert.deepEqual(assetBadges(image).map((b) => b.label), ["1920x1080", "16:9", "2mp", "种子 815623"]);
+  const video = rows.find((r) => r.id === "tmp_shot3up");
+  const labels = assetBadges(video).map((b) => b.label);
+  assert.ok(labels.includes("1792x1056"));
+  assert.ok(labels.includes("基础 928x544"));
+  assert.ok(labels.includes("5s"));
+  assert.ok(labels.includes("124 帧"));
+  assert.ok(labels.includes("超分 seedvr2"));
+  assert.ok(labels.includes("音频 generate"));
+  const model = rows.find((r) => r.kind === "model");
+  assert.deepEqual(assetBadges(model), [], "建模没有侧车字段时不虚构徽标");
+});

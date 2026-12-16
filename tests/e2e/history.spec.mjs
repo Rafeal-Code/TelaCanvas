@@ -112,14 +112,14 @@ export async function runHistorySuite({ base, chromePath }) {
     const restoring = p.waitForRequest(base + "/prod/trash");
     await undo.click();
     await restoring;
-    await p.getByRole("button", { name: "返回", exact: true }).click();
+    await p.getByRole("button", { name: "记录", exact: true }).click();
     await p.getByRole("button", { name: "回收区 1" }).click();
     eq(await undo.isDisabled(), true, "重新进入回收区不重复恢复");
     await undo.dispatchEvent("click");
     restore.resolve();
     await p.getByText("回收区为空").waitFor();
     eq(moves, [{ path: "D:/renders/雾中列车.mp4" }, { restore: "A" }], "仅发生模拟移动与恢复");
-    await p.getByRole("button", { name: "返回", exact: true }).click();
+    await p.getByRole("button", { name: "记录", exact: true }).click();
     eq(await p.locator(".take").count(), 1, "恢复后重新可见");
     let task = { id: "另一个任务", params: { prompt: "其他内容" } };
     await p.route(base + "/t/api/history/*", r => r.fulfill({ json: { task } }));
@@ -247,7 +247,7 @@ export async function runHistorySuite({ base, chromePath }) {
     eq(bulkMoves.at(-1).purge, ["A1"], "永久删除所选项");
     eq(deletes, ["/t/api/history/tb"], "同时删掉 Studio 的历史行");
     eq((await bulk.locator(".trashItem p").textContent()).trim(), "a.mp4", "其余文件仍在回收区");
-    await bulk.getByRole("button", { name: "返回", exact: true }).click();
+    await bulk.getByRole("button", { name: "记录", exact: true }).click();
     await bulk.getByRole("button", { name: "回收区 1" }).waitFor();
     eq(await bulk.locator(issue).innerText(), "还没有生成结果", "已删除与已回收的记录都不出现");
     await bulk.getByRole("button", { name: "回收区 1" }).click();
@@ -255,7 +255,7 @@ export async function runHistorySuite({ base, chromePath }) {
     await bulk.locator('[data-action="restore-selected"]').click();
     await bulk.getByText("回收区为空").waitFor();
     eq(bulkMoves.at(-1).restore, ["A0"], "恢复所选项");
-    await bulk.getByRole("button", { name: "返回", exact: true }).click();
+    await bulk.getByRole("button", { name: "记录", exact: true }).click();
     eq(await bulk.locator(".take").count(), 1, "恢复后记录重新可见");
     eq((await bulk.locator(".take small").textContent()).includes("a"), true, "恢复的是被回收的那条");
     await bulk.close();
