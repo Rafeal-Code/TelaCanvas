@@ -876,6 +876,76 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(row.gates, 1, "审核开关仍在折叠区里");
   }, { nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: STORY_MD }] });
 
+  await caseRun("提示词弹窗：两个页签一份草稿，扩写→结构化→应用不关窗", async (page) => {
+    await page.route("**/tools/config", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({ base: "http://127.0.0.1:8181/v1", model: "local-test", hasKey: true }),
+      }),
+    );
+    await page.route("**/tools/write", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          prompt:
+            "雨夜，穿荧光雨衣的外卖员在楼下等客户开门，右手提着餐袋，左手按了两次门铃。\n补：陈设=单元门；光=暖黄门灯",
+        }),
+      }),
+    );
+
+    const card = page.locator("#wr");
+    await card.waitFor({ timeout: 5000 });
+    await card.locator('[data-action="write-prompt"][data-method="structure"]').click();
+    const dialog = page.locator("dialog[open]");
+    await dialog.waitFor({ timeout: 5000 });
+
+    eq(await dialog.locator("#writerTabs button").count(), 2, "扩写与结构化在同一弹窗的两个页签");
+    const structureTab = dialog.locator('#writerTabs button[data-step="structure"]');
+    eq(await structureTab.getAttribute("aria-pressed"), "true", "六段结构入口直接落在结构化页签");
+    const draft = dialog.locator("#draft");
+    ok((await draft.inputValue()).includes("subject_definitions:"), "结构化页签预填六段草稿");
+
+    await dialog.locator("#applyDraft").click();
+    await page.waitForTimeout(200);
+    ok(await dialog.isVisible(), "应用后弹窗不关闭");
+    eq(await dialog.locator("#applyDraft").textContent(), "已应用", "应用后按钮标记已应用");
+    ok(
+      (await page.evaluate(() => window.telaCanvas.getNode("wr").text)).includes("subject_definitions:"),
+      "应用把六段草稿写回节点",
+    );
+
+    await dialog.locator('#writerTabs button[data-step="expand"]').click();
+    const kept = await draft.inputValue();
+    ok(kept.includes("subject_definitions:"), "切页签保留同一份草稿");
+
+    await draft.fill("雨夜，外卖员在楼下等客户开门");
+    await dialog.locator("#aiGo").click();
+    await page.waitForFunction(
+      () => document.querySelector("#draft")?.value.includes("荧光雨衣"),
+      null,
+      { timeout: 8000 },
+    );
+    ok((await draft.inputValue()).includes("补："), "扩写结果带上补充项");
+    const chain = dialog.locator("#writerChain");
+    ok(await chain.isVisible(), "扩写成功后出现「接着结构化」");
+
+    await chain.click();
+    eq(await structureTab.getAttribute("aria-pressed"), "true", "串联后切到结构化页签");
+    ok((await draft.inputValue()).includes("荧光雨衣"), "串联时草稿不丢");
+
+    const before = await page.evaluate(() => window.telaCanvas.getNode("wr").text);
+    await draft.fill("no camera movement, cinematic");
+    await dialog.locator("#applyDraft").click();
+    await page.waitForTimeout(200);
+    eq(await page.evaluate(() => window.telaCanvas.getNode("wr").text), before, "error 级问题阻断写回");
+    ok((await dialog.locator("#writerLint").textContent()).includes("阻断"), "阻断原因可见");
+  }, {
+    nodes: [
+      { id: "wr", k: "text", x: 60, y: 80, links: [], p: {}, text: "雨夜，外卖员在楼下等客户开门" },
+      { id: "wv", k: "video", x: 440, y: 80, links: ["wr"], p: {} },
+    ],
+  });
+
   await browser.close();
   return counts;
 }

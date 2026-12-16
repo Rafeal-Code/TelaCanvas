@@ -78,6 +78,25 @@ import {
   shotAnchorLine,
 } from "./consistency.js";
 import {
+  EXPAND_INSTRUCTION,
+  STRUCTURE_INSTRUCTION,
+  checkExpand,
+  parseExpand,
+} from "./prompts.js";
+import {
+  checkSixPart,
+  lintSlop,
+  promptEntities,
+  slopSummary,
+} from "./slop.js";
+import {
+  initialWriterFlow,
+  writerCanApply,
+  writerCanChain,
+  writerDirty,
+  writerEvent,
+} from "./writer-flow.js";
+import {
   SHOT_ASPECTS,
   SHOT_MODE_OPTIONS,
   SHOT_REF_KINDS,
@@ -1492,8 +1511,15 @@ function longPlanHtml(n, id) {
 }
 
 function storyAudit(n) {
+  const source = shotSource(n) || "";
+  // Meta lines like 「- 时长：4 秒」 must not count as shot prose, otherwise
+  // TOO_SHORT fires on shots that are actually fine.
+  const blocks = parseStoryboard(source);
+  const shots = blocks.length
+    ? blocks.map((shot) => ({ number: shot.number, text: shot.prompt }))
+    : parseShots(source);
   return auditShots({
-    shots: parseShots(shotSource(n) || ""),
+    shots,
     cast: parseCast(n.cast),
     scenes: parseScenes(n.scenes),
     sceneId: n.sceneId,
@@ -3583,94 +3609,186 @@ function writePrompt(id, method) {
     (m) => m.links.includes(id) && ["video", "image", "mie", "swap"].includes(m.k),
   );
   const pictures = pictureIndex(store.current);
+  let flow = initialWriterFlow({ step: method === "structure" ? "structure" : "expand" });
   const d = modalStart(
     "writer",
-    method === "write" ? "AI 扩写" : "六段结构化提示词",
+    "提示词 · 扩写与结构化",
     `<div class="row"><select id="writingTarget" data-glass-field>${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
     <button data-action="writer-model-settings">模型设置</button></div>
     <label id="writerInfo"></label>
+    <div class="prepTabs" id="writerTabs" role="group" aria-label="提示词步骤"><button data-step="expand" aria-pressed="true">扩写</button><button data-step="structure" aria-pressed="false">结构化</button></div>
     <textarea id="draft" rows="11"></textarea>
     <small id="writeState"></small>
-    <div class="row"><button id="aiGo">${method === "write" ? "开始扩写" : "AI 细化六段"}</button><button id="applyDraft" class="dark">应用到节点</button></div>`,
+    <div class="row"><button id="aiGo">开始扩写</button><button id="writerLocal" hidden>用本地模板</button><button id="writerChain" hidden>接着结构化 →</button><button id="applyDraft" class="dark">应用到节点</button></div>
+    <small id="writerLint" role="status"></small>`,
   );
   const draft = $("#draft");
   const state = $("#writeState");
+  const lintBox = $("#writerLint");
   const apply = $("#applyDraft");
   const go = $("#aiGo");
   const target = $("#writingTarget");
+  const local = $("#writerLocal");
+  const chain = $("#writerChain");
+  const tabs = $("#writerTabs");
 
-  function init() {
-    const pics = target.value ? imagesForNode(store.current, get(target.value)) : [];
-    draft.value =
-      method === "write"
-        ? n.text || ""
-        : buildSixPartDraft(normalizePromptTags(n.text || ""), pics.length);
-    state.textContent =
-      method === "write"
-        ? "原文保留到你点击应用。点击开始扩写会使用关联图片。"
-        : "已生成可编辑的本地模板，默认每张图对应一个主体。可直接应用或调用模型细化。";
+  const targetNode = () => get(target.value);
+  const pics = () => {
+    const t = targetNode();
+    return t ? imagesForNode(store.current, t) : [];
+  };
+  const localTemplate = (text = n.text || "") =>
+    buildSixPartDraft(normalizePromptTags(text), pics().length);
+
+  function issuesFor(text) {
+    if (!text.trim()) return [];
+    const list = lintSlop(text);
+    if (flow.step === "structure") {
+      const result = checkSixPart(text, { images: pics().length, entities: promptEntities(n.text || "") });
+      list.unshift(...result.issues.map((issue) => ({ ...issue, level: "error" })));
+    }
+    return list;
   }
-  target.addEventListener("change", init);
-  init();
+
+  function paintLint(list = issuesFor(flow.draft)) {
+    const { errors, warnings } = slopSummary(list);
+    const blocked = list.find((issue) => issue.level === "error");
+    lintBox.textContent = blocked
+      ? `阻断：${blocked.message}`
+      : warnings
+        ? `建议：${list.filter((issue) => issue.level === "warn").map((issue) => issue.message).join("；")}`
+        : "";
+    lintBox.dataset.level = blocked ? "error" : warnings ? "warn" : "";
+  }
+
+  function paint() {
+    for (const button of tabs.querySelectorAll("button")) {
+      button.setAttribute("aria-pressed", String(button.dataset.step === flow.step));
+    }
+    go.textContent = flow.step === "expand" ? "开始扩写" : "AI 细化六段";
+    local.hidden = flow.step !== "structure";
+    chain.hidden = !writerCanChain(flow);
+    apply.disabled = !writerCanApply(flow);
+    apply.textContent = flow.applied && !writerDirty(flow) ? "已应用" : "应用到节点";
+    if (draft.value !== flow.draft) draft.value = flow.draft;
+    state.textContent =
+      flow.notice ||
+      (flow.step === "expand"
+        ? "扩写只补可见信息：主体、动作、陈设、光、运动。先扩写再结构化，草稿会保留。"
+        : "六段键名与枚举保持英文，内容用中文。草稿为空时可用本地模板兜底。");
+    paintLint();
+  }
+
+  function switchStep(step) {
+    if (step === flow.step) return;
+    if (writerDirty(flow) && flow.draft.trim() && !confirm("当前草稿未应用，仍要切换吗？")) return;
+    flow = writerEvent(flow, { type: "tab", step });
+    if (step === "structure" && !flow.draft.trim()) flow = { ...flow, draft: localTemplate() };
+    paint();
+  }
+
+  tabs.addEventListener("click", (event) => {
+    const button = event.target.closest("button[data-step]");
+    if (button) switchStep(button.dataset.step);
+  });
+
+  target.addEventListener("change", () => {
+    if (writerDirty(flow) && flow.draft.trim() && !confirm("当前草稿未应用，仍要切换目标节点吗？")) return;
+    flow = initialWriterFlow({ step: flow.step });
+    flow = { ...flow, draft: flow.step === "structure" ? localTemplate() : n.text || "" };
+    paint();
+  });
+
+  draft.addEventListener("input", () => {
+    flow = writerEvent(flow, { type: "edit", draft: draft.value });
+    paint();
+  });
+
+  chain.addEventListener("click", () => {
+    flow = writerEvent(flow, { type: "chain" });
+    paint();
+  });
+
+  local.addEventListener("click", () => {
+    flow = writerEvent(flow, { type: "structure-done", draft: localTemplate(flow.draft || n.text || "") });
+    flow = { ...flow, notice: "已用本地模板打包，六段可继续手改或再让模型细化。" };
+    paint();
+  });
+
+  flow = { ...flow, draft: flow.step === "structure" ? localTemplate() : n.text || "" };
+  paint();
   $("#writerInfo").textContent = "读取模型设置中…";
   checkModel();
+
   apply.addEventListener("click", () => {
-    if (!draft.value.trim()) return;
+    const text = flow.draft.trim();
+    if (!text) return;
+    const blocking = issuesFor(text).filter((issue) => issue.level === "error");
+    if (blocking.length) {
+      state.textContent = `未通过校验：${blocking[0].message}`;
+      return;
+    }
+    const parsed = flow.step === "expand" ? parseExpand(text) : null;
+    const value = parsed?.prompt || text;
     snapshot();
-    n.text = draft.value.trim();
+    n.text = value;
     store.notify("apply-prompt");
     draw();
-    d.close();
+    flow = writerEvent(flow, { type: "apply" });
+    flow = { ...flow, notice: `已应用到节点${parsed?.added ? `，补充项：${parsed.added}` : ""}。可继续修改后再应用一次。` };
+    paint();
   });
+
   go.addEventListener("click", async () => {
-    const t = get(target.value);
-    const pics = t ? imagesForNode(store.current, t) : [];
-    const raw = normalizePromptTags(draft.value.trim());
-    if (!raw && !pics.length) {
+    const t = targetNode();
+    const refs = t ? imagesForNode(store.current, t) : [];
+    const raw = normalizePromptTags(flow.draft.trim());
+    if (!raw && !refs.length) {
       state.textContent = "请先输入描述或接入参考图";
       return;
     }
     go.disabled = apply.disabled = target.disabled = true;
+    const step = flow.step;
+    flow = writerEvent(flow, { type: step === "expand" ? "expand-start" : "structure-start" });
     try {
       const c = await callTool("config");
       const issue = modelIssue(c);
       if (issue) throw Error(issue + "，请打开模型设置");
       const cloud = !isLocalUrl(c.base);
-      const polish = t?.k === "swap" || !pics.length;
+      const polish = t?.k === "swap" || !refs.length;
       if (
         cloud &&
         !confirm(
-          `将把当前草稿和 ${polish ? 0 : pics.length} 张参考图发送到 ${new URL(c.base).host}，可能产生费用。继续吗？`,
+          `将把当前草稿和 ${polish ? 0 : refs.length} 张参考图发送到 ${new URL(c.base).host}，可能产生费用。继续吗？`,
         )
       ) {
+        flow = writerEvent(flow, { type: step === "expand" ? "expand-fail" : "structure-fail", notice: "已取消" });
         return;
       }
       state.textContent = "写词中，首次加载本地模型需要一些时间…";
       const mode =
-        method === "structure"
+        step === "structure"
           ? "video_multiref"
           : t?.k === "image"
             ? "image"
             : t?.p.video_submode === "fl2va"
               ? "video_fl2va"
-              : pics.length
+              : refs.length
                 ? "video_multiref"
                 : "video_standard";
+      const instruction = step === "expand" ? EXPAND_INSTRUCTION : STRUCTURE_INSTRUCTION;
+      const body = `${instruction}\n\n${raw}`;
       const args = polish
         ? {
-            mode:
-              t?.k === "swap" ? "swap" : mode === "video_standard" ? "video_base" : mode,
+            mode: t?.k === "swap" ? "swap" : mode === "video_standard" ? "video_base" : mode,
             seconds: +t?.p.seconds || 5,
-            raw_text: raw,
+            raw_text: body,
           }
         : {
             mode,
             seconds: +t?.p.seconds || 5,
-            images: (await prepareMedia({ ref_images: pics.map((x) => x.path) })).ref_images,
-            user_text:
-              method === "structure"
-                ? "严格按以下六个字段返回完整提示词，保留全部英文标题和图像编号。\n" + raw
-                : raw,
+            images: (await prepareMedia({ ref_images: refs.map((x) => x.path) })).ref_images,
+            user_text: body,
           };
       const res = await callTool("write", {
         ...c,
@@ -3679,12 +3797,31 @@ function writePrompt(id, method) {
         args,
       });
       if (!res.prompt) throw Error("模型未返回提示词");
-      draft.value = res.prompt;
-      state.textContent = "已生成，请检查后应用。";
+      const reply = String(res.prompt).trim();
+      if (step === "expand") {
+        const gate = checkExpand(raw, reply);
+        flow = writerEvent(flow, {
+          type: "expand-done",
+          draft: reply,
+          notice: gate.issues.find((issue) => issue.level === "warn")?.message || "已扩写，可继续修改或接着结构化。",
+        });
+      } else {
+        const result = checkSixPart(reply, { images: refs.length, entities: promptEntities(n.text || "") });
+        flow = writerEvent(flow, {
+          type: "structure-done",
+          draft: reply,
+          notice: result.ok ? "六段校验通过，可应用到节点。" : `六段校验：${result.issues[0].message}`,
+        });
+      }
     } catch (e) {
-      state.textContent = e.message;
+      flow = writerEvent(flow, {
+        type: step === "expand" ? "expand-fail" : "structure-fail",
+        notice: e.message,
+      });
     } finally {
-      go.disabled = apply.disabled = target.disabled = false;
+      go.disabled = false;
+      target.disabled = false;
+      paint();
     }
   });
 }
