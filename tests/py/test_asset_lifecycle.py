@@ -7,6 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
+from unittest import mock
 
 from aiohttp.test_utils import TestClient, TestServer
 
@@ -14,9 +15,12 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+import backend.asset_lifecycle as asset_lifecycle
 from backend.asset_lifecycle import (
+    AssetCopyError,
     AssetLifecycle,
     IllegalTransition,
+    ResourceNotFoundError,
     asset_id,
     can_transition,
     classify,
@@ -25,7 +29,7 @@ from backend.asset_lifecycle import (
     sidecar_path,
 )
 from backend.media_cli import MediaCLI
-from backend.media_workspace import MediaWorkspace
+from backend.media_workspace import MediaWorkspace, PathSecurityError
 from backend.server import CanvasHost
 from backend.system_probe import GIB, SystemProbe
 
@@ -376,6 +380,298 @@ class AssetLifecycleTests(unittest.TestCase):
         self.assertEqual(len(self.lifecycle.snapshot(state="kept")), 0)
 
 
+class LifecycleDeliveryTests(unittest.TestCase):
+    """P2/P3：保留入库、租约、关闭清理与删除事务。"""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self._tmp.name)
+        self.canvas = self.root / "TelaCanvas"
+        self.canvas.mkdir()
+        self.tela = self.root / "Tela"
+        self.outputs = self.tela / "outputs"
+        self.outputs.mkdir(parents=True)
+        self.lib = self.root / "素材库"
+        self.lib.mkdir()
+        self.target = self.lib / "角色"
+        self.target.mkdir()
+        self.ws = MediaWorkspace(self.canvas, self.root, tela_dir=self.tela, cli=MediaCLI())
+        self.ws.add_root(self.lib)
+        self.lifecycle = AssetLifecycle(
+            self.canvas, self.ws, scan_roots=[self.outputs]
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _image(self, name: str = "still.png", payload: bytes = b"image-bytes") -> Path:
+        media = write_media(self.outputs / name, payload)
+        write_meta(media, IMAGE_META)
+        return media
+
+    # ---------- 保留入库 ----------
+
+    def test_keep_copies_media_and_sidecar_then_marks_kept(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        kept = self.lifecycle.keep(record["id"], str(self.target))
+
+        dest = self.target / "still.png"
+        meta_dest = self.target / "still.meta.json"
+        self.assertEqual(kept["state"], "kept")
+        self.assertTrue(dest.is_file())
+        self.assertTrue(meta_dest.is_file())
+        self.assertEqual(dest.read_bytes(), media.read_bytes())
+        self.assertEqual(meta_dest.read_bytes(), sidecar_path(media).read_bytes())
+        self.assertEqual(kept["keep"]["mediaPath"], str(dest))
+        self.assertEqual(kept["keep"]["metaPath"], str(meta_dest))
+        self.assertEqual(kept["keep"]["targetDir"], str(self.target))
+        self.assertEqual(kept["keep"]["rootKey"], str(self.lib.resolve()))
+        self.assertEqual(kept["keep"]["refsPolicy"], "read-only")
+        self.assertEqual(kept["keep"]["digest"], asset_lifecycle.sha256_file(media))
+        self.assertEqual(kept["media"]["digest"], kept["keep"]["digest"])
+        # 临时原件保留到关闭清理。
+        self.assertTrue(media.is_file())
+        self.assertEqual(kept["leases"], [])
+
+        reopened = AssetLifecycle(self.canvas, self.ws, scan_roots=[self.outputs])
+        stored = reopened.get(record["id"])
+        self.assertEqual(stored["state"], "kept")
+        self.assertEqual(stored["keep"]["mediaPath"], str(dest))
+
+    def test_keep_without_sidecar_copies_only_media(self) -> None:
+        media = write_media(self.outputs / "bare.mp4", b"video-bytes")
+        record = self.lifecycle.register(media)
+        kept = self.lifecycle.keep(record["id"], str(self.target))
+        self.assertEqual(kept["state"], "kept")
+        self.assertIsNone(kept["keep"]["metaPath"])
+        self.assertEqual(list(self.target.iterdir()), [self.target / "bare.mp4"])
+
+    def test_keep_conflict_uses_digest_suffix_and_keeps_existing(self) -> None:
+        media = self._image()
+        existing = self.target / "still.png"
+        existing.write_bytes(b"older")
+        existing_meta = self.target / "still.meta.json"
+        existing_meta.write_text("{}", encoding="utf8")
+        digest = asset_lifecycle.sha256_file(media)
+
+        record = self.lifecycle.register(media)
+        kept = self.lifecycle.keep(record["id"], str(self.target))
+        dest = self.target / f"still_{digest[:8]}.png"
+        self.assertEqual(kept["keep"]["mediaPath"], str(dest))
+        self.assertEqual(kept["keep"]["metaPath"], str(self.target / f"still_{digest[:8]}.meta.json"))
+        self.assertEqual(existing.read_bytes(), b"older")
+        self.assertEqual(existing_meta.read_text(encoding="utf8"), "{}")
+
+    def test_keep_copy_failure_keeps_pending_and_reports_reason(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        with mock.patch.object(
+            asset_lifecycle, "atomic_copy_file", side_effect=OSError("磁盘已满")
+        ):
+            with self.assertRaises(AssetCopyError) as caught:
+                self.lifecycle.keep(record["id"], str(self.target))
+        self.assertIn("磁盘已满", str(caught.exception))
+        stored = self.lifecycle.get(record["id"])
+        self.assertEqual(stored["state"], "keep_pending")
+        self.assertIn("磁盘已满", stored["lastError"])
+        self.assertEqual(stored["leases"], [])
+        self.assertEqual(list(self.target.iterdir()), [])
+        self.assertTrue(media.is_file())
+
+    def test_keep_digest_mismatch_removes_copy_and_keeps_pending(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        real_digest = asset_lifecycle.sha256_file
+
+        def flaky(path):
+            value = real_digest(path)
+            return "bad-digest" if Path(path).parent == self.target else value
+
+        with mock.patch.object(asset_lifecycle, "sha256_file", side_effect=flaky):
+            with self.assertRaises(AssetCopyError) as caught:
+                self.lifecycle.keep(record["id"], str(self.target))
+        self.assertIn("摘要校验失败", str(caught.exception))
+        stored = self.lifecycle.get(record["id"])
+        self.assertEqual(stored["state"], "keep_pending")
+        self.assertEqual(list(self.target.iterdir()), [])
+        self.assertTrue(media.is_file())
+
+    def test_keep_rejects_targets_outside_registered_roots(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        outside = self.root / "别处"
+        outside.mkdir()
+        with self.assertRaises(PathSecurityError):
+            self.lifecycle.keep(record["id"], str(outside))
+        with self.assertRaises(ValueError):
+            self.lifecycle.keep(record["id"], str(self.target / "不存在"))
+        with self.assertRaises(ValueError):
+            self.lifecycle.keep(record["id"], "")
+        self.assertEqual(self.lifecycle.get(record["id"])["state"], "temp")
+        self.assertFalse(any(outside.iterdir()))
+
+    def test_keep_rejects_kept_terminal_state(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        self.lifecycle.keep(record["id"], str(self.target))
+        with self.assertRaises(IllegalTransition):
+            self.lifecycle.keep(record["id"], str(self.target))
+
+    # ---------- 租约 ----------
+
+    def test_lease_protects_from_state_change_and_cleanup(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        [leased] = self.lifecycle.lease(
+            [record["id"]], board_id="board-1", node_id="node-9"
+        )
+        self.assertEqual(leased["state"], "protected")
+        self.assertEqual(leased["leases"], [{"boardId": "board-1", "nodeId": "node-9"}])
+
+        with self.assertRaises(IllegalTransition):
+            self.lifecycle.transition(record["id"], "keep_pending")
+
+        report = self.lifecycle.sweep()
+        self.assertEqual(report["deleted"], [])
+        self.assertEqual([row["id"] for row in report["skipped"]], [record["id"]])
+        self.assertTrue(media.is_file())
+
+        [released] = self.lifecycle.lease([record["id"]], board_id="board-1", release=True)
+        self.assertEqual(released["state"], "temp")
+        self.assertEqual(released["leases"], [])
+
+        report = self.lifecycle.sweep()
+        self.assertEqual([row["id"] for row in report["deleted"]], [record["id"]])
+        self.assertFalse(media.is_file())
+        self.assertFalse(sidecar_path(media).exists())
+        self.assertIsNone(self.lifecycle.get(record["id"]))
+
+    def test_lease_stays_protected_until_last_lease_released(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        self.lifecycle.lease([record["id"]], board_id="board-1")
+        self.lifecycle.lease([record["id"]], board_id="board-2")
+        [one] = self.lifecycle.lease([record["id"]], board_id="board-1", release=True)
+        self.assertEqual(one["state"], "protected")
+        self.assertEqual(len(one["leases"]), 1)
+        [two] = self.lifecycle.lease([record["id"]], board_id="board-2", release=True)
+        self.assertEqual(two["state"], "temp")
+
+    def test_lease_rejects_kept_missing_and_bad_input(self) -> None:
+        media = self._image()
+        record = self.lifecycle.register(media)
+        self.lifecycle.keep(record["id"], str(self.target))
+        with self.assertRaises(IllegalTransition):
+            self.lifecycle.lease([record["id"]], board_id="board-1")
+        with self.assertRaises(ResourceNotFoundError):
+            self.lifecycle.lease(["tmp_nope"], board_id="board-1")
+        with self.assertRaises(ValueError):
+            self.lifecycle.lease([record["id"]], board_id="")
+
+    # ---------- 关闭清理 ----------
+
+    def test_sweep_deletes_only_temp_and_keeps_sidecars_paired(self) -> None:
+        temp_media = self._image("temp.png")
+        kept_media = self._image("kept.png")
+        pending_media = self._image("pending.png")
+        protected_media = self._image("protected.png")
+        temp_id = self.lifecycle.register(temp_media)["id"]
+        kept_id = self.lifecycle.register(kept_media)["id"]
+        pending_id = self.lifecycle.register(pending_media)["id"]
+        protected_id = self.lifecycle.register(protected_media)["id"]
+        self.lifecycle.keep(kept_id, str(self.target))
+        self.lifecycle.transition(pending_id, "keep_pending")
+        self.lifecycle.lease([protected_id], board_id="board-1")
+
+        report = self.lifecycle.sweep()
+        self.assertEqual([row["id"] for row in report["deleted"]], [temp_id])
+        self.assertFalse(temp_media.exists())
+        self.assertFalse(sidecar_path(temp_media).exists())
+        self.assertIsNone(self.lifecycle.get(temp_id))
+
+        for media, record_id, state in (
+            (kept_media, kept_id, "kept"),
+            (pending_media, pending_id, "keep_pending"),
+            (protected_media, protected_id, "protected"),
+        ):
+            self.assertTrue(media.is_file(), media.name)
+            self.assertTrue(sidecar_path(media).is_file(), media.name)
+            self.assertEqual(self.lifecycle.get(record_id)["state"], state)
+
+    def test_sweep_purges_recycle_bin_payload_and_index(self) -> None:
+        media = write_media(self.outputs / "images" / "trash-me.png")
+        self.lifecycle.register(media)
+        archived = self.ws.archive_or_restore(
+            {"items": [{"path": str(media), "taskId": "t1", "source": "studio"}]}
+        )
+        [row] = archived["moved"]
+        trash_meta = self.ws.trash_dir / f"{row['id']}.json"
+        self.assertTrue(trash_meta.is_file())
+
+        report = self.lifecycle.sweep()
+        self.assertEqual(report["trash"]["purged"], 1)
+        self.assertEqual(report["trash"]["errors"], [])
+        self.assertFalse(trash_meta.exists())
+        self.assertEqual(
+            [meta.name for meta in self.ws.trash_dir.glob("*.json")], [".purged.json"]
+        )
+        purged = json.loads((self.ws.trash_dir / ".purged.json").read_text(encoding="utf8"))
+        self.assertIn(str(media), purged)
+
+    def test_delete_failure_is_recorded_then_retried_on_startup(self) -> None:
+        media = self._image("locked.png")
+        record = self.lifecycle.register(media)
+        with mock.patch.object(
+            asset_lifecycle.AssetLifecycle,
+            "_move_path",
+            side_effect=OSError("文件被占用"),
+        ):
+            report = self.lifecycle.sweep()
+        self.assertEqual([row["id"] for row in report["failed"]], [record["id"]])
+        failed = self.lifecycle.get(record["id"])
+        self.assertEqual(failed["state"], "delete_failed")
+        self.assertIn("文件被占用", failed["lastError"])
+        self.assertTrue(media.is_file())
+        self.assertTrue(sidecar_path(media).is_file())
+
+        # 下次启动对账重试，成功后移除记录与隔离目录。
+        report = self.lifecycle.reconcile()
+        self.assertEqual(report["interrupted"], 1)
+        self.assertIsNone(self.lifecycle.get(record["id"]))
+        self.assertFalse(media.exists())
+        self.assertFalse(sidecar_path(media).exists())
+        self.assertFalse((self.canvas / ".asset-trash" / record["id"]).exists())
+
+    def test_reconcile_recovers_interrupted_deletion(self) -> None:
+        media = write_media(self.outputs / "gone.png")
+        write_meta(media, IMAGE_META)
+        record = self.lifecycle.register(media)
+        quarantine = self.canvas / ".asset-trash" / record["id"]
+        quarantine.mkdir(parents=True)
+        (quarantine / "media.png").write_bytes(b"image-bytes")
+        (quarantine / "meta.json").write_text("{}", encoding="utf8")
+        media.unlink()
+        sidecar_path(media).unlink()
+        manifest = json.loads(self.lifecycle.manifest_path.read_text(encoding="utf8"))
+        manifest["records"][0]["state"] = "deleting"
+        self.lifecycle.manifest_path.write_text(json.dumps(manifest), encoding="utf8")
+
+        report = self.lifecycle.reconcile()
+        self.assertEqual(report["interrupted"], 1)
+        self.assertEqual(report["removed"][0]["reason"], "deletion")
+        self.assertIsNone(self.lifecycle.get(record["id"]))
+        self.assertFalse(quarantine.exists())
+
+    def test_reconcile_purges_orphan_quarantine_dirs(self) -> None:
+        orphan = self.canvas / ".asset-trash" / "tmp_orphan"
+        orphan.mkdir(parents=True)
+        (orphan / "media.png").write_bytes(b"leftover")
+        report = self.lifecycle.reconcile()
+        self.assertEqual(report["orphans"], 1)
+        self.assertFalse(orphan.exists())
+
+
 class TempEndpointTests(unittest.IsolatedAsyncioTestCase):
     """`/prod/temp` 只读 list 与启动对账的宿主级验证。"""
 
@@ -417,10 +713,143 @@ class TempEndpointTests(unittest.IsolatedAsyncioTestCase):
         )
 
     async def _start(self) -> CanvasHost:
-        host = self._host()
-        self.client = TestClient(TestServer(host.create_main_app()))
+        self.host = self._host()
+        self.client = TestClient(TestServer(self.host.create_main_app()))
         await self.client.start_server()
-        return host
+        return self.host
+
+    async def test_keep_endpoint_copies_media_and_sidecar(self) -> None:
+        lib = self.root / "素材库" / "角色"
+        lib.mkdir(parents=True)
+        self.ws.add_root(self.root / "素材库")
+        media = write_media(self.outputs / "still.png")
+        write_meta(media, IMAGE_META)
+        await self._start()
+        listed = (await (await self.client.get("/prod/temp")).json())["items"][0]
+
+        origin = str(self.client.make_url("/").origin())
+        response = await self.client.post(
+            "/prod/temp/keep",
+            json={"assetId": listed["id"], "targetDir": str(lib)},
+            headers={"Origin": origin},
+        )
+        self.assertEqual(response.status, 200)
+        payload = await response.json()
+        self.assertTrue(payload["ok"])
+        self.assertEqual(payload["state"], "kept")
+        self.assertEqual(payload["item"]["state"], "kept")
+        self.assertEqual(payload["item"]["keep"]["mediaPath"], str(lib / "still.png"))
+        self.assertEqual(payload["item"]["keep"]["metaPath"], str(lib / "still.meta.json"))
+        self.assertTrue((lib / "still.png").is_file())
+        self.assertTrue((lib / "still.meta.json").is_file())
+
+        rows = (await (await self.client.get("/prod/temp?state=kept")).json())["items"]
+        self.assertEqual([row["id"] for row in rows], [listed["id"]])
+
+    async def test_keep_endpoint_reports_copy_failure_without_swallowing(self) -> None:
+        lib = self.root / "素材库"
+        lib.mkdir()
+        self.ws.add_root(lib)
+        media = write_media(self.outputs / "still.png")
+        write_meta(media, IMAGE_META)
+        await self._start()
+        listed = (await (await self.client.get("/prod/temp")).json())["items"][0]
+        origin = str(self.client.make_url("/").origin())
+
+        with mock.patch.object(
+            asset_lifecycle, "atomic_copy_file", side_effect=OSError("磁盘已满")
+        ):
+            response = await self.client.post(
+                "/prod/temp/keep",
+                json={"assetId": listed["id"], "targetDir": str(lib)},
+                headers={"Origin": origin},
+            )
+        self.assertEqual(response.status, 500)
+        payload = await response.json()
+        self.assertEqual(payload["state"], "keep_pending")
+        self.assertIn("磁盘已满", payload["detail"])
+        self.assertEqual(payload["item"]["state"], "keep_pending")
+        self.assertIn("磁盘已满", payload["item"]["lastError"])
+        self.assertTrue(media.is_file())
+
+    async def test_keep_endpoint_rejects_directory_outside_library(self) -> None:
+        media = write_media(self.outputs / "still.png")
+        await self._start()
+        listed = (await (await self.client.get("/prod/temp")).json())["items"][0]
+        origin = str(self.client.make_url("/").origin())
+        outside = self.root / "别处"
+        outside.mkdir()
+        response = await self.client.post(
+            "/prod/temp/keep",
+            json={"assetId": listed["id"], "targetDir": str(outside)},
+            headers={"Origin": origin},
+        )
+        self.assertEqual(response.status, 403)
+        self.assertEqual(self.host.assets.get(listed["id"])["state"], "temp")
+        self.assertTrue(media.is_file())
+
+    async def test_lease_endpoint_protects_then_releases(self) -> None:
+        media = write_media(self.outputs / "still.png")
+        await self._start()
+        listed = (await (await self.client.get("/prod/temp")).json())["items"][0]
+        origin = str(self.client.make_url("/").origin())
+
+        leased = await self.client.post(
+            "/prod/temp/lease",
+            json={"assetId": listed["id"], "boardId": "board-1", "nodeId": "node-1"},
+            headers={"Origin": origin},
+        )
+        self.assertEqual(leased.status, 200)
+        item = (await leased.json())["items"][0]
+        self.assertEqual(item["state"], "protected")
+        self.assertEqual(item["leases"], [{"boardId": "board-1", "nodeId": "node-1"}])
+
+        blocked = await self.client.post(
+            "/prod/temp/lease",
+            json={"assetIds": ["tmp_missing"], "boardId": "board-1"},
+            headers={"Origin": origin},
+        )
+        self.assertEqual(blocked.status, 404)
+
+        released = await self.client.post(
+            "/prod/temp/lease",
+            json={"assetId": listed["id"], "boardId": "board-1", "release": True},
+            headers={"Origin": origin},
+        )
+        self.assertEqual((await released.json())["items"][0]["state"], "temp")
+        self.assertTrue(media.is_file())
+
+    async def test_shutdown_cleanup_deletes_temp_only(self) -> None:
+        lib = self.root / "素材库"
+        lib.mkdir()
+        self.ws.add_root(lib)
+        temp_media = write_media(self.outputs / "temp.png")
+        write_meta(temp_media, IMAGE_META)
+        kept_media = write_media(self.outputs / "kept.png", b"kept-bytes")
+        write_meta(kept_media, IMAGE_META)
+        await self._start()
+        rows = {row["path"]: row for row in (await (await self.client.get("/prod/temp")).json())["items"]}
+        origin = str(self.client.make_url("/").origin())
+        kept_response = await self.client.post(
+            "/prod/temp/keep",
+            json={"assetId": rows[str(kept_media)]["id"], "targetDir": str(lib)},
+            headers={"Origin": origin},
+        )
+        self.assertEqual(kept_response.status, 200)
+
+        await self.client.close()
+        self.client = None
+        self.assertFalse(temp_media.exists())
+        self.assertFalse(sidecar_path(temp_media).exists())
+        self.assertTrue(kept_media.is_file())
+        self.assertTrue(sidecar_path(kept_media).is_file())
+        manifest = json.loads(
+            (self.here / ".asset-lifecycle.json").read_text(encoding="utf8")
+        )
+        self.assertEqual(
+            [(row["id"], row["state"]) for row in manifest["records"]],
+            [(rows[str(kept_media)]["id"], "kept")],
+        )
 
     async def test_get_temp_lists_registered_products(self) -> None:
         image = write_media(self.outputs / "still.png")
@@ -441,18 +870,6 @@ class TempEndpointTests(unittest.IsolatedAsyncioTestCase):
 
         filtered = await self.client.get("/prod/temp?kind=video")
         self.assertEqual((await filtered.json())["items"], [])
-
-    async def test_keep_and_lease_report_not_enabled(self) -> None:
-        await self._start()
-        origin = str(self.client.make_url("/").origin())
-        for path in ("/prod/temp", "/prod/temp/keep", "/prod/temp/lease"):
-            response = await self.client.post(
-                path, json={"assetId": "tmp_x"}, headers={"Origin": origin}
-            )
-            self.assertEqual(response.status, 501, path)
-            payload = await response.json()
-            self.assertFalse(payload["enabled"])
-            self.assertIn("尚未启用", payload["detail"])
 
     async def test_startup_reconcile_drops_missing_and_registers_new(self) -> None:
         missing = self.outputs / "gone.png"

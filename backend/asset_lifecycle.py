@@ -1,4 +1,4 @@
-"""临时素材生命周期：侧车配对、分类、清单与启动对账（P1 只登记与只读清单）。
+"""临时素材生命周期：登记、保留入库、租约、关闭清理与启动对账。
 
 设计约束（见《分镜与素材结构设计》3.8）：
 
@@ -7,7 +7,9 @@
 - 建模产物（``scene_<hex>.blend``）的配套文件是同 stem 的 ``scene_<hex>.json`` 场景规格。
 - 清单 ``<canvas>/.asset-lifecycle.json`` 是临时产物的单一事实源，原子写入。
 - ``seed = -1`` 表示随机，任何身份/去重都不能依赖 seed。
-- 本轮只登记与展示：保留（kept）、租约（protected）、删除（delete_failed）留给 P2/P3。
+- 保留：媒体与侧车一起复制、逐字节校验成功才允许 ``kept``；失败保持 ``keep_pending``。
+- 清理：先移入 ``.asset-trash/<id>/`` 隔离目录，再删媒体、删侧车、删清单记录；
+  失败置 ``delete_failed``，交给下次启动对账重试。
 """
 
 from __future__ import annotations
@@ -16,16 +18,20 @@ import copy
 import hashlib
 import json
 import os
+import re
+import shutil
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-from backend.atomic_io import atomic_write_json
+from backend.atomic_io import atomic_copy_file, atomic_write_json, sha256_file
+from backend.media_workspace import PathSecurityError, ResourceNotFoundError
 
 MANIFEST_NAME = ".asset-lifecycle.json"
 MANIFEST_VERSION = 1
+QUARANTINE_DIR_NAME = ".asset-trash"
 
 KIND_IMAGE = "image"
 KIND_VIDEO = "video"
@@ -35,29 +41,40 @@ IMAGE_SUFFIXES = frozenset({".png", ".jpg", ".jpeg", ".webp"})
 VIDEO_SUFFIXES = frozenset({".mp4", ".webm", ".mov", ".mkv"})
 MODEL_SUFFIXES = frozenset({".blend"})
 
-# 资产页允许出现的状态；`kept` 是终态，`deleting/deleted` 属于 P3 关闭清理，本轮不引入。
-STATES = frozenset({"temp", "keep_pending", "kept", "protected", "delete_failed", "missing"})
+# 资产页允许出现的状态；`kept` 是终态，`deleting` 只在清理过程中短暂存在。
+STATES = frozenset(
+    {"temp", "keep_pending", "kept", "protected", "delete_failed", "missing", "deleting"}
+)
 TERMINAL_STATES = frozenset({"kept"})
 
-# 状态机：`missing` 表示媒体或已登记侧车在运行期间消失，可从任何非终态进入。
+# 状态机：`missing` 表示媒体或已登记侧车在运行期间消失，可从任何非终态进入；
+# `deleting` 只由关闭清理/重试进入，失败落到 `delete_failed`。
 ALLOWED_TRANSITIONS: dict[str, frozenset[str]] = {
-    "temp": frozenset({"keep_pending", "protected", "missing"}),
+    "temp": frozenset({"keep_pending", "protected", "missing", "deleting"}),
     "keep_pending": frozenset({"kept", "temp", "missing"}),
     "protected": frozenset({"temp", "keep_pending", "missing"}),
     "kept": frozenset(),
-    "delete_failed": frozenset({"temp", "missing"}),
+    "delete_failed": frozenset({"deleting", "temp", "missing"}),
     "missing": frozenset({"temp"}),
+    "deleting": frozenset({"delete_failed"}),
 }
 
 # 扫描时跳过的子目录：uploads 是输入暂存，其余是成片/抽帧/音频/字幕，各有独立策略。
-SCAN_SKIP_DIRS = frozenset({"uploads", "edits", "frames", "audio", "subtitles", ".asset-trash"})
+SCAN_SKIP_DIRS = frozenset({"uploads", "edits", "frames", "audio", "subtitles", QUARANTINE_DIR_NAME})
 
 STUDIO_META_NAMING = "studio-meta"
 SCENE_SPEC_NAMING = "scene-spec"
 
+# 保留复制期间持有的内部租约：进程崩溃后由启动对账释放（复制已不可能继续）。
+KEEP_LEASE_BOARD = "__keep__"
+
 
 class IllegalTransition(ValueError):
-    """非法的资产状态迁移（含终态/未知状态）。"""
+    """非法的资产状态迁移（含终态、租约保护、未知状态）。"""
+
+
+class AssetCopyError(RuntimeError):
+    """保留复制或校验失败；记录已保持 keep_pending 并写明原因。"""
 
 
 # ---------- 侧车与分类 ----------
@@ -326,6 +343,7 @@ class AssetLifecycle:
             "keep": item.get("keep") if isinstance(item.get("keep"), dict) else None,
             "leases": item.get("leases") if isinstance(item.get("leases"), list) else [],
             "attempts": _integer(item.get("attempts")) or 0,
+            "lastError": _text(item.get("lastError")) or None,
         }
         if isinstance(item.get("provenanceId"), str):
             record["provenanceId"] = item["provenanceId"]
@@ -381,6 +399,7 @@ class AssetLifecycle:
             "keep": None,
             "leases": [],
             "attempts": 0,
+            "lastError": None,
         }
 
     def _register_locked(self, raw_path: Path | str) -> tuple[dict[str, Any] | None, bool]:
@@ -470,26 +489,406 @@ class AssetLifecycle:
         *,
         keep: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
-        """推进状态；终态与非法迁移一律拒绝，且不写盘。"""
+        """外部状态推进；终态、非法迁移与租约保护一律拒绝，且不写盘。"""
         with self._lock:
             self._ensure_loaded()
             record = self._records.get(str(record_id))
             if record is None:
                 raise KeyError(str(record_id))
-            current = record["state"]
-            if state not in STATES:
-                raise IllegalTransition(f"未知状态：{state}")
-            if state == current:
-                return copy.deepcopy(record)
-            if not can_transition(current, state):
-                raise IllegalTransition(f"不允许从 {current} 迁移到 {state}")
-            if state == "kept":
-                if not _valid_keep(keep):
-                    raise IllegalTransition("kept 需要已验证的库内副本（mediaPath + digest + targetDir）")
-                record["keep"] = dict(keep)
+            self._assert_transition_locked(record, state, keep=keep)
             record["state"] = state
+            if state == "kept":
+                record["keep"] = dict(keep or {})
             self._save()
             return copy.deepcopy(record)
+
+    def _assert_transition_locked(
+        self,
+        record: dict[str, Any],
+        state: str,
+        *,
+        keep: dict[str, Any] | None = None,
+    ) -> None:
+        current = record["state"]
+        if state not in STATES:
+            raise IllegalTransition(f"未知状态：{state}")
+        if state == current:
+            return
+        if record.get("leases"):
+            raise IllegalTransition("素材被租约保护，不能推进状态")
+        if not can_transition(current, state):
+            raise IllegalTransition(f"不允许从 {current} 迁移到 {state}")
+        if state == "kept" and not _valid_keep(keep):
+            raise IllegalTransition("kept 需要已验证的库内副本（mediaPath + digest + targetDir）")
+
+    # ---------- 租约 ----------
+
+    def lease(
+        self,
+        asset_ids: Iterable[str],
+        *,
+        board_id: str,
+        node_id: str | None = None,
+        shot_key: str | None = None,
+        release: bool = False,
+    ) -> list[dict[str, Any]]:
+        """登记/释放租约；被租约的素材关闭清理不删，也不允许外部推进状态。"""
+        ids = [str(item).strip() for item in asset_ids if str(item).strip()]
+        if not ids:
+            raise ValueError("缺少素材编号")
+        board = str(board_id or "").strip()
+        if not board:
+            raise ValueError("缺少画布编号")
+        with self._lock:
+            self._ensure_loaded()
+            records = [self._records.get(item) for item in ids]
+            missing = [item for item, record in zip(ids, records) if record is None]
+            if missing:
+                raise ResourceNotFoundError("素材未找到：" + "、".join(missing))
+            if not release:
+                for record in records:
+                    if record["state"] in ("kept", "delete_failed", "missing", "deleting"):
+                        raise IllegalTransition(
+                            f"{record['state']} 状态的素材不能登记租约"
+                        )
+            for record in records:
+                if release:
+                    self._remove_leases_locked(record, board, node_id, shot_key)
+                    if not record["leases"] and record["state"] == "protected":
+                        record["state"] = "temp"
+                else:
+                    entry = {"boardId": board}
+                    if node_id:
+                        entry["nodeId"] = str(node_id)
+                    if shot_key:
+                        entry["shotKey"] = str(shot_key)
+                    if entry not in record["leases"]:
+                        record["leases"].append(entry)
+                    if record["state"] == "temp":
+                        record["state"] = "protected"
+            self._save()
+            return [self._public_record(record) for record in records]
+
+    @staticmethod
+    def _remove_leases_locked(
+        record: dict[str, Any],
+        board_id: str,
+        node_id: str | None,
+        shot_key: str | None,
+    ) -> None:
+        def matches(entry: Any) -> bool:
+            if not isinstance(entry, dict) or entry.get("boardId") != board_id:
+                return False
+            if node_id is not None and entry.get("nodeId") != str(node_id):
+                return False
+            if shot_key is not None and entry.get("shotKey") != str(shot_key):
+                return False
+            return True
+
+        record["leases"] = [entry for entry in record.get("leases") or [] if not matches(entry)]
+
+    def _release_keep_leases_locked(self, record: dict[str, Any]) -> bool:
+        """崩溃后复制不可能继续，内部保留租约全部释放，状态仍保持 keep_pending。"""
+        leases = record.get("leases") or []
+        kept = [entry for entry in leases if not (isinstance(entry, dict) and entry.get("boardId") == KEEP_LEASE_BOARD)]
+        if len(kept) == len(leases):
+            return False
+        record["leases"] = kept
+        return True
+
+    # ---------- 保留入库 ----------
+
+    def keep(self, record_id: str, target_dir: str) -> dict[str, Any]:
+        """把媒体和侧车原样复制进已接入的素材库目录，校验摘要后标记 kept。"""
+        with self._lock:
+            self._ensure_loaded()
+            record = self._records.get(str(record_id))
+            if record is None:
+                raise ResourceNotFoundError(f"素材未找到：{record_id}")
+            if record["state"] in ("kept", "missing", "delete_failed", "deleting"):
+                raise IllegalTransition(f"{record['state']} 状态的素材不能保留")
+            root, dest_dir = self._resolve_target_dir(target_dir)
+            media = Path(record["media"]["path"])
+            if not media.is_file():
+                raise ResourceNotFoundError("临时素材文件已丢失")
+
+            # 复制期间：keep_pending 本身不参与关闭清理，再叠加内部租约防止并发删除。
+            record["state"] = "keep_pending"
+            record["lastError"] = None
+            record["leases"] = [
+                entry
+                for entry in record.get("leases") or []
+                if not (isinstance(entry, dict) and entry.get("boardId") == KEEP_LEASE_BOARD)
+            ] + [{"boardId": KEEP_LEASE_BOARD, "nodeId": record["id"]}]
+            self._save()
+            try:
+                keep_record = self._copy_artifacts(record, root, dest_dir)
+            except (OSError, ValueError, AssetCopyError) as exc:
+                record["lastError"] = str(exc) or exc.__class__.__name__
+                record["attempts"] = int(record.get("attempts") or 0) + 1
+                self._remove_leases_locked(record, KEEP_LEASE_BOARD, record["id"], None)
+                self._save()
+                raise AssetCopyError(record["lastError"]) from exc
+            record["keep"] = keep_record
+            record["media"]["digest"] = keep_record["digest"]
+            record["state"] = "kept"
+            self._remove_leases_locked(record, KEEP_LEASE_BOARD, record["id"], None)
+            self._save()
+            return copy.deepcopy(record)
+
+    def _resolve_target_dir(self, target_dir: str) -> tuple[Path, Path]:
+        """目标目录只能位于已接入的素材库根内；不预设、不自动创建目录。"""
+        if self.workspace is None:
+            raise ValueError("宿主尚未接入素材库")
+        raw = str(target_dir or "").strip()
+        if not raw:
+            raise ValueError("缺少目标目录")
+        if raw.startswith(("\\\\", "//")):
+            raise PathSecurityError("不允许 UNC 路径")
+        dest = Path(raw)
+        if not dest.is_absolute():
+            raise PathSecurityError("目标目录必须是绝对路径")
+        for root_raw in getattr(self.workspace, "roots", []):
+            root = Path(root_raw).resolve()
+            try:
+                safe = self.workspace.assert_inside_root(root, dest)
+            except (PathSecurityError, OSError):
+                continue
+            resolved = safe.resolve()
+            if not resolved.is_dir():
+                raise ValueError("目标目录不存在")
+            return root, resolved
+        raise PathSecurityError("目标目录不在已接入的素材库内")
+
+    @staticmethod
+    def _unique_target(dest_dir: Path, name: str, digest: str) -> Path:
+        """同名不覆盖：改用 ``name_<hash8>.ext``，仍冲突再加 ``-2``。"""
+        candidate = dest_dir / name
+        if not candidate.exists():
+            return candidate
+        stem, suffix = candidate.stem, candidate.suffix
+        candidate = dest_dir / f"{stem}_{digest[:8]}{suffix}"
+        index = 2
+        while candidate.exists():
+            candidate = dest_dir / f"{stem}_{digest[:8]}-{index}{suffix}"
+            index += 1
+        return candidate
+
+    def _copy_artifacts(
+        self, record: dict[str, Any], root: Path, dest_dir: Path
+    ) -> dict[str, Any]:
+        media = Path(record["media"]["path"])
+        digest = sha256_file(media)
+        dest = self._unique_target(dest_dir, media.name, digest)
+        copied: list[Path] = []
+        try:
+            atomic_copy_file(media, dest)
+            copied.append(dest)
+            if dest.stat().st_size != media.stat().st_size or sha256_file(dest) != digest:
+                raise AssetCopyError("媒体摘要校验失败")
+            meta_dest: Path | None = None
+            meta_src = sidecar_for(media, record["kind"])
+            if record.get("meta") is not None and meta_src.is_file():
+                meta_dest = dest.with_suffix(".meta.json")
+                atomic_copy_file(meta_src, meta_dest)
+                copied.append(meta_dest)
+                if sha256_file(meta_dest) != sha256_file(meta_src):
+                    raise AssetCopyError("侧车摘要校验失败")
+        except (OSError, AssetCopyError):
+            # 未完成校验的库内副本一律删除，原件不动。
+            for path in copied:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+            raise
+        return {
+            "rootKey": str(root),
+            "targetDir": str(dest_dir),
+            "rel": dest.relative_to(root).as_posix(),
+            "mediaPath": str(dest),
+            "metaPath": str(meta_dest) if meta_dest else None,
+            "refsPolicy": "read-only",
+            "digest": digest,
+            "copiedAt": int(self.clock() * 1000),
+        }
+
+    # ---------- 关闭清理与删除事务 ----------
+
+    @property
+    def quarantine_dir(self) -> Path:
+        return self.here / QUARANTINE_DIR_NAME
+
+    def _validate_deletable(self, record: dict[str, Any]) -> tuple[Path, Path]:
+        """删除前校验：只允许生成目录内的普通文件，拒绝 UNC/上级跳转/符号链接。"""
+        raw = str(record["media"]["path"])
+        if raw.startswith(("\\\\", "//")):
+            raise PathSecurityError("不允许 UNC 路径")
+        if ".." in Path(raw).parts:
+            raise PathSecurityError("路径包含上级跳转")
+        media = Path(raw)
+        try:
+            resolved = media.resolve()
+        except OSError as exc:
+            raise PathSecurityError("产物路径无效") from exc
+        if not self._inside_scan_roots(resolved):
+            raise PathSecurityError("产物不在生成目录内")
+        if media.is_symlink() or resolved.is_symlink():
+            raise PathSecurityError("不允许删除符号链接")
+        sidecar = sidecar_for(resolved, record["kind"])
+        if sidecar.is_symlink():
+            raise PathSecurityError("不允许删除符号链接")
+        return resolved, sidecar
+
+    @staticmethod
+    def _move_path(src: Path, dest: Path) -> None:
+        """同卷 rename；跨卷退化为复制 + 大小校验 + 删源。"""
+        try:
+            os.replace(src, dest)
+            return
+        except OSError:
+            pass
+        shutil.copy2(src, dest)
+        if dest.stat().st_size != src.stat().st_size:
+            dest.unlink(missing_ok=True)
+            raise OSError("跨卷复制校验失败")
+        src.unlink()
+
+    def _mark_delete_failed(self, record: dict[str, Any], exc: BaseException) -> str:
+        record["state"] = "delete_failed"
+        record["lastError"] = str(exc) or exc.__class__.__name__
+        self._save()
+        return "failed"
+
+    def _delete_locked(self, record: dict[str, Any]) -> str:
+        """删除事务：标 deleting → 移入隔离目录 → 删媒体 → 删侧车 → 删记录。"""
+        record_id = record["id"]
+        record["state"] = "deleting"
+        record["attempts"] = int(record.get("attempts") or 0) + 1
+        record["lastError"] = None
+        self._save()
+        try:
+            media, sidecar = self._validate_deletable(record)
+        except (OSError, ValueError) as exc:
+            return self._mark_delete_failed(record, exc)
+
+        quarantine = self.quarantine_dir / record_id
+        media_copy = quarantine / ("media" + media.suffix)
+        meta_copy = quarantine / "meta.json"
+        manifest_path = quarantine / "quarantine.json"
+        moved: list[tuple[Path, Path]] = []
+        try:
+            quarantine.mkdir(parents=True, exist_ok=True)
+            atomic_write_json(
+                manifest_path,
+                {
+                    "id": record_id,
+                    "media": str(media),
+                    "meta": str(sidecar) if sidecar.is_file() else None,
+                },
+            )
+            if media.is_file():
+                self._move_path(media, media_copy)
+                moved.append((media_copy, media))
+            if sidecar.is_file():
+                self._move_path(sidecar, meta_copy)
+                moved.append((meta_copy, sidecar))
+            # 顺序固定：先媒体、再侧车、最后清单；失败时媒体尚在就整体回滚。
+            media_copy.unlink(missing_ok=True)
+            meta_copy.unlink(missing_ok=True)
+            manifest_path.unlink(missing_ok=True)
+            quarantine.rmdir()
+            self._records.pop(record_id, None)
+            self._save()
+            return "deleted"
+        except (OSError, ValueError) as exc:
+            if media_copy.is_file():
+                for src, original in reversed(moved):
+                    try:
+                        if src.is_file() and not original.exists():
+                            self._move_path(src, original)
+                    except OSError:
+                        pass
+            # 媒体已删时剩余文件留在隔离区，交给下次启动对账继续删。
+            return self._mark_delete_failed(record, exc)
+
+    def _retry_delete_locked(self, record: dict[str, Any]) -> str:
+        """中断的删除：先清隔离区残留，再按原位媒体是否存在决定补删或移除记录。"""
+        quarantine = self.quarantine_dir / record["id"]
+        media = Path(record["media"]["path"])
+        if quarantine.is_dir():
+            try:
+                for child in sorted(quarantine.iterdir()):
+                    if child.is_dir():
+                        shutil.rmtree(child)
+                    else:
+                        child.unlink()
+                quarantine.rmdir()
+            except OSError as exc:
+                return self._mark_delete_failed(record, exc)
+            if not media.is_file():
+                self._records.pop(record["id"], None)
+                self._save()
+                return "deleted"
+        if media.is_file():
+            return self._delete_locked(record)
+        self._records.pop(record["id"], None)
+        self._save()
+        return "deleted"
+
+    def _purge_recycle_locked(self) -> dict[str, Any]:
+        """关闭时清空回收区废料（payload + 索引）；`.purged.json` 墓碑保留。"""
+        workspace = self.workspace
+        trash_dir = Path(getattr(workspace, "trash_dir", "")) if workspace is not None else None
+        if trash_dir is None or not trash_dir.is_dir():
+            return {"purged": 0, "errors": []}
+        keys = [
+            meta.stem
+            for meta in trash_dir.glob("*.json")
+            if not meta.name.startswith(".") and re.fullmatch(r"[a-f0-9]{32}", meta.stem)
+        ]
+        if not keys:
+            return {"purged": 0, "errors": []}
+        try:
+            result = workspace.archive_or_restore({"purge": keys})
+        except (OSError, ValueError) as exc:
+            return {"purged": 0, "errors": [str(exc)]}
+        return {
+            "purged": len(result.get("purged") or []),
+            "errors": result.get("errors") or [],
+        }
+
+    def sweep(self) -> dict[str, Any]:
+        """关闭清理：只删无租约的 temp；kept/keep_pending/protected 一概不动。"""
+        with self._lock:
+            self._ensure_loaded()
+            deleted: list[dict[str, str]] = []
+            skipped: list[dict[str, str]] = []
+            failed: list[dict[str, str]] = []
+            for record_id, record in list(self._records.items()):
+                if record["state"] != "temp" or record.get("leases"):
+                    skipped.append(
+                        {
+                            "id": record_id,
+                            "state": record["state"],
+                            "path": record["media"]["path"],
+                        }
+                    )
+                    continue
+                outcome = self._delete_locked(record)
+                row = {"id": record_id, "path": record["media"]["path"]}
+                (deleted if outcome == "deleted" else failed).append(row)
+            trash = self._purge_recycle_locked()
+            self._save()
+            report = {
+                "deleted": deleted,
+                "skipped": skipped,
+                "failed": failed,
+                "trash": trash,
+                "at": int(self.clock() * 1000),
+            }
+            self.last_report = report
+            return copy.deepcopy(report)
 
     # ---------- 启动对账 ----------
 
@@ -511,28 +910,56 @@ class AssetLifecycle:
             changed = True
         return changed
 
+    def _purge_orphan_quarantine_locked(self, warnings: list[str]) -> int:
+        if not self.quarantine_dir.is_dir():
+            return 0
+        purged = 0
+        for child in sorted(self.quarantine_dir.iterdir()):
+            if not child.is_dir() or child.name in self._records:
+                continue
+            try:
+                shutil.rmtree(child)
+                purged += 1
+            except OSError as exc:
+                warnings.append(f"隔离目录清理失败：{child}（{exc}）")
+        return purged
+
     def reconcile(self) -> dict[str, Any]:
-        """启动对账：丢掉不存在的登记项、修复侧车、补登记新产物。坏清单已被 load 兜底。"""
+        """启动对账：重试中断的删除、丢掉不存在的登记项、修复侧车、补登记新产物。"""
         with self._lock:
             self.load(force=True)
             removed: list[dict[str, str]] = []
             warnings: list[str] = []
+            interrupted = 0
             for record_id, record in list(self._records.items()):
+                if record["state"] in ("deleting", "delete_failed"):
+                    media_path = record["media"]["path"]
+                    outcome = self._retry_delete_locked(record)
+                    if outcome == "deleted":
+                        interrupted += 1
+                        removed.append({"id": record_id, "path": media_path, "reason": "deletion"})
+                    else:
+                        warnings.append(f"清理仍失败，下次启动重试：{media_path}")
+                    continue
                 media = Path(record["media"]["path"])
                 if not media.is_file():
                     removed.append({"id": record_id, "path": str(media)})
                     del self._records[record_id]
                     continue
+                self._release_keep_leases_locked(record)
                 self._refresh_meta_locked(record)
                 try:
                     record["media"]["size"] = media.stat().st_size
                 except OSError:
                     warnings.append(f"读取文件失败：{media}")
+            orphans = self._purge_orphan_quarantine_locked(warnings)
             registered = self._scan_locked()
             self._save()
             report = {
                 "removed": removed,
                 "registered": len(registered),
+                "interrupted": interrupted,
+                "orphans": orphans,
                 "warnings": warnings,
                 "total": len(self._records),
                 "at": int(self.clock() * 1000),
@@ -565,6 +992,8 @@ class AssetLifecycle:
             "createdAtIso": record.get("createdAtIso") or "",
             "keep": record.get("keep"),
             "leases": record.get("leases") or [],
+            "attempts": record.get("attempts") or 0,
+            "lastError": record.get("lastError"),
         }
 
     def snapshot(self, *, kind: str | None = None, state: str | None = None) -> list[dict[str, Any]]:
@@ -581,6 +1010,13 @@ class AssetLifecycle:
         if state:
             items = [item for item in items if item["state"] == state]
         return items
+
+    def get(self, record_id: str) -> dict[str, Any] | None:
+        """按 id 取一条清单投影（含状态、租约、keep 记录）。"""
+        with self._lock:
+            self._ensure_loaded()
+            record = self._records.get(str(record_id))
+            return None if record is None else copy.deepcopy(self._public_record(record))
 
     def counts(self) -> dict[str, int]:
         counts = {KIND_MODEL: 0, KIND_IMAGE: 0, KIND_VIDEO: 0}
