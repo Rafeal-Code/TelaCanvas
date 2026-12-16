@@ -128,6 +128,14 @@ import {
   targetDirOf,
 } from "./materials.js";
 import {
+  centerPosition,
+  fitScale,
+  formatZoom,
+  panBy,
+  stepIndex,
+  zoomAtPoint,
+} from "./zoom-view.js";
+import {
   ensureMaterialNode,
   ensureReferenceNode,
   libraryMaterialEntry,
@@ -1422,6 +1430,244 @@ function fileMediaHtml(n) {
     </div>
     <div class="fileFoot"><span title="${esc(n.path)}">${esc(name)}</span><button data-action="pick" data-node="${n.id}">${n.url ? "替换" : "重新关联"}</button></div>`;
 }
+
+// ---------- In-canvas image zoom ----------
+
+const zoomState = {
+  open: false,
+  items: [],
+  index: 0,
+  scale: 1,
+  x: 0,
+  y: 0,
+  natural: { w: 0, h: 0 },
+  dragging: false,
+  moved: false,
+  origin: null,
+  lastFocus: null,
+};
+const zoomLayer = /** @type {HTMLElement} */ ($("#zoomLayer"));
+const zoomCanvas = /** @type {HTMLElement} */ ($("#zoomCanvas"));
+const zoomImage = /** @type {HTMLImageElement} */ ($("#zoomImage"));
+const zoomMeta = /** @type {HTMLElement} */ ($("#zoomMeta"));
+
+function zoomViewport() {
+  const rect = zoomCanvas.getBoundingClientRect();
+  return { width: rect.width, height: rect.height };
+}
+
+// A picture strip is one group; a single card image is a group of one.
+function zoomItemsFrom(img) {
+  const strip = img.closest("#cards .pictures");
+  const source = strip ? [...strip.querySelectorAll("img")] : [img];
+  const images = [];
+  for (const node of source) {
+    if (node instanceof HTMLImageElement && !node.hidden && (node.currentSrc || node.src)) {
+      images.push(node);
+    }
+  }
+  return images.map((node) => ({
+    src: node.currentSrc || node.src,
+    title: node.closest("[title]")?.getAttribute("title") || node.alt || "",
+  }));
+}
+
+function updateZoomBar() {
+  zoomMeta.textContent = `${zoomState.index + 1} / ${zoomState.items.length} · ${formatZoom(zoomState.scale)}`;
+  const single = zoomState.items.length < 2;
+  for (const action of ["zoom-prev", "zoom-next"]) {
+    const button = zoomLayer.querySelector(`[data-action="${action}"]`);
+    if (button instanceof HTMLButtonElement) button.disabled = single;
+  }
+}
+
+function applyZoom() {
+  const { natural, scale, x, y } = zoomState;
+  if (natural.w && natural.h) {
+    zoomImage.style.width = natural.w + "px";
+    zoomImage.style.height = natural.h + "px";
+  }
+  zoomImage.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  updateZoomBar();
+}
+
+function fitZoom() {
+  const width = zoomImage.naturalWidth;
+  const height = zoomImage.naturalHeight;
+  const view = zoomViewport();
+  if (!width || !height || !view.width || !view.height) return;
+  const scale = fitScale(width, height, view.width, view.height);
+  const spot = centerPosition(scale, width, height, view.width, view.height);
+  Object.assign(zoomState, { scale, x: spot.x, y: spot.y, natural: { w: width, h: height } });
+  applyZoom();
+}
+
+function resetZoom() {
+  if (!zoomState.open) return;
+  const { w, h } = zoomState.natural;
+  const view = zoomViewport();
+  const spot = centerPosition(1, w, h, view.width, view.height);
+  Object.assign(zoomState, { scale: 1, x: spot.x, y: spot.y });
+  applyZoom();
+}
+
+function showZoomImage() {
+  const item = zoomState.items[zoomState.index];
+  if (!item) return closeZoom();
+  const src = item.src;
+  zoomImage.onload = () => {
+    if (zoomState.items[zoomState.index]?.src === src) fitZoom();
+  };
+  zoomImage.onerror = () => {
+    zoomMeta.textContent = "图片加载失败";
+  };
+  zoomImage.alt = item.title || `图片 ${zoomState.index + 1}`;
+  zoomImage.src = src;
+  zoomImage.style.transform = "";
+  if (zoomImage.complete && zoomImage.naturalWidth) fitZoom();
+  updateZoomBar();
+}
+
+function openZoom(img) {
+  const items = zoomItemsFrom(img);
+  if (!items.length) return;
+  const src = img.currentSrc || img.src;
+  zoomState.open = true;
+  zoomState.items = items;
+  zoomState.index = Math.max(0, items.findIndex((item) => item.src === src));
+  zoomState.natural = { w: 0, h: 0 };
+  zoomState.lastFocus = document.activeElement;
+  zoomLayer.hidden = false;
+  document.body.classList.add("zooming");
+  showZoomImage();
+  requestAnimationFrame(() => {
+    const close = zoomLayer.querySelector('[data-action="zoom-close"]');
+    if (close instanceof HTMLElement) close.focus({ preventScroll: true });
+  });
+}
+
+function closeZoom() {
+  if (!zoomState.open) return;
+  zoomState.open = false;
+  zoomState.dragging = false;
+  zoomLayer.hidden = true;
+  zoomLayer.classList.remove("dragging");
+  zoomImage.removeAttribute("src");
+  zoomImage.style.transform = "";
+  document.body.classList.remove("zooming");
+  if (zoomState.lastFocus instanceof HTMLElement) {
+    zoomState.lastFocus.focus({ preventScroll: true });
+  }
+}
+
+function stepZoom(step) {
+  if (!zoomState.open || zoomState.items.length < 2) return;
+  zoomState.index = stepIndex(zoomState.index, zoomState.items.length, step);
+  showZoomImage();
+}
+
+function zoomBy(factor, point) {
+  const next = zoomAtPoint(zoomState, factor, point);
+  Object.assign(zoomState, next);
+  applyZoom();
+}
+
+function zoomPointFrom(event) {
+  const rect = zoomCanvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+zoomLayer.addEventListener(
+  "wheel",
+  (event) => {
+    if (!zoomState.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    zoomBy(event.deltaY > 0 ? 1 / 1.18 : 1.18, zoomPointFrom(event));
+  },
+  { passive: false },
+);
+
+zoomCanvas.addEventListener("pointerdown", (event) => {
+  if (!zoomState.open || event.button !== 0) return;
+  zoomState.dragging = true;
+  zoomState.moved = false;
+  zoomState.origin = {
+    x: event.clientX,
+    y: event.clientY,
+    left: zoomState.x,
+    top: zoomState.y,
+  };
+  zoomLayer.classList.add("dragging");
+  try {
+    zoomCanvas.setPointerCapture(event.pointerId);
+  } catch {}
+  event.preventDefault();
+  event.stopPropagation();
+});
+
+zoomCanvas.addEventListener("pointermove", (event) => {
+  if (!zoomState.dragging || !zoomState.origin) return;
+  const dx = event.clientX - zoomState.origin.x;
+  const dy = event.clientY - zoomState.origin.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) zoomState.moved = true;
+  const next = panBy({ x: zoomState.origin.left, y: zoomState.origin.top }, dx, dy);
+  zoomState.x = next.x;
+  zoomState.y = next.y;
+  applyZoom();
+  event.preventDefault();
+});
+
+function endZoomDrag(event) {
+  if (!zoomState.dragging) return;
+  zoomState.dragging = false;
+  zoomState.origin = null;
+  zoomLayer.classList.remove("dragging");
+  try {
+    zoomCanvas.releasePointerCapture(event.pointerId);
+  } catch {}
+}
+zoomCanvas.addEventListener("pointerup", endZoomDrag);
+zoomCanvas.addEventListener("pointercancel", endZoomDrag);
+
+zoomCanvas.addEventListener("click", (event) => {
+  if (!zoomState.open) return;
+  if (zoomState.moved) {
+    zoomState.moved = false;
+    return;
+  }
+  if (event.target === zoomImage) return;
+  closeZoom();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!zoomState.open) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeZoom();
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    event.stopPropagation();
+    stepZoom(-1);
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    event.stopPropagation();
+    stepZoom(1);
+  } else if (event.key === "0") {
+    event.preventDefault();
+    resetZoom();
+  }
+}, true);
+
+$("#cards").addEventListener("dblclick", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const img = event.target.closest("#cards .pictures img, #cards img.media");
+  if (!(img instanceof HTMLImageElement) || img.hidden || !img.src) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openZoom(img);
+});
 
 // A decode error can mean a temporary outage. Preserve the saved reference.
 function showFileError(media, failed) {
@@ -2833,6 +3079,10 @@ function boardPoint({ x, y }) {
 }
 
 view.addEventListener("wheel", (e) => {
+  if (zoomState.open) {
+    e.preventDefault();
+    return;
+  }
   if (drag || temp) {
     e.preventDefault();
     return;
@@ -3034,6 +3284,7 @@ view.addEventListener("dragstart", (e) => {
 });
 
 view.addEventListener("pointerdown", (e) => {
+  if (zoomState.open) return;
   if (e.target.closest("#emptyGuide, #backendHint")) return;
   const grip = e.target.closest("[data-resize]");
   if (grip) return startResizeNode(e, grip);
@@ -5946,6 +6197,11 @@ document.addEventListener("click", (e) => {
       }
       return;
     }
+    case "zoom-close": return closeZoom();
+    case "zoom-reset": return resetZoom();
+    case "zoom-fit": return fitZoom();
+    case "zoom-prev": return stepZoom(-1);
+    case "zoom-next": return stepZoom(1);
     case "preview-clip": return previewClip(nodeId, Number(idx));
     case "move-clip": {
       const i = Number(idx);

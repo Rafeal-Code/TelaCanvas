@@ -4961,3 +4961,97 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 .assetKept[data-tone="ok"] { background: color-mix(in srgb, var(--success) 12%, transparent); }
 .assetState[data-state="deleting"] { color: #5a4a00; background: #efe7c8; }
 .assetState[data-state="missing"] { color: #6b4a8c; background: #ece0f7; }
+
+/* In-canvas image zoom layer */
+.zoomLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: color-mix(in srgb, #05070b 82%, transparent);
+  backdrop-filter: blur(3px);
+}
+.zoomLayer[hidden] {
+  display: none;
+}
+.zoomCanvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.zoomLayer.dragging .zoomCanvas {
+  cursor: grabbing;
+}
+#zoomImage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.zoomHint {
+  position: absolute;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  margin: 0;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.zoomBar {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 8px 10px;
+  border: thin solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
+  border-radius: 12px;
+  background: light-dark(rgba(255, 255, 255, 0.94), rgba(24, 26, 31, 0.94));
+  color: light-dark(#1a1a1a, #eee);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.zoomBar button {
+  flex: none;
+  width: auto;
+  justify-content: center;
+  padding: 4px 10px;
+  border: thin solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16));
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.zoomBar button:hover {
+  background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+}
+.zoomBar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.zoomMeta {
+  min-width: 9em;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+@media (max-width: 640px) {
+  .zoomHint {
+    display: none;
+  }
+  .zoomBar {
+    gap: 4px;
+    padding: 6px;
+  }
+}

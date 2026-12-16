@@ -5,6 +5,12 @@
 const TINY =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='9'%3E%3Crect width='16' height='9' fill='%23555'/%3E%3C/svg%3E";
 
+const TINY2 =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='9'%3E%3Crect width='16' height='9' fill='%2367e8f9'/%3E%3C/svg%3E";
+
+const BIG_IMAGE =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='300'%3E%3Crect width='400' height='300' fill='%23223'/%3E%3Ccircle cx='200' cy='150' r='90' fill='%2367e8f9'/%3E%3C/svg%3E";
+
 const PROMPT =
   "雨夜的深夜咖啡馆，窗外霓虹被雨水拉成长条。她坐在靠窗的位置，手指沿着杯口缓慢划过，抬头看向门口。手持镜头，浅景深，暖色钨丝灯与少量薄荷绿霓虹并存。镜头缓慢推近，停在眼睛的反射上。";
 
@@ -1046,6 +1052,90 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         createdBy: "storyboard",
         portCount: 3,
         ports: [],
+      },
+    ],
+  });
+
+  await caseRun("图片缩略图双击放大、滚轮拖动与键盘切换", async (page) => {
+    const view = await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      return { z: board.z, x: board.x, y: board.y };
+    });
+    await page.locator("#img1 img.media").dblclick();
+    eq(await page.locator("#zoomLayer").isVisible(), true, "画布内浮层打开");
+    const fitted = await page.locator("#zoomImage").evaluate((img) => img.style.transform);
+    ok(/scale\(/.test(fitted), "打开后适应窗口");
+    const box = await page.locator("#zoomCanvas").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(150);
+    const afterWheel = await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      return {
+        z: board.z,
+        x: board.x,
+        y: board.y,
+        transform: document.querySelector("#zoomImage").style.transform,
+        meta: document.querySelector("#zoomMeta").textContent,
+      };
+    });
+    eq(afterWheel.z, view.z, "放大时滚轮不缩放画布");
+    eq(afterWheel.x, view.x, "滚轮不横向平移画布");
+    eq(afterWheel.y, view.y, "滚轮不纵向平移画布");
+    ok(afterWheel.transform !== fitted, "滚轮放大了图片");
+    ok(afterWheel.meta.includes("·"), "状态栏显示张数与比例");
+
+    await page.mouse.move(box.x + 300, box.y + 300);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 380, box.y + 340, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const afterDrag = await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      return { x: board.x, y: board.y, transform: document.querySelector("#zoomImage").style.transform };
+    });
+    eq(afterDrag.x, view.x, "拖动不横向平移画布");
+    eq(afterDrag.y, view.y, "拖动不纵向平移画布");
+    ok(afterDrag.transform !== afterWheel.transform, "拖动平移了图片");
+
+    await page.locator('[data-action="zoom-reset"]').click();
+    ok(
+      /scale\(1\)$/.test(await page.locator("#zoomImage").evaluate((img) => img.style.transform)),
+      "复位到 100%",
+    );
+    await page.locator('[data-action="zoom-fit"]').click();
+    ok(
+      (await page.locator("#zoomMeta").innerText()).includes("339%"),
+      "适应窗口重新计算比例",
+    );
+    await page.keyboard.press("Escape");
+    eq(await page.locator("#zoomLayer").isVisible(), false, "Esc 关闭浮层");
+
+    await page.locator("#v1 .pictures img").first().dblclick();
+    eq(await page.locator("#zoomMeta").innerText(), "1 / 2 · 800%", "参考组从第一张开始");
+    const firstSrc = await page.locator("#zoomImage").getAttribute("src");
+    await page.keyboard.press("ArrowRight");
+    const secondSrc = await page.locator("#zoomImage").getAttribute("src");
+    ok(secondSrc !== firstSrc, "方向键切换同组图片");
+    eq(await page.locator("#zoomMeta").innerText(), "2 / 2 · 800%", "切到第二张");
+    await page.mouse.click(box.x + 20, box.y + 20);
+    await page.waitForTimeout(100);
+    eq(await page.locator("#zoomLayer").isVisible(), false, "点击遮罩关闭");
+
+    await page.locator("#img1 img.media").dblclick();
+    await page.locator('[data-action="zoom-close"]').click();
+    eq(await page.locator("#zoomLayer").isVisible(), false, "关闭按钮生效");
+  }, {
+    nodes: [
+      { id: "f1", k: "file", x: 40, y: 96, links: [], p: {}, path: "ref.png", url: TINY },
+      { id: "f2", k: "file", x: 40, y: 400, links: [], p: {}, path: "next.png", url: TINY2 },
+      {
+        id: "v1", k: "video", x: 460, y: 96, links: ["f1", "f2"],
+        p: { aspect: "16:9", mp: "0.5", seconds: 5 }, url: TINY, path: "out.mp4",
+      },
+      {
+        id: "img1", k: "image", x: 1120, y: 96, links: [], url: BIG_IMAGE, path: "out.png",
+        completed: true, p: { aspect: "16:9", megapixels: "4mp" },
       },
     ],
   });

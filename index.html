@@ -144,6 +144,20 @@
   <dialog id="writer"></dialog>
   <dialog id="keep"></dialog>
   <dialog id="memory"></dialog>
+  <div id="zoomLayer" class="zoomLayer" hidden>
+    <div class="zoomCanvas" id="zoomCanvas">
+      <img id="zoomImage" alt="" draggable="false" />
+      <p class="zoomHint">滚轮缩放 · 拖动平移 · ←/→ 切换 · Esc 关闭</p>
+    </div>
+    <div class="zoomBar" role="toolbar" aria-label="图片放大查看">
+      <span id="zoomMeta" class="zoomMeta"></span>
+      <button data-action="zoom-prev" aria-label="上一张" title="上一张（←）">‹</button>
+      <button data-action="zoom-next" aria-label="下一张" title="下一张（→）">›</button>
+      <button data-action="zoom-reset" title="按 100% 居中">复位</button>
+      <button data-action="zoom-fit" title="适应窗口">适应窗口</button>
+      <button data-action="zoom-close" aria-label="关闭放大查看" title="关闭（Esc）">关闭</button>
+    </div>
+  </div>
   <div id="choices" hidden></div>
   <div id="toast" role="status" hidden></div>
   <input
