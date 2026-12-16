@@ -2795,6 +2795,7 @@ aside.historyView > .title {
   border-top: thin solid var(--line);
   padding-block: var(--space-3) var(--space-1);
   margin-top: var(--space-3);
+  flex-wrap: wrap;
 }
 .prepFlow select {
   width: 9em;

@@ -798,6 +798,84 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     );
   });
 
+  await caseRun("生成卡提示词与结果空态分区不重叠，长标题不被截断", async (page) => {
+    const card = page.locator("#pic");
+    await card.waitFor({ timeout: 5000 });
+    eq(await card.locator(".composer .inlinePrompt").count(), 1, "提示词在 composer 内");
+    eq(await card.locator(".composer .emptyRow").count(), 1, "结果占位在 composer 内");
+    const layout = await card.evaluate((el) => {
+      const box = (node) => node.getBoundingClientRect();
+      const prompt = el.querySelector(".composer .inlinePrompt");
+      const row = el.querySelector(".composer .emptyRow");
+      const composer = el.querySelector(".composer");
+      const title = el.querySelector(".titles b");
+      return {
+        direction: getComputedStyle(composer).flexDirection,
+        overlap: box(prompt).bottom > box(row).top + 0.5,
+        rowInside: box(row).bottom <= box(composer).bottom + 1,
+        lines: Math.round(box(title).height / parseFloat(getComputedStyle(title).lineHeight)),
+        clipped: title.scrollHeight > title.clientHeight + 1,
+        text: title.textContent.trim(),
+      };
+    });
+    eq(layout.direction, "column", "提示词与结果占位上下排列");
+    eq(layout.overlap, false, "提示词不压进结果区");
+    eq(layout.rowInside, true, "导入参考仍完整落在卡片内");
+    eq(layout.text, "Tela 图片（局部重绘 / FaceFix）", "标题显示完整工作流名");
+    ok(layout.lines <= 2, "完整标题最多两行");
+    eq(layout.clipped, false, "标题不再被省略号截断");
+
+    await card.locator(".composer .inlinePrompt").fill(
+      "1) 霓虹雨夜，镜头缓慢推进。/ 2) 角色回头，发梢滴水。/ 3) 远处列车驶过，灯光扫过玻璃。".repeat(3),
+    );
+    await page.waitForTimeout(200);
+    const edited = await card.evaluate((el) => {
+      const box = (node) => node.getBoundingClientRect();
+      const prompt = el.querySelector(".composer .inlinePrompt");
+      const composer = el.querySelector(".composer");
+      return {
+        overlap: box(prompt).bottom > box(el.querySelector(".composer .emptyRow")).top + 0.5,
+        inside: box(prompt).bottom <= box(composer).bottom + 1,
+        scrolls: prompt.scrollHeight > prompt.clientHeight,
+      };
+    });
+    eq(edited.overlap, false, "长提示词编辑时仍不重叠");
+    eq(edited.inside, true, "提示词留在自己的分区里");
+    eq(edited.scrolls, true, "超长提示词在分区内滚动");
+  }, { nodes: [{ id: "pic", k: "image", x: 80, y: 120, links: [], p: { image_submode: "inpaint", aspect: "16:9", megapixels: 4 } }] });
+
+  await caseRun("AI 创作卡把托管与场景按钮并进底部主操作行", async (page) => {
+    await page.locator("#story").waitFor({ timeout: 5000 });
+    const row = await page.evaluate(() => {
+      const card = document.getElementById("story");
+      const flow = card.querySelector(".prepFlow");
+      const buttons = [...flow.querySelectorAll("button")];
+      const tops = buttons.map((button) => Math.round(button.getBoundingClientRect().top));
+      return {
+        labels: buttons.map((button) => button.textContent.trim()),
+        sameRow: Math.max(...tops) - Math.min(...tops) <= 2,
+        auto: flow.querySelectorAll('[data-work="auto"]').length,
+        scene: flow.querySelectorAll('[data-work="scene"]').length,
+        wholeCardAuto: card.querySelectorAll('[data-work="auto"]').length,
+        wholeCardScene: card.querySelectorAll('[data-work="scene"]').length,
+        audit: [...card.querySelectorAll("details > summary")].some((s) => s.textContent.includes("托管与审核")),
+        gates: card.querySelectorAll('details [data-change="node-bool"][data-prop="shotGate"]').length,
+      };
+    });
+    ok(row.labels.includes("启动托管") && row.labels.includes("搭建场景"), "托管与场景在底部主操作行");
+    eq(row.labels[0], "生成分镜", "分镜操作仍在最前");
+    eq(row.labels[1], "生成分镜节点", "第二个仍是分镜节点");
+    ok(row.labels[2].startsWith("一致性检查"), "第三个仍是一致性检查");
+    eq(row.sameRow, true, "五个按钮排在同一行");
+    ok(!row.labels.includes("批准并继续"), "未托管时不显示托管状态操作");
+    eq(row.auto, 1, "启动托管只有一个入口");
+    eq(row.scene, 1, "搭建场景只有一个入口");
+    eq(row.wholeCardAuto, 1, "卡内没有重复的启动托管");
+    eq(row.wholeCardScene, 1, "卡内没有重复的搭建场景");
+    eq(row.audit, true, "托管与审核折叠区保留");
+    eq(row.gates, 1, "审核开关仍在折叠区里");
+  }, { nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: STORY_MD }] });
+
   await browser.close();
   return counts;
 }
