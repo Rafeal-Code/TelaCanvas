@@ -1161,44 +1161,44 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] }],
   });
 
-  await caseRun("空创作台只显示使用手册、对话和素材接口", async (page) => {
-    await page.locator("#story .deskSkeleton").waitFor({ timeout: 5000 });
-    eq(await page.locator("#story .prepTabs").count(), 0, "不显示剧本/分镜/素材页签");
-    eq(await page.locator("#story .shotTable").count(), 0, "空态不显示分镜表");
-    eq(await page.locator("#story .materialGaps").count(), 0, "空态不显示素材缺口");
-    eq(await page.locator("#story .scriptCard").count(), 0, "还没有剧本卡");
-    ok((await page.locator("#story .deskManual summary").innerText()).includes("使用手册"), "顶部有使用手册入口");
-    await page.locator("#story .deskManual summary").click();
-    ok((await page.locator("#story .deskManual").innerText()).includes("拖到画布"), "手册展开为静态说明");
-    eq(await page.locator('#story [data-input="desk-chat"]').count(), 1, "有对话输入框");
-    const materials = await page.locator("#story .deskMaterials button").allInnerTexts();
-    eq(materials.join("/"), "图像/视频/音频/文本", "素材接口一排四类");
-    eq(await page.locator('#story [data-work="auto"]').count(), 0, "空态不出现托管入口");
+  await caseRun("空创作台只显示手册条、输入框和一排素材接口", async (page) => {
+    await page.locator("#studioDesk .deskPanel").waitFor({ timeout: 5000 });
+    eq(await page.locator("#studioDesk .deskCard").count(), 0, "初始态没有任何卡片");
+    eq(await page.locator("#studioDesk .shotTable").count(), 0, "空态不显示分镜表");
+    eq(await page.locator("#studioDesk .materialGaps").count(), 0, "空态不显示素材缺口");
+    ok((await page.locator("#studioDesk .deskManualBar").innerText()).includes("操作手册"), "顶部有操作手册");
+    await page.locator("#studioDesk .deskManualBar").click();
+    ok((await page.locator("#studioDesk .deskManualPanel").innerText()).includes("拖到画布"), "手册展开为静态说明");
+    eq(await page.locator('#studioDesk [data-input="desk-chat"]').count(), 1, "有唯一主输入框");
+    const materials = await page.locator("#studioDesk .deskMatChip").allInnerTexts();
+    eq(materials.map((text) => text.replace(/[\s＋]/g, "")).join("/"), "图像/视频/音频/文本/3D", "素材接口一排五类");
+    eq(await page.locator('#studioDesk [data-work="auto"]').count(), 0, "空态不出现托管入口");
   }, {
     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskInput: "" }],
   });
 
   await caseRun("对话生成剧本卡，失败重试保留输入", async (page) => {
     const prompt = "雨夜站台，男人在列车进站前找回丢失的车票，30 秒。";
-    await page.locator('#story [data-input="desk-chat"]').fill(prompt);
-    await page.locator('#story [data-action="desk-send"]').click();
-    await page.locator("#story .deskError").waitFor({ timeout: 10000 });
-    ok((await page.locator("#story .deskError").innerText()).includes("重试"), "失败给出重试入口");
-    eq(await page.locator('#story [data-input="desk-chat"]').inputValue(), prompt, "失败后输入不丢");
-    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
-    ok((await page.locator("#story .scriptBody").innerText()).includes("还没有正文"), "剧本卡先占位");
-    await page.locator('#story [data-action="desk-retry"]').click();
+    await page.locator('#studioDesk [data-input="desk-chat"]').fill(prompt);
+    await page.locator('#studioDesk [data-action="desk-send"]').click();
+    await page.locator("#studioDesk .deskError").waitFor({ timeout: 10000 });
+    ok((await page.locator("#studioDesk .deskError").innerText()).includes("重试"), "失败给出重试入口");
+    eq(await page.locator('#studioDesk [data-input="desk-chat"]').inputValue(), prompt, "失败后输入不丢");
+    await page.locator("#studioDesk .scriptCard").waitFor({ timeout: 5000 });
+    ok((await page.locator("#studioDesk .scriptBody").innerText()).includes("还没有正文"), "剧本卡先占位");
+    await page.locator('#studioDesk [data-action="desk-retry"]').click();
     await page.waitForFunction(
-      () => document.querySelector("#story .scriptBody")?.textContent.includes("林默"),
+      () => document.querySelector("#studioDesk .scriptBody")?.textContent.includes("林默"),
       undefined,
       { timeout: 10000 },
     );
     await page.waitForTimeout(300);
-    eq(await page.locator("#story .deskError").count(), 0, "重试成功后清掉错误");
-    ok((await page.locator("#story .scriptBody").innerText()).includes("雨夜站台"), "阅读显示剧本正文");
-    eq(await page.locator('#story [data-action="script-next"]').count(), 2, "给出两个快捷入口");
-    eq(await page.locator('#story .scriptCard[data-docked="desk"]').count(), 1, "剧本卡放在台内");
-    eq(await page.locator('#story [data-input="desk-chat"]').inputValue(), "", "成功后清空输入");
+    eq(await page.locator("#studioDesk .deskError").count(), 0, "重试成功后清掉错误");
+    ok((await page.locator("#studioDesk .scriptBody").innerText()).includes("雨夜站台"), "阅读显示剧本正文");
+    eq(await page.locator('#studioDesk [data-action="script-next"]').count(), 2, "给出两个快捷入口");
+    eq(await page.locator('#studioDesk .scriptCard[data-docked="desk"]').count(), 1, "剧本卡放在台内");
+    eq(await page.locator("#studioDesk .deskCard").count(), 3, "生成后出现剧本/分镜/素材三张卡");
+    eq(await page.locator('#studioDesk [data-input="desk-chat"]').inputValue(), "", "成功后清空输入");
     const saved = await page.evaluate(() => {
       const n = window.telaCanvas.getBoard().nodes.find((x) => x.id === "story");
       return { script: n.script, busy: n.deskBusy, job: n.job, links: n.links.length };
@@ -1225,26 +1225,27 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   });
 
   await caseRun("剧本卡阅读/编辑/保存，放到画布后收回", async (page) => {
-    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
-    eq(await page.locator("#story .scriptBody").innerText(), "第一版正文", "阅读只显示正文");
-    eq(await page.locator("#story .scriptCard textarea").count(), 0, "阅读模式没有编辑框");
-    await page.locator('#story [data-action="script-next"][data-arg="self"]').click();
-    await page.locator("#story .scriptDocEdit").waitFor({ timeout: 3000 });
-    eq(await page.locator("#story .scriptBlockEdit").count(), 1, "编辑按块列出");
-    const editor = page.locator('#story [data-input="script-block"][data-prop="content"]').first();
+    await page.locator("#studioDesk .scriptCard").waitFor({ timeout: 5000 });
+    eq(await page.locator("#studioDesk .scriptBody").innerText(), "第一版正文", "阅读只显示正文");
+    eq(await page.locator("#studioDesk .scriptCard textarea").count(), 0, "阅读模式没有编辑框");
+    await page.locator('#studioDesk [data-action="script-next"][data-arg="self"]').click();
+    await page.locator("#studioDesk .scriptDocEdit").waitFor({ timeout: 3000 });
+    eq(await page.locator("#studioDesk .scriptBlockEdit").count(), 1, "编辑按块列出");
+    const editor = page.locator('#studioDesk [data-input="script-block"][data-prop="content"]').first();
     eq(await editor.inputValue(), "第一版正文", "编辑先带入现有正文");
     await editor.fill("第二版正文\n第二段。");
-    await page.locator('#story [data-action="script-save"]').click();
+    await page.locator('#studioDesk [data-action="script-save"]').click();
     await page.waitForTimeout(250);
-    const reading = await page.locator("#story .scriptBody").innerText();
+    const reading = await page.locator("#studioDesk .scriptBody").innerText();
     ok(reading.includes("第二版正文") && reading.includes("第二段"), "保存后回到阅读");
     const saved = await page.evaluate(() => window.telaCanvas.getBoard().nodes.find((n) => n.id === "story").script);
     eq(saved, "第二版正文\n第二段。", "保存写回现有 story 数据");
 
-    await page.locator('#story [data-action="script-detach"]').click();
+    await page.locator('#studioDesk [data-action="script-detach"]').click();
     await page.locator("#cards article.script").waitFor({ timeout: 5000 });
-    eq(await page.locator("#story .scriptCard").count(), 0, "拖到画布后台内不再重复显示");
-    ok((await page.locator("#story .scriptDockNote").innerText()).includes("收回"), "台内保留收回提示");
+    eq(await page.locator("#studioDesk .scriptCard").count(), 0, "拖到画布后台内不再重复显示");
+    eq(await page.locator("#studioDesk .deskShelfRow").count(), 3, "台内卡片架保留卡片归属");
+    ok((await page.locator("#studioDesk .deskShelf").innerText()).includes("画布上"), "卡片架标出画布位置");
     ok((await page.locator("#cards article.script .scriptBody").innerText()).includes("第二段"), "画布卡复用同一份正文");
     const detached = await page.evaluate(() => {
       const nodes = window.telaCanvas.getBoard().nodes;
@@ -1257,10 +1258,10 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await page.locator('#cards article.script [data-action="script-recall"]').click();
     await page.waitForTimeout(250);
     eq(await page.locator("#cards article.script").count(), 0, "收回移除画布卡");
-    eq(await page.locator("#story .scriptCard").count(), 1, "正文回到台内");
+    eq(await page.locator("#studioDesk .scriptCard").count(), 1, "正文回到台内");
 
-    const head = await page.locator('#story .scriptCard[data-docked="desk"] .scriptCardHead').boundingBox();
-    const cardBox = await page.locator("#story").boundingBox();
+    const head = await page.locator('#studioDesk .scriptCard[data-docked="desk"] .deskCardHead').boundingBox();
+    const cardBox = await page.locator("#studioDesk").boundingBox();
     await page.mouse.move(head.x + head.width / 2, head.y + head.height / 2);
     await page.mouse.down();
     await page.mouse.move(cardBox.x + cardBox.width + 260, cardBox.y + 120, { steps: 12 });
@@ -1279,31 +1280,73 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true, script: "第一版正文" }],
   });
 
+  await caseRun("分镜卡与素材卡保持台内简洁排版，拖到画布可再收回", async (page) => {
+    await page.locator("#studioDesk .deskStoryboard").waitFor({ timeout: 5000 });
+    eq((await page.locator("#studioDesk .deskShotTable th").allInnerTexts()).join("/"),
+      "镜号/时长/画幅/提示词/素材/状态", "分镜表只保留六列");
+    eq(await page.locator("#studioDesk .deskStoryboard .shotMd").isVisible(), false, "内部字段默认折叠在详情里");
+    eq(await page.locator("#studioDesk .deskAssetCard .deskAssetRow").count(), 1, "素材卡按行列出素材");
+    ok((await page.locator("#studioDesk .deskBadge.warn").first().innerText()).includes("缺"), "分镜卡显示缺口徽标");
+
+    const head = await page.locator("#studioDesk .deskStoryboard .deskCardHead").boundingBox();
+    const desk = await page.locator("#studioDesk").boundingBox();
+    await page.mouse.move(head.x + head.width / 2, head.y + head.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(desk.x + desk.width + 220, desk.y + 160, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+    eq(await page.locator("#cards article.deskcard").count(), 1, "分镜卡拖到画布生成卡片节点");
+    eq(await page.locator("#studioDesk .deskStoryboard").count(), 0, "台内不再重复显示该卡");
+    ok((await page.locator("#cards article.deskcard").innerText()).includes("收回创作台"), "画布卡保留收回入口");
+    const onCanvas = await page.evaluate(() => window.telaCanvas.getBoard().nodes
+      .find((n) => n.k === "deskcard")?.deskCard);
+    eq(onCanvas, "storyboard", "画布卡类型是分镜");
+
+    await page.locator('#cards article.deskcard [data-action="desk-card-dock"]').click();
+    await page.waitForTimeout(300);
+    eq(await page.locator("#cards article.deskcard").count(), 0, "收回后移除画布卡");
+    eq(await page.locator("#studioDesk .deskStoryboard").count(), 1, "分镜卡回到台内");
+  }, {
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      deskSkeleton: true,
+      deskSent: true,
+      script: "雨夜，林默在空站台等车。",
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考\n\n空站台全景。",
+      assets: [{ key: "loc.站台", role: "场景", name: "站台", aliases: [], brief: "冷白顶灯", views: [], requirement: "必需" }],
+    }],
+  });
+
   await caseRun("剧本按场阅读，编辑块并把转场留在场尾", async (page) => {
-    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
-    eq(await page.locator("#story .scriptSceneRead").count(), 2, "阅读按场分节");
+    await page.locator("#studioDesk .scriptCard").waitFor({ timeout: 5000 });
+    eq(await page.locator("#studioDesk .scriptSceneRead").count(), 2, "阅读按场分节");
     ok(
-      (await page.locator("#story .scriptSceneTitle").first().innerText()).includes("场 1 · 内景 · 站台 · 夜"),
+      (await page.locator("#studioDesk .scriptSceneTitle").first().innerText()).includes("场 1 · 内景 · 站台 · 夜"),
       "场头显示场号、地点与时间",
     );
     eq(
-      await page.locator("#story .scriptDialogue .scriptSpeaker").first().innerText(),
+      await page.locator("#studioDesk .scriptDialogue .scriptSpeaker").first().innerText(),
       "林默（低声）",
       "对白带说话人",
     );
     eq(
-      await page.locator("#story .scriptDialogue .scriptLine").first().innerText(),
+      await page.locator("#studioDesk .scriptDialogue .scriptLine").first().innerText(),
       "I thought you'd be gone.",
       "对白单独成行",
     );
-    const reading = await page.locator("#story .scriptBody").innerText();
+    const reading = await page.locator("#studioDesk .scriptBody").innerText();
     ok(!reading.includes("说话人") && !reading.includes("对白"), "阅读不显示字段名");
 
-    await page.locator('#story [data-action="script-edit"]').click();
-    await page.locator("#story .scriptSceneEdit").first().waitFor({ timeout: 3000 });
-    eq(await page.locator("#story .scriptSceneEdit").count(), 2, "编辑按场列出块");
+    await page.locator('#studioDesk [data-action="script-edit"]').click();
+    await page.locator("#studioDesk .scriptSceneEdit").first().waitFor({ timeout: 3000 });
+    eq(await page.locator("#studioDesk .scriptSceneEdit").count(), 2, "编辑按场列出块");
 
-    const transition = page.locator('#story .scriptBlockEdit[data-type="transition"]').first();
+    const transition = page.locator('#studioDesk .scriptBlockEdit[data-type="transition"]').first();
     eq(
       await transition.locator('[data-change="script-block-type"]').inputValue(),
       "transition",
@@ -1312,7 +1355,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await transition.locator('[data-action="script-block-move"][data-arg="up"]').click();
     await page.locator("#toast").filter({ hasText: "场尾" }).waitFor({ timeout: 3000 });
     const lastType = await page
-      .locator("#story .scriptSceneEdit")
+      .locator("#studioDesk .scriptSceneEdit")
       .first()
       .locator(".scriptBlockEdit")
       .last()
@@ -1320,7 +1363,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       .inputValue();
     eq(lastType, "transition", "转场自动回到场尾");
 
-    const firstScene = page.locator("#story .scriptSceneEdit").first();
+    const firstScene = page.locator("#studioDesk .scriptSceneEdit").first();
     await firstScene
       .locator(".scriptBlockEdit")
       .first()
@@ -1330,7 +1373,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await firstScene.locator('[data-action="script-add-block"][data-arg="dialogue"]').click();
     eq(await firstScene.locator(".scriptBlockEdit").count(), before + 1, "可以增加块");
 
-    await page.locator('#story [data-action="script-save"]').click();
+    await page.locator('#studioDesk [data-action="script-save"]').click();
     await page.waitForTimeout(300);
     const after = await page.evaluate(() => {
       const n = window.telaCanvas.getBoard().nodes.find((x) => x.id === "story");
@@ -1346,7 +1389,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(after.dialogue, "I thought you'd be gone.", "结构保留对白");
     ok(after.script.includes("雨刷停了。"), "正文写回 story.script");
     ok(after.script.includes("I thought you'd be gone."), "对白同步写回纯文本");
-    ok((await page.locator("#story .scriptBody").innerText()).includes("雨刷停了。"), "保存后回到阅读");
+    ok((await page.locator("#studioDesk .scriptBody").innerText()).includes("雨刷停了。"), "保存后回到阅读");
   }, {
     nodes: [{
       id: "story",
@@ -1538,51 +1581,33 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     );
   });
 
-  await caseRun("生成卡提示词与结果空态分区不重叠，长标题不被截断", async (page) => {
-    const card = page.locator("#pic");
-    await card.waitFor({ timeout: 5000 });
-    eq(await card.locator(".composer .inlinePrompt").count(), 1, "提示词在 composer 内");
-    eq(await card.locator(".composer .emptyRow").count(), 1, "结果占位在 composer 内");
-    const layout = await card.evaluate((el) => {
-      const box = (node) => node.getBoundingClientRect();
-      const prompt = el.querySelector(".composer .inlinePrompt");
-      const row = el.querySelector(".composer .emptyRow");
-      const composer = el.querySelector(".composer");
-      const title = el.querySelector(".titles b");
-      return {
-        direction: getComputedStyle(composer).flexDirection,
-        overlap: box(prompt).bottom > box(row).top + 0.5,
-        rowInside: box(row).bottom <= box(composer).bottom + 1,
-        lines: Math.round(box(title).height / parseFloat(getComputedStyle(title).lineHeight)),
-        clipped: title.scrollHeight > title.clientHeight + 1,
-        text: title.textContent.trim(),
-      };
-    });
-    eq(layout.direction, "column", "提示词与结果占位上下排列");
-    eq(layout.overlap, false, "提示词不压进结果区");
-    eq(layout.rowInside, true, "导入参考仍完整落在卡片内");
-    eq(layout.text, "Tela 图片（局部重绘 / FaceFix）", "标题显示完整工作流名");
-    ok(layout.lines <= 2, "完整标题最多两行");
-    eq(layout.clipped, false, "标题不再被省略号截断");
-
-    await card.locator(".composer .inlinePrompt").fill(
-      "1) 霓虹雨夜，镜头缓慢推进。/ 2) 角色回头，发梢滴水。/ 3) 远处列车驶过，灯光扫过玻璃。".repeat(3),
+  await caseRun("图片 / Mie / 角色替换卡都不再带提示词与导入参考，只走端口", async (page) => {
+    for (const id of ["pic", "mie1", "swap1"]) {
+      const card = page.locator("#" + id);
+      await card.waitFor({ timeout: 5000 });
+      eq(await card.locator("textarea, .inlinePrompt").count(), 0, `${id} 没有卡内提示词输入框`);
+      eq(await card.locator('.drop [data-action="pick"]').count(), 0, `${id} 没有卡内导入参考按钮`);
+      ok((await card.innerText()).includes("生成结果将在这里显示"), `${id} 空态只保留结果占位`);
+      eq(await card.locator('[data-action="run"]').count(), 1, `${id} 保留运行按钮`);
+    }
+    const pic = page.locator("#pic");
+    await pic.locator('[data-action="run"]').click();
+    await page.waitForTimeout(300);
+    ok(
+      (await page.locator("#toast").innerText()).includes("接一个提示词节点"),
+      "缺提示词时提示从端口接入",
     );
-    await page.waitForTimeout(200);
-    const edited = await card.evaluate((el) => {
-      const box = (node) => node.getBoundingClientRect();
-      const prompt = el.querySelector(".composer .inlinePrompt");
-      const composer = el.querySelector(".composer");
-      return {
-        overlap: box(prompt).bottom > box(el.querySelector(".composer .emptyRow")).top + 0.5,
-        inside: box(prompt).bottom <= box(composer).bottom + 1,
-        scrolls: prompt.scrollHeight > prompt.clientHeight,
-      };
-    });
-    eq(edited.overlap, false, "长提示词编辑时仍不重叠");
-    eq(edited.inside, true, "提示词留在自己的分区里");
-    eq(edited.scrolls, true, "超长提示词在分区内滚动");
-  }, { nodes: [{ id: "pic", k: "image", x: 80, y: 120, links: [], p: { image_submode: "inpaint", aspect: "16:9", megapixels: 4 } }] });
+    ok(
+      (await pic.locator(".validationHint").innerText()).includes("接一个提示词节点"),
+      "图片卡校验文案改为接线提示",
+    );
+  }, {
+    nodes: [
+      { id: "pic", k: "image", x: 80, y: 120, links: [], p: { image_submode: "inpaint", aspect: "16:9", megapixels: 4 } },
+      { id: "mie1", k: "mie", x: 520, y: 120, links: [], p: { aspect: "16:9", mp: 0.5, frames: 107 } },
+      { id: "swap1", k: "swap", x: 960, y: 120, links: [], p: {} },
+    ],
+  });
 
   await caseRun("视频卡不显示提示词，缺提示词给出接线提示", async (page) => {
     const withPrompt = page.locator("#vid");

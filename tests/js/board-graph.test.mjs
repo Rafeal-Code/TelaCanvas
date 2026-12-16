@@ -17,6 +17,7 @@ import {
   createNativeBoard,
   createNode,
   createRefBoard,
+  createStudioBoard,
   duplicateBoard,
   formatPixels,
   insertionPoint,
@@ -417,6 +418,19 @@ test("computeNativeSize guards against NaN from malformed size, scale, or second
   const out = computeNativeSize(n, {});
   assert.doesNotMatch(out, /NaN/);
   assert.match(out, /1920 × 1088/);
+});
+
+test("新建创作台只有隐藏宿主，不预置普通节点或卡片", () => {
+  const board = createStudioBoard(() => "n1");
+  assert.equal(board.title, "未命名创作台");
+  assert.equal(board.nodes.length, 1);
+  const host = board.nodes[0];
+  assert.equal(host.k, "story");
+  assert.equal(host.deskSkeleton, true);
+  assert.equal(host.deskSent, false);
+  assert.equal(host.scriptPos, "desk");
+  assert.equal(board.storyStrict, true);
+  assert.equal(createBoard("studio").nodes[0].deskSkeleton, true);
 });
 
 test("recent boards keep stable indices through repeated titles, undo and legacy archives", () => {

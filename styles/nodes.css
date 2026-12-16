@@ -585,62 +585,8 @@ body:has(> :where(.canvasTools) > nav[data-side="top"]) #canvasNotices:has(#impo
   width: 15px;
   height: 15px;
 }
-/* The empty state stacks two zones: the prompt editor on top, the
-   reference / result slot underneath, so neither can overlap. */
-#cards article.gen > .drop.composer {
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-start;
-  gap: 0;
-  padding: 0;
-  border-style: solid;
-  overflow: hidden;
-}
-#cards article.gen > .drop.composer > .inlinePrompt {
-  flex: 0 0 auto;
-  width: 100%;
-  height: auto;
-  min-height: 40px;
-  max-height: 108px;
-  margin: 0;
-  padding: var(--space-1) var(--space-3);
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--ink);
-  font-size: var(--text-sm);
-  line-height: 1.5;
-  resize: none;
-  overflow-y: auto;
-}
-#cards article.gen > .drop.composer > .inlinePrompt:focus { outline: none; }
-#cards article.gen > .drop.composer > .inlinePrompt.invalid {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 6%, transparent);
-}
-#cards article.gen > .drop.composer > .emptyRow {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex-wrap: wrap;
-  padding: var(--space-1) var(--space-3);
-  border-top: 1px solid var(--line);
-  background: var(--control-fill);
-}
-#cards article.gen > .drop.composer > .emptyRow > button {
-  min-height: calc(var(--space-8) - var(--space-1));
-  padding: 0 var(--space-2);
-  border-radius: var(--radius-ctrl);
-  background: var(--node);
-  color: var(--key-text);
-  font-size: var(--text-xs);
-}
-#cards article.gen > .drop.composer > .emptyRow > button:hover { background: var(--hover); }
-#cards article.gen > .drop.composer > .emptyRow > small {
-  margin-left: auto;
-  font-size: var(--text-xs);
-  color: var(--faint);
-}
+/* Generation cards only show a result placeholder; prompts and references
+   arrive through wires, so there is no in-card composer zone anymore. */
 #cards article.gen > .row {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(5.25em, 1fr));

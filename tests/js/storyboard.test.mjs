@@ -10,6 +10,7 @@ import {
   SHOT_MODE_OPTIONS,
   SHOT_STATUS,
   SHOT_MODES,
+  appendShot,
   formatShotRefs,
   isStoryboardNode,
   linkShotNodes,
@@ -236,12 +237,27 @@ test("已有素材列表接收画布节点与文本文件并标注类型", () =>
   assert.equal(request.count, 4);
 });
 
-test("分镜卡把表格、卡内提示词与素材列表渲染进同一张卡", () => {
+test("空分镜也能加第一行，镜号与键稳定且不覆盖已有行", () => {
+  const first = appendShot("");
+  assert.equal(first.shots.length, 1);
+  assert.equal(first.shots[0].number, 1);
+  assert.equal(first.shots[0].key, "S1");
+  assert.match(first.md, /## 镜头 1/);
+
+  const second = appendShot(first.md);
+  assert.equal(second.shots.length, 2);
+  assert.equal(second.shots[1].number, 2);
+  assert.equal(second.shots[1].key, "S2");
+  assert.match(second.md, /## 镜头 1[\s\S]*## 镜头 2/);
+});
+
+test("分镜卡把表格与素材列表渲染进同一张卡，提示词只来自表格与连线", () => {
   const app = readFileSync(new URL("../../js/app.js", import.meta.url), "utf8");
   assert.match(app, /class="shotTable"/);
+  assert.match(app, /class="deskShotTable"/);
   assert.match(app, /data-input="shot-field"/);
   assert.match(app, /data-change="shot-status"/);
   assert.match(app, /class="materialTable"/);
-  assert.match(app, /class="inlinePrompt/);
+  assert.doesNotMatch(app, /class="inlinePrompt/);
   assert.match(app, /validationHint/);
 });

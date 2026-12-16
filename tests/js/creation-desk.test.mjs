@@ -6,10 +6,17 @@ import {
   DESK_MATERIALS,
   beginScriptEdit,
   cancelScriptEdit,
+  deskCardNodeOf,
+  deskCardPlacement,
+  deskCardVisible,
   deskStarted,
+  deskVisibleCards,
+  detachDeskCard,
   detachScriptCard,
+  dockDeskCard,
   dockScriptCard,
   isDeskStory,
+  markDeskCard,
   overlapRatio,
   saveScriptDraft,
   scriptNodeOf,
@@ -31,18 +38,59 @@ const story = (over = {}) => ({
   ...over,
 });
 
-test("空创作台只识别骨架卡，素材接口覆盖图像/视频/音频/文本", () => {
+test("空创作台只识别骨架卡，素材接口覆盖图像/视频/音频/文本/3D", () => {
   assert.equal(isDeskStory(story()), true);
   assert.equal(isDeskStory({ k: "story" }), false, "旧创作台保持原界面");
   assert.equal(isDeskStory({ k: "text", deskSkeleton: true }), false);
   assert.deepEqual(
     DESK_MATERIALS.map((item) => item.kind),
-    ["image", "video", "audio", "text"],
+    ["image", "video", "audio", "text", "model3d"],
   );
   assert.ok(DESK_MANUAL.length >= 3, "使用手册有静态说明");
   assert.equal(deskStarted(story()), false);
   assert.equal(deskStarted(story({ deskSent: true })), true);
   assert.equal(deskStarted(story({ script: "正文" })), true);
+});
+
+test("初始态没有卡片，生成/手动创建后三张卡各自出现", () => {
+  const empty = story();
+  assert.deepEqual(deskVisibleCards(empty), [], "初始态不出现任何卡片");
+  assert.equal(deskCardVisible(empty, "script"), false);
+  assert.equal(deskCardVisible(empty, "storyboard"), false);
+  assert.equal(deskCardVisible(empty, "materials"), false);
+
+  const generated = story({ deskSent: true });
+  assert.deepEqual(deskVisibleCards(generated), ["script", "storyboard", "materials"]);
+
+  const manual = story();
+  markDeskCard(manual, "script");
+  markDeskCard(manual, "storyboard");
+  markDeskCard(manual, "materials");
+  assert.deepEqual(deskVisibleCards(manual), ["script", "storyboard", "materials"]);
+  assert.equal(deskCardPlacement(manual, "storyboard"), "desk");
+});
+
+test("素材卡与分镜卡拖到画布后复用同一张卡，收回删除画布节点", () => {
+  const n = story({ deskSent: true, md: "", assets: [] });
+  const board = { nodes: [n] };
+  const card = detachDeskCard(board, n, "storyboard", 300, 220, uid);
+  assert.equal(card.k, "deskcard");
+  assert.equal(card.deskCard, "storyboard");
+  assert.equal(card.owner, n.id);
+  assert.equal(deskCardPlacement(n, "storyboard"), "canvas");
+  const again = detachDeskCard(board, n, "storyboard", 520, 320, uid);
+  assert.equal(again, card, "同一类卡片只有一张画布卡");
+  assert.equal(board.nodes.filter((node) => node.k === "deskcard").length, 1);
+  assert.equal(again.x, 520);
+
+  const materials = detachDeskCard(board, n, "materials", 600, 360, uid);
+  assert.equal(materials.deskCard, "materials");
+  assert.equal(deskCardNodeOf(board.nodes, n.id, "materials"), materials);
+
+  dockDeskCard(board, n, "storyboard");
+  assert.equal(deskCardPlacement(n, "storyboard"), "desk");
+  assert.equal(deskCardNodeOf(board.nodes, n.id, "storyboard"), null);
+  assert.equal(deskCardNodeOf(board.nodes, n.id, "materials"), materials, "其他卡片不受影响");
 });
 
 test("剧本阅读/编辑/保存复用 story.script，取消不覆盖正文", () => {

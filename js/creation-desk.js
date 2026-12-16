@@ -11,10 +11,9 @@ import {
 } from "./script-doc.js";
 
 export const DESK_MANUAL = [
-  "在下方对话里描述想拍的内容：人物、目标、场景、时长。",
-  "发送后 AI 写一版剧本正文，放进台内的「剧本卡」；失败可重试，输入不会丢。",
-  "「我自己写」直接编辑正文；「只写分镜」让 AI 只产出分镜。",
-  "剧本卡可以拖到画布上自由摆放，归属仍是这台创作台，点「收回」放回台内。",
+  "说一句想法，或从素材接口加入参考；不想让 AI 写，就点「手动创建」。",
+  "剧本、分镜、素材各自独立：每张卡片都能选「AI 生成」或「自己写」，不用按顺序来。",
+  "卡片默认在创作台里；拖到画布上也能继续编辑，随时拖回来或点「收回创作台」。",
 ];
 
 export const DESK_MATERIALS = [
@@ -22,7 +21,16 @@ export const DESK_MATERIALS = [
   { kind: "video", label: "视频", accept: "video/*", icon: "clapperboard" },
   { kind: "audio", label: "音频", accept: "audio/*", icon: "music" },
   { kind: "text", label: "文本", accept: ".txt,.md,.markdown,.json,text/plain,text/markdown,application/json", icon: "type" },
+  { kind: "model3d", label: "3D", accept: ".blend", icon: "box" },
 ];
+
+export const DESK_CARDS = ["script", "storyboard", "materials"];
+
+export const DESK_CARD_META = {
+  script: { label: "剧本", icon: "notebook-pen", order: 0 },
+  storyboard: { label: "分镜", icon: "table", order: 1 },
+  materials: { label: "素材", icon: "image", order: 2 },
+};
 
 export function isDeskStory(n) {
   return n?.k === "story" && n.deskSkeleton === true;
@@ -31,6 +39,57 @@ export function isDeskStory(n) {
 /** The desk keeps the script card visible once a chat turn has been sent. */
 export function deskStarted(n) {
   return Boolean(n?.deskSent || n?.script);
+}
+
+/** Manual create flags let an empty card appear before any AI content exists. */
+export function deskCardVisible(n, type) {
+  if (!n || !DESK_CARDS.includes(type)) return false;
+  if (n.deskCards?.[type]) return true;
+  if (type === "script") return deskStarted(n) || n.scriptMode === "edit";
+  if (type === "storyboard") return Boolean(n.deskSent || n.md);
+  return Boolean(n.deskSent || n.assets?.length || n.textFiles?.length);
+}
+
+export function deskVisibleCards(n) {
+  return DESK_CARDS.filter((type) => deskCardVisible(n, type));
+}
+
+export function markDeskCard(n, type) {
+  if (!n || !DESK_CARDS.includes(type)) return null;
+  n.deskCards = { ...(n.deskCards || {}), [type]: true };
+  return n;
+}
+
+export function deskCardPlacement(n, type) {
+  if (type === "script") return n?.scriptPos === "canvas" ? "canvas" : "desk";
+  if (type === "storyboard") return n?.storyboardPos === "canvas" ? "canvas" : "desk";
+  return n?.materialsPos === "canvas" ? "canvas" : "desk";
+}
+
+export function setDeskCardPlacement(n, type, placement) {
+  if (!n) return null;
+  if (type === "script") n.scriptPos = placement;
+  else if (type === "storyboard") n.storyboardPos = placement;
+  else if (type === "materials") n.materialsPos = placement;
+  return n;
+}
+
+export function deskCardNodeOf(nodes = [], storyId = "", type = "") {
+  if (type === "script") return scriptNodeOf(nodes, storyId);
+  return (
+    nodes.find(
+      (node) => node.k === "deskcard" && node.owner === storyId && node.deskCard === type,
+    ) || null
+  );
+}
+
+export function dockDeskCard(board, story, type) {
+  if (!board || !story) return null;
+  setDeskCardPlacement(story, type, "desk");
+  board.nodes = board.nodes.filter((node) => !(node.owner === story.id && (
+    type === "script" ? node.k === "script" : node.k === "deskcard" && node.deskCard === type
+  )));
+  return story;
 }
 
 export function scriptText(n) {
@@ -91,6 +150,33 @@ export function detachScriptCard(board, story, x, y, idGen) {
     node.owner = story.id;
     node.createdBy = "desk";
     node.note = "剧本卡 · 归属创作台";
+    board.nodes.push(node);
+  } else {
+    node.x = x;
+    node.y = y;
+  }
+  return node;
+}
+
+export function detachDeskCard(board, story, type, x, y, idGen) {
+  if (!board || !story) return null;
+  markDeskCard(story, type);
+  if (type === "script") {
+    story.scriptPos = "canvas";
+    return detachScriptCard(board, story, x, y, idGen);
+  }
+  setDeskCardPlacement(story, type, "canvas");
+  let node = deskCardNodeOf(board.nodes, story.id, type);
+  if (!node) {
+    node = createNode("deskcard", x, y, [], idGen);
+    Object.assign(node, {
+      owner: story.id,
+      deskCard: type,
+      createdBy: "desk",
+      note: type === "storyboard" ? "分镜卡 · 归属创作台" : "素材卡 · 归属创作台",
+    });
+    if (type === "storyboard") node.width = 720;
+    if (type === "materials") node.width = 420;
     board.nodes.push(node);
   } else {
     node.x = x;

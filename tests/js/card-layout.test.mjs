@@ -6,23 +6,24 @@ const sourceOf = (file) => readFileSync(new URL(`../../${file}`, import.meta.url
 const ruleOf = (css, selector) =>
   css.match(new RegExp(`${selector.replaceAll(".", "\\.")} \\{([\\s\\S]*?)\\n\\}`))?.[1] ?? "";
 
-test("空态生成卡把提示词与结果占位分成上下两区", () => {
+test("生成卡只保留结果占位，不再带卡内提示词与导入参考", () => {
   const app = sourceOf("js/app.js");
   const css = sourceOf("styles/nodes.css");
 
-  assert.match(app, /class="drop empty composer"><textarea class="inlinePrompt/);
-  assert.match(app, /class="emptyRow"><button data-action="pick"/);
+  assert.doesNotMatch(app, /class="inlinePrompt/);
+  assert.doesNotMatch(app, /导入参考/);
+  assert.doesNotMatch(app, /data-action="pick" data-node="\$\{esc\(id\)\}"/);
+  assert.match(app, /生成结果将在这里显示/);
 
-  const composer = ruleOf(css, "#cards article.gen > .drop.composer");
-  assert.match(composer, /flex-direction: column/, "提示词与结果占位改为上下排列");
+  assert.doesNotMatch(css, /\.inlinePrompt/);
+  assert.doesNotMatch(css, /\.emptyRow/);
+  assert.doesNotMatch(css, /\.drop\.composer/);
+});
 
-  const prompt = ruleOf(css, "#cards article.gen > .drop.composer > .inlinePrompt");
-  assert.match(prompt, /min-height:/, "提示词区有自己的高度");
-  assert.match(prompt, /max-height:/, "提示词区有上限，空态不会变成大块空白");
-  assert.match(prompt, /resize: none/, "提示词不会被拖拽撑破分区");
-
-  const row = ruleOf(css, "#cards article.gen > .drop.composer > .emptyRow");
-  assert.match(row, /border-top:/, "参考与结果占位有分隔线");
+test("视频 / 图片 / Mie / 局部重绘共用纯端口来源的校验文案", () => {
+  const engines = sourceOf("js/engines.js");
+  assert.match(engines, /接一个提示词节点，或从分镜节点生成/);
+  assert.doesNotMatch(engines, /请先填写并连接提示词/);
 });
 
 test("卡片标题最多两行，不再用单行省略号截断", () => {

@@ -1,6 +1,6 @@
 // Zero-DOM Deep Board Graph, Resolution Math, Prompt Helpers & Theme Validation Module.
 
-const SPECIAL_KINDS = new Set(["story", "script", "cut", "scene", "shotset"]);
+const SPECIAL_KINDS = new Set(["story", "script", "deskcard", "cut", "scene", "shotset"]);
 
 export const NODE_NAMES = {
   text: "提示词",
@@ -14,6 +14,7 @@ export const NODE_NAMES = {
   seedvr: "SeedVR2 · 视频超分",
   story: "AI 创作",
   script: "剧本卡",
+  deskcard: "创作台卡片",
   shotset: "分镜集合",
   scene: "场景搭建",
   cut: "剪辑台",
@@ -22,6 +23,7 @@ export const NODE_NAMES = {
 export const NODE_GLYPHS = {
   story: "notebook-pen",
   script: "notebook-pen",
+  deskcard: "layers",
   shotset: "gallery-vertical",
   scene: "box",
   cut: "scissors",
@@ -188,6 +190,7 @@ export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
   // New boards converge on owner-only wiring: the creation desk connects to
   // the storyboard node, never to files or generation nodes. Saved boards
   // without this flag stay legacy and keep their existing wires.
+  if (k === "studio") return createStudioBoard(idGen);
   if (k === "blank") return { title: "未命名项目", nodes: [], z: 1, x: 0, y: 0, storyStrict: true };
   const a = createNode("text", 0, 0, [], idGen);
   const b = createNode("file", 0, 256, [], idGen);
@@ -202,8 +205,28 @@ export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
   };
 }
 
-export function createNativeBoard(mode, studio = {}, idGen = defaultUid) {
-  const turbo = mode === "turbo";
+// A studio workspace starts with one hidden story host and no visible cards:
+// the desk overlay owns the initial composer, material dock and card shelf.
+export function createStudioBoard(idGen = defaultUid) {
+  const host = createNode("story", 40, 96, [], idGen);
+  Object.assign(host, {
+    deskSkeleton: true,
+    deskInput: "",
+    deskSent: false,
+    scriptPos: "desk",
+    note: "创作台宿主 · 台面卡片都写回这里",
+  });
+  return {
+    title: "未命名创作台",
+    nodes: [host],
+    z: 1,
+    x: 0,
+    y: 0,
+    storyStrict: true,
+  };
+}
+
+export function createNativeBoard(mode, studio = {}, idGen = defaultUid) {  const turbo = mode === "turbo";
   const b = createBoard("video", idGen);
   const v = b.nodes[2];
   b.title = turbo ? "Turbo 3+1 · 1080p 级" : "Pika 4+2 · 多参考图";

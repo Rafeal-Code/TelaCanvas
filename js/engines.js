@@ -255,7 +255,7 @@ export const mieAdapter = {
   validate(node, payload, getNode) {
     const up = linkedNodes(node, getNode);
     if (node.k === "mie") {
-      if (!payload.prompt?.trim()) return "请先填写并连接提示词";
+      if (!payload.prompt?.trim()) return "接一个提示词节点，或从分镜节点生成";
       if (up.some((m) => m.path && !payload.refs.includes(m.path))) {
         return "Mie 预览只支持参考图片";
       }
@@ -436,7 +436,7 @@ export const studioAdapter = {
       return "接一个提示词节点，或从分镜节点生成";
     }
     if (node.k === "image" && !payload.prompt?.trim()) {
-      return "请先填写并连接提示词";
+      return "接一个提示词节点，或从分镜节点生成";
     }
     const workflow = workflowForPayload(node.k, payload);
     if (!workflow) return null;

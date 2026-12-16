@@ -123,6 +123,7 @@ import {
   leaseLabel,
   materialUsesOf,
   normalizeAssetCard,
+  parseMaterials,
   resolveShotMaterials,
   serializeAssetCards,
   targetDirOf,
@@ -144,18 +145,25 @@ import {
   tempMaterialEntry,
 } from "./material-gaps.js";
 import {
+  DESK_CARDS,
+  DESK_CARD_META,
   DESK_MANUAL,
   DESK_MATERIALS,
   beginScriptEdit,
   cancelScriptEdit,
+  deskCardPlacement,
   deskStarted,
+  deskVisibleCards,
+  detachDeskCard,
   detachScriptCard,
+  dockDeskCard,
   dockScriptCard,
   isDeskStory,
-  overlapRatio,
+  markDeskCard,
   saveScriptDraft,
   scriptNodeOf,
   scriptStoryOf,
+  setDeskCardPlacement,
 } from "./creation-desk.js";
 import {
   SCRIPT_BLOCK_LABELS,
@@ -175,6 +183,7 @@ import {
   SHOT_MODE_OPTIONS,
   SHOT_REF_KINDS,
   SHOT_STATUS,
+  appendShot,
   linkShotNodes,
   parseStoryboard,
   patchStoryboard,
@@ -1101,6 +1110,7 @@ function toggleBoardsMenu() {
     "项目画布",
     '<div class="projectStart">' +
       actionBtn("create-board", "新建空白项目", "plus", { arg: "blank" }) +
+      actionBtn("create-board", "新建创作台", "notebook-pen", { arg: "studio" }) +
       actionBtn("create-board", "视频", "film", { arg: "video" }) +
       actionBtn("create-board", "二阶段", "workflow", { arg: "mie" }) +
       actionBtn("create-board", "图片", "image", { arg: "image" }) +
@@ -2581,56 +2591,230 @@ function scriptEditHtml(story, bindId) {
   </div>`;
 }
 
-function scriptCardHtml(story, dock, bindId = story.id) {
+function deskSourceOf(story, type) {
+  if (type === "script") return story.scriptSource === "manual" ? "自己写" : "AI 生成";
+  if (type === "storyboard") return story.storyboardSource === "manual" ? "自己写" : "AI 生成";
+  return "素材";
+}
+
+function deskCardHead(story, type, dock, cardId = "") {
+  const meta = DESK_CARD_META[type] || DESK_CARD_META.script;
+  const dragging = dock === "desk";
+  const actions =
+    type === "script"
+      ? story.scriptMode === "edit"
+        ? `<button data-action="script-save" data-node="${esc(cardId || story.id)}">${icon("check")}完成</button>`
+        : `<button data-action="script-edit" data-node="${esc(cardId || story.id)}">${icon("pencil")}编辑</button>${dragging ? "" : `<button data-action="script-recall" data-node="${esc(cardId)}">${icon("arrow-left")}收回创作台</button>`}`
+      : type === "storyboard"
+        ? `<button data-action="desk-add-shot" data-node="${esc(story.id)}">${icon("plus")}镜头</button>${dragging ? "" : `<button data-action="desk-card-dock" data-node="${esc(cardId)}">${icon("arrow-left")}收回创作台</button>`}`
+        : `<button data-action="desk-pick-material" data-node="${esc(story.id)}">${icon("plus")}添加素材</button>${dragging ? "" : `<button data-action="desk-card-dock" data-node="${esc(cardId)}">${icon("arrow-left")}收回创作台</button>`}`;
+  const grip = dragging
+    ? `<span class="deskGrip" aria-hidden="true" title="拖到画布">${icon("grip-vertical")}</span>`
+    : "";
+  return `<div class="deskCardHead scriptCardHead" ${dragging ? `data-desk-card="${type}" data-story="${esc(story.id)}"` : ""}>
+    <span class="deskCardIcon">${icon(meta.icon)}</span><strong>${meta.label}</strong>
+    <span class="deskSource">${esc(deskSourceOf(story, type))}</span>
+    <div class="sp"></div>${actions}${grip}
+  </div>`;
+}
+
+function deskScriptCardHtml(story, dock, cardId = "") {
   const editing = story.scriptMode === "edit";
-  const body = editing ? scriptEditHtml(story, bindId) : scriptReadHtml(story);
+  const body = editing ? scriptEditHtml(story, story.id) : scriptReadHtml(story);
   const foot = editing
-    ? `<div class="scriptCardFoot"><div class="sp"></div><button data-action="script-save" data-node="${bindId}">保存</button><button data-action="script-cancel" data-node="${bindId}">取消</button></div>`
-    : `<div class="scriptCardFoot"><button data-action="script-next" data-arg="board" data-node="${bindId}">只写分镜</button><button data-action="script-next" data-arg="self" data-node="${bindId}">我自己写</button><button data-action="script-edit" data-node="${bindId}">编辑</button><div class="sp"></div>${
-        dock === "desk"
-          ? `<button data-action="script-detach" data-node="${bindId}">放到画布</button>`
-          : `<button data-action="script-recall" data-node="${bindId}">收回</button>`
-      }</div>`;
-  return `<section class="scriptCard" data-docked="${dock}">
-    <div class="scriptCardHead"${dock === "desk" ? ' title="拖到画布上自由摆放"' : ""}>${icon("notebook-pen")}<strong>剧本卡</strong><span class="scriptPos">${dock === "desk" ? "台内" : "画布"}</span><div class="sp"></div><small>${editing ? "编辑剧本" : "阅读"}</small></div>
+    ? `<div class="deskCardFoot"><span class="deskMuted">编辑中 · 不显示格式标记</span><div class="sp"></div><button data-action="script-cancel" data-node="${esc(story.id)}">取消</button></div>`
+    : `<div class="deskCardFoot"><span class="deskMuted">${deskStarted(story) ? "阅读模式" : "还没有正文"}</span><div class="sp"></div><button data-action="script-next" data-arg="self" data-node="${esc(story.id)}">我自己写</button><button data-action="script-next" data-arg="board" data-node="${esc(story.id)}">只写分镜</button>${dock === "desk" ? `<button data-action="script-detach" data-node="${esc(story.id)}">放到画布</button>` : ""}</div>`;
+  return `<section class="deskCard scriptCard" data-desk-type="script" data-docked="${dock}">
+    ${deskCardHead(story, "script", dock, cardId)}
     ${body}
     ${foot}
   </section>`;
 }
 
-function scriptCardEl(story) {
-  const node = story.scriptPos === "canvas" ? scriptNodeOf(store.current.nodes, story.id) : story;
-  return node ? el(node) : null;
+function deskStoryboardCardHtml(story, dock, cardId = "") {
+  const shots = storyShots(story);
+  const gaps = materialGaps(shots, {
+    cards: assetCardList(story),
+    index: materialIndex(),
+    nodes: store.current.nodes,
+    storyId: story.id,
+  });
+  const required = gaps.filter((gap) => gap.requirement === "必需").length;
+  const optional = gaps.length - required;
+  const badge = gaps.length
+    ? `<span class="deskBadge warn">${icon("alert-triangle")}缺 ${required} 项必需${optional ? ` · ${optional} 项可选` : ""}</span>`
+    : `<span class="deskBadge ok">${icon("check")}素材齐</span>`;
+  const rows = shots
+    .map((shot, index) => {
+      const materials = parseMaterials(formatMaterials(shot.materials)).items;
+      const pills = materials.length
+        ? materials.map((item) => `<span class="deskMatPill">${esc(item.role)}·${esc(item.name)}</span>`).join("")
+        : `<span class="deskMuted">—</span>`;
+      return `<tr>
+        <td class="c-no"><input type="number" min="1" max="99" value="${shot.number}" aria-label="镜头 ${shot.number} 镜号" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="number"></td>
+        <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" value="${shot.seconds}" aria-label="镜头 ${shot.number} 时长" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="seconds"></td>
+        <td><select aria-label="镜头 ${shot.number} 画幅" data-change="shot-mode" data-node="${esc(story.id)}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
+        <td><textarea rows="2" aria-label="镜头 ${shot.number} 提示词" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea></td>
+        <td class="deskMatCell">${pills}</td>
+        <td><select aria-label="镜头 ${shot.number} 状态" data-change="shot-status" data-node="${esc(story.id)}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
+      </tr>`;
+    })
+    .join("");
+  const total = shots.reduce((sum, shot) => sum + Number(shot.seconds || 0), 0);
+  const body = rows
+    ? `<div class="deskTableWrap"><table class="deskShotTable" aria-label="分镜表格"><thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>提示词</th><th>素材</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div>`
+    : `<div class="deskEmpty">还没有分镜。点「镜头」加一行，或让 AI 按剧本生成。</div>`;
+  const more = `<details class="deskMore"><summary>分镜详情与节点</summary>${shotTableHtml(story)}</details>`;
+  return `<section class="deskCard deskStoryboard" data-desk-type="storyboard" data-docked="${dock}">
+    ${deskCardHead(story, "storyboard", dock, cardId)}
+    <div class="deskCardMeta">${badge}<span class="deskMuted">${shots.length} 镜 · 总时长 ${total} 秒</span></div>
+    ${body}
+    <div class="deskCardFoot"><span class="deskMuted">表格改动直接写回分镜</span><div class="sp"></div><button data-action="desk-split" data-node="${esc(story.id)}">生成分镜节点</button></div>
+    ${gaps.length ? `<details class="deskMore"><summary>素材缺口 · ${gaps.length} 项</summary>${materialGapSectionHtml(story, gaps)}</details>` : ""}
+    ${more}
+  </section>`;
 }
 
-function deskSkeletonHtml(n) {
-  const started = deskStarted(n);
-  const onCanvas = n.scriptPos === "canvas";
-  const card = started
-    ? onCanvas
-      ? `<div class="scriptDockNote">剧本卡已在画布上 · <button data-action="script-recall" data-node="${n.id}">收回</button></div>`
-      : scriptCardHtml(n, "desk")
-    : "";
-  const error = n.deskError
-    ? `<div class="deskError" role="alert"><span>${esc(n.deskError)}</span><button data-action="desk-retry" data-node="${n.id}">重试</button>${
-        n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""
+function deskMaterialsCardHtml(story, dock, cardId = "") {
+  const cards = assetCardList(story);
+  const index = materialIndex();
+  const readyOf = (card) => {
+    const names = [card.name, ...(card.aliases || [])].map((name) => normalizeName(name));
+    return index.some((entry) =>
+      (entry.key && entry.key === card.key) ||
+      names.some((name) => name && [entry.name, ...(entry.aliases || [])].map(normalizeName).includes(name)),
+    );
+  };
+  const rows = cards
+    .map((card, i) => {
+      const ready = readyOf(card);
+      return `<div class="deskAssetRow">
+        <span class="deskAssetThumb">${esc(card.role)}</span>
+        <div class="deskAssetInfo"><b>${esc(card.name || "未命名素材")}</b><small>${esc(card.brief || card.key)}</small></div>
+        <span class="deskBadge ${ready ? "ok" : "warn"}">${ready ? "已就绪" : "待补"}</span>
+        <button title="移除素材卡" aria-label="移除素材卡" data-action="remove-asset-card" data-node="${esc(story.id)}" data-idx="${i}">${icon("x")}</button>
+      </div>`;
+    })
+    .join("");
+  const texts = (story.textFiles || [])
+    .map((file) => `<div class="deskAssetRow"><span class="deskAssetThumb">文本</span><div class="deskAssetInfo"><b>${esc(file.name)}</b><small>文本参考</small></div><span class="deskBadge ok">已就绪</span></div>`)
+    .join("");
+  const body = rows || texts
+    ? `<div class="deskAssetList">${rows}${texts}</div>`
+    : `<div class="deskEmpty">还没有素材。用上面的素材接口加入，或点「添加素材」。</div>`;
+  const readyCount = cards.filter(readyOf).length + (story.textFiles?.length || 0);
+  return `<section class="deskCard deskAssetCard" data-desk-type="materials" data-docked="${dock}">
+    ${deskCardHead(story, "materials", dock, cardId)}
+    <div class="deskCardMeta"><span class="deskMuted">${cards.length + (story.textFiles?.length || 0)} 项 · ${readyCount} 项就绪</span></div>
+    ${body}
+    <details class="deskMore"><summary>素材详情与生成</summary>${assetCardsHtml(story)}${materialListHtml(story)}</details>
+  </section>`;
+}
+
+function deskCardHtml(story, type, dock, cardId = "") {
+  if (type === "script") return deskScriptCardHtml(story, dock, cardId);
+  if (type === "storyboard") return deskStoryboardCardHtml(story, dock, cardId);
+  return deskMaterialsCardHtml(story, dock, cardId);
+}
+
+function normalizeName(value) {
+  return String(value || "").trim().toLowerCase().replace(/\s+/g, "");
+}
+
+// Put an explicit "放到画布" card outside the desk panel so it stays clickable.
+function deskDropSpot(fallback = { x: 120, y: 120 }) {
+  const desk = $("#studioDesk");
+  if (!(desk instanceof HTMLElement) || desk.hidden) return fallback;
+  const box = desk.getBoundingClientRect();
+  const frame = view.getBoundingClientRect();
+  const right = box.right - frame.left + 48;
+  const point = right + 360 < frame.width
+    ? { x: right, y: Math.max(24, box.top - frame.top + 72) }
+    : { x: Math.max(24, box.left - frame.left + 24), y: box.bottom - frame.top + 32 };
+  return boardPoint(point);
+}
+
+function studioDeskHtml(story) {
+  const cards = deskVisibleCards(story);
+  const started = cards.length > 0;
+  const manualOpen = Boolean(story.deskManualOpen);
+  const current = ["script", "storyboard", "materials"].filter((type) => cards.includes(type));
+  const deskCards = current
+    .filter((type) => deskCardPlacement(story, type) === "desk")
+    .map((type) => deskCardHtml(story, type, "desk"))
+    .join("");
+  const canvasCount = current.length - current.filter((type) => deskCardPlacement(story, type) === "desk").length;
+  const error = story.deskError
+    ? `<div class="deskError" role="alert"><span>${esc(story.deskError)}</span><button data-action="desk-retry" data-node="${story.id}">重试</button>${
+        story.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(story.rawReply)}</pre></details>` : ""
       }</div>`
     : "";
-  const shots = n.md ? parseShots(n.md).length : 0;
-  return `<div class="deskSkeleton">
-    <details class="deskManual"><summary>${icon("book-open")}使用手册</summary><ol>${DESK_MANUAL.map((line) => `<li>${esc(line)}</li>`).join("")}</ol></details>
-    ${card}
-    ${error}
-    <div class="deskChat">
-      <textarea rows="3" aria-label="创作对话" placeholder="说说你想拍的内容，例如：雨夜站台，男人在列车进站前找回丢失的车票，30 秒。" data-input="desk-chat" data-node="${n.id}">${esc(n.deskInput || "")}</textarea>
-      <div class="deskChatFoot"><small>${n.deskBusy ? "正在生成剧本…" : "发送后先出剧本，再决定分镜"}</small><div class="sp"></div><button class="deskSend" data-action="desk-send" data-node="${n.id}" ${n.deskBusy ? "disabled" : ""}>${icon("sparkles")}${n.deskBusy ? "生成中" : "发送"}</button></div>
+  const manualPanel = manualOpen
+    ? `<div class="deskManualPanel" id="deskManualPanel">${DESK_MANUAL.map((line, i) => `<div class="deskManualStep"><i>${i + 1}</i><span>${esc(line)}</span></div>`).join("")}<p>分镜里缺素材会开一个分支：生成或接入后补进素材卡，再回到分镜；不补也能继续改。</p></div>`
+    : "";
+  return `<div class="deskPanel${started ? " is-started" : " is-initial"}">
+    <button class="deskManualBar" data-action="desk-manual-toggle" data-node="${story.id}" aria-expanded="${manualOpen}" aria-controls="deskManualPanel">
+      ${icon("book-open")}<b>操作手册</b><span class="deskSub">${started ? "三张卡片各管一件事，不分先后" : "第一次来？三步了解怎么开始"}</span><span class="sp"></span><span class="deskToggle">${manualOpen ? "收起" : "展开"}${icon("chevron-down")}</span>
+    </button>
+    ${manualPanel}
+    <div class="deskComposer${started ? " compact" : ""}">
+      <textarea rows="${started ? 1 : 3}" aria-label="创作输入框" placeholder="${started ? "继续描述或修改，例如：把第 2 镜改成中近景……" : "描述你想拍的故事、画面或镜头……"}" data-input="desk-chat" data-node="${story.id}">${esc(story.deskInput || "")}</textarea>
+      <div class="deskComposerFoot"><span class="deskHint">Enter 发送 · Shift+Enter 换行</span><div class="sp"></div><button class="deskSend" data-action="desk-send" data-node="${story.id}" ${story.deskBusy ? "disabled" : ""}>${icon("send")}${story.deskBusy ? "生成中" : "发送"}</button></div>
     </div>
-    <div class="deskMaterials" role="group" aria-label="素材接口"><span class="deskMatLabel">素材</span>${DESK_MATERIALS.map(
-      (m) =>
-        `<button data-action="desk-material" data-node="${n.id}" data-arg="${m.kind}" title="添加${m.label}素材">${icon(m.icon)}${m.label}</button>`,
-    ).join("")}</div>
-    ${shots ? `<div class="deskBoardNote">分镜已写好 · ${shots} 镜 · <button data-action="desk-split" data-node="${n.id}">生成分镜节点</button></div>` : ""}
+    <div class="deskDock" role="group" aria-label="素材接口">
+      <span class="deskDockLabel">添加素材</span>
+      ${DESK_MATERIALS.map((m) => `<button class="deskMatChip" data-action="desk-material" data-node="${story.id}" data-arg="${m.kind}" title="添加${m.label}素材">${icon(m.icon)}${m.label}<span aria-hidden="true">＋</span></button>`).join("")}
+      <details class="deskManualCreate"><summary>手动创建${icon("chevron-down")}</summary><div>${DESK_CARDS.map((type) => `<button data-action="desk-create-card" data-node="${story.id}" data-arg="${type}">${icon(DESK_CARD_META[type].icon)}${DESK_CARD_META[type].label}卡</button>`).join("")}</div></details>
+    </div>
+    <div class="deskNote"><span>素材会先进入素材卡，不会自动开始生成</span><span>·</span><span>内容只保存在本机</span></div>
+    ${error}
+    ${canvasCount ? `<div class="deskShelf"><span>${icon("layers")}<b>此创作台管理的卡片</b></span>${DESK_CARDS.filter((type) => current.includes(type)).map((type) => `<span class="deskShelfRow">${DESK_CARD_META[type].label}卡 · ${deskCardPlacement(story, type) === "canvas" ? "画布上" : "台内"}</span>`).join("")}</div>` : ""}
+    ${deskCards ? `<div class="deskCardGrid">${deskCards}</div>` : ""}
+    <div class="deskDropZone" data-desk-drop hidden>${icon("layers")}把画布上的卡片拖回这里 · 收回创作台</div>
   </div>`;
+}
+
+function renderStudioDesk(B) {
+  const box = $("#studioDesk");
+  if (!(box instanceof HTMLElement)) return;
+  const story = (B.nodes || []).find((node) => isDeskStory(node)) || null;
+  const html = story ? studioDeskHtml(story) : "";
+  box.hidden = !story;
+  box.classList.toggle("is-started", Boolean(story && deskVisibleCards(story).length));
+  if (!story) {
+    if (box.innerHTML) box.innerHTML = "";
+    return;
+  }
+  if (box.innerHTML === html) return;
+  const active = document.activeElement;
+  const focusKey = active instanceof HTMLElement && box.contains(active)
+    ? `${active.tagName}|${active.getAttribute("data-input") || ""}|${active.getAttribute("data-node") || ""}|${active.getAttribute("data-scene") || ""}|${active.getAttribute("data-block") || ""}|${active.getAttribute("data-idx") || ""}|${active.getAttribute("data-prop") || ""}`
+    : "";
+  const selection = active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement
+    ? [active.selectionStart, active.selectionEnd]
+    : null;
+  box.innerHTML = html;
+  if (focusKey) {
+    const next = [...box.querySelectorAll("input,textarea,select")].find((field) =>
+      `${field.tagName}|${field.getAttribute("data-input") || ""}|${field.getAttribute("data-node") || ""}|${field.getAttribute("data-scene") || ""}|${field.getAttribute("data-block") || ""}|${field.getAttribute("data-idx") || ""}|${field.getAttribute("data-prop") || ""}` === focusKey);
+    if (next instanceof HTMLElement) {
+      next.focus({ preventScroll: true });
+      if (selection && (next instanceof HTMLInputElement || next instanceof HTMLTextAreaElement)) {
+        try {
+          next.setSelectionRange(selection[0], selection[1]);
+        } catch {}
+      }
+    }
+  }
+  icons();
+}
+
+function scriptCardEl(story) {
+  if (story.scriptPos !== "canvas") {
+    return document.querySelector('#studioDesk .deskCard[data-desk-type="script"]') || el(story);
+  }
+  const node = scriptNodeOf(store.current.nodes, story.id);
+  return node ? el(node) : null;
 }
 
 async function deskSend(storyId) {
@@ -2654,6 +2838,7 @@ async function deskSend(storyId) {
   story.deskBusy = false;
   if (String(story.script || "").trim()) {
     story.scriptDoc = parseScriptText(story.script);
+    story.scriptSource = "ai";
     delete story.scriptDraftDoc;
     delete story.scriptPaste;
     story.deskError = "";
@@ -2664,6 +2849,24 @@ async function deskSend(storyId) {
   }
   save();
   draw();
+}
+
+function deskAssetRole(kind) {
+  if (kind === "audio") return "音频";
+  if (kind === "model3d") return "模型";
+  return "道具";
+}
+
+function addDeskAssetCards(story, files, kind) {
+  const cards = assetCardList(story);
+  for (const file of files) {
+    const name = String(file.name || "").replace(/\.[^.]+$/, "") || "未命名素材";
+    if (cards.some((card) => card.name === name && card.role === deskAssetRole(kind))) continue;
+    cards.push(normalizeAssetCard({ role: deskAssetRole(kind), name }));
+  }
+  story.assets = cards;
+  markDeskCard(story, "materials");
+  setDeskCardPlacement(story, "materials", "desk");
 }
 
 function pickDeskMaterial(story, kind) {
@@ -2677,6 +2880,11 @@ function pickDeskMaterial(story, kind) {
     const files = [...(picker.files || [])];
     picker.value = "";
     picker.accept = "image/*,video/*,audio/*";
+    if (!files.length) return;
+    snapshot();
+    addDeskAssetCards(story, files, kind);
+    save();
+    draw();
     return importFiles(null, files);
   };
   picker.click();
@@ -2695,6 +2903,8 @@ function importDeskText(story) {
     if (!live) return;
     snapshot();
     live.textFiles = [...(live.textFiles || []).filter((f) => f.name !== file.name), { name: file.name, text }].slice(-6);
+    markDeskCard(live, "materials");
+    setDeskCardPlacement(live, "materials", "desk");
     save();
     draw();
     toast("已加入素材 · " + file.name);
@@ -2713,7 +2923,7 @@ function workCardHtml(n, band, grip) {
 
   let body = "";
   if (n.k === "story" && isDeskStory(n)) {
-    body = deskSkeletonHtml(n);
+    body = `<div class="deskHostNote">${icon("layers")}创作台宿主 · 台面卡片都写回这里</div>`;
   } else if (n.k === "story") {
     const shots = childrenOf(n, get);
     // Legacy boards keep their素材 wires; new boards start without them.
@@ -2743,8 +2953,13 @@ function workCardHtml(n, band, grip) {
   } else if (n.k === "script") {
     const story = scriptStoryOf(store.current.nodes, n);
     body = story
-      ? scriptCardHtml(story, "canvas", n.id)
+      ? deskScriptCardHtml(story, "canvas", n.id)
       : `<section class="scriptCard" data-docked="canvas"><div class="scriptBody"><span class="scriptEmpty">原创作台已删除，这张剧本卡只保留位置。</span></div></section>`;
+  } else if (n.k === "deskcard") {
+    const story = get(n.owner);
+    body = story
+      ? deskCardHtml(story, n.deskCard, "canvas", n.id)
+      : `<div class="deskEmpty">原创作台已删除，这张卡片只保留位置。</div>`;
   } else if (n.k === COLLECTION_KIND) {
     body = collectionCardHtml(n);
   } else if (n.k === "scene") {
@@ -2760,7 +2975,7 @@ function workCardHtml(n, band, grip) {
     : n.k === "script" && scriptStoryOf(store.current.nodes, n)
       ? '<span class="nodeRefs">托管 · 归属创作台</span>'
       : "";
-  return `<article id="${id}" class="workNode ${n.k}${isDeskStory(n) ? " deskSkeleton" : ""}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}<div class="workBody">${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</div>${grip}</article>`;
+  return `<article id="${id}" class="workNode ${n.k}${isDeskStory(n) ? " deskSkeleton deskHost" : ""}"${isDeskStory(n) ? " hidden" : ""}>${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}<div class="workBody">${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</div>${grip}</article>`;
 }
 
 // A node's workflow token names either an official workflow (group/id) or a
@@ -2835,13 +3050,6 @@ function switchWorkflow(id, token) {
   if (panel.dataset.node === id) inspector.details(id);
 }
 
-// Inline prompt state lives on the linked text node when there is one,
-// otherwise on the generation node's own prompt parameter.
-function inlinePromptSource(n) {
-  const linked = (n.links || []).map(get).find((a) => a?.k === "text");
-  return linked ? { node: linked, value: linked.text || "" } : { node: null, value: n.p.prompt || "" };
-}
-
 // Validation feedback stays on the card until the node's inputs change.
 const validationIssues = new Map();
 
@@ -2852,7 +3060,6 @@ function clearValidation(id) {
   card.classList.remove("invalid");
   card.querySelector(".port.in")?.classList.remove("missing");
   card.querySelector(".validationHint")?.remove();
-  card.querySelector(".inlinePrompt")?.classList.remove("invalid");
 }
 
 function markValidation(n, message, field = "") {
@@ -2876,6 +3083,7 @@ function kindLabel(n) {  const p = n.p || {};
   if (n.k === "seedvr") return `UPSCALE · ${p.resolution || 1088}`;
   if (n.k === "upscale") return "UPSCALE";
   if (n.k === "swap") return "SWAP · character";
+  if (n.k === "deskcard") return "创作台卡片 · 画布";
   return String(n.k || "").toUpperCase();
 }
 
@@ -2919,15 +3127,11 @@ function cardHtml(n, band, pictures) {
     "custom",
   ];
   const issue = validationIssues.get(id);
-  const promptInvalid = issue?.field === "prompt" ? " invalid" : "";
-  // Video cards take prompts from a prompt node or the storyboard only, so
-  // they never render an inline editor. Image / Mie / swap keep theirs.
-  const inlineKinds = ["image", "mie", "swap"];
-  const emptyMedia = inlineKinds.includes(k)
-    ? `<div class="drop empty composer"><textarea class="inlinePrompt${promptInvalid}" rows="2" placeholder="写一句提示词…" aria-label="提示词" data-input="inline-prompt" data-node="${esc(id)}">${esc(inlinePromptSource(n).value)}</textarea><div class="emptyRow"><button data-action="pick" data-node="${esc(id)}">${icon("image-plus")}导入参考</button><small>生成结果将在这里显示</small></div></div>`
-    : `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
-        k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
-      }</div>`;
+  // Generation cards never host prompt inputs or reference imports: prompts
+  // come from a prompt/storyboard wire and references from the input port.
+  const emptyMedia = `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
+    k === "hd" ? "连接预览后重建" : "生成结果将在这里显示"
+  }</div>`;
   const versions = g ? takeCount(n) : 0;
   const foot = g
     ? `<div class="status">${issue ? `<div class="validationHint" role="alert">${esc(issue.message)}</div>` : ""}</div><div class="nodeActions">${
@@ -3122,6 +3326,7 @@ function draw() {
   icons();
   applyMinimums([...sizing]);
   restoreScroll?.();
+  renderStudioDesk(B);
   for (const n of B.nodes) {
     if (!isGen(n)) continue;
     const cached = pressureCache.get(n);
@@ -3212,7 +3417,7 @@ function lines() {
 }
 
 function fit() {
-  fitNodes(store.current.nodes);
+  fitNodes(store.current.nodes.filter((node) => !isDeskStory(node)));
 }
 
 function fitNodes(nodes, readingAnchor = null) {
@@ -3350,6 +3555,7 @@ function boardPoint({ x, y }) {
 }
 
 view.addEventListener("wheel", (e) => {
+  if (e.target instanceof Element && e.target.closest("#studioDesk")) return;
   if (zoomState.open) {
     e.preventDefault();
     return;
@@ -3436,8 +3642,12 @@ function blankMenu(e) {
   e.preventDefault();
   nodeMenu(e);
 }
-view.addEventListener("dblclick", blankMenu);
+view.addEventListener("dblclick", (e) => {
+  if (e.target instanceof Element && e.target.closest("#studioDesk")) return;
+  return blankMenu(e);
+});
 view.addEventListener("contextmenu", (e) => {
+  if (e.target instanceof Element && e.target.closest("#studioDesk")) return;
   const head = e.target.closest("article .title, article .dragBand");
   if (!head) return blankMenu(e);
   e.preventDefault();
@@ -3557,6 +3767,7 @@ view.addEventListener("dragstart", (e) => {
 
 view.addEventListener("pointerdown", (e) => {
   if (zoomState.open) return;
+  if (e.target instanceof Element && e.target.closest("#studioDesk")) return;
   if (e.target.closest("#emptyGuide, #backendHint")) return;
   const grip = e.target.closest("[data-resize]");
   if (grip) return startResizeNode(e, grip);
@@ -3626,32 +3837,35 @@ view.addEventListener("pointerdown", (e) => {
   }
 });
 
-// Dragging the docked script card head detaches it into a canvas card and keeps
-// following the pointer. Dropping it back onto the desk card docks it again.
+// Dragging a desk card head moves the same card onto the canvas (world
+// coordinates); dropping it over the desk panel docks it again.
 view.addEventListener(
   "pointerdown",
   (e) => {
     const target = e.target instanceof Element ? e.target : null;
-    const head = target?.closest('.scriptCard[data-docked="desk"] .scriptCardHead');
+    const head = target?.closest("#studioDesk .deskCardHead[data-desk-card]");
     if (!head || e.button !== 0 || target?.closest("button,input,textarea,select,a,summary")) return;
-    const story = get(head.closest("article")?.id);
-    if (!story || !isDeskStory(story)) return;
+    const type = head.dataset.deskCard;
+    const story = get(head.dataset.story);
+    if (!story || !isDeskStory(story) || !DESK_CARDS.includes(type)) return;
     e.preventDefault();
     e.stopImmediatePropagation();
     const start = boardPoint(viewPoint(e));
     let grabbing = false;
     let node = null;
+    let last = { x: e.clientX, y: e.clientY };
     const move = (event) => {
+      last = { x: event.clientX, y: event.clientY };
       if (!grabbing) {
-        if (Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 6) return;
+        if (Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 4) return;
         grabbing = true;
         snapshot();
-        node = detachScriptCard(store.current, story, start.x - 40, start.y - 18, uid);
+        node = detachDeskCard(store.current, story, type, start.x - 40, start.y - 18, uid);
         if (!node) return;
         selected = node.id;
-        store.notify("script-detach");
+        store.notify("desk-card-detach");
         draw();
-        toast("剧本卡已放到画布 · 拖回台内或点「收回」");
+        toast(`${DESK_CARD_META[type].label}卡已放到画布 · 拖回台内或点「收回创作台」`);
       }
       if (!node) return;
       const point = boardPoint(viewPoint(event));
@@ -3671,17 +3885,17 @@ view.addEventListener(
       document.body.classList.remove("canvasGesture");
       if (!grabbing || !node) return;
       const live = get(story.id);
-      const scriptEl = el(node);
-      const storyEl = live ? el(live) : null;
-      if (
-        live &&
-        scriptEl &&
-        storyEl &&
-        overlapRatio(scriptEl.getBoundingClientRect(), storyEl.getBoundingClientRect()) >= 0.35
-      ) {
-        dockScriptCard(store.current, live);
+      const desk = $("#studioDesk")?.getBoundingClientRect();
+      const overDesk = Boolean(
+        desk &&
+        last.x >= desk.left - 24 && last.x <= desk.right + 24 &&
+        last.y >= desk.top - 24 && last.y <= desk.bottom + 24,
+      );
+      if (live && overDesk) {
+        dockDeskCard(store.current, live, type);
         selected = live.id;
         draw();
+        toast("卡片已收回创作台");
       }
       save();
     };
@@ -3796,22 +4010,23 @@ window.addEventListener("pointerup", (e) => {
     else lines();
     save();
   }
-  if (drag?.moved && drag.n?.k === "script") {
-    const story = get(drag.n.owner);
-    const scriptEl = el(drag.n);
-    const storyEl = story ? el(story) : null;
-    if (
-      story &&
-      scriptEl &&
-      storyEl &&
-      overlapRatio(scriptEl.getBoundingClientRect(), storyEl.getBoundingClientRect()) >= 0.35
-    ) {
-      dockScriptCard(store.current, story);
+  if (drag?.moved && (drag.n?.k === "script" || drag.n?.k === "deskcard")) {
+    const node = drag.n;
+    const story = get(node.owner);
+    const desk = $("#studioDesk")?.getBoundingClientRect();
+    const overDesk = Boolean(
+      desk &&
+      e.clientX >= desk.left - 24 && e.clientX <= desk.right + 24 &&
+      e.clientY >= desk.top - 24 && e.clientY <= desk.bottom + 24,
+    );
+    if (story && overDesk) {
+      const type = node.k === "script" ? "script" : node.deskCard;
+      dockDeskCard(store.current, story, type);
       selected = story.id;
       drag.moved = false;
       draw();
       save();
-      toast("剧本卡已收回台内");
+      toast("卡片已收回创作台");
     }
   }
   stopGesture();
@@ -6310,6 +6525,60 @@ document.addEventListener("click", (e) => {
     }
     case "desk-send":
     case "desk-retry": return deskSend(nodeId);
+    case "desk-manual-toggle": {
+      const story = get(nodeId);
+      if (!story) return;
+      story.deskManualOpen = !story.deskManualOpen;
+      save();
+      draw();
+      return;
+    }
+    case "desk-create-card": {
+      const story = get(nodeId);
+      if (!story || !DESK_CARDS.includes(arg)) return;
+      snapshot();
+      markDeskCard(story, arg);
+      setDeskCardPlacement(story, arg, "desk");
+      if (arg === "script" && !story.scriptMode) beginScriptEdit(story);
+      if (arg === "storyboard" && !story.md) story.md = "";
+      store.notify("desk-create");
+      save();
+      draw();
+      toast(`已创建${DESK_CARD_META[arg].label}卡`);
+      return;
+    }
+    case "desk-add-shot": {
+      const story = get(nodeId);
+      if (!story) return;
+      snapshot();
+      const next = appendShot(shotSource(story) || "");
+      story.md = next.md;
+      markDeskCard(story, "storyboard");
+      setDeskCardPlacement(story, "storyboard", "desk");
+      store.notify("desk-add-shot");
+      save();
+      draw();
+      return;
+    }
+    case "desk-card-dock": {
+      const node = get(nodeId);
+      if (!node || node.k !== "deskcard") return;
+      const story = get(node.owner);
+      if (!story) return;
+      snapshot();
+      dockDeskCard(store.current, story, node.deskCard);
+      selected = story.id;
+      store.notify("desk-card-dock");
+      draw();
+      save();
+      toast("卡片已收回创作台");
+      return;
+    }
+    case "desk-pick-material": {
+      const story = get(nodeId);
+      if (story) pickDeskMaterial(story, "image");
+      return;
+    }
     case "desk-material": {
       const story = get(nodeId);
       if (story) pickDeskMaterial(story, arg);
@@ -6356,6 +6625,7 @@ document.addEventListener("click", (e) => {
       if (!story) return;
       snapshot();
       saveScriptDraft(story);
+      story.scriptSource = "manual";
       store.notify("script-save");
       draw();
       save();
@@ -6416,7 +6686,8 @@ document.addEventListener("click", (e) => {
       const story = scriptStoryOf(store.current.nodes, get(nodeId));
       if (!story) return;
       snapshot();
-      const node = detachScriptCard(store.current, story, story.x + 1040, story.y + 60, uid);
+      const spot = deskDropSpot({ x: story.x + 1040, y: story.y + 60 });
+      const node = detachScriptCard(store.current, story, spot.x, spot.y, uid);
       if (!node) return;
       selected = node.id;
       store.notify("script-detach");
@@ -7043,16 +7314,6 @@ document.addEventListener("input", (e) => {
         story.scriptPaste = target.value;
         save();
       }
-      return;
-    }
-    case "inline-prompt": {
-      const n = get(nodeId);
-      if (!n || n.k === "video") return;
-      const source = inlinePromptSource(n);
-      if (source.node) source.node.text = target.value;
-      else n.p.prompt = target.value;
-      clearValidation(n.id);
-      save();
       return;
     }
     case "node-prop": {

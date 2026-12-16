@@ -281,6 +281,32 @@ export function serializeStoryboard(shots = []) {
     .join("\n\n");
 }
 
+// Append one empty shot while keeping every existing key and wire intact.
+export function appendShot(source = "", over = {}) {
+  const shots = parseStoryboard(source);
+  const used = new Set(shots.map((shot) => shot.key));
+  let number = Math.max(0, ...shots.map((shot) => shot.number)) + 1;
+  let key = `S${number}`;
+  for (let n = 2; used.has(key); n++) key = `S${number}-${n}`;
+  shots.push({
+    key,
+    number,
+    seconds: SHOT_SECONDS.default,
+    aspect: DEFAULT_SHOT_ASPECT,
+    resolution: DEFAULT_SHOT_RESOLUTION,
+    mode: DEFAULT_SHOT_MODE,
+    status: DEFAULT_SHOT_STATUS,
+    output: "",
+    refs: emptyShotRefs(),
+    materials: [],
+    prompt: "",
+    nodes: [],
+    origin: "storyboard",
+    ...over,
+  });
+  return { shots, md: serializeStoryboard(shots) };
+}
+
 // Apply one table edit and return the next Markdown plus shot records.
 export function patchStoryboard(source, index, patch = {}) {
   const shots = parseStoryboard(source);
