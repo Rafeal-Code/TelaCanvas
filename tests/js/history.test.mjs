@@ -22,6 +22,20 @@ test("partial Mie results keep identities and sort by time after excluding trash
   assert.deepEqual(records[0].result, { session_id: "ok", attempt_id: "12" });
   assert.deepEqual(trash, data[catalog].trash);
 });
+test("purged files stay out of history and studio rows carry the task id for bulk purge", async () => {
+  const purgeData = {
+    [studio]: { items: [{ id: "task-1", result_url: "/m.mp4", title: "Studio", created_at: 1720000000,
+      result: { path: "D:/renders/kept.mp4" } }] },
+    [sessions]: [],
+    [catalog]: { items: [{ url: "/gone.mp4", label: "已删", time: "2023-01-02", path: "D:/renders/GONE.mp4" }],
+      trash: [], purged: ["d:/renders/gone.mp4"] },
+  };
+  const { records } = await loadHistory(async url => purgeData[url], "", undefined);
+  assert.deepEqual(records.map(r => r.label), ["Studio"]);
+  assert.equal(records[0].taskId, "task-1");
+  assert.equal(records[0].source, "studio");
+});
+
 test("offline, malformed data and unavailable trash are distinct from empty lists", async () => {
   const result = await loadHistory(async url => {
     if (url === studio) throw Object.assign(Error("internal"), { offline: true });

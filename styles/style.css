@@ -1937,6 +1937,62 @@ aside.matrix {
 .takeTools button:last-child {
   margin-left: auto;
 }
+.take {
+  position: relative;
+}
+.historyPick {
+  position: absolute;
+  z-index: 2;
+  top: var(--space-2);
+  left: var(--space-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--sheet) 82%, transparent);
+}
+.historyPick input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--focus);
+}
+.histBulk {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-2) 0;
+  font-size: var(--text-sm);
+}
+.histBulk[hidden] {
+  display: none;
+}
+.histBulk span {
+  margin-inline-end: auto;
+  color: var(--muted);
+}
+.histBulk button {
+  width: auto;
+  white-space: nowrap;
+}
+.trashItem {
+  position: relative;
+  display: grid;
+  gap: var(--space-1);
+  padding-bottom: var(--space-2);
+}
+.trashItem p {
+  margin: var(--space-1) 0 0;
+  word-break: break-all;
+}
+.trashItem small {
+  padding: 0;
+  color: var(--muted);
+}
 .take .media {
   aspect-ratio: 16/9;
   object-fit: contain;

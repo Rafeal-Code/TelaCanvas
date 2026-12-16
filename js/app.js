@@ -3791,6 +3791,11 @@ const {
 let records = [];
 let deletedItems = [];
 let historyIssues = [];
+let historyPicked = new Set();
+let trashPicked = new Set();
+let historyRecycle = false;
+let historyBulkBusy = false;
+let historyBulkMessage = "";
 let historyOpener = $('header [data-action="history-panel"]');
 
 function showHistory(html) {
@@ -3866,6 +3871,9 @@ async function historyPanel(limit = 24, recycle = false) {
     records = data.records;
     deletedItems = data.trash;
     historyIssues = data.issues;
+    // A refresh rebuilds every row, so stale picks would point at other files.
+    historyPicked.clear();
+    trashPicked.clear();
     paintHistory(limit, recycle && deletedItems !== null);
   } catch (error) {
     if (signal.aborted || panel.hidden) return;
@@ -3879,13 +3887,17 @@ async function historyPanel(limit = 24, recycle = false) {
 
 function paintHistory(limit = 24, recycle = false) {
   historyLimit = limit;
+  historyRecycle = recycle;
   const oldScroll = panel.scrollTop;
   const grid = readPref("historyMode") === "grid";
   const group = readPref("historyGroup") || "day";
   const toggle = deletedItems === null ? '<button disabled>回收区不可用</button>' :
     actionBtn("toggle-recycle", recycle ? "返回" : `回收区 ${deletedItems.length}`, "archive", { recycle: recycle ? "" : "1" });
-  let html = recycle ? '<div class="histBack">' + toggle + '</div>' :
-    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${toggle}</div>`;
+  const bulk = `<div class="histBulk" hidden><span role="status"></span>${recycle
+    ? actionBtn("restore-selected", "恢复所选", "undo") + actionBtn("purge-selected", "永久删除", "trash-2")
+    : actionBtn("trash-selected", "移入回收区", "trash-2")}${actionBtn("clear-pick", "取消选择", "x")}</div>`;
+  let html = recycle ? '<div class="histBack">' + toggle + '</div>' + bulk :
+    `<div class="histBar"><select aria-label="历史布局" data-change="history-mode">${optionsHtml({ grid: "矩阵平铺", flow: "单列流式" }, grid ? "grid" : "flow")}</select><select aria-label="按时间分组" data-change="history-group">${optionsHtml({ day: "按天", month: "按月", year: "按年", all: "全部时间" }, group)}</select>${toggle}</div>` + bulk;
   if (!recycle) {
     html += '<div class="historyJobs"></div>';
     const message = historyIssues.length ? historyIssues.map(esc).join(" · ") :
@@ -3896,13 +3908,13 @@ function paintHistory(limit = 24, recycle = false) {
   html += '<div class="historyActivity" role="status"></div>';
   let prev = "";
   if (recycle) {
-    html +=
-      deletedItems
-        .map(
-          (r, i) =>
-            `<p>${esc(r.path.split(/[\\/]/).pop())}</p>${actionBtn("restore-asset", "恢复原文件", "undo", { idx: i })}`,
-        )
-        .join("") || "<p>回收区为空</p>";
+    html += deletedItems.map((r, i) => {
+      const name = r.name || String(r.path || "").split(/[\\/]/).pop();
+      const preview = r.url
+        ? mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')
+        : "";
+      return `<div class="trashItem take"><label class="historyPick" title="选择"><input type="checkbox" data-change="trash-pick" data-idx="${i}" ${trashPicked.has(r.id) ? "checked" : ""} aria-label="选择 ${esc(name)}"></label>${preview}<p>${esc(name)}</p><small title="${esc(r.path)}">${esc(r.path)}</small><div class="takeTools">${actionBtn("restore-asset", "恢复原文件", "undo", { idx: i })}<button title="永久删除" aria-label="永久删除" data-action="purge-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+    }).join("") || "<p>回收区为空</p>";
   } else {
     records.slice(0, limit).forEach((r, i) => {
       const d = new Date(dateOf(r));
@@ -3916,7 +3928,9 @@ function paintHistory(limit = 24, recycle = false) {
         html += `${prev ? "</div>" : ""}<h3>${key}</h3><div class="historyItems">`;
         prev = key;
       }
-      html += `<div class="take">${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
+      const pickable = typeof r.path === "string" && r.path && deletedItems !== null;
+      const picked = historyPicked.has(historyKeyOf(r));
+      html += `<div class="take"><label class="historyPick" title="${pickable ? "选择" : "此记录没有可回收的原文件"}"><input type="checkbox" data-change="history-pick" data-idx="${i}" ${picked ? "checked" : ""} ${pickable ? "" : "disabled"} aria-label="选择 ${esc(r.label)}"></label>${mediaHtml(r.url).replace("<video ", '<video preload="metadata" ').replace("<img ", '<img loading="lazy" ')}<small title="${esc(r.label)}">${dateOf(r) ? d.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" }) : ""}　${esc(r.label)}</small><div class="takeTools">${actionBtn("reuse-record", r.result ? "接重建" : "放入画布", "plus", { idx: i })}${r.text ? actionBtn("reuse-prompt", "提示词", "type", { idx: i }) : ""}${r.task ? `<button aria-label="复原为新画布" title="复原为新画布 · 含参数与参考素材" data-action="restore-take" data-idx="${i}">${icon("workflow")}</button>` : ""}<button title="删除到回收区" aria-label="删除到回收区" data-action="drop-asset" data-idx="${i}">${icon("trash-2")}</button></div></div>`;
     });
     if (prev) html += "</div>";
     if (records.length > limit) {
@@ -3927,6 +3941,7 @@ function paintHistory(limit = 24, recycle = false) {
   panel.querySelector(recycle ? ".histBack button" : ".histBar select").focus({ preventScroll: true });
   panel.classList.toggle("matrix", grid && !recycle);
   syncHistoryActions();
+  updateHistoryBulk();
   updateHistoryJobs();
   if (limit > 24) panel.scrollTop = oldScroll;
 }
@@ -3936,15 +3951,139 @@ const historyActions = createHistoryActions(syncHistoryActions);
 function syncHistoryActions() {
   const activity = panel.querySelector(".historyActivity");
   if (!activity || panel.hidden) return;
-  activity.textContent = historyActions.messages().join(" · ");
-  const tools = panel.querySelectorAll('[data-action="drop-asset"], [data-action="reuse-record"], [data-action="restore-asset"], [data-action="restore-take"]');
+  activity.textContent = historyBulkBusy ? historyBulkMessage : historyActions.messages().join(" · ");
+  const tools = panel.querySelectorAll('[data-action="drop-asset"], [data-action="reuse-record"], [data-action="restore-asset"], [data-action="purge-asset"], [data-action="restore-take"]');
   for (const button of tools) {
     if (!(button instanceof HTMLButtonElement)) continue;
     const { action, idx } = button.dataset;
-    const file = (action === "restore-asset" ? deletedItems : records)[idx];
-    button.disabled = historyActions.busy(file) ||
+    const file = (action === "restore-asset" || action === "purge-asset" ? deletedItems : records)[idx];
+    button.disabled = historyBulkBusy || !file || historyActions.busy(file) ||
       (action === "drop-asset" && (!file.path || deletedItems === null));
   }
+}
+
+function historyKeyOf(r) {
+  return historyPath(r?.path) || r?.url || "";
+}
+
+// Picks are keyed by path (records) or archive id (trash), so a repaint after
+// layout or group changes keeps the same rows selected.
+function updateHistoryBulk() {
+  const bar = panel.querySelector(".histBulk");
+  if (!bar) return;
+  if (historyRecycle) {
+    const valid = new Set(deletedItems.map(item => item.id));
+    for (const id of [...trashPicked]) if (!valid.has(id)) trashPicked.delete(id);
+  } else {
+    const valid = new Set(records.map(historyKeyOf).filter(Boolean));
+    for (const key of [...historyPicked]) if (!valid.has(key)) historyPicked.delete(key);
+  }
+  const count = historyRecycle ? trashPicked.size : historyPicked.size;
+  bar.hidden = count === 0;
+  const label = bar.querySelector("span");
+  if (label) label.textContent = `已选 ${count} 项`;
+  for (const button of bar.querySelectorAll("button")) {
+    if (button instanceof HTMLButtonElement) button.disabled = historyBulkBusy;
+  }
+}
+
+async function trashSelected() {
+  if (!isBoardWriter() || session.state.saveFailed) return toast("请在已保存最新修改的画布页中管理文件");
+  if (deletedItems === null || historyBulkBusy) return;
+  const picked = records.filter(r => historyPicked.has(historyKeyOf(r)));
+  if (!picked.length) return;
+  if (picked.some(r => typeof r.path !== "string" || !r.path)) {
+    return toast("所选包含没有原文件的记录");
+  }
+  if (picked.some(r => mediaPaths(store.db.boards).some(p => historyPath(p) === historyPath(r.path)))) {
+    return toast("所选文件仍被画布使用，请先移除对应节点或结果");
+  }
+  historyBulkBusy = true;
+  historyBulkMessage = "正在移入回收区…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", {
+      items: picked.map(r => ({ path: r.path, taskId: r.taskId || "", source: r.source || "" })),
+    });
+    const missing = Array.isArray(res?.missing) ? res.missing : [];
+    for (const item of missing) {
+      if (item?.source === "studio" && item.taskId) {
+        await api("/t/api/history/" + encodeURIComponent(item.taskId), undefined, "DELETE").catch(() => {});
+      }
+    }
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能移入回收区`);
+    historyPicked.clear();
+    trashPicked.clear();
+  } catch {
+    toast("暂时无法确认回收操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+  return historyPanel(historyLimit, false);
+}
+
+async function restoreSelected() {
+  if (historyBulkBusy) return;
+  const picked = deletedItems.filter(item => trashPicked.has(item.id));
+  if (!picked.length) return;
+  historyBulkBusy = true;
+  historyBulkMessage = "正在恢复所选…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", { restore: picked.map(item => item.id) });
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能恢复`);
+    trashPicked.clear();
+  } catch {
+    toast("暂时无法确认恢复操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+  return historyPanel(historyLimit, true);
+}
+
+// Purging is irreversible, so the archive row is the only way in and Studio's
+// own history row is deleted with it.
+async function purgeAssets(items) {
+  if (historyBulkBusy) return;
+  const picked = items.filter(Boolean);
+  if (!picked.length) return;
+  if (!confirm(`永久删除所选 ${picked.length} 项？回收区文件会被彻底移除，无法恢复。`)) return;
+  historyBulkBusy = true;
+  historyBulkMessage = "正在永久删除…";
+  updateHistoryBulk();
+  syncHistoryActions();
+  try {
+    const res = await prod("trash", { purge: picked.map(item => item.id) });
+    const purged = Array.isArray(res?.purged) ? res.purged : [];
+    for (const item of purged) {
+      if (item?.source === "studio" && item.taskId) {
+        await api("/t/api/history/" + encodeURIComponent(item.taskId), undefined, "DELETE").catch(() => {});
+      }
+    }
+    if (res?.errors?.length) toast(`有 ${res.errors.length} 项未能永久删除`);
+    for (const item of picked) trashPicked.delete(item.id);
+  } catch {
+    toast("暂时无法确认删除操作，请核对文件");
+  } finally {
+    historyBulkBusy = false;
+    updateHistoryBulk();
+    syncHistoryActions();
+  }
+  return historyPanel(historyLimit, true);
+}
+
+function purgeAsset(i) {
+  return purgeAssets([deletedItems[i]]);
+}
+
+function purgeSelected() {
+  return purgeAssets(deletedItems.filter(item => trashPicked.has(item.id)));
 }
 
 function restoreTake(i) {
@@ -4642,6 +4781,11 @@ document.addEventListener("click", (e) => {
     case "restore-take": return restoreTake(Number(idx));
     case "drop-asset": return dropAsset(Number(idx));
     case "restore-asset": return restoreAsset(Number(idx));
+    case "purge-asset": return purgeAsset(Number(idx));
+    case "trash-selected": return trashSelected();
+    case "restore-selected": return restoreSelected();
+    case "purge-selected": return purgeSelected();
+    case "clear-pick": historyPicked.clear(); trashPicked.clear(); return paintHistory(historyLimit, historyRecycle);
     case "new-work": return newWork(arg);
     case "existing-videos": return director.adoptExistingVideos();
     case "read-book":
@@ -5087,6 +5231,20 @@ document.addEventListener("change", async (e) => {
     case "lib-kind": return listAssets();
     case "history-mode": writePref("historyMode", target.value); return paintHistory(historyLimit);
     case "history-group": writePref("historyGroup", target.value); return paintHistory(historyLimit);
+    case "history-pick": {
+      const r = records[Number(idx)];
+      if (!r) return;
+      if (target.checked) historyPicked.add(historyKeyOf(r));
+      else historyPicked.delete(historyKeyOf(r));
+      return updateHistoryBulk();
+    }
+    case "trash-pick": {
+      const item = deletedItems[Number(idx)];
+      if (!item) return;
+      if (target.checked) trashPicked.add(item.id);
+      else trashPicked.delete(item.id);
+      return updateHistoryBulk();
+    }
   }
 });
 
