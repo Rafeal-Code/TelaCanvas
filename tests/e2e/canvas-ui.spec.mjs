@@ -286,13 +286,16 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const titles = await page.$$eval("#cards article .titles", (list) =>
       list.map((x) => [x.querySelector("b").textContent.trim(), x.querySelector(".nodeType").textContent.trim()]),
     );
+    // 卡片标题现在带官方工作流后缀（如「Tela 视频（文生 / 单图）」），按前缀匹配。
     const byName = Object.fromEntries(titles);
-    ok(byName["提示词"]?.includes("PROMPT"), "提示词类型行");
-    ok(byName["参考素材"]?.includes("REFERENCE"), "参考素材类型行");
-    ok(byName["Tela 视频"]?.includes("GENERATE"), "Tela 视频类型行");
-    ok(byName["SeedVR2 · 视频超分"]?.includes("UPSCALE"), "SeedVR2 类型行");
-    ok(byName["Mie · 预览抽卡"]?.includes("GENERATE"), "Mie 预览类型行");
-    ok(byName["Mie · 高清重建"]?.includes("UPSCALE"), "Mie 高清类型行");
+    const typeOf = (prefix) =>
+      Object.entries(byName).find(([name]) => name.startsWith(prefix))?.[1] || "";
+    ok(typeOf("提示词")?.includes("PROMPT"), "提示词类型行");
+    ok(typeOf("参考素材")?.includes("REFERENCE"), "参考素材类型行");
+    ok(typeOf("Tela 视频")?.includes("GENERATE"), "Tela 视频类型行");
+    ok(typeOf("SeedVR2")?.includes("UPSCALE"), "SeedVR2 类型行");
+    ok(typeOf("Mie 预览抽卡")?.includes("GENERATE"), "Mie 预览类型行");
+    ok(typeOf("Mie 高清重建")?.includes("UPSCALE"), "Mie 高清类型行");
   });
 
   await caseRun("选中节点只有一个亮蓝主操作", async (page) => {
@@ -503,14 +506,16 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const v = await page.evaluate(() => {
       const nav = document.querySelector("nav");
       const box = nav.getBoundingClientRect();
-      const labels = [...nav.querySelectorAll(":scope > button")].map((b) => b.getBoundingClientRect().width);
+      // 多选才出现的按钮此刻是隐藏的，不计入可见按钮宽度。
+      const shown = [...nav.querySelectorAll(":scope > button")].filter((b) => !b.hidden);
+      const labels = shown.map((b) => b.getBoundingClientRect().width);
       return {
         side: nav.dataset.side,
         right: box.right,
         top: box.top,
         bottom: box.bottom,
         minW: Math.min(...labels),
-        count: nav.querySelectorAll(":scope > button").length,
+        count: shown.length,
       };
     });
     eq(v.side, "right", "切到右侧");
@@ -663,6 +668,135 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => sessionStorage.exports), "1", "只导出一次");
     eq(await page.evaluate(() => window.telaCanvas.getNode("story").note), "成片已导出 · final.mp4", "完成导出");
   }, { nodes: batchNodes() });
+
+  const STORY_MD = `## 镜头 1
+- 时长：5 秒
+- 画幅：16:9
+- 分辨率：0.5
+- 模式：文生 / 单图
+- 状态：待生成
+- 键：S1
+
+雨夜车站，她回头看向镜头。
+
+## 镜头 2
+- 时长：4 秒
+- 画幅：9:16
+- 分辨率：0.5
+- 模式：文生 / 单图
+- 状态：待生成
+- 键：S2
+
+清晨天台，风把衣角吹起。`;
+
+  await caseRun("分镜表格与 MD 原文双向同步", async (page) => {
+    const table = page.locator("#story .shotTable");
+    await table.waitFor({ timeout: 5000 });
+    eq(await table.locator("thead th").count(), 8, "分镜表八列");
+    eq(await table.locator("tbody tr").count(), 2, "两镜各一行");
+    const duration = table.locator('[data-prop="seconds"]').first();
+    eq(await duration.inputValue(), "5", "读入镜头时长");
+    await duration.fill("8");
+    await duration.blur();
+    await page.waitForTimeout(200);
+    ok(
+      await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("时长：8 秒")),
+      "表格改动写回 MD",
+    );
+    await table.locator('[data-prop="aspect"]').first().selectOption("9:16");
+    await page.waitForTimeout(200);
+    ok(
+      await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("画幅：9:16")),
+      "画幅写回 MD",
+    );
+    await page.locator("#story .shotMd > summary").click();
+    await page.locator('#story textarea[data-prop="md"]').fill("## 镜头 1\n- 时长：6 秒\n- 键：S1\n\n只留一镜。");
+    await page.waitForTimeout(200);
+    eq(await table.locator("tbody tr").count(), 1, "改写 MD 后表格就地同步");
+    eq(await table.locator('[data-prop="seconds"]').first().inputValue(), "6", "新时长进表格");
+  }, { nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: STORY_MD }] });
+
+  await caseRun("节点选择器按工作流分组，插入即带预设", async (page) => {
+    const picker = page.locator("#nodePicker");
+    await page.locator('[data-action="menu"]').click();
+    await picker.locator('[data-action="picker-group"]').first().waitFor({ timeout: 5000 });
+    eq(await picker.locator('[data-action="insert-node"][data-arg="video"]').count(), 0, "视频不再单列入口");
+    eq(await picker.locator('[data-action="picker-group"][data-arg="video"]').count(), 1, "视频收进分组");
+    await picker.locator('[data-action="picker-group"][data-arg="video"]').click();
+    eq((await picker.locator(".pickerTitle").innerText()).trim(), "Tela 视频 · 选择工作流", "分组内显示标题");
+    eq(await picker.locator('[data-action="insert-node"]').count(), 7, "列出 7 个官方视频工作流");
+    await picker.locator('[data-action="picker-back"]').click();
+    eq(await picker.locator('[data-action="picker-group"][data-arg="video"]').count(), 1, "可返回一级列表");
+    await picker.locator('[data-action="picker-group"][data-arg="video"]').click();
+    await picker.locator('button[data-workflow="video/fl2va"]').click();
+    await page.waitForTimeout(300);
+    const added = await page.evaluate(() => {
+      const n = window.telaCanvas.getBoard().nodes.at(-1);
+      return {
+        id: n.id,
+        k: n.k,
+        mode: n.p.video_submode,
+        current: document.querySelector("#cards article.current")?.id === n.id,
+      };
+    });
+    eq(added.k, "video", "插入视频节点");
+    eq(added.mode, "fl2va", "按所选工作流预设参数");
+    eq(added.current, true, "插入后选中新节点");
+    await page.locator(`[id="${added.id}"] [data-action=details]`).click();
+    const select = page.locator('aside select[data-change="workflow"]');
+    await select.waitFor({ timeout: 5000 });
+    eq(await select.inputValue(), "video/fl2va", "属性栏显示当前工作流");
+    await select.selectOption("video/extend");
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate((id) => window.telaCanvas.getNode(id).p.video_submode, added.id),
+      "extend",
+      "属性栏切换工作流",
+    );
+    ok((await page.locator(`[id="${added.id}"] .titles b`).innerText()).includes("视频续写"), "卡片标题跟随工作流");
+  });
+
+  await caseRun("Ctrl 多选后一次删除，撤销恢复", async (page) => {
+    const button = page.locator("#deleteSelected");
+    eq(await button.isHidden(), true, "未多选时不显示删除按钮");
+    const before = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    await page.keyboard.down("Control");
+    await page.locator("#s1 .title").click({ position: { x: 55, y: 12 } });
+    await page.locator("#h1 .title").click({ position: { x: 55, y: 12 } });
+    await page.keyboard.up("Control");
+    await page.waitForTimeout(250);
+    eq(await button.isVisible(), true, "多选后出现删除按钮");
+    ok((await button.getAttribute("title")).includes("2 个节点"), "按钮说明删除数量");
+    await button.click();
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => ({
+      count: window.telaCanvas.getBoard().nodes.length,
+      gone: !window.telaCanvas.getNode("s1") && !window.telaCanvas.getNode("h1"),
+    }));
+    eq(after.count, before - 2, "一次删除两个节点");
+    eq(after.gone, true, "删除的正是所选节点");
+    await page.locator('nav [data-action="undo"]').click();
+    await page.waitForTimeout(300);
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), before, "撤销恢复节点");
+  });
+
+  await caseRun("服务灯按四项本地服务显示三态", async (page) => {
+    await page.locator("#health .dot").waitFor({ timeout: 5000 });
+    eq(
+      await page.evaluate(() => document.querySelector("#health .dot").classList.contains("partial")),
+      true,
+      "只连上一部分服务时为部分在线",
+    );
+    ok((await page.locator("#health").innerText()).includes("0.4.15-test"), "顶栏显示 Studio 版本");
+    await page.locator("#health").click();
+    await page.locator(".serviceCheck .svcDot").first().waitFor({ timeout: 5000 });
+    eq(await page.locator(".serviceCheck .svcDot").count(), 3, "每个本地服务一条状态灯");
+    eq(
+      await page.evaluate(() => document.querySelector("#mieState").closest("div").classList.contains("svc-offline")),
+      true,
+      "未连接的 Mie 标为离线",
+    );
+  });
 
   await browser.close();
   return counts;

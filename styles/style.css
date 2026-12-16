@@ -157,6 +157,10 @@ nav {
 nav > button {
   padding: 11px;
 }
+/* 删除所选只在多选时出现，按钮的 flex 布局会盖掉 hidden 的默认样式。 */
+nav > button[hidden] {
+  display: none;
+}
 nav:is([data-side="top"], [data-side="bottom"]) {
   left: 50%;
   transform: translateX(-50%);

@@ -16,7 +16,8 @@ function blockedControls(menu) {
   const positions = document.querySelector("#positions");
   const inspect = (box, selector) => {
     const frame = box.getBoundingClientRect();
-    const buttons = [...box.querySelectorAll(selector)];
+    // 多选才出现的按钮（如删除所选）默认隐藏，不参与可见性检查。
+    const buttons = [...box.querySelectorAll(selector)].filter((button) => !button.hidden);
     for (const button of buttons) {
       const name = button.title || button.ariaLabel || button.dataset.action || button.textContent;
       const rect = button.getBoundingClientRect();
@@ -110,7 +111,8 @@ export async function runDockSuite({ base, chromePath }) {
             Math.max(b.left - box.right, box.left - b.right,
               b.top - box.bottom, box.top - b.bottom) <= 32;
         }), true, label + " 添加菜单紧邻入口且不溢出");
-        eq(await picker.locator("button").count(), 12, label + " 全部节点可用");
+        // 视频/图片/Mie 收进工作流分组，一级列表是 11 个入口。
+        eq(await picker.locator("button").count(), 11, label + " 全部节点可用");
         if (width === 320 || width === 1280) await shot(label + "-picker");
         await page.keyboard.press("ArrowDown");
         eq(await page.evaluate(() => document.activeElement.dataset.arg), "video", label + " 按列导航");
@@ -192,7 +194,8 @@ export async function runDockSuite({ base, chromePath }) {
       return box.right <= dock.left && dock.left - box.right <= 32 && box.top >= 72;
     }), true, "新提示词在工具栏旁");
     await page.locator('nav [data-action="menu"]').click();
-    await page.locator('#nodePicker [data-arg="video"]').click();
+    await page.locator('#nodePicker [data-action="picker-group"][data-arg="video"]').click();
+    await page.locator('#nodePicker button[data-workflow="video/standard"]').click();
     await page.locator("#cards article.video").waitFor();
     eq(await page.evaluate(() => {
       const board = window.telaCanvas.getBoard();

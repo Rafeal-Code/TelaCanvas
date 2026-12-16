@@ -949,7 +949,11 @@ function renderNodePicker(groupId = null, focus = true) {
   icons();
   if (focus) {
     const first = nodePicker.querySelector("button");
-    if (first instanceof HTMLButtonElement) first.focus({ preventScroll: true });
+    if (first instanceof HTMLButtonElement) {
+      // 弹层打开时浏览器只认 autofocus，直接 focus 会被随后的弹层聚焦覆盖。
+      if (nodePicker.matches(":popover-open")) first.focus({ preventScroll: true });
+      else first.autofocus = true;
+    }
   }
   requestAnimationFrame(() => {
     if (nodePicker.matches(":popover-open")) positionPicker();
