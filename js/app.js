@@ -2651,7 +2651,9 @@ function cardHtml(n, band, pictures) {
   ];
   const issue = validationIssues.get(id);
   const promptInvalid = issue?.field === "prompt" ? " invalid" : "";
-  const inlineKinds = ["video", "image", "mie", "swap"];
+  // Video cards take prompts from a prompt node or the storyboard only, so
+  // they never render an inline editor. Image / Mie / swap keep theirs.
+  const inlineKinds = ["image", "mie", "swap"];
   const emptyMedia = inlineKinds.includes(k)
     ? `<div class="drop empty composer"><textarea class="inlinePrompt${promptInvalid}" rows="2" placeholder="写一句提示词…" aria-label="提示词" data-input="inline-prompt" data-node="${esc(id)}">${esc(inlinePromptSource(n).value)}</textarea><div class="emptyRow"><button data-action="pick" data-node="${esc(id)}">${icon("image-plus")}导入参考</button><small>生成结果将在这里显示</small></div></div>`
     : `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
@@ -6532,7 +6534,7 @@ document.addEventListener("input", (e) => {
   switch (kind) {
     case "inline-prompt": {
       const n = get(nodeId);
-      if (!n) return;
+      if (!n || n.k === "video") return;
       const source = inlinePromptSource(n);
       if (source.node) source.node.text = target.value;
       else n.p.prompt = target.value;

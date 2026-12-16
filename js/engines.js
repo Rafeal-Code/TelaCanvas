@@ -432,7 +432,10 @@ export const studioAdapter = {
   },
 
   validate(node, payload, getNode) {
-    if (["video", "image"].includes(node.k) && !payload.prompt?.trim()) {
+    if (node.k === "video" && !payload.prompt?.trim()) {
+      return "接一个提示词节点，或从分镜节点生成";
+    }
+    if (node.k === "image" && !payload.prompt?.trim()) {
       return "请先填写并连接提示词";
     }
     const workflow = workflowForPayload(node.k, payload);

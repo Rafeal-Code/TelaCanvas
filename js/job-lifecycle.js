@@ -425,7 +425,9 @@ export function createJobController(ports) {
       // Point at the exact missing input, so the card can highlight it instead
       // of only showing a message.
       const field = /提示词/.test(validationErr)
-        ? "prompt"
+        ? n.k === "video"
+          ? ""
+          : "prompt"
         : workflowMissingField(workflowForPayload(n.k, payload), payload) || "";
       return ports.markValidation(n, validationErr, field);
     }

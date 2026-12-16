@@ -1268,6 +1268,43 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(edited.scrolls, true, "超长提示词在分区内滚动");
   }, { nodes: [{ id: "pic", k: "image", x: 80, y: 120, links: [], p: { image_submode: "inpaint", aspect: "16:9", megapixels: 4 } }] });
 
+  await caseRun("视频卡不显示提示词，缺提示词给出接线提示", async (page) => {
+    const withPrompt = page.locator("#vid");
+    const bare = page.locator("#vid2");
+    await withPrompt.waitFor({ timeout: 5000 });
+    eq(await withPrompt.locator("textarea, .inlinePrompt").count(), 0, "视频卡没有提示词输入框");
+    eq(await bare.locator("textarea, .inlinePrompt").count(), 0, "空态视频卡也没有提示词框");
+    eq(
+      (await withPrompt.innerText()).includes("SECRET_PROMPT_XYZ"),
+      false,
+      "视频卡一个字也不显示提示词",
+    );
+    ok((await withPrompt.innerText()).includes("生成结果将在这里显示"), "空态只保留结果占位");
+    await bare.locator('[data-action="run"]').click();
+    await page.waitForTimeout(300);
+    ok(
+      (await page.locator("#toast").innerText()).includes("接一个提示词节点，或从分镜节点生成"),
+      "缺提示词语义改为接线提示",
+    );
+    ok(
+      (await bare.locator(".validationHint").innerText()).includes("接一个提示词节点"),
+      "卡内提示不再指向输入框",
+    );
+    eq(await bare.locator(".inlinePrompt").count(), 0, "校验后仍不出现提示词输入框");
+  }, {
+    nodes: [
+      { id: "t1", k: "text", x: 40, y: 96, links: [], p: {}, text: "SECRET_PROMPT_XYZ" },
+      {
+        id: "vid", k: "video", x: 520, y: 96, links: ["t1"],
+        p: { aspect: "16:9", mp: "0.5", seconds: 5 },
+      },
+      {
+        id: "vid2", k: "video", x: 520, y: 420, links: [],
+        p: { aspect: "16:9", mp: "0.5", seconds: 5 },
+      },
+    ],
+  });
+
   await caseRun("AI 创作卡把托管与场景按钮并进底部主操作行", async (page) => {
     await page.locator("#story").waitFor({ timeout: 5000 });
     const row = await page.evaluate(() => {

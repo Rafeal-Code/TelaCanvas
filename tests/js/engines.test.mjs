@@ -62,6 +62,13 @@ test("buildInput & validate work across Studio, Mie, and SeedVR2 edge cases", ()
   v.links.push(vidFile.id);
   assert.match(studioAdapter.validate(v, studioAdapter.buildInput(v, getNode), getNode), /两帧/);
 
+  // 视频卡没有内联提示词：缺提示词时指向提示词节点或分镜生成
+  const bareVideo = createNode("video", 600, 0, []);
+  assert.equal(
+    studioAdapter.validate(bareVideo, studioAdapter.buildInput(bareVideo, getNode), getNode),
+    "接一个提示词节点，或从分镜节点生成",
+  );
+
   // Mie rejects non-image ref
   const mie = createNode("mie", 400, 0, [txt.id, vidFile.id]);
   assert.match(mieAdapter.validate(mie, mieAdapter.buildInput(mie, getNode), getNode), /只支持参考图片/);
