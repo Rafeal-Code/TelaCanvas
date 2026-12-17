@@ -2,8 +2,8 @@
 
 - 验收人：测试工程师（独立复测，只测不改产品代码；经用户授权更新过期 e2e 用例）
 - 日期：2026-12-17（第一轮）、2026-12-18（fix1 / P1 / 视觉修复复验）
-- 最终结论（`ffe368e`）：**P1 可出口。** 视觉修复 52 项、最终候选 30 项（表格宽度、设置 footer、P0 六项与主链路）全部通过，未发现产品缺陷或对上一版修复的回退；canvas-ui 90 / 840、preferences 5 / 170、tests/js 343、tests/py 254 全通过。
-- 历史结论：视觉修复 `31601a0` 验收通过（P1-01…P1-11、越界修正、P0 与主链路）；P1 `e07adb3` 验收 1–8 通过；第一轮 `89b3ce4` 有 D1/D2 回归，fix1 `3d4faf1` 修复后通过。记录保留在 §1–§13。
+- 最终结论（修订口径 `d1432b8`）：**P1 可出口。** 多卡验收 28 项 + 900×500 10 项 + P0/主链路 7 项全部通过；canvas-ui 90 / 840、preferences 5 / 170、tests/js 343、tests/py 254 全通过；仅记录 900×500 压力视口的非阻塞限制（最右出端口被裁切、toast 短暂盖住内端口）。
+- 历史结论：`ffe368e` 最终候选与 `31601a0` 视觉修复均验收通过；P1 `e07adb3` 验收 1–8 通过；第一轮 `89b3ce4` 有 D1/D2 回归，fix1 `3d4faf1` 修复后通过。记录保留在 §1–§14。
 - 未验证：Windows 实机 CanvasHost（17888）、真实 Studio/Mie/SeedVR2、模型生成与 FFmpeg/Blender 链路 —— Linux 云端仅验证前端 UI、DOM、连线与请求体。
 
 ---
@@ -818,3 +818,90 @@ CHROME_PATH=/opt/google/chrome/chrome node tests/e2e/run.mjs   # 或逐套件运
 | `evidence/final/final_legacy.png` | 旧台迁移 |
 | `results/final/final.json` | 30 项测量原始值 |
 | `results/final/requests.json` | `preview-cmd` 与 `generate/video` 请求体 |
+
+## 15. 修订口径最终验收（`d1432b8`，2026-12-18）
+
+### 15.1 版本与补丁
+
+| 项 | 值 | 结果 |
+|---|---|---|
+| 分支 / HEAD | `feat/studio-desk-canvas-overnight` / `d1432b8394daf985917449b9c0ce68d01059c83a` | 已 fetch |
+| 补丁 | `p1-visual-fix6.patch`，**142,308 字节** | sha256 `bf95bfd6516256ad7837271c389c23abb3043d7a03eb1fd6266258b8b30e6da6`，一致 |
+| `git apply --check` | 通过 | — |
+| 应用结果 | **15 文件 +2244/−127** | 与声明一致 |
+| 应用后树 | `438174373a170c8781dfcd40d98b9cbed97cba36` | 与声明一致；与分支 HEAD 树相同 |
+
+### 15.2 套件
+
+| 套件 | 结果 |
+|---|---|
+| `tests/js` | **343 / 0** |
+| `tests/py` | **254 / 0** |
+| `canvas-ui` | **90 用例 / 840 断言全通过** |
+| `preferences` | **5 用例 / 170 断言全通过** |
+
+### 15.3 1024/85/22 多卡移出（两种顺序 × 深浅色）
+
+每格为独立 context；先移第一张（保持 85%），再移第二张（触发整组适配）。四组结果一致：
+
+| 组合 | 实际缩放 | 第二张 toast | 两张卡矩形（屏幕） |
+|---|---|---|---|
+| dark script→storyboard | **0.8267** | 创作台下方（已适配到 83%，可手动恢复） | `16,188.7–396.3,379.8` / `412.8,188.7–1008,691` |
+| dark storyboard→script | **0.8267** | 创作台下方（已适配到 83%，可手动恢复） | `627.7,188.7–1008,379.8` / `16,188.7–611.2,691` |
+| light script→storyboard | **0.8267** | 同上 | 同上 |
+| light storyboard→script | **0.8267** | 同上 | 同上 |
+
+四组均满足：
+
+- 两张卡 `left/top/right/bottom` 全在 1024×768 视口内；
+- 两卡交叠面积 **0**；卡片与创作台交叠面积 **0**（台面允许移出视口，但不被卡片压住）；
+- **4 个端口**（每卡 in/out）全部在视口内且 `elementFromPoint` 命中自身；
+- `#lines` 已挂载、可见，4 条连线（两张卡各连创作台）；
+- 第一张 toast 为「落在创作台右侧（已平移画布，缩放保持 85%）」；第二张触发适配并明示「已适配到 83%，可手动恢复」；
+- 无未捕获错误。
+
+### 15.4 900×500 压力视口
+
+| 检查 | 实测 |
+|---|---|
+| 缩放 | 两种顺序均停在 **0.78**（下限），toast「已适配到 78%，可手动恢复」 |
+| 顶部 | 两卡 top 均 **126** = 工具栏 56 + padTop 70，对齐顶部区域 |
+| 端口 | toast 消失后每张卡至少 1 个端口可见可命中（每卡 in 均在；其中一张卡的 out 在视口内可命中） |
+| 提示 | 「当前视口放不下整组，已对齐顶部并保留端口」明确出现 |
+| 重叠 | 两卡交叠 0、与台面交叠 0 |
+
+非阻塞限制（已记录，不判缺陷）：
+
+- 0.78 下整组宽 936px > 可用 868px，最右侧 out 端口被裁切约 44px（toast 已明示「当前视口放不下整组」）；
+- 适配 toast（450×113，居中）显示期间会短暂盖住第二张卡的内端口，toast 消失后恢复可命中；
+- 900×500 是修订口径中的压力尺寸，初始验收条件仍为 1024/85/22。
+
+### 15.5 P0 与主链路
+
+| 检查 | 实测 |
+|---|---|
+| P0 移出 | 剧本卡成为画布 article，ID / owner / links `["story"]` / script / md 不变 |
+| P0 收回 | 回到台内同 ID、`ids=1`、数据与连线不变 |
+| 主链路 | 素材确认第 2 镜 → 拆第 2 镜 → 端口拖空白建视频节点 → 素材节点连入 → 刷新后 links 保留 → 运行拦截 |
+| 请求 | `preview-cmd` 与 `generate/video` 的 `prompt` 均为「第2镜：林默回头看一眼。」，`ref_image` 均为 `C:/assets/manual-lin.png`，同源一致；节点内残留值未被使用 |
+
+### 15.6 最终判定
+
+- **P1 可出口。** 修订口径下 1024/85/22 的两种移出顺序、深浅色均满足「两张卡完整可见、互不重叠、不压台面、四端口与连线可见、实际缩放 0.8267 且有明示 toast」。
+- 900×500 达到 0.78 下限、顶部对齐、提示明确；最右端口裁切与 toast 短暂遮挡已作为已知限制记录，属压力视口的容量边界，不构成回归。
+- 四套件全绿；P0 移出/收回与主链路拦截请求通过；本轮只测不改产品代码，无需调整用例。
+
+### 15.7 证据索引（本轮）
+
+| 文件 | 说明 |
+|---|---|
+| `evidence/final6/multi_dark-script-storyboard.png` | 深色、先剧本后分镜 |
+| `evidence/final6/multi_dark-storyboard-script.png` | 深色、先分镜后剧本 |
+| `evidence/final6/multi_light-script-storyboard.png` | 浅色、先剧本后分镜 |
+| `evidence/final6/multi_light-storyboard-script.png` | 浅色、先分镜后剧本 |
+| `evidence/final6/small_script-storyboard.png` / `_after_toast.png` | 900×500（含 toast 与消失后） |
+| `evidence/final6/small_storyboard-script.png` / `_after_toast.png` | 900×500 反向顺序 |
+| `evidence/final6/p0_roundtrip.png` | 移出/收回 |
+| `evidence/final6/chain_run.png` | 主链路运行 |
+| `results/final6/final6.json` | 45 项检查 + 2 条观察 |
+| `results/final6/requests.json` | `preview-cmd` 与 `generate/video` 请求体 |

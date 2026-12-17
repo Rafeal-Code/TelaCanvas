@@ -1,0 +1,28 @@
+[
+  {
+    "kind": "preview",
+    "body": {
+      "task": "video",
+      "params": {
+        "aspect": "16:9",
+        "mp": "0.5",
+        "seconds": 4,
+        "video_submode": "standard",
+        "prompt": "第2镜：林默回头看一眼。",
+        "ref_image": "C:/assets/manual-lin.png"
+      }
+    }
+  },
+  {
+    "kind": "generate",
+    "url": "http://127.0.0.1:33711/t/api/generate/video",
+    "body": {
+      "aspect": "16:9",
+      "mp": "0.5",
+      "seconds": 4,
+      "video_submode": "standard",
+      "prompt": "第2镜：林默回头看一眼。",
+      "ref_image": "C:/assets/manual-lin.png"
+    }
+  }
+]

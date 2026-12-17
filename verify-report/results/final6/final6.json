@@ -1,0 +1,848 @@
+{
+  "at": "2026-12-17T21:01:41.399Z",
+  "checks": [
+    {
+      "id": "M1-dark-script-storyboard",
+      "name": "dark/script→storyboard：两张卡完整可见",
+      "pass": true,
+      "detail": {
+        "z": 0.8266666666666667,
+        "rects": [
+          [
+            16,
+            188.7,
+            396.3,
+            379.8,
+            true
+          ],
+          [
+            412.8,
+            188.7,
+            1008,
+            691,
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "id": "M2-dark-script-storyboard",
+      "name": "dark/script→storyboard：两卡互不重叠",
+      "pass": true,
+      "detail": {
+        "overlap": 0
+      }
+    },
+    {
+      "id": "M3-dark-script-storyboard",
+      "name": "dark/script→storyboard：不压台面",
+      "pass": true,
+      "detail": {
+        "deskOverlap": [
+          0,
+          0
+        ],
+        "desk": {
+          "left": 16,
+          "top": -542.1,
+          "right": 611.2,
+          "bottom": 168.5
+        }
+      }
+    },
+    {
+      "id": "M4-dark-script-storyboard",
+      "name": "dark/script→storyboard：四端口可见可命中",
+      "pass": true,
+      "detail": {
+        "ports": [
+          {
+            "side": "in",
+            "left": 9.4,
+            "top": 276.8,
+            "right": 24.3,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 388,
+            "top": 276.8,
+            "right": 402.9,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "in",
+            "left": 406.2,
+            "top": 432.4,
+            "right": 421.1,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 999.7,
+            "top": 432.4,
+            "right": 1014.6,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "M5-dark-script-storyboard",
+      "name": "dark/script→storyboard：#lines 连线可见",
+      "pass": true,
+      "detail": {
+        "count": 4,
+        "visible": true,
+        "mounted": true
+      }
+    },
+    {
+      "id": "M6-dark-script-storyboard",
+      "name": "dark/script→storyboard：实际缩放约 0.8267 并有适配 toast",
+      "pass": true,
+      "detail": {
+        "first": {
+          "toast": "卡片已移到画布 · 落在创作台右侧（已平移画布，缩放保持 85%） · 仍由创作台管理",
+          "z": 0.85
+        },
+        "second": {
+          "toast": "卡片已移到画布 · 落在创作台下方（已适配到 83%，可手动恢复） · 仍由创作台管理",
+          "z": 0.8266666666666667
+        },
+        "z": 0.8266666666666667
+      }
+    },
+    {
+      "id": "M7-dark-script-storyboard",
+      "name": "dark/script→storyboard：无未捕获错误",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "id": "M1-dark-storyboard-script",
+      "name": "dark/storyboard→script：两张卡完整可见",
+      "pass": true,
+      "detail": {
+        "z": 0.8266666666666667,
+        "rects": [
+          [
+            627.7,
+            188.7,
+            1008,
+            379.8,
+            true
+          ],
+          [
+            16,
+            188.7,
+            611.2,
+            691,
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "id": "M2-dark-storyboard-script",
+      "name": "dark/storyboard→script：两卡互不重叠",
+      "pass": true,
+      "detail": {
+        "overlap": 0
+      }
+    },
+    {
+      "id": "M3-dark-storyboard-script",
+      "name": "dark/storyboard→script：不压台面",
+      "pass": true,
+      "detail": {
+        "deskOverlap": [
+          0,
+          0
+        ],
+        "desk": {
+          "left": 16,
+          "top": -542.1,
+          "right": 611.2,
+          "bottom": 168.5
+        }
+      }
+    },
+    {
+      "id": "M4-dark-storyboard-script",
+      "name": "dark/storyboard→script：四端口可见可命中",
+      "pass": true,
+      "detail": {
+        "ports": [
+          {
+            "side": "in",
+            "left": 621.1,
+            "top": 276.8,
+            "right": 636,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 999.7,
+            "top": 276.8,
+            "right": 1014.6,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "in",
+            "left": 9.4,
+            "top": 432.4,
+            "right": 24.3,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 602.9,
+            "top": 432.4,
+            "right": 617.8,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "M5-dark-storyboard-script",
+      "name": "dark/storyboard→script：#lines 连线可见",
+      "pass": true,
+      "detail": {
+        "count": 4,
+        "visible": true,
+        "mounted": true
+      }
+    },
+    {
+      "id": "M6-dark-storyboard-script",
+      "name": "dark/storyboard→script：实际缩放约 0.8267 并有适配 toast",
+      "pass": true,
+      "detail": {
+        "first": {
+          "toast": "卡片已移到画布 · 落在创作台右侧（已平移画布，缩放保持 85%） · 仍由创作台管理",
+          "z": 0.85
+        },
+        "second": {
+          "toast": "卡片已移到画布 · 落在创作台下方（已适配到 83%，可手动恢复） · 仍由创作台管理",
+          "z": 0.8266666666666667
+        },
+        "z": 0.8266666666666667
+      }
+    },
+    {
+      "id": "M7-dark-storyboard-script",
+      "name": "dark/storyboard→script：无未捕获错误",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "id": "M1-light-script-storyboard",
+      "name": "light/script→storyboard：两张卡完整可见",
+      "pass": true,
+      "detail": {
+        "z": 0.8266666666666667,
+        "rects": [
+          [
+            16,
+            188.7,
+            396.3,
+            379.8,
+            true
+          ],
+          [
+            412.8,
+            188.7,
+            1008,
+            691,
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "id": "M2-light-script-storyboard",
+      "name": "light/script→storyboard：两卡互不重叠",
+      "pass": true,
+      "detail": {
+        "overlap": 0
+      }
+    },
+    {
+      "id": "M3-light-script-storyboard",
+      "name": "light/script→storyboard：不压台面",
+      "pass": true,
+      "detail": {
+        "deskOverlap": [
+          0,
+          0
+        ],
+        "desk": {
+          "left": 16,
+          "top": -542.1,
+          "right": 611.2,
+          "bottom": 168.5
+        }
+      }
+    },
+    {
+      "id": "M4-light-script-storyboard",
+      "name": "light/script→storyboard：四端口可见可命中",
+      "pass": true,
+      "detail": {
+        "ports": [
+          {
+            "side": "in",
+            "left": 9.4,
+            "top": 276.8,
+            "right": 24.3,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 388,
+            "top": 276.8,
+            "right": 402.9,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "in",
+            "left": 406.2,
+            "top": 432.4,
+            "right": 421.1,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 999.7,
+            "top": 432.4,
+            "right": 1014.6,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "M5-light-script-storyboard",
+      "name": "light/script→storyboard：#lines 连线可见",
+      "pass": true,
+      "detail": {
+        "count": 4,
+        "visible": true,
+        "mounted": true
+      }
+    },
+    {
+      "id": "M6-light-script-storyboard",
+      "name": "light/script→storyboard：实际缩放约 0.8267 并有适配 toast",
+      "pass": true,
+      "detail": {
+        "first": {
+          "toast": "卡片已移到画布 · 落在创作台右侧（已平移画布，缩放保持 85%） · 仍由创作台管理",
+          "z": 0.85
+        },
+        "second": {
+          "toast": "卡片已移到画布 · 落在创作台下方（已适配到 83%，可手动恢复） · 仍由创作台管理",
+          "z": 0.8266666666666667
+        },
+        "z": 0.8266666666666667
+      }
+    },
+    {
+      "id": "M7-light-script-storyboard",
+      "name": "light/script→storyboard：无未捕获错误",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "id": "M1-light-storyboard-script",
+      "name": "light/storyboard→script：两张卡完整可见",
+      "pass": true,
+      "detail": {
+        "z": 0.8266666666666667,
+        "rects": [
+          [
+            627.7,
+            188.7,
+            1008,
+            379.8,
+            true
+          ],
+          [
+            16,
+            188.7,
+            611.2,
+            691,
+            true
+          ]
+        ]
+      }
+    },
+    {
+      "id": "M2-light-storyboard-script",
+      "name": "light/storyboard→script：两卡互不重叠",
+      "pass": true,
+      "detail": {
+        "overlap": 0
+      }
+    },
+    {
+      "id": "M3-light-storyboard-script",
+      "name": "light/storyboard→script：不压台面",
+      "pass": true,
+      "detail": {
+        "deskOverlap": [
+          0,
+          0
+        ],
+        "desk": {
+          "left": 16,
+          "top": -542.1,
+          "right": 611.2,
+          "bottom": 168.5
+        }
+      }
+    },
+    {
+      "id": "M4-light-storyboard-script",
+      "name": "light/storyboard→script：四端口可见可命中",
+      "pass": true,
+      "detail": {
+        "ports": [
+          {
+            "side": "in",
+            "left": 621.1,
+            "top": 276.8,
+            "right": 636,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 999.7,
+            "top": 276.8,
+            "right": 1014.6,
+            "bottom": 291.7,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "in",
+            "left": 9.4,
+            "top": 432.4,
+            "right": 24.3,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          },
+          {
+            "side": "out",
+            "left": 602.9,
+            "top": 432.4,
+            "right": 617.8,
+            "bottom": 447.3,
+            "inside": true,
+            "hit": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "M5-light-storyboard-script",
+      "name": "light/storyboard→script：#lines 连线可见",
+      "pass": true,
+      "detail": {
+        "count": 4,
+        "visible": true,
+        "mounted": true
+      }
+    },
+    {
+      "id": "M6-light-storyboard-script",
+      "name": "light/storyboard→script：实际缩放约 0.8267 并有适配 toast",
+      "pass": true,
+      "detail": {
+        "first": {
+          "toast": "卡片已移到画布 · 落在创作台右侧（已平移画布，缩放保持 85%） · 仍由创作台管理",
+          "z": 0.85
+        },
+        "second": {
+          "toast": "卡片已移到画布 · 落在创作台下方（已适配到 83%，可手动恢复） · 仍由创作台管理",
+          "z": 0.8266666666666667
+        },
+        "z": 0.8266666666666667
+      }
+    },
+    {
+      "id": "M7-light-storyboard-script",
+      "name": "light/storyboard→script：无未捕获错误",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "id": "S1-script-storyboard",
+      "name": "900×500：缩放停在 0.78",
+      "pass": true,
+      "detail": {
+        "z": 0.78,
+        "toast": "卡片已移到画布 · 落在创作台下方（已适配到 78%，可手动恢复；当前视口放不下整组，已对齐顶部并保留端口） · 仍由创作台管理"
+      }
+    },
+    {
+      "id": "S2-script-storyboard",
+      "name": "900×500：卡片顶部对齐视口顶部区域（工具栏下 70px）",
+      "pass": true,
+      "detail": {
+        "tops": [
+          126,
+          126
+        ]
+      }
+    },
+    {
+      "id": "S3-script-storyboard",
+      "name": "900×500：每张卡至少一个端口可见可命中",
+      "pass": true,
+      "detail": {
+        "perCard": [
+          [
+            {
+              "card": "34889b09-758",
+              "side": "in",
+              "inside": true,
+              "hit": true
+            },
+            {
+              "card": "34889b09-758",
+              "side": "out",
+              "inside": true,
+              "hit": true
+            }
+          ],
+          [
+            {
+              "card": "641278cf-16e",
+              "side": "in",
+              "inside": true,
+              "hit": true
+            },
+            {
+              "card": "641278cf-16e",
+              "side": "out",
+              "inside": false,
+              "hit": false
+            }
+          ]
+        ],
+        "after": [
+          {
+            "card": "34889b09-758",
+            "side": "in",
+            "inside": true,
+            "hit": true
+          },
+          {
+            "card": "34889b09-758",
+            "side": "out",
+            "inside": true,
+            "hit": true
+          },
+          {
+            "card": "641278cf-16e",
+            "side": "in",
+            "inside": true,
+            "hit": true
+          },
+          {
+            "card": "641278cf-16e",
+            "side": "out",
+            "inside": false,
+            "hit": false
+          }
+        ]
+      }
+    },
+    {
+      "id": "S4-script-storyboard",
+      "name": "900×500：提示明确（放不下整组、对齐顶部保留端口）",
+      "pass": true,
+      "detail": "卡片已移到画布 · 落在创作台下方（已适配到 78%，可手动恢复；当前视口放不下整组，已对齐顶部并保留端口） · 仍由创作台管理"
+    },
+    {
+      "id": "S5-script-storyboard",
+      "name": "900×500：两卡不重叠、不压台面",
+      "pass": true,
+      "detail": {
+        "pair": 0,
+        "desk": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "S1-storyboard-script",
+      "name": "900×500：缩放停在 0.78",
+      "pass": true,
+      "detail": {
+        "z": 0.78,
+        "toast": "卡片已移到画布 · 落在创作台右侧（已适配到 78%，可手动恢复；当前视口放不下整组，已对齐顶部并保留端口） · 仍由创作台管理"
+      }
+    },
+    {
+      "id": "S2-storyboard-script",
+      "name": "900×500：卡片顶部对齐视口顶部区域（工具栏下 70px）",
+      "pass": true,
+      "detail": {
+        "tops": [
+          126,
+          126
+        ]
+      }
+    },
+    {
+      "id": "S3-storyboard-script",
+      "name": "900×500：每张卡至少一个端口可见可命中",
+      "pass": true,
+      "detail": {
+        "perCard": [
+          [
+            {
+              "card": "9b0bf7a8-347",
+              "side": "in",
+              "inside": true,
+              "hit": true
+            },
+            {
+              "card": "9b0bf7a8-347",
+              "side": "out",
+              "inside": false,
+              "hit": false
+            }
+          ],
+          [
+            {
+              "card": "fa68136d-eb2",
+              "side": "in",
+              "inside": true,
+              "hit": true
+            },
+            {
+              "card": "fa68136d-eb2",
+              "side": "out",
+              "inside": true,
+              "hit": true
+            }
+          ]
+        ],
+        "after": [
+          {
+            "card": "9b0bf7a8-347",
+            "side": "in",
+            "inside": true,
+            "hit": true
+          },
+          {
+            "card": "9b0bf7a8-347",
+            "side": "out",
+            "inside": false,
+            "hit": false
+          },
+          {
+            "card": "fa68136d-eb2",
+            "side": "in",
+            "inside": true,
+            "hit": true
+          },
+          {
+            "card": "fa68136d-eb2",
+            "side": "out",
+            "inside": true,
+            "hit": true
+          }
+        ]
+      }
+    },
+    {
+      "id": "S4-storyboard-script",
+      "name": "900×500：提示明确（放不下整组、对齐顶部保留端口）",
+      "pass": true,
+      "detail": "卡片已移到画布 · 落在创作台右侧（已适配到 78%，可手动恢复；当前视口放不下整组，已对齐顶部并保留端口） · 仍由创作台管理"
+    },
+    {
+      "id": "S5-storyboard-script",
+      "name": "900×500：两卡不重叠、不压台面",
+      "pass": true,
+      "detail": {
+        "pair": 0,
+        "desk": [
+          0,
+          0
+        ]
+      }
+    },
+    {
+      "id": "P0-2a",
+      "name": "移出后 ID/归属/连线/内容不变",
+      "pass": true,
+      "detail": {
+        "links": [
+          "story"
+        ],
+        "owner": "story",
+        "articles": 1
+      }
+    },
+    {
+      "id": "P0-2b",
+      "name": "收回后回台内、同 ID、数据/连线不变",
+      "pass": true,
+      "detail": {
+        "links": [
+          "story"
+        ],
+        "docked": 1,
+        "ids": 1
+      }
+    },
+    {
+      "id": "CHAIN-1",
+      "name": "视频节点连到提示词与素材节点",
+      "pass": true,
+      "detail": [
+        "9d3ee37e-f81",
+        "f1"
+      ]
+    },
+    {
+      "id": "CHAIN-2",
+      "name": "刷新后连线仍在",
+      "pass": true,
+      "detail": [
+        "9d3ee37e-f81",
+        "f1"
+      ]
+    },
+    {
+      "id": "CHAIN-3",
+      "name": "命中 preview-cmd 与 generate/video",
+      "pass": true,
+      "detail": [
+        "preview",
+        "generate"
+      ]
+    },
+    {
+      "id": "CHAIN-4",
+      "name": "prompt 来自上游且同源一致",
+      "pass": true,
+      "detail": {
+        "prev": "第2镜：林默回头看一眼。",
+        "gen": "第2镜：林默回头看一眼。"
+      }
+    },
+    {
+      "id": "CHAIN-5",
+      "name": "ref_image 来自素材节点且同源一致",
+      "pass": true,
+      "detail": {
+        "prev": "C:/assets/manual-lin.png",
+        "gen": "C:/assets/manual-lin.png"
+      }
+    }
+  ],
+  "observations": [
+    {
+      "id": "O-script-storyboard",
+      "note": "900×500 压力视口：0.78 下整组 936px > 可用 868px，最右出端口被裁切；适配 toast 显示期间会短暂盖住第二张卡的内端口，消失后可命中",
+      "clipped": [
+        {
+          "card": "641278cf-16e",
+          "side": "out",
+          "inside": false,
+          "hit": false
+        }
+      ],
+      "coveredByToast": [
+        {
+          "side": "in",
+          "left": 384.2,
+          "top": 356,
+          "right": 398.2,
+          "bottom": 370,
+          "inside": true,
+          "hit": false
+        },
+        {
+          "side": "out",
+          "left": 944.2,
+          "top": 356,
+          "right": 958.2,
+          "bottom": 370,
+          "inside": false,
+          "hit": false
+        }
+      ],
+      "toast": "卡片已移到画布 · 落在创作台下方（已适配到 78%，可手动恢复；当前视口放不下整组，已对齐顶部并保留端口） · 仍由创作台管理"
+    },
+    {
+      "id": "O-storyboard-script",
+      "note": "900×500 压力视口：0.78 下整组 936px > 可用 868px，最右出端口被裁切；适配 toast 显示期间会短暂盖住第二张卡的内端口，消失后可命中",
+      "clipped": [
+        {
+          "card": "9b0bf7a8-347",
+          "side": "out",
+          "inside": false,
+          "hit": false
+        }
+      ],
+      "coveredByToast": [
+        {
+          "side": "out",
+          "left": 944.2,
+          "top": 209.2,
+          "right": 958.2,
+          "bottom": 223.2,
+          "inside": false,
+          "hit": false
+        },
+        {
+          "side": "out",
+          "left": 569.8,
+          "top": 356,
+          "right": 583.8,
+          "bottom": 370,
+          "inside": true,
+          "hit": false
+        }
+      ],
+      "toast": "卡片已移到画布 · 落在创作台右侧（已适配到 78%，可手动恢复；当前视口放不下整组，已对齐顶部并保留端口） · 仍由创作台管理"
+    }
+  ]
+}
