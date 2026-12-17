@@ -1,0 +1,177 @@
+{
+  "item": "T0 最小用例：新建创作台→手动加剧本卡→保存→刷新",
+  "checks": [
+    {
+      "name": "新建创作台成功",
+      "ok": true,
+      "detail": "3716882f-21b"
+    },
+    {
+      "name": "手动加剧本卡（台内、归属创作台）",
+      "ok": true,
+      "detail": "{\"dom\":true,\"id\":\"9887f0c3-1c2\",\"owner\":\"3716882f-21b\",\"place\":\"desk\",\"links\":[\"3716882f-21b\"],\"count\":1}"
+    },
+    {
+      "name": "卡片刻已写入本地存档",
+      "ok": true,
+      "detail": "{\"boardCount\":4,\"hasCard\":true,\"title\":\"未命名创作台\",\"saved\":\"已保存 00:02\"}"
+    },
+    {
+      "name": "刷新后创作台与剧本卡恢复（同 ID、同一归属）",
+      "ok": true,
+      "detail": "{\"desk\":true,\"cardId\":\"9887f0c3-1c2\",\"sameCard\":true,\"place\":\"desk\",\"boardTitle\":\"未命名创作台\"}"
+    },
+    {
+      "name": "页面引用的每个 CSS 都返回 200",
+      "ok": true,
+      "detail": "[{\"href\":\"styles/style.css\",\"status\":200},{\"href\":\"styles/skins.css\",\"status\":200},{\"href\":\"styles/nodes.css\",\"status\":200},{\"href\":\"styles/setup-ui.css\",\"status\":200},{\"href\":\"styles/shell-ui.css\",\"status\":200},{\"href\":\"styles/inspector.css\",\"status\":200},{\"href\":\"styles/liquid.css\",\"status\":200},{\"href\":\"styles/studio-desk.css\",\"status\":200}]"
+    }
+  ],
+  "measurements": {
+    "added": {
+      "dom": true,
+      "id": "9887f0c3-1c2",
+      "owner": "3716882f-21b",
+      "place": "desk",
+      "links": [
+        "3716882f-21b"
+      ],
+      "count": 1
+    },
+    "saved": {
+      "boardCount": 4,
+      "hasCard": true,
+      "title": "未命名创作台",
+      "saved": "已保存 00:02"
+    },
+    "restored": {
+      "desk": true,
+      "cardId": "9887f0c3-1c2",
+      "sameCard": true,
+      "place": "desk",
+      "boardTitle": "未命名创作台"
+    },
+    "css": {
+      "hrefs": [
+        "styles/style.css",
+        "styles/skins.css",
+        "styles/nodes.css",
+        "styles/setup-ui.css",
+        "styles/shell-ui.css",
+        "styles/inspector.css",
+        "styles/liquid.css",
+        "styles/studio-desk.css"
+      ],
+      "status": [
+        {
+          "href": "styles/style.css",
+          "status": 200
+        },
+        {
+          "href": "styles/skins.css",
+          "status": 200
+        },
+        {
+          "href": "styles/nodes.css",
+          "status": 200
+        },
+        {
+          "href": "styles/setup-ui.css",
+          "status": 200
+        },
+        {
+          "href": "styles/shell-ui.css",
+          "status": 200
+        },
+        {
+          "href": "styles/inspector.css",
+          "status": 200
+        },
+        {
+          "href": "styles/liquid.css",
+          "status": 200
+        },
+        {
+          "href": "styles/studio-desk.css",
+          "status": 200
+        }
+      ],
+      "network": [
+        {
+          "url": "http://127.0.0.1:18790/styles/style.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/skins.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/inspector.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/setup-ui.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/nodes.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/shell-ui.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/liquid.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/studio-desk.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/skins.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/style.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/setup-ui.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/nodes.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/shell-ui.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/inspector.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/studio-desk.css",
+          "status": 200
+        },
+        {
+          "url": "http://127.0.0.1:18790/styles/liquid.css",
+          "status": 200
+        }
+      ]
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "errors": [],
+    "failed": []
+  },
+  "video": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/t0_minimal_desk.webm",
+  "pass": true
+}

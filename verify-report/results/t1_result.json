@@ -1,0 +1,248 @@
+{
+  "item": "T1 创作台是普通画布节点",
+  "checks": [
+    {
+      "name": "通过「新建创作台」创建出画布节点",
+      "ok": true,
+      "detail": "39b9ecd5-b84"
+    },
+    {
+      "name": "创作台是 #cards 内的普通 article 节点",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "DOM 无 #deskLayer/#deskHost",
+      "ok": true,
+      "detail": "{\"parent\":\"cards\",\"inWorld\":true,\"position\":\"absolute\",\"deskLayer\":0,\"deskHost\":0,\"anyDeskHostId\":0,\"dataDeskHost\":1,\"articleCount\":1}"
+    },
+    {
+      "name": "创作台可调整大小",
+      "ok": true,
+      "detail": "{\"sizeBefore\":{\"w\":1080,\"h\":425},\"sizeAfter\":{\"w\":1187,\"h\":505},\"grip\":{\"x\":1391.9200439453125,\"y\":752.97998046875,\"inView\":true,\"rect\":{\"x\":1380.1600341796875,\"y\":741.219970703125,\"width\":23.52001953125,\"height\":23.52001953125,\"top\":741.219970703125,\"right\":1403.6800537109375,\"bottom\":764.739990234375,\"left\":1380.1600341796875}}}"
+    },
+    {
+      "name": "创作台可拖动（位置变化并写回存档）",
+      "ok": true,
+      "detail": "{\"before\":{\"left\":\"40px\",\"top\":\"96px\"},\"afterDrag\":{\"left\":\"173.929px\",\"top\":\"158.5px\"}}"
+    },
+    {
+      "name": "创作台随画布平移",
+      "ok": true,
+      "detail": "{\"panDx\":-150.00001525878906,\"panDy\":-75,\"transform\":\"translate(0.4px, 51.48px) scale(1.12)\"}"
+    },
+    {
+      "name": "创作台随画布缩放（屏幕宽度 ≈ 节点宽 × 比例）",
+      "ok": true,
+      "detail": "{\"scale\":1.55949,\"w\":1851.1121826171875,\"styleW\":1187}"
+    },
+    {
+      "name": "创作台可被平移出视口且顶部无残留叠层",
+      "ok": true,
+      "detail": "{\"offscreen\":true,\"deskRect\":{\"x\":-1462.9609375,\"y\":-705.2239990234375,\"w\":1337.4287109375,\"h\":568.9986572265625},\"view\":{\"x\":0,\"y\":56,\"w\":1600,\"h\":944},\"floating\":[],\"atTop\":[{\"id\":\"\",\"cls\":\"\",\"tag\":\"HEADER\"},{\"id\":\"view\",\"cls\":\"\",\"tag\":\"MAIN\"},{\"id\":\"\",\"cls\":\"\",\"tag\":\"HTML\"}],\"deskLayer\":0,\"deskHost\":0}"
+    },
+    {
+      "name": "刷新后节点位置与大小不变",
+      "ok": true,
+      "detail": "{\"beforeReload\":{\"left\":\"569.301px\",\"top\":\"612.241px\",\"w\":1187,\"h\":505},\"afterReload\":{\"left\":\"569.301px\",\"top\":\"612.241px\",\"w\":1187,\"h\":505},\"nodeBefore\":{\"x\":569.3005267268605,\"y\":612.2411912570624,\"width\":1187,\"height\":505},\"nodeAfter\":{\"x\":569.3005267268605,\"y\":612.2411912570624,\"width\":1187,\"height\":505}}"
+    }
+  ],
+  "measurements": {
+    "structure": {
+      "parent": "cards",
+      "inWorld": true,
+      "position": "absolute",
+      "deskLayer": 0,
+      "deskHost": 0,
+      "anyDeskHostId": 0,
+      "dataDeskHost": 1,
+      "articleCount": 1
+    },
+    "before": {
+      "left": "40px",
+      "top": "96px",
+      "w": 1080,
+      "h": 425,
+      "rect": {
+        "x": 195.1999969482422,
+        "y": 290,
+        "w": 1209.60009765625,
+        "h": 475.8599853515625
+      },
+      "transform": "translate(150.4px, 126.48px) scale(1.12)"
+    },
+    "resize": {
+      "sizeBefore": {
+        "w": 1080,
+        "h": 425
+      },
+      "sizeAfter": {
+        "w": 1187,
+        "h": 505
+      },
+      "grip": {
+        "x": 1391.9200439453125,
+        "y": 752.97998046875,
+        "inView": true,
+        "rect": {
+          "x": 1380.1600341796875,
+          "y": 741.219970703125,
+          "width": 23.52001953125,
+          "height": 23.52001953125,
+          "top": 741.219970703125,
+          "right": 1403.6800537109375,
+          "bottom": 764.739990234375,
+          "left": 1380.1600341796875
+        }
+      }
+    },
+    "offscreen": {
+      "panned": 5,
+      "offscreen": true,
+      "deskRect": {
+        "x": -1462.9609375,
+        "y": -705.2239990234375,
+        "w": 1337.4287109375,
+        "h": 568.9986572265625
+      },
+      "view": {
+        "x": 0,
+        "y": 56,
+        "w": 1600,
+        "h": 944
+      },
+      "floating": [],
+      "atTop": [
+        {
+          "id": "",
+          "cls": "",
+          "tag": "HEADER"
+        },
+        {
+          "id": "view",
+          "cls": "",
+          "tag": "MAIN"
+        },
+        {
+          "id": "",
+          "cls": "",
+          "tag": "HTML"
+        }
+      ],
+      "deskLayer": 0,
+      "deskHost": 0
+    },
+    "reload": {
+      "beforeReload": {
+        "left": "569.301px",
+        "top": "612.241px",
+        "w": 1187,
+        "h": 505
+      },
+      "afterReload": {
+        "left": "569.301px",
+        "top": "612.241px",
+        "w": 1187,
+        "h": 505
+      },
+      "nodeBefore": {
+        "x": 569.3005267268605,
+        "y": 612.2411912570624,
+        "width": 1187,
+        "height": 505
+      },
+      "nodeAfter": {
+        "x": 569.3005267268605,
+        "y": 612.2411912570624,
+        "width": 1187,
+        "height": 505
+      }
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "errors": [],
+    "failed": [],
+    "non200": [
+      {
+        "url": "http://127.0.0.1:18790/tools/config",
+        "status": 404
+      },
+      {
+        "url": "http://127.0.0.1:18790/tools/config",
+        "status": 404
+      }
+    ],
+    "css": [
+      {
+        "url": "http://127.0.0.1:18790/styles/style.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/skins.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/shell-ui.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/inspector.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/setup-ui.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/nodes.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/studio-desk.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/liquid.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/style.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/skins.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/nodes.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/setup-ui.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/inspector.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/shell-ui.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/liquid.css",
+        "status": 200
+      },
+      {
+        "url": "http://127.0.0.1:18790/styles/studio-desk.css",
+        "status": 200
+      }
+    ]
+  },
+  "video": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/t1_desk_node.webm",
+  "pass": true
+}

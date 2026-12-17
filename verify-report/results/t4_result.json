@@ -1,0 +1,117 @@
+{
+  "item": "T4 视频节点职责（无提示词/上传/素材库/扩写结构入口，只读来源）",
+  "checks": [
+    {
+      "name": "分镜卡可生成分镜集合节点（无需 AI，读已有 MD）",
+      "ok": true,
+      "detail": "[\"desk-split|批量：生成分镜集合\"]"
+    },
+    {
+      "name": "生成视频节点：一镜一个，带只读来源字段",
+      "ok": true,
+      "detail": "[{\"id\":\"5b2f2c87-302\",\"sbKey\":\"S1\",\"sbSource\":\"b0a461be-163\",\"owner\":\"fx-1\",\"links\":[],\"p\":{\"aspect\":\"16:9\",\"mp\":\"0.5\",\"seconds\":4,\"video_submode\":\"standard\",\"prompt\":\"林默站在雨里\"},\"shot\":\"镜头 1\"},{\"id\":\"0c8f2730-f02\",\"sbKey\":\"S2\",\"sbSource\":\"b0a461be-163\",\"owner\":\"fx-1\",\"links\":[],\"p\":{\"aspect\":\"16:9\",\"mp\":\"0.5\",\"seconds\":5,\"video_submode\":\"standard\",\"prompt\":\"林默转身离开\"},\"shot\":\"镜头 2\"}]"
+    },
+    {
+      "name": "视频节点无提示词 textarea",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "视频节点无文件选择/素材上传/素材库入口",
+      "ok": true,
+      "detail": "{\"fileInput\":0,\"libEntry\":0,\"expandBtns\":[]}"
+    },
+    {
+      "name": "视频节点无扩写/结构按钮",
+      "ok": true,
+      "detail": "0"
+    },
+    {
+      "name": "视频节点只读显示「来自镜头 N」",
+      "ok": true,
+      "detail": "\"来自镜头 2 · 5 秒 · 16:9\""
+    },
+    {
+      "name": "视频节点只读显示「参考 N · 缺 N」",
+      "ok": true,
+      "detail": "\"参考 0缺 2：林默、雨伞（可选）\""
+    },
+    {
+      "name": "视频节点有输入/输出端口（只能靠连线接提示词与素材）",
+      "ok": true,
+      "detail": "{\"in\":1,\"out\":1}"
+    },
+    {
+      "name": "手动新建的视频节点同样无提示词/上传输入且保留端口",
+      "ok": true,
+      "detail": "{\"id\":\"36977988-7f9\",\"textarea\":0,\"fileInput\":0,\"ports\":2,\"text\":\"Tela 视频（文生 / 单图）可接 1 图 · 0 视频 · 0 音频参考GENERATE · standard细节生成结果将在这里显示画幅16:99:161:14:33:4像素0.5 MP（约 0.9K · ≈928 × 544）0.38 MP（约 0.8K · ≈832 × 448）0.5 MP（约 0.9K ·\"}"
+    }
+  ],
+  "measurements": {
+    "moreMenu": [
+      "desk-split|批量：生成分镜集合"
+    ],
+    "created": [
+      {
+        "id": "5b2f2c87-302",
+        "sbKey": "S1",
+        "sbSource": "b0a461be-163",
+        "owner": "fx-1",
+        "links": [],
+        "p": {
+          "aspect": "16:9",
+          "mp": "0.5",
+          "seconds": 4,
+          "video_submode": "standard",
+          "prompt": "林默站在雨里"
+        },
+        "shot": "镜头 1"
+      },
+      {
+        "id": "0c8f2730-f02",
+        "sbKey": "S2",
+        "sbSource": "b0a461be-163",
+        "owner": "fx-1",
+        "links": [],
+        "p": {
+          "aspect": "16:9",
+          "mp": "0.5",
+          "seconds": 5,
+          "video_submode": "standard",
+          "prompt": "林默转身离开"
+        },
+        "shot": "镜头 2"
+      }
+    ],
+    "videoDom": {
+      "textarea": 0,
+      "fileInput": 0,
+      "libEntry": 0,
+      "writeBtns": 0,
+      "expandBtns": [],
+      "source": "来自镜头 2 · 5 秒 · 16:9",
+      "material": "参考 0缺 2：林默、雨伞（可选）",
+      "portsIn": 1,
+      "portsOut": 1,
+      "selects": 2,
+      "textareaAll": 0,
+      "text": "镜头 2可接 1 图 · 0 视频 · 0 音频参考GENERATE · standard细节来自镜头 2 · 5 秒 · 16:9生成结果将在这里显示画幅16:99:161:14:33:4像素0.5 MP（约 0.9K · ≈928 × 544）0.38 MP（约 0.8K · ≈832 × 448）0.5 MP（约 0.9K · ≈928 × 544）0.98 MP（约 1.3K · ≈1312 × 736）1.5 MP（约 1.6K · ≈1632 × 928）2 MP（约 1.9K · ≈1888 × 10"
+    },
+    "manual": {
+      "id": "36977988-7f9",
+      "textarea": 0,
+      "fileInput": 0,
+      "ports": 2,
+      "text": "Tela 视频（文生 / 单图）可接 1 图 · 0 视频 · 0 音频参考GENERATE · standard细节生成结果将在这里显示画幅16:99:161:14:33:4像素0.5 MP（约 0.9K · ≈928 × 544）0.38 MP（约 0.8K · ≈832 × 448）0.5 MP（约 0.9K ·"
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "errors": [],
+    "failed": []
+  },
+  "video": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/t4_video_role.webm",
+  "pass": true
+}
