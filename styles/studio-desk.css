@@ -1603,7 +1603,7 @@ aside.overview .ovGapBtn.ovBindBtn {
 /* 有卡片在画布上：台面收成较矮的管理条，画布留出可见空间。 */
 .deskLayer.hasCanvasCards .deskPanelFrame {
   width: min(1040px, 100%);
-  max-height: min(56vh, 560px);
+  max-height: min(64vh, 620px);
 }
 .deskLayer.deskDropHot .deskPanelFrame {
   outline: 2px dashed var(--key);

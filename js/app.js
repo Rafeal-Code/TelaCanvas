@@ -8636,7 +8636,7 @@ document.addEventListener("click", (e) => {
         const frame = $(".deskPanelFrame")?.getBoundingClientRect();
         const anchorX = Math.max(24, (frame?.left || bounds.left + 80) - bounds.left + 8);
         const frameTop = (frame?.top || bounds.top + 18) - bounds.top;
-        const frameHeight = Math.min(frame?.height || 0, bounds.height * 0.6);
+        const frameHeight = Math.min(frame?.height || 0, bounds.height * 0.68);
         const anchorY = Math.min(Math.max(120, frameTop + frameHeight + 14), bounds.height - 160);
         const center = boardPoint({ x: anchorX, y: anchorY });
         // 先尝试同一行的右侧空位，让多张移出的卡片并排而不是纵向堆到屏幕外。
