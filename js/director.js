@@ -790,7 +790,7 @@ export function createShotVideoNodes(board, storyNode, getNode, idGen, setNode =
  * After a material node produces a file, refresh every material-aware video
  * node of the same storyboard. Existing takes are only flagged, never relinked.
  */
-export function backfillMaterialNode(board, storyNode, materialNode) {
+export function backfillMaterialNode(board, storyNode, materialNode, { rowTargets = false } = {}) {
   const result = { updated: 0, stale: 0 };
   if (!storyNode || !materialNode?.materialKey || !materialNode.path) return result;
   const shots = new Map(
@@ -799,9 +799,24 @@ export function backfillMaterialNode(board, storyNode, materialNode) {
   if (!shots.size) return result;
   const cards = (Array.isArray(storyNode.assets) ? storyNode.assets : []).map(normalizeAssetCard);
   const index = buildMaterialIndex(board.nodes);
+  const rowSourceIds = rowTargets
+    ? new Set(
+        board.nodes
+          .filter(
+            (node) =>
+              node?.k === "text" &&
+              node.owner === storyNode.id &&
+              node.createdBy === "storyboard" &&
+              node.sbFrom === "row",
+          )
+          .map((node) => node.id),
+      )
+    : new Set();
   for (const video of board.nodes) {
-    if (video.k !== "video" || video.owner !== storyNode.id || !video.sbKey) continue;
-    if (video.sbFrom !== "batch" && !Array.isArray(video.materialRefs)) continue;
+    if (video.k !== "video" || !video.sbKey) continue;
+    const viaRow = rowSourceIds.has(video.sbSource);
+    if (video.owner !== storyNode.id && !viaRow) continue;
+    if (video.sbFrom !== "batch" && !Array.isArray(video.materialRefs) && !viaRow) continue;
     const shot = shots.get(video.sbKey);
     if (!shot) continue;
     if (video.completed || video.path || video.url) {

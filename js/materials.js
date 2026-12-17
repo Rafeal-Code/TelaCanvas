@@ -201,9 +201,14 @@ const USAGE_KINDS = {
   首帧: ["image"],
   尾帧: ["image"],
   风格: ["image"],
-  模型预览: ["image"],
+  // 3D 只接已有资产：.blend/.glb 可满足「模型」声明；绝不在这里生成建模。
+  模型预览: ["image", "model"],
   音频: ["audio"],
 };
+
+export function materialUsageKinds(usage) {
+  return USAGE_KINDS[usage] || ["image", "video"];
+}
 
 const KIND_LABELS = { image: "图像", video: "视频", audio: "音频", model: "建模" };
 
@@ -312,26 +317,25 @@ export function resolveShotMaterials(shot, { cards = [], index = [], limit = MAT
       .map((name) => normalizeText(name))
       .filter(Boolean);
     const keys = new Set([use.key, card?.key].filter(Boolean));
+    const matched = index.filter(
+      (entry) =>
+        (entry.key && keys.has(entry.key)) ||
+        names.some((wanted) =>
+          [entry.name, ...(entry.aliases || [])].some(
+            (value) => normalizeText(value) === wanted,
+          ),
+        ),
+    );
+    // 用户明确绑定后的 assetKey 优先于同名/别名匹配：解决“多个同名素材请手动指定”。
+    const keyed = matched.filter((entry) => entry.key && keys.has(entry.key));
     const candidates = [
-      ...new Map(
-        index
-          .filter(
-            (entry) =>
-              (entry.key && keys.has(entry.key)) ||
-              names.some((wanted) =>
-                [entry.name, ...(entry.aliases || [])].some(
-                  (value) => normalizeText(value) === wanted,
-                ),
-              ),
-          )
-          .map((entry) => [entry.assetId, entry]),
-      ).values(),
+      ...new Map((keyed.length ? keyed : matched).map((entry) => [entry.assetId, entry])).values(),
     ];
     if (!candidates.length) {
       missing.push({ ...base, reason: "未找到可用素材" });
       continue;
     }
-    const allowed = USAGE_KINDS[base.usage] || ["image", "video"];
+    const allowed = materialUsageKinds(base.usage);
     const compatible = candidates.filter((entry) => allowed.includes(entry.kind));
     if (!compatible.length) {
       const kind = KIND_LABELS[candidates[0].kind] || candidates[0].kind;

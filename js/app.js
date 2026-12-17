@@ -122,6 +122,7 @@ import {
   keepSummaryOf,
   leaseLabel,
   materialUsesOf,
+  materialUsageKinds,
   normalizeAssetCard,
   parseMaterials,
   resolveShotMaterials,
@@ -141,6 +142,7 @@ import {
   ensureReferenceNode,
   libraryMaterialEntry,
   materialGaps,
+  materialNodeOf,
   mergeMaterialIndex,
   tempMaterialEntry,
 } from "./material-gaps.js";
@@ -1283,6 +1285,242 @@ function overviewShotState(story, shot, rowNode, materialsIndex) {
   return { badges, result, resultTone, missing };
 }
 
+function overviewGapPending(gap) {
+  const node = gap?.nodeId ? get(gap.nodeId) : null;
+  return Boolean(gap?.nodeState === "ready" && node?.materialPending);
+}
+
+function overviewGapState(gap) {
+  const pending = overviewGapPending(gap);
+  if (pending) return { label: "结果待确认", tone: "ov-info" };
+  if (gap.nodeState === "running") return { label: "生成中", tone: "ov-info" };
+  if (gap.nodeState === "idle") return { label: "待运行", tone: "ov-muted" };
+  if (gap.nodeState === "failed") return { label: "上次失败 · 保留原素材", tone: "ov-warn" };
+  if (gap.nodeState === "ready") return { label: "已产出", tone: "ov-ok" };
+  if (gap.generate?.kind === "model3d") return { label: "仅接已有 3D", tone: "ov-warn" };
+  return { label: "待补", tone: "ov-warn" };
+}
+
+function overviewKindLabel(kind) {
+  return { image: "图像", video: "视频", audio: "音频", model: "3D", model3d: "建模" }[kind] || kind || "素材";
+}
+
+function overviewGapCandidates(gap, index) {
+  const allowed = new Set(materialUsageKinds(gap.usage));
+  const wanted = normalizeName(gap.name);
+  const rows = [];
+  for (const entry of index) {
+    if (!entry.path || !allowed.has(entry.kind)) continue;
+    const names = [entry.name, ...(entry.aliases || [])].map(normalizeName).filter(Boolean);
+    const exact = Boolean(entry.key && entry.key === gap.key) || names.includes(wanted);
+    const partial =
+      wanted.length >= 2 && names.some((name) => name && (name.includes(wanted) || wanted.includes(name)));
+    if (exact || partial) rows.push({ entry, exact });
+  }
+  return rows
+    .sort((a, b) => Number(b.exact) - Number(a.exact) || String(a.entry.name).localeCompare(String(b.entry.name), "zh"))
+    .slice(0, 3);
+}
+
+function overviewGapActionsHtml(story, gap, index, pending) {
+  const actions = [];
+  const id = `data-node="${esc(story.id)}" data-arg="${esc(gap.key)}"`;
+  if (!pending) {
+    for (const { entry } of overviewGapCandidates(gap, index).slice(0, 2)) {
+      actions.push(
+        `<button type="button" class="ovGapBtn ovBindBtn" data-action="overview-bind-gap" ${id} data-ref="${esc(entry.assetId)}" title="绑定已有${esc(overviewKindLabel(entry.kind))}资产：${esc(entry.path || entry.name)}">绑定已有 · ${esc(entry.name)}</button>`,
+      );
+    }
+  }
+  if (pending) {
+    actions.push(
+      `<button type="button" class="ovGapBtn ovGapPrimary" data-action="overview-apply-gap" ${id}>确认并回填</button>`,
+      `<button type="button" class="ovGapBtn" data-action="jump" data-node="${esc(gap.nodeId)}">定位结果</button>`,
+    );
+  } else if (gap.nodeState === "running") {
+    actions.push(`<span class="ovGapNote">生成中…</span>`);
+  } else if (gap.nodeState === "idle" && gap.nodeId) {
+    actions.push(
+      `<button type="button" class="ovGapBtn ovGapPrimary" data-action="jump" data-node="${esc(gap.nodeId)}">去运行</button>`,
+    );
+  } else if (gap.nodeState === "failed") {
+    if (gap.canGenerate) {
+      actions.push(
+        `<button type="button" class="ovGapBtn ovGapPrimary" data-action="material-gap-gen" ${id}>重建节点</button>`,
+      );
+    } else if (gap.generate?.kind === "model3d") {
+      actions.push(`<span class="ovGapNote">只接已有 3D 资产 · 不建模</span>`);
+    }
+  } else if (gap.canGenerate) {
+    actions.push(
+      `<button type="button" class="ovGapBtn ovGapPrimary" data-action="material-gap-gen" ${id}>搭生成节点</button>`,
+    );
+  } else if (gap.generate?.kind === "model3d") {
+    actions.push(`<span class="ovGapNote">只接已有 3D 资产 · 不建模</span>`);
+  }
+  actions.push(
+    `<button type="button" class="ovGapBtn" data-action="overview-gap-item" ${id} title="定位现有素材项；没有素材项时先补一条，再填生成提示词">${gap.card ? "素材项" : "补素材项"}</button>`,
+  );
+  return actions.join("");
+}
+
+function ensureGapAssetCard(story, gap) {
+  const cards = assetCardList(story);
+  let index = cards.findIndex((card) => card.key === gap.key || card.name === gap.name);
+  if (index >= 0) return { card: cards[index], index, created: false };
+  const card = normalizeAssetCard({
+    key: gap.key,
+    role: gap.role,
+    name: gap.name,
+    aliases: [],
+    brief: "",
+    views: [],
+    requirement: gap.requirement || "必需",
+    generate: null,
+  });
+  cards.push(card);
+  story.assets = cards;
+  markDeskCard(story, "materials");
+  return { card, index: cards.length - 1, created: true };
+}
+
+function locateGapMaterialItem(story, key) {
+  const gap = deskGapList(story).find((item) => item.key === key);
+  if (!gap) {
+    toast("这个素材缺口已补齐，不需要再补素材项");
+    return null;
+  }
+  const hadCard = assetCardList(story).some((card) => card.key === gap.key || card.name === gap.name);
+  const hadNode = Boolean(overviewMaterialsNode(story));
+  let info;
+  if (!hadCard || !hadNode) {
+    snapshot();
+    info = ensureGapAssetCard(story, gap);
+    markDeskCard(story, "materials");
+    ensureDeskCardNode(store.current, story, "materials", uid);
+    save();
+    draw();
+  } else {
+    const cards = assetCardList(story);
+    info = { card: cards.find((card) => card.key === gap.key || card.name === gap.name), index: cards.findIndex((card) => card.key === gap.key || card.name === gap.name), created: false };
+  }
+  const node = overviewMaterialsNode(story);
+  if (!node) {
+    toast("还没有素材卡节点");
+    return null;
+  }
+  jump(node);
+  pulseOverviewTarget(node);
+  if (!hadCard || !hadNode) toast(`已为缺口补上素材项「${gap.name}」· 填好生成提示词后可搭生成节点`);
+  requestAnimationFrame(() => {
+    const cardEl = el(node);
+    const details = cardEl?.querySelector("details.deskMore");
+    if (details instanceof HTMLDetailsElement) details.open = true;
+    const row = [...(cardEl?.querySelectorAll(".deskAssetRow") || [])].find(
+      (item) => item instanceof HTMLElement && item.dataset.assetKey === info.card?.key,
+    );
+    if (row) {
+      row.scrollIntoView({ block: "center", inline: "nearest" });
+      pulseOverviewTarget(row);
+    }
+    const input = cardEl?.querySelector(`input[data-field="generate"][data-idx="${info.index}"]`);
+    if (input instanceof HTMLInputElement) {
+      input.scrollIntoView({ block: "center", inline: "nearest" });
+      input.focus({ preventScroll: true });
+    }
+  });
+  return node;
+}
+
+function bindExistingAssetToGap(story, key, assetId) {
+  const gap = deskGapList(story).find((item) => item.key === key);
+  if (!gap) {
+    toast("这个素材缺口已补齐");
+    return null;
+  }
+  const candidate = materialIndex().find((entry) => entry.assetId === assetId);
+  if (!candidate?.path) {
+    toast("这个已有素材当前不可用，请换一个或补素材项");
+    return null;
+  }
+  snapshot();
+  ensureGapAssetCard(story, gap);
+  markDeskCard(story, "materials");
+  ensureDeskCardNode(store.current, story, "materials", uid);
+  let boundNode = null;
+  if (candidate.nodeId) {
+    const existing = get(candidate.nodeId);
+    if (existing?.path && (!existing.assetKey || existing.assetKey === gap.key)) {
+      existing.assetKey = gap.key;
+      existing.assetName = gap.name;
+      existing.assetRole = gap.role;
+      boundNode = existing;
+    }
+  }
+  if (!boundNode) {
+    const ref = ensureReferenceNode(
+      store.current,
+      { ...candidate, key: gap.key, name: gap.name },
+      uid,
+    );
+    Object.assign(ref, {
+      assetKey: gap.key,
+      assetName: gap.name,
+      assetRole: gap.role,
+    });
+    if (!ref.x && !ref.y) {
+      const spot = freeSpot(120, 120, 320, 240);
+      ref.x = spot.x;
+      ref.y = spot.y;
+    }
+    boundNode = ref;
+  }
+  store.notify("overview-bind-gap");
+  save();
+  draw();
+  toast(`已绑定已有${overviewKindLabel(candidate.kind)}资产「${gap.name}」· 回填镜头 ${gap.shots.join("、")}，不新建生成节点`);
+  return boundNode;
+}
+
+function confirmMaterialResult(story, key) {
+  const node = materialNodeOf(store.current.nodes, story.id, key);
+  if (!node?.path || !node.materialPending) {
+    toast("没有待确认的素材结果");
+    return null;
+  }
+  const gaps = materialGaps(storyShots(story), {
+    cards: assetCardList(story),
+    index: materialIndex(),
+    nodes: store.current.nodes,
+    storyId: story.id,
+  });
+  const gap = gaps.find((item) => item.key === key) || {
+    key,
+    role: node.assetRole || "道具",
+    name: node.assetName || key,
+    requirement: "必需",
+    shots: [],
+  };
+  snapshot();
+  ensureGapAssetCard(story, gap);
+  markDeskCard(story, "materials");
+  ensureDeskCardNode(store.current, story, "materials", uid);
+  delete node.materialPending;
+  delete node.failed;
+  delete node.error;
+  node.assetKey = node.assetKey || gap.key;
+  node.assetName = node.assetName || gap.name;
+  node.assetRole = node.assetRole || gap.role;
+  story.materialApplied = { ...(story.materialApplied || {}), [gap.key]: node.path };
+  const result = backfillMaterialNode(store.current, story, node, { rowTargets: true });
+  store.notify("material-confirm");
+  save();
+  draw();
+  const shotText = gap.shots?.length ? `镜头 ${gap.shots.join("、")}` : "镜头";
+  toast(`已确认并回填${shotText}：${gap.name}${result.updated ? ` · 更新 ${result.updated} 个视频节点` : " · 手动连线后会自动带上参考素材"}`);
+  return node;
+}
+
 function overviewHtml(story) {
   const shots = storyShots(story);
   const cards = assetCardList(story);
@@ -1352,11 +1590,40 @@ function overviewHtml(story) {
   ]
     .filter(Boolean)
     .join("");
+  const gapRows = activeGaps
+    .map((gap) => {
+      const state = overviewGapState(gap);
+      const pending = overviewGapPending(gap);
+      const note = pending
+        ? "结果已产出，确认后才回填镜头"
+        : gap.nodeState === "failed"
+          ? "上次失败不影响原素材引用"
+          : gap.reasons?.[0] || "";
+      return `<div class="ovGapRow" data-gap-key="${esc(gap.key)}">
+        <div class="ovGapTop"><span class="ovMatRole">${esc(gap.role)}</span><b class="ovGapName">${esc(gap.name)}</b><span class="ovPill ${state.tone}">${esc(state.label)}</span></div>
+        <div class="ovGapMeta"><span>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")}</span>${note ? `<span>${esc(note)}</span>` : ""}</div>
+        <div class="ovGapActions">${overviewGapActionsHtml(story, gap, materialsIndex, pending)}</div>
+      </div>`;
+    })
+    .join("");
+  const gapSection = activeGaps.length
+    ? `<section class="ovSection ovGapSection">
+        <div class="ovSectionHead"><span class="ovSectionIcon">${icon("search")}</span><strong>素材缺口</strong><span class="ovCount">${activeGaps.length} 项待处理</span></div>
+        <div class="ovGaps">${gapRows}</div>
+        <p class="ovGapHint">先看有没有可绑定的已有资产；确实需要新素材，才为该缺口搭提示词与生成节点，仍由你手动运行、确认后回填。</p>
+      </section>`
+    : "";
+  const storyNotice = story.deskBusy
+    ? `<div class="ovNotice ovInfo" role="status"><span>AI 正在写，完成后可在下方剧本/分镜与素材区定位。</span><button type="button" data-action="overview-locate-story" data-node="${esc(story.id)}">定位创作台</button></div>`
+    : story.deskError
+      ? `<div class="ovNotice ovWarn" role="status"><span>AI 生成未完成：${esc(story.deskError)}</span><button type="button" data-action="overview-locate-story" data-node="${esc(story.id)}">定位创作台</button></div>`
+      : "";
   return `<div class="ovProject">
       <div class="ovProjectName">${esc(store.current.title || "未命名项目")}</div>
       <div class="ovStats"><span>${shots.length} 镜</span><span>${total} 秒</span>${activeGaps.length ? `<span class="ovStatWarn">缺 ${activeGaps.length} 项素材${requiredGaps ? ` · ${requiredGaps} 必需` : ""}</span>` : `<span class="ovStatOk">素材齐</span>`}</div>
     </div>
-    <div class="ovHint">只读导航 · 点击定位已有节点或表行，不新建节点</div>
+    <div class="ovHint">导航与缺口入口 · 定位已有节点或表行不新建 · 运行与回填由你确认</div>
+    ${storyNotice}
     <section class="ovSection">
       <div class="ovSectionHead"><span class="ovSectionIcon">${icon("notebook-pen")}</span><strong>剧本</strong><span class="ovCount">${esc(scriptSourceLabel)}${story.scriptMode === "edit" ? " · 编辑中" : ""}</span><div class="sp"></div>${scriptCard ? `<button type="button" data-action="overview-locate-script" data-node="${esc(story.id)}">定位剧本卡</button>` : ""}</div>
       <p class="ovPreview">${esc(scriptLine)}</p>
@@ -1365,6 +1632,7 @@ function overviewHtml(story) {
       <div class="ovSectionHead"><span class="ovSectionIcon">${icon("table")}</span><strong>分镜</strong><span class="ovCount">${shots.length} 行</span><div class="sp"></div>${boardCard ? `<button type="button" data-action="overview-locate-storyboard" data-node="${esc(story.id)}">定位分镜表</button>` : ""}</div>
       ${shots.length ? `<div class="ovShots" role="list">${shotRows}</div>` : `<div class="ovEmpty">还没有分镜。可以到分镜卡手动写，或让 AI 写。</div>`}
     </section>
+    ${gapSection}
     <section class="ovSection">
       <div class="ovSectionHead"><span class="ovSectionIcon">${icon("image")}</span><strong>素材</strong><span class="ovCount">${cards.length + (story.textFiles?.length || 0)} 项</span><div class="sp"></div>${materialCard ? `<button type="button" data-action="overview-locate-materials" data-node="${esc(story.id)}">定位素材卡</button>` : ""}</div>
       ${materialSections || `<div class="ovEmpty">还没有素材卡。可以从素材接口加入，或在分镜缺口里补齐。</div>`}
@@ -2728,7 +2996,10 @@ function assetCardList(n) {
 const externalMaterial = { key: "", entries: [], loading: false, at: 0 };
 
 function materialIndex() {
-  return mergeMaterialIndex(buildMaterialIndex(store.current.nodes), externalMaterial.entries || []);
+  const nodes = store.current.nodes.filter(
+    (node) => !(node.materialKey && node.materialPending),
+  );
+  return mergeMaterialIndex(buildMaterialIndex(nodes), externalMaterial.entries || []);
 }
 
 // Names worth searching: declaration names plus card names and aliases.
@@ -2877,6 +3148,7 @@ function materialGapSectionHtml(n, gaps) {
         : "图片";
   const rows = gaps
     .map((gap) => {
+      const pending = overviewGapPending(gap);
       const state = {
         missing: "",
         idle: "节点待运行",
@@ -2885,7 +3157,9 @@ function materialGapSectionHtml(n, gaps) {
         ready: "已产出",
       }[gap.nodeState];
       const action =
-        gap.generate?.kind === "model3d"
+        pending
+          ? `<button data-action="material-gap-confirm" data-node="${n.id}" data-arg="${esc(gap.key)}">确认并回填</button>`
+          : gap.generate?.kind === "model3d"
           ? '<span class="gapState">建模由建模负责人处理，暂不支持自动生成</span>'
           : gap.nodeState === "running"
             ? '<span class="gapState">生成中…</span>'
@@ -2894,7 +3168,7 @@ function materialGapSectionHtml(n, gaps) {
               : gap.nodeId
                 ? `<button data-action="jump" data-node="${gap.nodeId}">定位节点</button>`
                 : `<span class="gapState">${gap.generate?.prompt ? "已产出" : "缺生成提示词"}</span>`;
-      return `<li><div><b>${esc(gap.role)}·${esc(gap.name)}</b><small>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")} · ${esc(state || gap.reasons[0] || "")}</small></div>${action}</li>`;
+      return `<li><div><b>${esc(gap.role)}·${esc(gap.name)}</b><small>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")} · ${esc(pending ? "结果待确认" : state || gap.reasons[0] || "")}</small></div>${action}</li>`;
     })
     .join("");
   return `<section class="materialGaps"><div class="prepHeading"><strong>待生成素材 · ${gaps.length}</strong><div class="sp"></div><button data-action="material-gap-all" data-node="${n.id}">全部建节点</button></div>
@@ -3335,7 +3609,10 @@ function deskGapBranchHtml(story, gaps) {
   const rows = gaps
     .map((gap) => {
       const isSkipped = Boolean(skipped[gap.key]);
-      const state = gap.nodeState === "ready"
+      const pending = overviewGapPending(gap);
+      const state = pending
+        ? "结果待确认"
+        : gap.nodeState === "ready"
         ? "已产出"
         : isSkipped
           ? "已跳过"
@@ -3350,6 +3627,8 @@ function deskGapBranchHtml(story, gaps) {
                   : "待补";
       const gen = isSkipped
         ? ""
+        : pending
+          ? `<button data-action="material-gap-confirm" data-node="${story.id}" data-arg="${esc(gap.key)}">确认回填</button><button data-action="jump" data-node="${gap.nodeId}">定位结果</button>`
         : gap.nodeState === "ready" || (gap.nodeState === "idle" && gap.nodeId)
           ? `<button data-action="jump" data-node="${gap.nodeId}">${gap.nodeState === "ready" ? "定位" : "去运行"}</button>`
           : gap.nodeState === "running"
@@ -3368,9 +3647,12 @@ function deskGapBranchHtml(story, gaps) {
       const upload = isSkipped
         ? ""
         : `<button data-action="desk-gap-upload" data-node="${story.id}" data-arg="${esc(gap.key)}">上传</button>`;
+      const item = isSkipped
+        ? ""
+        : `<button data-action="desk-gap-item" data-node="${story.id}" data-arg="${esc(gap.key)}">${gap.card ? "素材项" : "补素材项"}</button>`;
       return `<div class="deskGapRow${isSkipped ? " skipped" : ""}" data-gap-key="${esc(gap.key)}">
         <div class="deskGapInfo"><b>${esc(gap.role)}·${esc(gap.name)}</b><small>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")} · ${esc(state)}</small></div>
-        <div class="deskGapActions">${gen}${lib}${upload}${skip}</div>
+        <div class="deskGapActions">${gen}${item}${lib}${upload}${skip}</div>
       </div>`;
     })
     .join("");
@@ -5111,6 +5393,22 @@ const jobs = createJobController({
     const story = node?.owner
       ? board.nodes.find((item) => item.id === node.owner && item.k === "story")
       : null;
+    if (story && node?.materialKey) {
+      // 素材结果先停在待确认：成功产出不能静默改掉镜头已有的素材引用；
+      // 失败/取消没有新路径时，旧引用原样保留。确认在总览里显式完成。
+      if (node.path && !node.failed) {
+        node.materialPending = true;
+        if (board === store.current) {
+          draw();
+          save();
+          toast("素材结果已产出 · 在项目总览确认后回填本镜");
+        }
+      } else if (board === store.current) {
+        draw();
+        save();
+      }
+      return;
+    }
     const result = story && node.materialKey ? backfillMaterialNode(board, story, node) : null;
     if (result && board === store.current && (result.updated || result.stale)) {
       draw();
@@ -7318,6 +7616,21 @@ function locateRowShotNode(story, index) {
 // connection changes, mirror the bound shot's media facts onto its video target
 // (and stop following when the last row node is disconnected). No generation is
 // started here.
+function syncRowShotMaterials(story, shot, target) {
+  if (!story || !shot || !target) return;
+  const resolved = resolveShotMaterials(shot, {
+    cards: assetCardList(story),
+    index: materialIndex(),
+  });
+  const refs = resolved.refs.filter((ref) => ref.nodeId);
+  const autoIds = new Set((target.materialRefs || []).map((ref) => ref.nodeId).filter(Boolean));
+  const manual = (target.links || []).filter((id) => !autoIds.has(id));
+  target.links = [...new Set([...manual, ...refs.map((ref) => ref.nodeId)])];
+  target.materialRefs = refs;
+  target.materialMissing = resolved.missing;
+  delete target.materialStale;
+}
+
 function syncRowShotTarget(target) {
   if (!target || (target.k !== "video" && target.k !== "mie")) return false;
   const board = store.current;
@@ -7325,7 +7638,9 @@ function syncRowShotTarget(target) {
   if (source) {
     const story = get(source.owner);
     const shot = story ? storyShots(story).find((item) => item.key === source.sbKey) : null;
-    return story && shot ? bindRowShotTarget(source, story, shot, target) : false;
+    if (!story || !shot || !bindRowShotTarget(source, story, shot, target)) return false;
+    syncRowShotMaterials(story, shot, target);
+    return true;
   }
   if (target.sbSource && isRowShotNode(get(target.sbSource))) {
     delete target.sbSource;
@@ -7683,6 +7998,13 @@ document.addEventListener("click", (e) => {
       pulseOverviewTarget(card);
       return;
     }
+    case "overview-locate-story": {
+      const story = get(nodeId);
+      if (!story) return;
+      jump(story);
+      pulseOverviewTarget(story);
+      return;
+    }
     case "overview-locate-storyboard": {
       const story = get(nodeId);
       if (story) locateOverviewStoryboard(story);
@@ -7704,6 +8026,21 @@ document.addEventListener("click", (e) => {
       if (!card) return toast("还没有素材卡节点");
       jump(card);
       pulseOverviewTarget(card);
+      return;
+    }
+    case "overview-gap-item": {
+      const story = get(nodeId);
+      if (story) locateGapMaterialItem(story, arg);
+      return;
+    }
+    case "overview-bind-gap": {
+      const story = get(nodeId);
+      if (story) bindExistingAssetToGap(story, arg, ref);
+      return;
+    }
+    case "overview-apply-gap": {
+      const story = get(nodeId);
+      if (story) confirmMaterialResult(story, arg);
       return;
     }
     case "open-lib": return openLib();
@@ -8008,6 +8345,11 @@ document.addEventListener("click", (e) => {
       const story = get(nodeId);
       const gap = story ? deskGapByKey(story, arg) : null;
       if (gap) connectGapFromLibrary(story, gap);
+      return;
+    }
+    case "desk-gap-item": {
+      const story = get(nodeId);
+      if (story) locateGapMaterialItem(story, arg);
       return;
     }
     case "desk-gap-upload": {
@@ -8340,6 +8682,11 @@ document.addEventListener("click", (e) => {
       return generateMaterials(nodeId, arg || "", false);
     case "material-gap-all":
       return generateMaterials(nodeId, "", true);
+    case "material-gap-confirm": {
+      const story = get(nodeId);
+      if (story) confirmMaterialResult(story, arg);
+      return;
+    }
     case "set-video-batch": {
       const set = get(nodeId);
       const story = get(set?.owner);
@@ -8900,6 +9247,7 @@ document.addEventListener("input", (e) => {
         n[prop] = target.value;
         refreshStoryboardTables(n);
         syncStoryboardEdits(n, before);
+        syncOverviewButton(n);
         save();
         return;
       }
