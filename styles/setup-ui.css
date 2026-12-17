@@ -345,12 +345,19 @@
   }
 }
 @media (min-width: 360px) and (max-width: 480px) {
-  /* 字号调到 22px 时「Tela Studio」会换行，把页签撑高导致弹窗框跳动；
-     给该页签多一点列宽并禁止换行，四个页签始终同一行。 */
-  #preferences .prefTabs { grid-template-columns: 0.62fr 1.15fr 1.32fr 1fr; }
+  /* 窄窗大字号：页签按文字自身宽度排列，收紧字号与左右内边距，
+     四个页签在同一行完整显示且互不挤压；更窄时仍可横向滚动。 */
+  #preferences .prefTabs {
+    grid-template-columns: repeat(4, max-content);
+    justify-content: space-between;
+    overflow-x: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+  }
   #preferences .prefTabs button {
-    font-size: var(--text-sm);
+    font-size: min(var(--text-sm), 16px);
     white-space: nowrap;
+    padding-inline: 2px;
   }
 }
 @media (max-width: 480px) {

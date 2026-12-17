@@ -4371,8 +4371,14 @@ function clampDeskCardToView(card) {
   const top = 70;
   const bottom = 70;
   const scroller = $("#view");
-  const sx = scroller?.scrollLeft || 0;
-  const sy = scroller?.scrollTop || 0;
+  // 画布不靠滚动定位：点击深处按钮时浏览器会把 #view 滚出偏移，
+  // 直接归零，落位计算与最终渲染才用同一套坐标。
+  if (scroller) {
+    scroller.scrollLeft = 0;
+    scroller.scrollTop = 0;
+  }
+  const sx = 0;
+  const sy = 0;
   const viewBox = () => ({
     left: (side + sx - board.x) / z,
     right: (innerWidth - side + sx - board.x) / z,
@@ -4413,56 +4419,18 @@ function clampDeskCardToView(card) {
       };
     })
     .filter(Boolean);
+  // 落位时为卡片之间留出间隙，避免两张卡贴边让连线完全被盖住。
+  const air = 16;
   const hits = (rect, px, py) =>
-    px < rect.x + rect.w && px + width > rect.x && py < rect.y + rect.h && py + height > rect.y;
+    px < rect.x + rect.w + air && px + width + air > rect.x &&
+    py < rect.y + rect.h + air && py + height + air > rect.y;
   const clear = (px, py) =>
     !(desk && hits(desk, px, py)) && !solid.some((rect) => hits(rect, px, py));
   const inView = (px, py) =>
     px >= v.left - 0.5 && px + width <= v.right + 0.5 &&
     py >= v.top - 0.5 && py + height <= v.bottom + 0.5;
 
-  const keep = { key: "", x: clampX(card.x), y: clampY(card.y) };
-  let spot = null;
-  if (clear(keep.x, keep.y)) spot = keep;
-  if (!spot) {
-    const gap = 24;
-    const step = 24;
-    const spots = [];
-    if (desk) {
-      // 台面左右两列从上往下扫空槽；台面上下两行从左往右扫，先找整卡在视口内的。
-      const start = Math.max(v.top, desk.y);
-      const end = Math.max(start, v.bottom - height);
-      for (const column of [
-        { key: "创作台右侧", x: desk.x + desk.w + gap },
-        { key: "创作台左侧", x: desk.x - width - gap },
-      ]) {
-        for (let y = start; y <= end + 0.5; y += step) spots.push({ key: column.key, x: column.x, y });
-      }
-      for (let x = Math.max(v.left, desk.x); x + width <= v.right + 0.5; x += step) {
-        spots.push({ key: "创作台下方", x, y: desk.y + desk.h + gap });
-        spots.push({ key: "创作台上方", x, y: desk.y - height - gap });
-      }
-    }
-    spot =
-      spots.find((item) => inView(item.x, item.y) && clear(item.x, item.y)) ||
-      spots.find((item) => clear(item.x, item.y)) ||
-      null;
-  }
-  let landing = "";
-  if (!spot) {
-    // 台面周围没有空位：顺着台面右列/下方继续排，再用平移把新卡与已移出的卡一起带进视口。
-    const fallback = [
-      { key: "创作台右侧", x: desk ? desk.x + desk.w + 24 : v.left, y: Math.max(v.top, desk?.y ?? v.top) },
-      { key: "创作台下方", x: desk ? clampX(desk.x) : v.left, y: desk ? desk.y + desk.h + 24 : v.top },
-      { key: "", x: keep.x, y: keep.y },
-    ];
-    spot = fallback.find((item) => clear(item.x, item.y)) || { key: "", x: v.left, y: v.top };
-    landing = spot.key ? `${spot.key}（已平移画布）` : "已平移画布";
-  } else if (spot.key) {
-    landing = spot.key;
-  }
-
-  // 平移时把这张卡和已经移出的同台卡片一起框进视口，避免后放的卡把先放的卡挤出屏幕。
+  // 已移出的同台卡片：落位与平移都以整组为准，不能只夹当前卡。
   const moved = store.current.nodes
     .filter((node) => node.id !== card.id && isDeskCardNode(node) && deskPlacementOf(node) === "canvas" && node.owner === card.owner)
     .map((node) => {
@@ -4472,35 +4440,82 @@ function clampDeskCardToView(card) {
         : null;
     })
     .filter(Boolean);
-  const group = [...moved, { x: spot.x, y: spot.y, w: width, h: height }];
-  const groupBox = {
-    x: Math.min(...group.map((item) => item.x)),
-    y: Math.min(...group.map((item) => item.y)),
-    w: 0,
-    h: 0,
-  };
-  groupBox.w = Math.max(...group.map((item) => item.x + item.w)) - groupBox.x;
-  groupBox.h = Math.max(...group.map((item) => item.y + item.h)) - groupBox.y;
-  const fitBox = (box, lead) => {
-    if (lead.x + lead.w > v.right || lead.x < v.left || box.w > v.right - v.left) {
-      if (lead.x < v.left) board.x = side + sx - lead.x * z;
-      else if (lead.x + lead.w > v.right) board.x = innerWidth - side + sx - (lead.x + lead.w) * z;
-    }
-    if (lead.y + lead.h > v.bottom || lead.y < v.top || box.h > v.bottom - v.top) {
-      if (lead.y < v.top) board.y = top + sy - lead.y * z;
-      else if (lead.y + lead.h > v.bottom) board.y = innerHeight - bottom + sy - (lead.y + lead.h) * z;
-    }
+  const groupOf = (px, py) => {
+    const rects = [...moved, { x: px, y: py, w: width, h: height }];
+    const x0 = Math.min(...rects.map((r) => r.x));
+    const y0 = Math.min(...rects.map((r) => r.y));
+    return {
+      x: x0,
+      y: y0,
+      w: Math.max(...rects.map((r) => r.x + r.w)) - x0,
+      h: Math.max(...rects.map((r) => r.y + r.h)) - y0,
+    };
   };
   const viewW = v.right - v.left;
   const viewH = v.bottom - v.top;
-  const groupFits = groupBox.w <= viewW && groupBox.h <= viewH;
-  fitBox(groupBox, groupFits ? groupBox : { x: spot.x, y: spot.y, w: width, h: height });
+  const groupFits = (box) => box.w <= viewW && box.h <= viewH;
+
+  const keep = { key: "", x: clampX(card.x), y: clampY(card.y) };
+  const spots = [];
+  if (clear(keep.x, keep.y)) spots.push(keep);
+  if (desk) {
+    const gap = 24;
+    const step = 24;
+    // 左右两列从视口顶部往下扫，范围延伸到台面底部之外：先放的卡挡住的槽
+    // 可以继续往下排，再靠平移把整组带进视口。
+    const yStart = Math.max(v.top, desk.y);
+    const yEnd = Math.max(desk.y + desk.h, v.bottom + height);
+    for (const column of [
+      { key: "创作台右侧", x: desk.x + desk.w + gap },
+      { key: "创作台左侧", x: desk.x - width - gap },
+    ]) {
+      for (let y = yStart; y <= yEnd; y += step) spots.push({ key: column.key, x: column.x, y });
+    }
+    const belowY = desk.y + desk.h + gap;
+    const aboveY = desk.y - height - gap;
+    const xStart = Math.min(desk.x, v.left);
+    const xEnd = Math.max(desk.x + desk.w, v.right);
+    for (let x = xStart; x <= xEnd; x += step) {
+      spots.push({ key: "创作台下方", x, y: belowY });
+      spots.push({ key: "创作台上方", x, y: aboveY });
+    }
+  }
+  const valid = spots
+    .filter((item) => clear(item.x, item.y))
+    .map((item) => ({ item, box: groupOf(item.x, item.y) }));
+  // 优先级：视口内且整组放得下 → 整组放得下（平移最少）→ 自动缩放后放得下。
+  const pick =
+    valid.find(({ item, box }) => inView(item.x, item.y) && groupFits(box)) ||
+    valid.find(({ box }) => groupFits(box)) ||
+    valid[0] ||
+    { item: keep, box: groupOf(keep.x, keep.y) };
+  let zoomed = false;
+  if (!groupFits(pick.box)) {
+    const zNext = Math.min(
+      z,
+      (innerWidth - side * 2) / pick.box.w,
+      (innerHeight - top - bottom) / pick.box.h,
+    );
+    if (zNext >= 0.12 && zNext < z - 0.001) {
+      board.z = zNext;
+      zoomed = true;
+      board.x = innerWidth / 2 + sx - (pick.box.x + pick.box.w / 2) * zNext;
+      board.y = top + (innerHeight - top - bottom) / 2 + sy - (pick.box.y + pick.box.h / 2) * zNext;
+    }
+  } else {
+    // 整组放得下时只做最小平移，把先移出的卡也一起留在视口里。
+    if (pick.box.x < v.left) board.x = side + sx - pick.box.x * z;
+    else if (pick.box.x + pick.box.w > v.right) board.x = innerWidth - side + sx - (pick.box.x + pick.box.w) * z;
+    if (pick.box.y < v.top) board.y = top + sy - pick.box.y * z;
+    else if (pick.box.y + pick.box.h > v.bottom) board.y = innerHeight - bottom + sy - (pick.box.y + pick.box.h) * z;
+  }
   v = viewBox();
-  const x = clampX(spot.x);
-  const y = clampY(spot.y);
+  const x = width <= v.right - v.left ? pick.item.x : clampX(pick.item.x);
+  const y = height <= v.bottom - v.top ? pick.item.y : clampY(pick.item.y);
   card.x = x;
   card.y = y;
   card.deskLast = { x: card.x, y: card.y };
+  const landing = pick.item.key ? `${pick.item.key}${zoomed ? "（已自动缩放适配）" : ""}` : zoomed ? "已自动缩放适配" : "";
   return landing;
 }
 
@@ -8907,6 +8922,14 @@ document.addEventListener("click", (e) => {
       }
       save();
       draw();
+      if (arg === "canvas") {
+        // 重绘后浏览器可能因焦点移走再做一次滚动补偿，再归零保证落位与视口一致。
+        const scroller = $("#view");
+        if (scroller) {
+          scroller.scrollLeft = 0;
+          scroller.scrollTop = 0;
+        }
+      }
       toast(arg === "canvas" ? `卡片已移到画布${landing ? " · 落在" + landing : ""} · 仍由创作台管理` : "卡片已收回创作台 · 内容与位置记录保留");
       return;
     }
