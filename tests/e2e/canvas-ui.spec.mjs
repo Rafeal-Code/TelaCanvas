@@ -3365,6 +3365,216 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ok(hint.includes("校验失败") && hint.includes("重试保留"), "刷新后卡片展示原因与重试入口：" + hint);
   }, { nodes: [] });
 
+  // ---------- P1 视觉修正回归（22px 字号 / 素材列 / 确认失败 / 越界写入 / 端口态 / 设置三段 / 拖动条） ----------
+  const DENSE_MD = [
+    "## 镜头 1", "- 时长：5 秒", "- 画幅：16:9", "- 键：S1",
+    "- 素材：场景·站台｜必需｜参考；道具·雨伞｜可选｜参考", "",
+    "空站台全景，冷白顶灯映在湿地面。", "",
+    "## 镜头 2", "- 时长：4 秒", "- 画幅：16:9", "- 键：S2", "- 素材：角色·林默｜必需｜参考", "",
+    "中近景，林默攥紧旧车票。", "",
+    "## 镜头 3", "- 时长：6 秒", "- 画幅：16:9", "- 键：S3", "", "雨落在旧车票上。", "",
+    "## 镜头 4", "- 时长：3 秒", "- 画幅：9:16", "- 键：S4", "", "灯箱熄灭。",
+  ].join("\n");
+  const denseNodes = (extra = []) => [{
+    id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+    script: "雨夜，林默在空站台等车。",
+    md: DENSE_MD,
+    assets: [
+      { key: "loc.站台", role: "场景", name: "站台", requirement: "必需" },
+      { key: "prop.雨伞", role: "道具", name: "雨伞", requirement: "可选" },
+      ...extra,
+    ],
+  }];
+  const styleSize = (page, selector) => page.evaluate((sel) => {
+    const el = document.querySelector(sel);
+    return el ? parseFloat(getComputedStyle(el).fontSize) : null;
+  }, selector);
+  const worldScale = (page) => page.evaluate(() => {
+    const t = getComputedStyle(document.querySelector("#world")).transform;
+    const m = t && t !== "none" ? t.match(/matrix\(([^)]+)\)/) : null;
+    return m ? Number(m[1].split(",")[0]) : 1;
+  });
+
+  await caseRun("22px 界面字号放大分镜正文与卡标题，85% 缩放后仍无 9–11px 表格文字", async (page) => {
+    await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
+    const z = await worldScale(page);
+    const body = await styleSize(page, ".deskShotTable tbody td.c-prompt .shotPromptPreview");
+    const header = await styleSize(page, ".deskShotTable th.c-prompt");
+    const title = await styleSize(page, '#cards [data-desk-type="storyboard"] .deskCardHead strong');
+    const action = await styleSize(page, '#cards [data-desk-type="storyboard"] .deskCardFoot button');
+    ok(body >= 16, `正文实际字号 ${body}px ≥ 16`);
+    ok(header >= 14, `表头实际字号 ${header}px ≥ 14`);
+    ok(title >= 18, `卡标题实际字号 ${title}px ≥ 18`);
+    ok(action >= 13, `次级动作实际字号 ${action}px ≥ 13`);
+    const minTable = await page.evaluate(() => {
+      const els = [...document.querySelectorAll(".deskShotTable th, .deskShotTable td, .deskShotTable input, .deskShotTable select, .deskShotTable button, .deskShotTable .deskMatPill")];
+      return els.map((el) => parseFloat(getComputedStyle(el).fontSize)).reduce((a, b) => Math.min(a, b), 99);
+    });
+    ok(minTable * z > 11, `85% 缩放下表格最小字号 ${(minTable * z).toFixed(2)}px，不落在 9–11px`);
+    eq(await page.evaluate(() => new Set([...document.querySelectorAll(".deskShotTable tbody tr")].map((tr) => Math.round(tr.getBoundingClientRect().height))).size), 1, "22px 下分镜仍一行一镜、行高一致");
+  }, { width: 1600, height: 1000, zoom: 0.85, prefs: { telaSize: "22" }, nodes: denseNodes() });
+
+  await caseRun("16px 时字号保持原密度，不因 22px 规则变松", async (page) => {
+    await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
+    eq(await styleSize(page, ".deskShotTable tbody td.c-prompt .shotPromptPreview"), 13, "16px 正文仍是 13px");
+    eq(await styleSize(page, ".deskShotTable th.c-prompt"), 12, "16px 表头仍是 12px");
+    eq(await styleSize(page, '#cards [data-desk-type="storyboard"] .deskCardHead strong'), 15, "16px 卡标题仍是 15px");
+    const rowHeights = await page.evaluate(() => [...document.querySelectorAll(".deskShotTable tbody tr")].map((tr) => Math.round(tr.getBoundingClientRect().height)));
+    eq(new Set(rowHeights).size, 1, `16px 行高一致 ${rowHeights.join("/")}`);
+    eq(await page.evaluate(() => getComputedStyle(document.querySelector(".deskShotTable")).minWidth), "660px", "16px 表格最小宽仍是 660px");
+  }, { width: 1600, height: 1000, zoom: 0.85, prefs: { telaSize: "16" }, nodes: denseNodes() });
+
+  await caseRun("素材列第一颗 pill 完整、第二项显示 +N 完整提示，单元格不横向溢出", async (page) => {
+    await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
+    const table = await page.evaluate(() => {
+      const cells = [...document.querySelectorAll(".deskShotTable th, .deskShotTable td")];
+      const overflow = cells.filter((el) => el.scrollWidth > el.clientWidth + 1).map((el) => el.className);
+      const cell = document.querySelector(".deskShotTable tbody td.c-materials");
+      const pill = cell.querySelector(".deskMatPill");
+      const more = cell.querySelector(".deskMatMore");
+      const cr = cell.getBoundingClientRect();
+      const pr = pill.getBoundingClientRect();
+      return {
+        overflow,
+        pill: pill.textContent,
+        inside: pr.left >= cr.left - 0.5 && pr.right <= cr.right + 0.5,
+        more: more ? { text: more.textContent.trim(), title: more.getAttribute("title") } : null,
+      };
+    });
+    eq(table.overflow.length, 0, `所有 th/td 不横向溢出 ${table.overflow.join(",")}`);
+    eq(table.pill, "场景·站台", "素材列第一颗 pill 是第一条素材");
+    eq(table.inside, true, "第一颗 pill 完整落在素材单元格内");
+    ok(table.more && /^\+\d+$/.test(table.more.text), `第二项以 +N 提示 ${table.more?.text}`);
+    ok(table.more && table.more.title.includes("雨伞"), "提示里带完整素材名 " + table.more?.title);
+  }, { width: 1024, height: 900, zoom: 0.85, prefs: { telaSize: "22" }, nodes: denseNodes() });
+
+  await caseRun("素材确认失败时弹窗内联报错、禁用确认且不保留旧目标列表", async (page) => {
+    await page.locator("#cards .deskAssetCard").waitFor({ timeout: 5000 });
+    const before = await page.evaluate(() => window.telaCanvas.getNode("story").md);
+    await page.locator("#cards .deskAssetRow").filter({ hasText: "雨伞" }).locator('[data-action="desk-asset-shot"]').click();
+    const dialog = page.locator("#assetTarget");
+    await dialog.waitFor({ state: "visible", timeout: 3000 });
+    eq(await dialog.locator(".assetTargetList").count(), 1, "打开时保留目标镜头列表");
+    // 镜头 1 已含雨伞：把已禁用的第一项强行选上，触发重复失败。
+    await dialog.locator('input[name="assetTargetShot"][value="0"]').evaluate((el) => { el.disabled = false; el.checked = true; });
+    await dialog.locator('[data-action="desk-asset-confirm"]').click();
+    await page.locator("#assetTarget .assetTargetError").waitFor({ timeout: 3000 });
+    ok((await dialog.locator(".assetTargetError").innerText()).includes("原素材绑定保持不变"), "失败原因内联显示在弹窗里");
+    eq(await dialog.locator(".assetTargetList").count(), 0, "失败后不保留旧目标列表");
+    eq(await dialog.locator('[data-action="desk-asset-confirm"]').isDisabled(), true, "确认按钮被禁用");
+    ok((await dialog.locator('[data-action="desk-asset-confirm"]').innerText()).includes("无法写入"), "确认按钮改成无法写入");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("story").md), before, "失败不改写分镜原文");
+  }, { width: 1600, height: 1000, nodes: denseNodes() });
+
+  await caseRun("素材确认只改目标镜，其他镜头字节完全一致且不补 ｜1/｜2", async (page) => {
+    await page.locator("#cards .deskAssetCard").waitFor({ timeout: 5000 });
+    await page.evaluate(() => {
+      const story = window.telaCanvas.getNode("story");
+      story.assets = [...story.assets, { key: "prop.车票", role: "道具", name: "车票", requirement: "必需" }];
+      window.telaCanvas.draw();
+    });
+    await page.waitForTimeout(200);
+    const before = await page.evaluate(() => window.telaCanvas.getNode("story").md);
+    await page.locator("#cards .deskAssetRow").filter({ hasText: "车票" }).locator('[data-action="desk-asset-shot"]').click();
+    const dialog = page.locator("#assetTarget");
+    await dialog.waitFor({ state: "visible", timeout: 3000 });
+    await dialog.locator('input[name="assetTargetShot"][value="2"]').check();
+    await dialog.locator('[data-action="desk-asset-confirm"]').click();
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => window.telaCanvas.getNode("story").md);
+    const blocks = (md) => [...md.matchAll(/^## 镜头\s*(\d+)\s*$/gm)].map((m, i, arr) => ({
+      no: Number(m[1]),
+      text: md.slice(m.index, arr[i + 1]?.index ?? md.length),
+    }));
+    const b1 = blocks(before);
+    const b2 = blocks(after);
+    const changed = b1.filter((block) => b2.find((x) => x.no === block.no).text !== block.text).map((block) => block.no);
+    eq(changed.join(","), "3", "只有第 3 镜变化");
+    ok(b2.find((x) => x.no === 3).text.includes("道具·车票"), "第 3 镜写入车票");
+    ok(!/林默#2|站台#2|雨伞#2/.test(after), "其他素材未被补 #2 变体");
+  }, { width: 1600, height: 1100, nodes: denseNodes() });
+
+  await caseRun("卡片移出夹取到视口内，端口完整可见且已接入状态跟随真实 links", async (page) => {
+    await page.locator('#cards [data-desk-type="script"]').waitFor({ timeout: 5000 });
+    await page.locator('#cards [data-desk-type="script"] [data-action="desk-place"]').click();
+    await page.waitForTimeout(400);
+    const state = await page.evaluate(() => {
+      const node = window.telaCanvas.getBoard().nodes.find((n) => n.k === "script" && n.deskPlace === "canvas");
+      const el = document.getElementById(node.id);
+      const r = el.getBoundingClientRect();
+      const ports = [...el.querySelectorAll(".port")].map((p) => {
+        const pr = p.getBoundingClientRect();
+        return { side: p.classList.contains("in") ? "in" : "out", inside: pr.left >= 0 && pr.top >= 0 && pr.right <= innerWidth && pr.bottom <= innerHeight, hit: document.elementFromPoint(pr.left + pr.width / 2, pr.top + pr.height / 2) === p };
+      });
+      return { id: node.id, inside: r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight, links: node.links, ports, inLinked: el.querySelector(".port.in").classList.contains("is-linked") };
+    });
+    eq(state.inside, true, "移出后整卡在视口内");
+    ok(state.ports.some((p) => p.inside && p.hit), "至少一个端口完整可见且可命中");
+    eq(state.inLinked, state.links.includes("story"), "已接入状态与真实 links 一致");
+    const toggled = await page.evaluate((id) => {
+      const node = window.telaCanvas.getNode(id);
+      node.links = [];
+      window.telaCanvas.draw();
+      const off = document.getElementById(id).querySelector(".port.in").classList.contains("is-linked");
+      node.links = ["story"];
+      window.telaCanvas.draw();
+      const on = document.getElementById(id).querySelector(".port.in").classList.contains("is-linked");
+      return { off, on };
+    }, state.id);
+    eq(JSON.stringify(toggled), JSON.stringify({ off: false, on: true }), "links 为空/恢复时端口已接入状态同步");
+  }, {
+    width: 1280,
+    height: 800,
+    nodes: denseNodes().map((node) => ({ ...node, x: 1180, y: 700 })),
+  });
+
+  await caseRun("外观三段有可见分隔，1024/22px 快捷入口不滚动即可点", async (page) => {
+    await page.locator('[data-action="preferences"]').press("Enter");
+    await page.locator("#preferences").waitFor({ state: "visible", timeout: 5000 });
+    await page.waitForTimeout(300);
+    const state = await page.evaluate(() => {
+      const app = document.querySelector("#appearance");
+      const heads = [...app.querySelectorAll(".prefGroupHead")];
+      const buttons = [...app.querySelectorAll(":scope > button")].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { text: el.innerText.trim(), top: r.top, bottom: r.bottom, visible: r.width > 0 && r.height > 0, position: getComputedStyle(el).position };
+      });
+      return {
+        separators: heads.map((h) => getComputedStyle(h).borderTopWidth).slice(1),
+        buttons,
+        overflowX: app.scrollWidth - app.clientWidth,
+        vh: innerHeight,
+      };
+    });
+    ok(state.separators.every((width) => parseFloat(width) > 0), `第 2/3 段有可见分隔线 ${state.separators.join("/")}`);
+    eq(state.buttons.length, 2, "保留两个快捷入口");
+    ok(state.buttons.every((b) => b.visible && b.top >= 0 && b.bottom <= state.vh), "快捷入口在首屏内可见");
+    ok(state.buttons.every((b) => b.position === "sticky"), "快捷入口吸底");
+    eq(state.overflowX <= 0, true, "外观页无横向溢出");
+  }, { width: 1024, height: 768, prefs: { telaSize: "22" }, nodes: denseNodes() });
+
+  for (const side of ["top", "bottom"]) {
+    await caseRun(`工具栏在${side === "top" ? "上" : "下"}方时拖动条中心都能拖`, async (page) => {
+      const band = page.locator('#cards [id="story"] .dragBand');
+      await band.waitFor({ timeout: 5000 });
+      const box = await band.boundingBox();
+      const hit = await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        return { band: Boolean(el?.closest(".dragBand")), id: el?.closest("article")?.id || "" };
+      }, { x: box.x + box.width / 2, y: box.y + box.height / 2 });
+      eq(JSON.stringify(hit), JSON.stringify({ band: true, id: "story" }), "拖动条中心命中拖动条");
+      const z = await worldScale(page);
+      const before = await page.evaluate(() => window.telaCanvas.getNode("story").y);
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2 + 8, box.y + box.height / 2 + 80, { steps: 12 });
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+      const after = await page.evaluate(() => window.telaCanvas.getNode("story").y);
+      close(after - before, 80 / z, 4, "实际拖动位移接近屏幕 80px");
+    }, { prefs: { telaDock: side }, nodes: denseNodes() });
+  }
+
   await browser.close();
   return counts;
 }
