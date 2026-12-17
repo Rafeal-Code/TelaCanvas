@@ -2,8 +2,8 @@
 
 - 验收人：测试工程师（独立复测，只测不改产品代码；经用户授权更新过期 e2e 用例）
 - 日期：2026-12-17（第一轮）、2026-12-18（fix1 / P1 / 视觉修复复验）
-- 结论（视觉修复 `31601a0`）：**P1-01…P1-11 与越界修正 52 项独立测量全部通过，P0 六项与主链路 26 项回归全部通过，未发现产品缺陷；canvas-ui 90 用例 / 840 断言、preferences 5 / 170、tests/js 343、tests/py 254 全通过。新增回归用例补丁 14,919 字节。**
-- 历史结论：P1 `e07adb3` 验收 1–8 通过（canvas-ui 81/793、tests/js 341）；第一轮 `89b3ce4` P0 六项通过但有 D1/D2 回归，fix1 `3d4faf1` 修复后通过。记录保留在 §1–§12。
+- 最终结论（`ffe368e`）：**P1 可出口。** 视觉修复 52 项、最终候选 30 项（表格宽度、设置 footer、P0 六项与主链路）全部通过，未发现产品缺陷或对上一版修复的回退；canvas-ui 90 / 840、preferences 5 / 170、tests/js 343、tests/py 254 全通过。
+- 历史结论：视觉修复 `31601a0` 验收通过（P1-01…P1-11、越界修正、P0 与主链路）；P1 `e07adb3` 验收 1–8 通过；第一轮 `89b3ce4` 有 D1/D2 回归，fix1 `3d4faf1` 修复后通过。记录保留在 §1–§13。
 - 未验证：Windows 实机 CanvasHost（17888）、真实 Studio/Mie/SeedVR2、模型生成与 FFmpeg/Blender 链路 —— Linux 云端仅验证前端 UI、DOM、连线与请求体。
 
 ---
@@ -719,3 +719,102 @@ CHROME_PATH=/opt/google/chrome/chrome node tests/e2e/run.mjs   # 或逐套件运
 | `results/p1v3/regress.json` | 26 项 P0/主链路回归 |
 | `results/p1v3/requests.json` | `preview-cmd` 与 `generate/video` 请求体 |
 | `patches/canvas-ui-p1-visual-test.patch` | 新增 9 用例，14,919 字节 |
+
+## 14. 最终候选版独立验收（`ffe368e`，2026-12-18）
+
+### 14.1 版本与补丁交接
+
+| 项 | 值 | 结果 |
+|---|---|---|
+| 分支 / HEAD | `feat/studio-desk-canvas-overnight` / `ffe368e94007414733f88d7a2ade552929ee8522` | 已 fetch |
+| 补丁 | `phase-final.patch`，**137,401 字节** | sha256 `e38bb1c5f2fa705484db89b20dabe43ccf807da4d975baf2aa73707dd2b62e83`，一致 |
+| `git apply --check` | 通过 | — |
+| 应用结果 | **15 文件 +2134/−127** | 与声明一致 |
+| 应用后树 | `48065589677da3e8ba5befc0cfbd01af225fd97f` | 与声明一致；与分支 HEAD 树相同 |
+| 分支内 e2e 用例 | `tests/e2e/canvas-ui.spec.mjs` | 与我上一轮导出的 `canvas-ui-p1-visual-test.patch` 应用结果**逐字节一致** |
+
+### 14.2 套件结果
+
+| 套件 | 上一版 `31601a0` | 最终 `ffe368e` |
+|---|---|---|
+| `tests/js` | 343 / 0 | **343 / 0** |
+| `tests/py` | 254 / 0 | **254 / 0** |
+| `canvas-ui` | 90 / 840（加验收用例） | **90 / 840 全通过**（用例已随补丁进入分支） |
+| `preferences` | 5 / 170 | **5 / 170 全通过** |
+
+### 14.3 重点 1：表格最小宽 660 / 675 与 P1-02
+
+1024×768、85% 画布缩放、22px 字号、第 1 镜两条素材：
+
+| 检查 | 实测 | 结论 |
+|---|---|---|
+| 22px 表格 `min-width` | **675px**（`clamp(660, 660+(22−16)×2.5, 675)`） | 通过 |
+| 分镜表容器横向滚动 | `scrollWidth 675 = clientWidth 675`，表格屏幕宽 573.75 = 675×0.85 | **无横向滚动** |
+| 所有 th/td `scrollWidth ≤ clientWidth` | 35 个单元格，**0 溢出** | 通过 |
+| 素材列第一颗 pill | `场景·站台` 完整落在单元格内（未被裁切） | 通过 |
+| `+N` | 已是 `<button>`（`cursor:pointer`、title「本镜全部素材：场景·站台、道具·雨伞」）；适应画布后中心命中自身，点击弹出菜单列出两条素材 | **可点** |
+| 16px 表格最小宽 | **660px**，容器 675/675 无横向滚动 | 回到原密度 |
+
+补充观察：1024/22px 初始视口下分镜表在折叠线以下（表格顶约 798 > 768），需「适应画布」或滚动后交互；与上一版观察 O4 一致，不是新回归。
+
+### 14.4 重点 2：设置 footer 独立行
+
+1024×768、22px：
+
+| 检查 | 实测 | 结论 |
+|---|---|---|
+| 滚动区与 footer 关系 | `.prefScroll` 底 **647** < footer 顶 **664**，间距 17px | 不重叠 |
+| footer 两枚按钮 | 「管理素材库」「新建 Ref 25 步 → SeedVR2」均在 `.prefScroll` 之外（`inScroll=false`），`position:sticky`，位于 664–707 首屏内 | 通过 |
+| 「液态玻璃」 | `#prefGlass` 位于 619.3–662.9，中心 `elementFromPoint` 命中自身 | 不被 footer 盖住 |
+| 首屏可见控件 | **14 个**（scheme、7 个主题卡、prefSize、prefDock、prefGrab、prefBackground、prefGlass），中心全部命中自身 | 通过 |
+| 滚动到底 | 「自定义配色与动效」可命中；两枚 footer 按钮仍命中自身 | 通过 |
+
+结论：footer 恢复 sticky 但已移出滚动区，不再覆盖内容；未回退上一版的问题。
+
+### 14.5 P0 六项与主链路
+
+| 项 | 实测 |
+|---|---|
+| P0-1 | `#cards article.story` 绝对定位；无 `#deskLayer/#deskHost`；拖动 40/96→140/146；z=0.8 时屏幕宽 864 = 1080×0.8；刷新位置保留；无未捕获错误 |
+| P0-2 | 移出后为画布 article，ID/owner/links/md 不变；收回回台内同 ID、数据不变；同 ID DOM 唯一 |
+| P0-3 | 剧本卡 2 个 18×18 端口直接命中；拖端口进入 `deskLinking` 并出现「添加并连接下游」菜单 |
+| P0-4 | 视频节点无 textarea/文件输入；只读「来自镜头 2 · 4 秒 · 16:9」；1 in + 1 out |
+| P0-6 | 旧台标注「旧版大页签创作台 · 数据原样保留」，不自动建卡；迁移后三卡台内，script/md/assets/links 不变 |
+| 主链路 | 素材确认第 2 镜 → 拆第 2 镜 → 提示词端口拖空白建视频节点（自动连上游）→ 素材节点连入 → 刷新后 links 保留 → 运行拦截；节点内写入残留 `prompt/ref_image` 未被采用 |
+
+请求体（`results/final/requests.json`）：
+
+```json
+// POST /t/api/preview-cmd
+{"task":"video","params":{"aspect":"16:9","mp":"0.5","seconds":4,"video_submode":"standard",
+ "prompt":"第2镜：林默回头看一眼，雨落在旧车票上。","ref_image":"C:/assets/manual-lin.png"}}
+// POST /t/api/generate/video
+{"aspect":"16:9","mp":"0.5","seconds":4,"video_submode":"standard",
+ "prompt":"第2镜：林默回头看一眼，雨落在旧车票上。","ref_image":"C:/assets/manual-lin.png"}
+```
+
+`preview-cmd` 与 `generate/video` 同源一致，均读取所连上游。结论：通过。
+
+### 14.6 用例与补丁
+
+- 最终补丁已原样包含我上一轮的 9 个 canvas-ui 回归用例，本轮**无需再改用例**，未新增测试补丁。
+- 断言：`results/final/final.json` 30 项，全部通过。
+
+### 14.7 最终判定
+
+- **P1 可出口（Linux 云端范围）**：本轮 30 项重点测量全部通过；上一版 52 项视觉测量与 26 项 P0/主链路结论未被推翻；四个套件全绿。
+- 未发现阻塞缺陷，也未发现对 16px 密度、表格无横向滚动、素材 pill/+N、footer 不遮挡的回归。
+- **Windows 未验（单列）**：17888/17891 实机 CanvasHost、PowerShell、FFmpeg/Blender、nvidia-smi、真实 Studio/Mie/SeedVR2 与模型生成链路未运行；云端仅验证 UI、DOM、连线与拦截请求，AI 剧本生成步骤为模拟回包。
+
+### 14.8 证据索引（本轮）
+
+| 文件 | 说明 |
+|---|---|
+| `evidence/final/final_table_1024_22.png` | 1024/85%/22px 分镜表、素材 pill 与 +N |
+| `evidence/final/final_table_1024_16.png` | 16px 660px 表格对照 |
+| `evidence/final/final_preferences_footer.png` | 滚动区与 footer 独立行、液态玻璃控件 |
+| `evidence/final/final_p0.png` | 端口拖线与建链菜单 |
+| `evidence/final/final_chain.png` | 主链路运行 |
+| `evidence/final/final_legacy.png` | 旧台迁移 |
+| `results/final/final.json` | 30 项测量原始值 |
+| `results/final/requests.json` | `preview-cmd` 与 `generate/video` 请求体 |

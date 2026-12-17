@@ -1,0 +1,408 @@
+{
+  "at": "2026-12-17T20:41:16.837Z",
+  "checks": [
+    {
+      "id": "T1",
+      "name": "1024/85%/22px 表格 min-width 收在 675px",
+      "pass": true,
+      "detail": "675px"
+    },
+    {
+      "id": "T2",
+      "name": "分镜表容器无横向滚动",
+      "pass": true,
+      "detail": {
+        "wrap": {
+          "sw": 675,
+          "cw": 675
+        },
+        "tableWidth": 573.75
+      }
+    },
+    {
+      "id": "T3",
+      "name": "所有 th/td scrollWidth ≤ clientWidth",
+      "pass": true,
+      "detail": {
+        "cells": 35,
+        "overflow": []
+      }
+    },
+    {
+      "id": "T4",
+      "name": "素材列首 pill 完整",
+      "pass": true,
+      "detail": {
+        "pill": "场景·站台",
+        "inside": true
+      }
+    },
+    {
+      "id": "T5",
+      "name": "适应画布后 +N 是可点按钮且中心可命中",
+      "pass": true,
+      "detail": {
+        "more": {
+          "tag": "BUTTON",
+          "text": "+1",
+          "title": "本镜全部素材：场景·站台、道具·雨伞",
+          "cursor": "pointer",
+          "hit": false
+        },
+        "reach": {
+          "inViewport": true,
+          "hit": true,
+          "rect": {
+            "left": 554.3885498046875,
+            "top": 420.2657470703125,
+            "w": 7.14581298828125
+          }
+        }
+      }
+    },
+    {
+      "id": "T6",
+      "name": "+N 点开列出本镜全部素材",
+      "pass": true,
+      "detail": [
+        "场景·站台",
+        "道具·雨伞"
+      ]
+    },
+    {
+      "id": "T7",
+      "name": "16px 表格最小宽回到 660px 且无横向滚动",
+      "pass": true,
+      "detail": {
+        "minWidth": "660px",
+        "wrap": {
+          "sw": 675,
+          "cw": 675
+        }
+      }
+    },
+    {
+      "id": "F1",
+      "name": "滚动区底 < footer 顶（两段不重叠）",
+      "pass": true,
+      "detail": {
+        "scrollBottom": 647,
+        "footerTop": 664,
+        "gap": 17
+      }
+    },
+    {
+      "id": "F2",
+      "name": "两枚 footer 按钮在滚动区外独立行",
+      "pass": true,
+      "detail": [
+        {
+          "text": "管理素材库",
+          "top": 664,
+          "bottom": 707,
+          "left": 137,
+          "right": 282.015625,
+          "w": 145.015625,
+          "h": 43,
+          "inScroll": false,
+          "position": "sticky",
+          "hit": true
+        },
+        {
+          "text": "新建 Ref 25 步 → SeedVR2",
+          "top": 664,
+          "bottom": 707,
+          "left": 512,
+          "right": 786.625,
+          "w": 274.625,
+          "h": 43,
+          "inScroll": false,
+          "position": "sticky",
+          "hit": true
+        }
+      ]
+    },
+    {
+      "id": "F3",
+      "name": "footer 按钮仍在首屏且 sticky",
+      "pass": true,
+      "detail": [
+        {
+          "top": 664,
+          "bottom": 707,
+          "position": "sticky"
+        },
+        {
+          "top": 664,
+          "bottom": 707,
+          "position": "sticky"
+        }
+      ]
+    },
+    {
+      "id": "F4",
+      "name": "「液态玻璃」控件中心命中自身（不被 footer 盖住）",
+      "pass": true,
+      "detail": {
+        "top": 619.28125,
+        "bottom": 662.921875,
+        "left": 137,
+        "right": 379,
+        "w": 242,
+        "h": 43.640625,
+        "hit": true
+      }
+    },
+    {
+      "id": "F5",
+      "name": "首屏可见控件（14 个）中心全部命中自身",
+      "pass": true,
+      "detail": {
+        "count": 14,
+        "misses": [],
+        "list": [
+          "scheme",
+          "蓝图 21",
+          "活版手记",
+          "录音棚",
+          "石墨",
+          "界标黄",
+          "雾蓝",
+          "陶土",
+          "prefSize",
+          "prefDock",
+          "prefGrab",
+          "prefBackground",
+          "prefGlass",
+          ""
+        ]
+      }
+    },
+    {
+      "id": "F6",
+      "name": "滚动到底后页内控件可点，footer 仍命中自身",
+      "pass": true,
+      "detail": {
+        "visible": true,
+        "hit": true,
+        "buttons": [
+          {
+            "text": "管理素材库",
+            "hit": true,
+            "top": 664
+          },
+          {
+            "text": "新建 Ref",
+            "hit": true,
+            "top": 664
+          }
+        ]
+      }
+    },
+    {
+      "id": "P0-1a",
+      "name": "创作台是 #cards 内绝对定位节点且无宿主叠层",
+      "pass": true,
+      "detail": {
+        "position": "absolute",
+        "layer": 0,
+        "host": 0,
+        "w": 1080
+      }
+    },
+    {
+      "id": "P0-1b",
+      "name": "可拖、随缩放、刷新后位置保留",
+      "pass": true,
+      "detail": {
+        "moved": {
+          "x": 140,
+          "y": 146
+        },
+        "zoom": {
+          "screen": 864,
+          "z": 0.8,
+          "logical": 1080
+        },
+        "reloaded": {
+          "x": 140,
+          "y": 146
+        }
+      }
+    },
+    {
+      "id": "P0-1c",
+      "name": "无未捕获错误",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "id": "P0-2a",
+      "name": "移出后台内卡成为画布 article，ID/归属/连线/内容不变",
+      "pass": true,
+      "detail": {
+        "links": [
+          "story"
+        ],
+        "owner": "story",
+        "articles": 1
+      }
+    },
+    {
+      "id": "P0-2b",
+      "name": "收回后回台内、同 ID、数据不变",
+      "pass": true,
+      "detail": {
+        "docked": 1,
+        "ids": 1
+      }
+    },
+    {
+      "id": "P0-3a",
+      "name": "画布剧本卡两个端口可直接命中",
+      "pass": true,
+      "detail": [
+        {
+          "cls": "port deskPort in is-linked",
+          "hit": true,
+          "w": 18
+        },
+        {
+          "cls": "port deskPort out is-linked",
+          "hit": true,
+          "w": 18
+        }
+      ]
+    },
+    {
+      "id": "P0-3b",
+      "name": "端口可抓：拖动进入连线态并出现建链菜单",
+      "pass": true,
+      "detail": {
+        "dragging": {
+          "body": true,
+          "paths": 4
+        },
+        "menu": {
+          "visible": true,
+          "head": "添加并连接下游"
+        }
+      }
+    },
+    {
+      "id": "CHAIN-1",
+      "name": "素材确认只写第 2 镜",
+      "pass": true,
+      "detail": "镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n- 素材：角色·林默｜必需｜参考｜1；道具·车票｜必需｜参"
+    },
+    {
+      "id": "P0-4a",
+      "name": "视频节点只读、无输入/上传",
+      "pass": true,
+      "detail": {
+        "links": [
+          "fea104e3-4e7",
+          "f1"
+        ],
+        "textareas": 0,
+        "files": 0,
+        "summary": "来自镜头 2 · 4 秒 · 16:9",
+        "ports": {
+          "in": 1,
+          "out": 1
+        }
+      }
+    },
+    {
+      "id": "P0-4b",
+      "name": "只读来源摘要与端口",
+      "pass": true,
+      "detail": {
+        "links": [
+          "fea104e3-4e7",
+          "f1"
+        ],
+        "textareas": 0,
+        "files": 0,
+        "summary": "来自镜头 2 · 4 秒 · 16:9",
+        "ports": {
+          "in": 1,
+          "out": 1
+        }
+      }
+    },
+    {
+      "id": "CHAIN-2",
+      "name": "视频节点连到提示词与素材节点",
+      "pass": true,
+      "detail": [
+        "fea104e3-4e7",
+        "f1"
+      ]
+    },
+    {
+      "id": "CHAIN-3",
+      "name": "刷新后连线仍在",
+      "pass": true,
+      "detail": [
+        "fea104e3-4e7",
+        "f1"
+      ]
+    },
+    {
+      "id": "CHAIN-4",
+      "name": "命中 preview-cmd 与 generate/video",
+      "pass": true,
+      "detail": [
+        "preview",
+        "generate"
+      ]
+    },
+    {
+      "id": "CHAIN-5",
+      "name": "prompt 来自所连上游并忽略节点残留",
+      "pass": true,
+      "detail": {
+        "prev": "第2镜：林默回头看一眼，雨落在旧车票上。",
+        "gen": "第2镜：林默回头看一眼，雨落在旧车票上。"
+      }
+    },
+    {
+      "id": "CHAIN-6",
+      "name": "ref_image 来自所连素材节点",
+      "pass": true,
+      "detail": {
+        "prev": "C:/assets/manual-lin.png",
+        "gen": "C:/assets/manual-lin.png"
+      }
+    },
+    {
+      "id": "P0-6a",
+      "name": "旧台渲染并标注数据原样保留",
+      "pass": true,
+      "detail": {
+        "label": "旧版大页签创作台 · 数据原样保留\n转入新版创作台",
+        "cards": 0
+      }
+    },
+    {
+      "id": "P0-6b",
+      "name": "迁移生成三卡，原数据/连线不变且台内",
+      "pass": true,
+      "detail": {
+        "script": "旧版剧本正文：雨夜站台。",
+        "md": "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n\n旧版分镜。",
+        "assets": "[{\"key\":\"loc.站台\",\"role\":\"场景\",\"name\":\"站台\",\"requirement\":\"必需\"}]",
+        "links": [
+          "lg-file"
+        ],
+        "cards": 3,
+        "places": [
+          "desk",
+          "desk",
+          "desk"
+        ]
+      }
+    }
+  ]
+}
