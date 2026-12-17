@@ -4144,7 +4144,7 @@ function deskNodeBodyHtml(story) {
       <span class="deskCardIcon">${icon("panels-top-left")}</span>
       <div class="deskTopText"><b>创作台</b><small>${started ? "从一句话继续，也可以直接改卡片" : "从一句话开始，或直接手动创建卡片"}</small></div>
       <span class="sp"></span>
-      <span class="deskTopMeta">${shelf.length} 张卡片${shelf.some((item) => item.placement === "canvas") ? ` · ${shelf.filter((item) => item.placement === "canvas").length} 张在画布` : ""}</span>
+      ${shelf.length ? `<span class="deskTopMeta">${shelf.length} 张卡片${shelf.some((item) => item.placement === "canvas") ? ` · ${shelf.filter((item) => item.placement === "canvas").length} 张在画布` : ""}</span>` : ""}
     </div>
     <button class="deskManualBar" data-action="desk-manual-toggle" data-node="${story.id}" aria-expanded="${manualOpen}" aria-controls="deskManualPanel">
       ${icon("book-open")}<b>操作手册</b><span class="deskSub">${started ? "三张卡片各管一件事，不分先后" : "第一次来？三步了解怎么开始"}</span><span class="sp"></span><span class="deskToggle">${manualOpen ? "收起" : "展开"}${icon("chevron-down")}</span>
