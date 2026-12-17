@@ -111,11 +111,16 @@ test("syncDeskCardNodes 只补可见卡片，并给旧创作台补宽度", () =>
   const board = { nodes: [n] };
   markDeskCard(n, "script");
   const nodes = syncDeskCardNodes(board, n, uid);
-  assert.equal(n.width, 560, "旧创作台节点补默认宽度");
+  assert.equal(n.width, 1080, "创作台作为普通画布节点补默认宽度");
   assert.equal(nodes.length, 1);
   assert.equal(nodes[0], scriptNodeOf(board.nodes, n.id));
   assert.equal(deskCardNodeOf(board.nodes, n.id, "storyboard"), null);
   assert.equal(scriptStoryOf(board.nodes, nodes[0]), n);
+
+  // 用户调整过尺寸后，刷新重绘不能把宽度改回去。
+  n.width = 820;
+  syncDeskCardNodes(board, n, uid);
+  assert.equal(n.width, 820, "保留用户调整后的节点宽度");
 });
 
 test("剧本阅读/编辑/保存复用 story.script，取消不覆盖正文", () => {

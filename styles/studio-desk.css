@@ -1566,86 +1566,15 @@ aside.overview .ovGapBtn.ovBindBtn {
   }
 }
 
-/* ---------- 创作台浮层（阶段一：新版台面） ---------- */
-.deskLayer {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  display: flex;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 18px 20px 28px;
-  pointer-events: none;
-}
-.deskLayer[hidden] {
-  display: none !important;
-}
-.deskPanelFrame {
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: min(1120px, 100%);
-  max-height: calc(100dvh - 104px);
-  padding: 16px 18px 20px;
-  overflow: auto;
-  overscroll-behavior: contain;
-  border: 1px solid var(--line);
-  border-radius: 18px;
-  background: var(--sheet);
-  box-shadow: 0 24px 60px #11182721, 0 2px 0 #ffffff40 inset;
-  pointer-events: auto;
-  scrollbar-width: thin;
-}
-.deskLayer:has(#deskShelfCards:empty) .deskPanelFrame {
-  width: min(760px, 100%);
-}
-/* 有卡片在画布上：台面收成较矮的管理条，画布留出可见空间。 */
-.deskLayer.hasCanvasCards .deskPanelFrame {
-  width: min(1040px, 100%);
-  max-height: min(64vh, 620px);
-}
-.deskLayer.deskDropHot .deskPanelFrame {
-  outline: 2px dashed var(--key);
-  outline-offset: 3px;
-}
-#deskHost > .deskPanel {
+/* ---------- 创作台是普通画布节点 ---------- */
+#cards article .deskNodeBody {
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
   min-width: 0;
 }
-.deskTop {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-2);
+#cards article.story .workBody {
   min-width: 0;
-}
-.deskTopText {
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-  min-width: 0;
-}
-.deskTopText b {
-  color: var(--ink);
-  font-size: 17px;
-  font-weight: 650;
-  letter-spacing: 0.02em;
-}
-.deskTopText small {
-  color: var(--muted);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-.deskTopMeta {
-  padding: 2px 9px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--key) 9%, transparent);
-  color: var(--key);
-  font-size: 11px;
-  white-space: nowrap;
 }
 .deskShelfCards {
   display: grid;
@@ -1749,11 +1678,20 @@ aside.overview .ovGapBtn.ovBindBtn {
 }
 body.deskDragging {
   cursor: grabbing;
+  user-select: none;
 }
-.deskLayer.deskFocus,
-.deskShelfCards .deskCard.deskFocus {
+#cards article.deskFocus,
+#cards article .deskCard.deskFocus {
   outline: 2px solid var(--key);
   outline-offset: 2px;
+}
+#cards article.deskDropOut {
+  outline: 1px dashed color-mix(in srgb, var(--key) 55%, var(--line));
+  outline-offset: 3px;
+}
+#cards article.deskDropIn {
+  outline: 2px solid var(--key);
+  outline-offset: 3px;
 }
 
 /* 台面卡片架：列出所有由本创作台管理的卡片及其位置 */
@@ -2002,13 +1940,6 @@ body.deskLinking #cards article.wireTargetOk {
 }
 
 @media (max-width: 980px) {
-  .deskLayer {
-    padding: 10px 10px 20px;
-  }
-  .deskPanelFrame {
-    max-height: calc(100dvh - 120px);
-    padding: 12px;
-  }
   .deskShelfCards {
     grid-template-columns: minmax(0, 1fr);
   }
