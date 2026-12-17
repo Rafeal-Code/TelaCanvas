@@ -1,0 +1,87 @@
+{
+  "item": "P1 验收 7 + P0 回归",
+  "checks": [
+    {
+      "name": "素材确认写入第 2 镜",
+      "ok": true,
+      "detail": "[false,true,false,false]"
+    },
+    {
+      "name": "拆第 2 镜 + 手动连提示词/素材 + 刷新恢复",
+      "ok": true,
+      "detail": "{\"promptNode\":{\"id\":\"2785d422-231\",\"sbKey\":\"S2\"},\"linked\":[\"2785d422-231\",\"mat-lin\"],\"afterReload\":{\"links\":[\"2785d422-231\",\"mat-lin\"],\"paths\":6}}"
+    },
+    {
+      "name": "generate 的 prompt/ref_image 来自所连上游，preview 同源",
+      "ok": true,
+      "detail": "{\"generate\":{\"prompt\":\"第2镜独立改写：林默回头看一眼\",\"ref_image\":\"C:/assets/lin.png\"},\"preview\":{\"prompt\":\"第2镜独立改写：林默回头看一眼\",\"ref_image\":\"C:/assets/lin.png\"},\"stale\":{\"STALE_P\":\"节点内残留提示词\",\"STALE_R\":\"C:/stale.png\"}}"
+    },
+    {
+      "name": "P0 端口可抓、重叠不穿透",
+      "ok": true,
+      "detail": "{\"ports\":[[18,18],[18,18]],\"grab\":{\"linking\":true,\"paths\":6},\"overlap\":{\"point\":{\"x\":659,\"y\":625},\"hitArticle\":\"fx-3\",\"band\":false}}"
+    },
+    {
+      "name": "P0 卡片移出/收回 ID/数据/归属/连线不变",
+      "ok": true,
+      "detail": "{\"outTag\":{\"tag\":\"SECTION\",\"parent\":\"\"},\"before\":{\"id\":\"fx-2\",\"k\":\"script\",\"links\":[\"fx-1\"],\"p\":{},\"owner\":\"fx-1\",\"createdBy\":\"desk\",\"note\":\"剧本 · 归属创作台\",\"width\":460},\"outSnap\":{\"id\":\"fx-2\",\"k\":\"script\",\"links\":[\"fx-1\"],\"p\":{},\"owner\":\"fx-1\",\"createdBy\":\"desk\",\"note\":\"剧本 · 归属创作台\",\"width\":460},\"backSnap\":{\"id\":\"fx-2\",\"k\":\"script\",\"links\":[\"fx-1\"],\"p\":{},\"owner\":\"fx-1\",\"createdBy\":\"desk\",\"note\":\"剧本 · 归属创作台\",\"width\":460}}"
+    },
+    {
+      "name": "P0 视频节点只读且有端口",
+      "ok": true,
+      "detail": "{\"ta\":0,\"file\":0,\"ports\":2,\"source\":\"来自镜头 2 · 5 秒 · 16:9\"}"
+    },
+    {
+      "name": "P0 旧台兼容渲染",
+      "ok": true,
+      "detail": "{\"has\":true,\"migrate\":true,\"script\":\"旧剧本\",\"md\":342}"
+    }
+  ],
+  "measurements": {
+    "chain": {
+      "confirmed": [
+        false,
+        true,
+        false,
+        false
+      ],
+      "promptNode": {
+        "id": "2785d422-231",
+        "sbKey": "S2"
+      },
+      "video": {
+        "id": "91e5f2d2-e57"
+      },
+      "linked": [
+        "2785d422-231",
+        "mat-lin"
+      ],
+      "afterReload": {
+        "links": [
+          "2785d422-231",
+          "mat-lin"
+        ],
+        "paths": 6
+      },
+      "generate": {
+        "prompt": "第2镜独立改写：林默回头看一眼",
+        "ref_image": "C:/assets/lin.png"
+      },
+      "preview": {
+        "prompt": "第2镜独立改写：林默回头看一眼",
+        "ref_image": "C:/assets/lin.png"
+      }
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: net::ERR_CONNECTION_REFUSED"
+    ],
+    "errors": [],
+    "failed": [
+      "http://127.0.0.1:17860/media/out.mp4 net::ERR_CONNECTION_REFUSED"
+    ]
+  },
+  "videoChain": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/p1/p1_chain.webm",
+  "pass": true
+}

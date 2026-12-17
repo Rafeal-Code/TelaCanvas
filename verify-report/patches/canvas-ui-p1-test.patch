@@ -1,0 +1,118 @@
+diff --git a/tests/e2e/canvas-ui.spec.mjs b/tests/e2e/canvas-ui.spec.mjs
+index a970dbf..6b65178 100644
+--- a/tests/e2e/canvas-ui.spec.mjs
++++ b/tests/e2e/canvas-ui.spec.mjs
+@@ -1510,7 +1510,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
+     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] }],
+   });
+ 
+-  await caseRun("空创作台只显示手册条、输入框和一排素材接口", async (page) => {
++  await caseRun("空创作台只显示手册条、输入框、选择类型与手动创建", async (page) => {
+     await page.locator("#cards .deskPanel").waitFor({ timeout: 5000 });
+     eq(await page.locator("#cards .deskCard").count(), 0, "初始态没有任何卡片");
+     eq(await page.locator("#overviewBtn").isVisible(), false, "空台不出现项目总览入口");
+@@ -1520,8 +1520,18 @@ export async function runCanvasUiSuite({ base, chromePath }) {
+     await page.locator("#cards .deskManualBar").click();
+     ok((await page.locator("#cards .deskManualPanel").innerText()).includes("右侧"), "手册展开为静态说明");
+     eq(await page.locator('#cards [data-input="desk-chat"]').count(), 1, "有唯一主输入框");
+-    const materials = await page.locator("#cards .deskMatChip").allInnerTexts();
+-    eq(materials.map((text) => text.replace(/[\s＋]/g, "")).join("/"), "图像/视频/音频/文本/3D", "素材接口一排五类");
++    // 空台入口收成一个「选择类型」菜单，五类素材仍完整可用。
++    const chips = page.locator("#cards .deskMatChip");
++    eq(await chips.count(), 1, "空台只保留一个素材入口");
++    ok((await chips.innerText()).includes("选择类型"), "素材入口收成选择类型菜单");
++    eq(await page.locator("#cards .deskMatChip:not(.deskMatMenu)").count(), 0, "空台不再平铺五类素材 chip");
++    eq(await page.locator("#cards .deskManualCreate").count(), 1, "保留手动创建入口");
++    await chips.click();
++    const menu = page.locator("#deskMenu");
++    await menu.waitFor({ state: "visible", timeout: 3000 });
++    const menuItems = (await menu.locator("button").allInnerTexts()).map((text) => text.trim()).join("/");
++    eq(menuItems, "图像/视频/音频/文本/3D", "选择类型菜单覆盖五类素材");
++    await page.keyboard.press("Escape");
+     eq(await page.locator('#cards [data-work="auto"]').count(), 0, "空态不出现托管入口");
+   }, {
+     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskInput: "" }],
+@@ -1978,6 +1988,9 @@ export async function runCanvasUiSuite({ base, chromePath }) {
+ 
+   await caseRun("分镜表控件等高可点，画幅改 9:16 写回 MD 并同步下游视频", async (page) => {
+     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
++    // P1 台面更高，分镜表可能落在初始视口外；先适应画布再验证命中，避免把「视口外」误判为遮挡。
++    await page.locator('[data-action="fit"]').click();
++    await page.waitForTimeout(400);
+     const table = page.locator("#cards .deskShotTable");
+     const row = table.locator("tbody tr").first();
+ 
+@@ -2579,20 +2592,65 @@ export async function runCanvasUiSuite({ base, chromePath }) {
+   });
+ 
+   await caseRun("剧本与素材是独立节点，素材动作与品类菜单齐全", async (page) => {
+-    await page.locator("#cards article.script").waitFor({ timeout: 5000 });
+-    eq(await page.locator("#cards article.script > .title").isVisible(), false, "节点外层标题不重复");
+-    ok((await page.locator("#cards article.script .deskCardHead").innerText()).includes("剧本"), "卡头标题是剧本");
+-    eq(await page.locator("#cards article.script .deskNodeMenu").count(), 1, "卡头保留节点菜单");
+-    const assetHead = page.locator("#cards .deskAssetCard .deskCardHead");
++    // 新架构：创作台是普通画布节点，台内卡渲染在创作台节点内部；卡片仍是独立节点，
++    // 保留自己的 ID、归属与连线，移到画布后才成为 #cards 下的 article。
++    const desk = page.locator("#cards article.story");
++    await desk.waitFor({ timeout: 5000 });
++    const scriptCard = desk.locator('[data-desk-type="script"]');
++    await scriptCard.waitFor({ timeout: 3000 });
++    const scriptId = await scriptCard.getAttribute("id");
++    ok(Boolean(scriptId), "台内剧本卡保留节点 ID");
++    eq(await page.locator("#cards article.script").count(), 0, "台内剧本卡不重复成为画布节点");
++    eq(await scriptCard.getAttribute("data-docked"), "node", "台内卡沿用 node 标记");
++    ok((await scriptCard.locator(".deskCardHead").innerText()).includes("剧本"), "卡头标题是剧本");
++    eq(await scriptCard.locator(".deskNodeMenu").count(), 1, "卡头保留节点菜单");
++    const graph = await page.evaluate((id) => {
++      const board = window.telaCanvas.getBoard();
++      const node = board.nodes.find((n) => n.id === id);
++      return { owner: node.owner, links: node.links, script: node.script, story: board.nodes.find((n) => n.k === "story").id };
++    }, scriptId);
++    eq(graph.owner, graph.story, "台内剧本卡归属创作台");
++    eq(JSON.stringify(graph.links), JSON.stringify([graph.story]), "台内剧本卡保留与创作台的连线");
++
++    const assetHead = desk.locator(".deskAssetCard .deskCardHead");
+     eq(await assetHead.locator("strong").first().innerText(), "素材", "卡片标题是素材");
+     eq(await assetHead.locator(".deskSource").innerText(), "本地", "来源徽标不再重复素材");
+-    eq(await page.locator("#cards .deskAssetRow").first().locator("button").count(), 2, "素材行有补进分镜与移除");
+-    ok((await page.locator("#cards .deskAssetRow").first().innerText()).includes("补进分镜"), "有补进分镜动作");
+-    await page.locator("#cards .deskAssetCard [data-action='desk-add-menu']").click();
++    eq(await desk.locator(".deskAssetRow").first().locator("button").count(), 2, "素材行有补进分镜与移除");
++    ok((await desk.locator(".deskAssetRow").first().innerText()).includes("补进分镜"), "有补进分镜动作");
++    await desk.locator(".deskAssetCard [data-action='desk-add-menu']").click();
+     const menu = page.locator("#deskMenu");
+     await menu.waitFor({ state: "visible", timeout: 3000 });
+     const items = (await menu.locator("button").allInnerTexts()).map((text) => text.trim()).join("/");
+     eq(items, "图像/视频/音频/文本/3D", "添加素材菜单覆盖五类");
++    await page.keyboard.press("Escape");
++
++    // 移到画布：同一节点变成 #cards 下的 article，ID/归属/连线/内容不变。
++    await scriptCard.locator("[data-action='desk-place']").click();
++    await page.locator("#cards > article.script").waitFor({ timeout: 3000 });
++    eq(await page.locator("#cards > article.script").getAttribute("id"), scriptId, "移出后仍是同一节点 ID");
++    eq(await desk.locator('[data-desk-type="script"]').count(), 0, "移出后台内不再有剧本卡");
++    eq(await page.locator("#cards article.script > .title").isVisible(), false, "节点外层标题不重复");
++    ok((await page.locator("#cards > article.script .deskCardHead").innerText()).includes("剧本"), "画布卡头标题是剧本");
++    const moved = await page.evaluate((id) => {
++      const node = window.telaCanvas.getBoard().nodes.find((n) => n.id === id);
++      return { owner: node.owner, links: node.links, script: node.script };
++    }, scriptId);
++    eq(moved.owner, graph.owner, "移出后归属不变");
++    eq(JSON.stringify(moved.links), JSON.stringify(graph.links), "移出后连线不变");
++    eq(moved.script, graph.script, "移出后内容不变");
++
++    // 收回：回到创作台节点内部，数据仍然不变。
++    await page.locator("#cards > article.script [data-action='desk-place']").click();
++    await desk.locator('[data-desk-type="script"]').waitFor({ timeout: 3000 });
++    eq(await desk.locator('[data-desk-type="script"]').getAttribute("id"), scriptId, "收回后仍是同一节点 ID");
++    eq(await page.locator("#cards article.script").count(), 0, "收回后不再占用画布 article");
++    const back = await page.evaluate((id) => {
++      const node = window.telaCanvas.getBoard().nodes.find((n) => n.id === id);
++      return { owner: node.owner, links: node.links, script: node.script };
++    }, scriptId);
++    eq(back.owner, graph.owner, "收回后归属不变");
++    eq(JSON.stringify(back.links), JSON.stringify(graph.links), "收回后连线不变");
++    eq(back.script, graph.script, "收回后内容不变");
+   }, {
+     nodes: [{
+       id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,

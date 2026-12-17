@@ -1,0 +1,545 @@
+{
+  "item": "P1 验收 1-6",
+  "checks": [
+    {
+      "name": "空台只有输入、选择类型、手动创建、折叠手册",
+      "ok": true,
+      "detail": "{\"cards\":0,\"chats\":1,\"chips\":[\"选择类型\"],\"manualCreate\":1,\"manualBar\":1,\"auto\":0,\"shotTable\":0}"
+    },
+    {
+      "name": "选择类型菜单包含五类素材",
+      "ok": true,
+      "detail": "[\"图像\",\"视频\",\"音频\",\"文本\",\"3D\"]"
+    },
+    {
+      "name": "创建后按需出现卡片、不强制顺序",
+      "ok": true,
+      "detail": "{\"firstSb\":{\"sb\":1,\"script\":0},\"both\":{\"sb\":1,\"script\":1}}"
+    },
+    {
+      "name": "长文 light：22px 真正放大主界面（工具栏字号增大、正文 22px）",
+      "ok": true,
+      "detail": "{\"before\":{\"html\":\"16px\",\"boards\":\"14px\",\"body\":\"16px\"},\"sizeVar\":\"22px\",\"boards\":\"20px\",\"bodyFont\":22}"
+    },
+    {
+      "name": "长文 light：0.85 缩放下正文实际字号与行高正确",
+      "ok": true,
+      "detail": "{\"z\":0.85,\"bodyFont\":22,\"screen\":18.7,\"ratio\":1.8}"
+    },
+    {
+      "name": "长文 light：每行约 34 字、无横向溢出",
+      "ok": true,
+      "detail": "{\"chars\":31,\"bodyOverflow\":0,\"panelOverflow\":0,\"pageOverflow\":0}"
+    },
+    {
+      "name": "长文 light：主题实际切换到 light",
+      "ok": true,
+      "detail": "light"
+    },
+    {
+      "name": "分镜 light：四镜四行、行高一致、预览单行不撑高",
+      "ok": true,
+      "detail": "{\"rows\":4,\"heights\":[37.4,37.4,37.4,37.4],\"previewOneLine\":true,\"previewHeights\":[28.9000244140625,28.9000244140625,28.9000244140625,28.89990234375],\"wrapOverflow\":0,\"tableW\":675,\"deskW\":720}"
+    },
+    {
+      "name": "长文 dark：22px 真正放大主界面（工具栏字号增大、正文 22px）",
+      "ok": true,
+      "detail": "{\"before\":{\"html\":\"16px\",\"boards\":\"14px\",\"body\":\"16px\"},\"sizeVar\":\"22px\",\"boards\":\"20px\",\"bodyFont\":22}"
+    },
+    {
+      "name": "长文 dark：0.85 缩放下正文实际字号与行高正确",
+      "ok": true,
+      "detail": "{\"z\":0.85,\"bodyFont\":22,\"screen\":18.7,\"ratio\":1.8}"
+    },
+    {
+      "name": "长文 dark：每行约 34 字、无横向溢出",
+      "ok": true,
+      "detail": "{\"chars\":31,\"bodyOverflow\":0,\"panelOverflow\":0,\"pageOverflow\":0}"
+    },
+    {
+      "name": "长文 dark：主题实际切换到 dark",
+      "ok": true,
+      "detail": "dark"
+    },
+    {
+      "name": "分镜 dark：四镜四行、行高一致、预览单行不撑高",
+      "ok": true,
+      "detail": "{\"rows\":4,\"heights\":[37.4,37.4,37.4,37.4],\"previewOneLine\":true,\"previewHeights\":[28.9000244140625,28.9000244140625,28.9000244140625,28.89990234375],\"wrapOverflow\":0,\"tableW\":675,\"deskW\":720}"
+    },
+    {
+      "name": "素材确认只改第 3 镜",
+      "ok": true,
+      "detail": "{\"dialog\":{\"open\":true,\"radios\":4,\"titles\":[\"镜头 1\",\"镜头 2\",\"镜头 3\",\"镜头 4\"]},\"s3\":[{\"key\":\"char.林默\",\"role\":\"角色\",\"name\":\"林默\",\"requirement\":\"必需\",\"usage\":\"参考\",\"order\":1}]}"
+    },
+    {
+      "name": "素材确认不改引用/连线",
+      "ok": true,
+      "detail": "{\"linksBefore\":[],\"linksAfter\":[]}"
+    },
+    {
+      "name": "取消不改任何镜头的素材绑定",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "同一镜重复补入被标记已含并禁用",
+      "ok": true,
+      "detail": "{\"disabled\":true,\"meta\":\" 镜头 3 已有 1 项素材 · 已含此素材 镜头 3：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。 \"}"
+    },
+    {
+      "name": "无可用目标时保留旧绑定并提示",
+      "ok": true,
+      "detail": "{\"dialog\":false,\"toast\":\"每颗镜头都已写上这个素材\"}"
+    },
+    {
+      "name": "设置 1366×768：分组齐全、7 张主题卡网格、溢出 0",
+      "ok": true,
+      "detail": "{\"overflow\":0,\"groups\":[\"theme\",\"canvas\",\"advanced\"],\"themeCount\":7,\"palettes\":[\"frontier\",\"press\",\"studio\",\"graphite\",\"signal\",\"cobalt\",\"clay\"],\"gridDisplay\":[\"grid\",\"grid\"],\"gridColumns\":[3,4],\"gridOverflow\":[0,0],\"controls\":[true,true,true,true,true]}"
+    },
+    {
+      "name": "设置 1366×768：原用户设置可持久化（字号/明暗/工具栏/拖动/背景）",
+      "ok": true,
+      "detail": "{\"htmlSize\":\"16px\",\"sizeVar\":\"20px\",\"size\":\"20\",\"scheme\":\"dark\",\"dock\":\"left\",\"grab\":\"title\",\"background\":\"plain\"}"
+    },
+    {
+      "name": "设置 1024×768：分组齐全、7 张主题卡网格、溢出 0",
+      "ok": true,
+      "detail": "{\"overflow\":0,\"groups\":[\"theme\",\"canvas\",\"advanced\"],\"themeCount\":7,\"palettes\":[\"frontier\",\"press\",\"studio\",\"graphite\",\"signal\",\"cobalt\",\"clay\"],\"gridDisplay\":[\"grid\",\"grid\"],\"gridColumns\":[3,4],\"gridOverflow\":[0,0],\"controls\":[true,true,true,true,true]}"
+    },
+    {
+      "name": "设置 1024×768：原用户设置可持久化（字号/明暗/工具栏/拖动/背景）",
+      "ok": true,
+      "detail": "{\"htmlSize\":\"16px\",\"sizeVar\":\"20px\",\"size\":\"20\",\"scheme\":\"dark\",\"dock\":\"left\",\"grab\":\"title\",\"background\":\"plain\"}"
+    },
+    {
+      "name": "主题卡列表与基线完全一致（未删改原主题）",
+      "ok": true,
+      "detail": "{\"p1\":[\"frontier\",\"press\",\"studio\",\"graphite\",\"signal\",\"cobalt\",\"clay\"],\"base\":[\"frontier\",\"press\",\"studio\",\"graphite\",\"signal\",\"cobalt\",\"clay\"]}"
+    }
+  ],
+  "measurements": {
+    "empty": {
+      "cards": 0,
+      "chats": 1,
+      "chips": [
+        "选择类型"
+      ],
+      "manualCreate": 1,
+      "manualBar": 1,
+      "auto": 0,
+      "shotTable": 0
+    },
+    "long_light": {
+      "before": {
+        "html": "16px",
+        "boards": "14px",
+        "body": "16px"
+      },
+      "html": "16px",
+      "sizeVar": "22px",
+      "boards": "20px",
+      "theme": "light",
+      "z": 0.85,
+      "bodyFont": 22,
+      "bodyScreenFont": 18.7,
+      "lineHeight": 39.6,
+      "lineRatio": 1.8,
+      "bodyW": 686,
+      "charsPerLine": 31,
+      "bodyOverflow": 0,
+      "panelOverflow": 0,
+      "pageOverflow": 0,
+      "bodyTextLen": 288
+    },
+    "storyboard_light": {
+      "rows": 4,
+      "heights": [
+        37.4,
+        37.4,
+        37.4,
+        37.4
+      ],
+      "previewOneLine": true,
+      "previewHeights": [
+        28.9000244140625,
+        28.9000244140625,
+        28.9000244140625,
+        28.89990234375
+      ],
+      "wrapOverflow": 0,
+      "tableW": 675,
+      "deskW": 720
+    },
+    "long_dark": {
+      "before": {
+        "html": "16px",
+        "boards": "14px",
+        "body": "16px"
+      },
+      "html": "16px",
+      "sizeVar": "22px",
+      "boards": "20px",
+      "theme": "dark",
+      "z": 0.85,
+      "bodyFont": 22,
+      "bodyScreenFont": 18.7,
+      "lineHeight": 39.6,
+      "lineRatio": 1.8,
+      "bodyW": 686,
+      "charsPerLine": 31,
+      "bodyOverflow": 0,
+      "panelOverflow": 0,
+      "pageOverflow": 0,
+      "bodyTextLen": 288
+    },
+    "storyboard_dark": {
+      "rows": 4,
+      "heights": [
+        37.4,
+        37.4,
+        37.4,
+        37.4
+      ],
+      "previewOneLine": true,
+      "previewHeights": [
+        28.9000244140625,
+        28.9000244140625,
+        28.9000244140625,
+        28.89990234375
+      ],
+      "wrapOverflow": 0,
+      "tableW": 675,
+      "deskW": 720
+    },
+    "assetConfirm": {
+      "dialog": {
+        "open": true,
+        "radios": 4,
+        "titles": [
+          "镜头 1",
+          "镜头 2",
+          "镜头 3",
+          "镜头 4"
+        ]
+      },
+      "before": [
+        {
+          "number": 1,
+          "prompt": "镜头 1：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [],
+          "seconds": 4,
+          "aspect": "16:9"
+        },
+        {
+          "number": 2,
+          "prompt": "镜头 2：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [],
+          "seconds": 5,
+          "aspect": "16:9"
+        },
+        {
+          "number": 3,
+          "prompt": "镜头 3：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [],
+          "seconds": 6,
+          "aspect": "16:9"
+        },
+        {
+          "number": 4,
+          "prompt": "镜头 4：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [],
+          "seconds": 7,
+          "aspect": "16:9"
+        }
+      ],
+      "after": [
+        {
+          "number": 1,
+          "prompt": "镜头 1：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [],
+          "seconds": 4,
+          "aspect": "16:9"
+        },
+        {
+          "number": 2,
+          "prompt": "镜头 2：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [],
+          "seconds": 5,
+          "aspect": "16:9"
+        },
+        {
+          "number": 3,
+          "prompt": "镜头 3：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 6,
+          "aspect": "16:9"
+        },
+        {
+          "number": 4,
+          "prompt": "镜头 4：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [],
+          "seconds": 7,
+          "aspect": "16:9"
+        }
+      ],
+      "linksBefore": [],
+      "linksAfter": []
+    },
+    "assetNoTarget": {
+      "state": {
+        "dialog": false,
+        "toast": "每颗镜头都已写上这个素材"
+      },
+      "before": [
+        {
+          "number": 1,
+          "prompt": "镜头 1：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 4,
+          "aspect": "16:9"
+        },
+        {
+          "number": 2,
+          "prompt": "镜头 2：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 5,
+          "aspect": "16:9"
+        },
+        {
+          "number": 3,
+          "prompt": "镜头 3：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 6,
+          "aspect": "16:9"
+        },
+        {
+          "number": 4,
+          "prompt": "镜头 4：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 7,
+          "aspect": "16:9"
+        }
+      ],
+      "after": [
+        {
+          "number": 1,
+          "prompt": "镜头 1：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 4,
+          "aspect": "16:9"
+        },
+        {
+          "number": 2,
+          "prompt": "镜头 2：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 5,
+          "aspect": "16:9"
+        },
+        {
+          "number": 3,
+          "prompt": "镜头 3：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 6,
+          "aspect": "16:9"
+        },
+        {
+          "number": 4,
+          "prompt": "镜头 4：林默在雨夜站台缓缓抬头看向远处的列车灯光缓缓抬头看向远处的列车灯光。",
+          "materials": [
+            {
+              "key": "char.林默",
+              "role": "角色",
+              "name": "林默",
+              "requirement": "必需",
+              "usage": "参考",
+              "order": 1
+            }
+          ],
+          "seconds": 7,
+          "aspect": "16:9"
+        }
+      ]
+    },
+    "settings_1366": {
+      "overflow": 0,
+      "groups": [
+        "theme",
+        "canvas",
+        "advanced"
+      ],
+      "themeCount": 7,
+      "palettes": [
+        "frontier",
+        "press",
+        "studio",
+        "graphite",
+        "signal",
+        "cobalt",
+        "clay"
+      ],
+      "gridDisplay": [
+        "grid",
+        "grid"
+      ],
+      "gridColumns": [
+        3,
+        4
+      ],
+      "gridOverflow": [
+        0,
+        0
+      ],
+      "controls": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "persist_1366": {
+      "htmlSize": "16px",
+      "sizeVar": "20px",
+      "size": "20",
+      "scheme": "dark",
+      "dock": "left",
+      "grab": "title",
+      "background": "plain"
+    },
+    "settings_1024": {
+      "overflow": 0,
+      "groups": [
+        "theme",
+        "canvas",
+        "advanced"
+      ],
+      "themeCount": 7,
+      "palettes": [
+        "frontier",
+        "press",
+        "studio",
+        "graphite",
+        "signal",
+        "cobalt",
+        "clay"
+      ],
+      "gridDisplay": [
+        "grid",
+        "grid"
+      ],
+      "gridColumns": [
+        3,
+        4
+      ],
+      "gridOverflow": [
+        0,
+        0
+      ],
+      "controls": [
+        true,
+        true,
+        true,
+        true,
+        true
+      ]
+    },
+    "persist_1024": {
+      "htmlSize": "16px",
+      "sizeVar": "20px",
+      "size": "20",
+      "scheme": "dark",
+      "dock": "left",
+      "grab": "title",
+      "background": "plain"
+    },
+    "basePalettes": [
+      "frontier",
+      "press",
+      "studio",
+      "graphite",
+      "signal",
+      "cobalt",
+      "clay"
+    ]
+  },
+  "logs": {
+    "console": [],
+    "errors": [],
+    "failed": []
+  },
+  "videoEmpty": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/p1/p1_empty_desk.webm",
+  "videoAsset": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/p1/p1_asset_confirm.webm",
+  "pass": true
+}
