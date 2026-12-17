@@ -1710,8 +1710,13 @@ aside.overview .ovGapBtn.ovBindBtn {
   grid-column: 1 / -1;
 }
 .deskShelfCards .deskCardHead {
+  flex-wrap: wrap;
+  row-gap: 4px;
   cursor: grab;
   touch-action: none;
+}
+.deskShelfCards .deskCardHead button {
+  padding: 0 6px;
 }
 .deskShelfCards .deskCardHead:active {
   cursor: grabbing;
