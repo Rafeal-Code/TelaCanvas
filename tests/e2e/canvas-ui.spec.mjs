@@ -100,6 +100,21 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     }
   }
 
+  // 主表默认是 2 行提示词预览；编辑前先点开完整 textarea，提交后 Ctrl+Enter 收起。
+  async function fillMainPrompt(page, index, value, { close = true } = {}) {
+    const row = page.locator("#cards .deskShotTable tbody tr").nth(index);
+    const preview = row.locator(".shotPromptPreview");
+    if (await preview.count()) {
+      await preview.click();
+      const editor = row.locator(".shotPromptEditor");
+      await editor.fill(value);
+      if (close) await editor.press("Control+Enter");
+    } else {
+      await row.locator('textarea[data-prop="prompt"]').fill(value);
+    }
+    await page.waitForTimeout(200);
+  }
+
   await caseRun("苹果蔚蓝深色 token 与节点底色", async (page) => {
     const v = await page.evaluate(() => {
       const resolve = (token) => {
@@ -1583,7 +1598,15 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await page.locator("#cards .deskStoryboard").waitFor({ timeout: 5000 });
     eq((await page.locator("#cards .deskShotTable th").allInnerTexts()).join("/"),
       "镜号/时长/画幅/提示词/素材/拆出/状态", "分镜表七列：一行一镜，含拆出本镜与状态");
-    eq(await page.locator("#cards .deskStoryboard .shotMd").isVisible(), false, "内部字段默认折叠在详情里");
+    eq(await page.locator("#cards .deskStoryboard .shotMd").isVisible(), true, "MD 原文高级入口直接可见");
+    eq(await page.locator("#cards .deskStoryboard .shotMd textarea").isVisible(), false, "MD 正文默认折叠");
+    eq(await page.locator("#cards .deskStoryboard .shotPromptPreview").count(), 1, "提示词默认显示为可点开的预览");
+    eq(await page.locator("#cards .deskStoryboard .shotPromptEditor").isVisible(), false, "完整提示词编辑器默认收起");
+    eq(await page.locator('#cards .deskStoryboard [data-action="open-shot-md"]').isVisible(), true, "MD 原文有高级入口按钮");
+    eq(await page.locator('#cards .deskStoryboard .deskCardFoot [data-action="desk-split"]').count(), 0, "批量生成不直接摆在逐镜动作旁");
+    await page.locator('#cards .deskStoryboard [data-action="desk-more-actions"]').click();
+    eq(await page.locator('#deskMenu [data-action="desk-split"]').innerText(), "批量：生成分镜集合", "旧批量功能仍可从更多中找到");
+    await page.keyboard.press("Escape");
     eq(await page.locator("#cards .deskAssetCard .deskAssetRow").count(), 1, "素材卡按行列出素材");
     ok((await page.locator("#cards .deskBadge.warn").first().innerText()).includes("缺"), "分镜卡显示缺口徽标");
 
@@ -1675,17 +1698,17 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
     // 1) 点击可达：控件中心的最上层就是控件本身（不是被节点备注或卡片 footer 盖住）
     const reach = await row.evaluate((tr) =>
-      [...tr.querySelectorAll("input, select, textarea")].map((el) => {
+      [...tr.querySelectorAll('input:not([hidden]), select, textarea:not([hidden]), .shotPromptPreview')].map((el) => {
         const r = el.getBoundingClientRect();
         const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
-        return { prop: el.dataset.prop, hit: top === el || el.contains(top) };
+        return { prop: el.dataset.prop || "preview", hit: top === el || el.contains(top) };
       }));
     ok(reach.every((item) => item.hit), `表格控件都能直接点到：${reach.map((i) => `${i.prop}=${i.hit}`).join(" ")}`);
 
     // 2) 同一行控件等高（含提示词框），落在 32–36px，行与行等高
     const z = await page.evaluate(() => window.telaCanvas.getBoard().z || 1);
     const heights = await row.evaluate((tr) =>
-      [...tr.querySelectorAll("input, select, textarea")].map((el) => el.getBoundingClientRect().height));
+      [...tr.querySelectorAll('input:not([hidden]), select, textarea:not([hidden]), .shotPromptPreview')].map((el) => el.getBoundingClientRect().height));
     const logical = heights.map((h) => h / z);
     ok(Math.max(...logical) - Math.min(...logical) <= 1, `同行控件等高 ${logical.map((h) => h.toFixed(1)).join("/")}`);
     ok(logical.every((h) => h >= 31 && h <= 37), `控件高度 32–36px ${logical.map((h) => h.toFixed(1)).join("/")}`);
@@ -1747,10 +1770,22 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(created[0].text, "第2镜：竖屏近景，雨落在旧车票上。", "拆出节点只携带第2镜提示词");
     eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.filter((n) => n.k === "video").length), 1, "没有额外创建视频节点");
     eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.some((n) => n.job || n.busy || n.submissionId)), false, "拆出不会自动运行");
+    const promptId = created[0].id;
+    const tableRows = page.locator("#cards .deskStoryboard .deskShotTable tbody tr");
+    eq(await tableRows.nth(0).locator('[data-action="desk-split-shot"]').innerText(), "拆出本镜", "未拆出的镜头仍显示拆出本镜");
+    eq(await tableRows.nth(1).locator('[data-action="desk-locate-shot"]').innerText(), "定位镜头节点", "已拆出的镜头显示定位镜头节点");
+    eq(await tableRows.nth(1).locator('[data-action="desk-split-shot"]').count(), 0, "已拆出的行不再给重复拆出入口");
+    await page.evaluate(() => window.telaCanvas.fit());
+    await page.waitForTimeout(300);
+    await page.locator('#cards [id="v1"] .title').click();
+    await page.waitForTimeout(150);
+    await tableRows.nth(1).locator('[data-action="desk-locate-shot"]').click();
+    await page.waitForTimeout(200);
+    eq(await page.evaluate((id) => document.getElementById(id)?.classList.contains("current"), promptId), true, "定位镜头节点选中现有第2镜节点");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.filter((n) => n.sbFrom === "row").length), 1, "定位复用现有节点，不新建");
 
     await page.evaluate(() => window.telaCanvas.fit());
     await page.waitForTimeout(300);
-    const promptId = created[0].id;
     const out = await page.locator(`[id="${promptId}"] .port.out`).first().boundingBox();
     const input = await page.locator('[id="v1"] .port.in').first().boundingBox();
     ok(out && input, "第2镜节点输出端口与现有视频输入端口都可见");
@@ -1771,6 +1806,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(wired.job, null, "连线后没有自动提交任务");
     eq(wired.busy, false, "连线后没有自动忙碌");
     eq(await page.locator('[id="v1"] textarea').count(), 0, "视频节点没有第二个提示词输入框");
+    eq(await page.locator('[id="v1"] .shotSourceSummary').innerText(), "来自镜头 2 · 8 秒 · 9:16", "视频卡显示简洁来源摘要");
+    eq(await page.locator('[id="v1"] .shotSourceSummary :is(input, textarea, select, [contenteditable=true])').count(), 0, "来源摘要不带可编辑输入");
   }, {
     width: 1600,
     height: 1000,
@@ -1856,11 +1893,11 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     // 记住节点身份，后面用它断言「没有整卡重绘」
     await page.evaluate(() => {
       window.__shotTable = document.querySelector("#cards .deskShotTable");
-      window.__shotPrompt = document.querySelector('#cards .deskShotTable textarea[data-prop="prompt"]');
+      window.__shotPrompt = document.querySelector("#cards .deskShotTable .shotPromptPreview");
     });
 
     // D1 正向：主表改提示词与时长 → 展开详情表应当读到同一份数据
-    await main.locator('textarea[data-prop="prompt"]').first().fill("主表第一镜：雨夜月台。");
+    await fillMainPrompt(page, 0, "主表第一镜：雨夜月台。");
     await main.locator('input[data-prop="seconds"]').first().fill("7");
     await page.waitForTimeout(250);
     eq(await meta.innerText(), "2 镜 · 总时长 11 秒", "总时长跟着改，不用刷新");
@@ -1871,7 +1908,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
     // 不整卡重绘：主表与提示词控件仍是同一批 DOM 节点
     eq(await page.evaluate(() => window.__shotTable === document.querySelector("#cards .deskShotTable")), true, "主表没有整表重绘");
-    eq(await page.evaluate(() => window.__shotPrompt === document.querySelector('#cards .deskShotTable textarea[data-prop="prompt"]')), true, "提示词控件保留原节点");
+    eq(await page.evaluate(() => window.__shotPrompt === document.querySelector("#cards .deskShotTable .shotPromptPreview")), true, "提示词预览控件保留原节点");
 
     // 详情表横向滚动位置在另一张表改动后保持不动
     await page.evaluate(() => {
@@ -1885,7 +1922,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => document.querySelector("#cards .deskStoryboard .shotTableWrap").scrollLeft), 120, "详情表横向滚动位置保留");
 
     // D1 组字期间不抢更新
-    const prompt = main.locator('textarea[data-prop="prompt"]').first();
+    await main.locator(".shotPromptPreview").first().click();
+    const prompt = main.locator(".shotPromptEditor").first();
     await prompt.evaluate((el, value) => {
       el.focus();
       el.dispatchEvent(new CompositionEvent("compositionstart", { bubbles: true, data: "" }));
@@ -1903,7 +1941,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ok(await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("组字中的第二版提示词")), "组字结束后写回 MD");
 
     // D2：MD 原文要回填当前完整正文
-    await card.locator(".shotMd > summary").click();
+    await card.locator('[data-action="open-shot-md"]').click();
     const md = card.locator('textarea[data-prop="md"]');
     const filled = await md.inputValue();
     ok(filled.length > 0, `MD 原文已回填（${filled.length} 字符）`);
@@ -1945,7 +1983,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
     const main = page.locator("#cards .deskShotTable").first();
     const long = "第一行：雨夜月台，冷白顶灯。\n第二行：林默蹲在长椅边翻找车票。\n第三行：湿地面反着车厢的灯。\n第四行：列车进站，风把衣角吹起。";
-    await main.locator('textarea[data-prop="prompt"]').first().fill(long);
+    await fillMainPrompt(page, 0, long);
     await main.locator('input[data-prop="seconds"]').first().fill("7");
     await page.waitForTimeout(250);
     await page.locator("#cards .deskStoryboard .deskMore > summary").click();
@@ -1982,7 +2020,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq((initial.match(/## 镜头 \d/g) || []).length, 4, "正文包含四镜");
 
     // 本次改动：主表改第一镜提示词，写回 story.md
-    await page.locator('#cards .deskShotTable textarea[data-prop="prompt"]').first().fill("本次改动：月台雨更密。");
+    await fillMainPrompt(page, 0, "本次改动：月台雨更密。");
     await page.waitForTimeout(300);
     const changedMd = await storyMd();
     ok(changedMd.includes("本次改动：月台雨更密。"), "本次改动写回 story.md");
