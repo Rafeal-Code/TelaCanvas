@@ -5,6 +5,12 @@
 const TINY =
   "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='9'%3E%3Crect width='16' height='9' fill='%23555'/%3E%3C/svg%3E";
 
+const TINY2 =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='9'%3E%3Crect width='16' height='9' fill='%2367e8f9'/%3E%3C/svg%3E";
+
+const BIG_IMAGE =
+  "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='400' height='300'%3E%3Crect width='400' height='300' fill='%23223'/%3E%3Ccircle cx='200' cy='150' r='90' fill='%2367e8f9'/%3E%3C/svg%3E";
+
 const PROMPT =
   "雨夜的深夜咖啡馆，窗外霓虹被雨水拉成长条。她坐在靠窗的位置，手指沿着杯口缓慢划过，抬头看向门口。手持镜头，浅景深，暖色钨丝灯与少量薄荷绿霓虹并存。镜头缓慢推近，停在眼睛的反射上。";
 
@@ -39,13 +45,21 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   };
   const close = (a, b, tol, message) => ok(Math.abs(a - b) <= tol, `${message} (${a} vs ${b})`);
 
-  async function open({ theme = "dark", width = 1920, height = 1080, nodes = baseNodes(), zoom = 0.86 } = {}) {
+  async function open({
+    theme = "dark",
+    width = 1920,
+    height = 1080,
+    nodes = baseNodes(),
+    zoom = 0.86,
+    prefs = {},
+    setup = null,
+  } = {}) {
     const context = await browser.newContext({ viewport: { width, height }, colorScheme: theme, locale: "zh-CN" });
     const page = await context.newPage();
     const errors = [];
     page.on("pageerror", (e) => errors.push(String(e)));
     await page.addInitScript(
-      ({ nodes, theme }) => {
+      ({ nodes, theme, prefs }) => {
         if (nodes && !localStorage.telaBoards) localStorage.setItem(
           "telaBoards",
           JSON.stringify({ index: 0, boards: [{ title: "咖啡馆 · 镜头 01", x: 30, y: 40, z: 0.86, nodes }] }),
@@ -53,9 +67,11 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         localStorage.setItem("themeChoice", theme);
         localStorage.setItem("canvasPalette", "graphite");
         localStorage.setItem("telaDock", "bottom");
+        for (const [key, value] of Object.entries(prefs || {})) localStorage.setItem(key, value);
       },
-      { nodes, theme },
+      { nodes, theme, prefs },
     );
+    if (setup) await setup(page, base);
     await page.goto(base + "/", { waitUntil: "networkidle" });
     await page.waitForTimeout(600);
     if (zoom !== 0.86) {
@@ -1310,20 +1326,39 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     );
     const made = await page.evaluate(() => {
       const nodes = window.telaCanvas.getBoard().nodes;
-      return nodes
-        .filter((n) => n.materialKey)
-        .map((n) => ({
+      const gens = nodes.filter((n) => n.materialKey);
+      const prompts = nodes.filter((n) => n.materialFor);
+      return {
+        gens: gens.map((n) => ({
           k: n.k,
           key: n.materialKey,
           assetKey: n.assetKey,
           prompt: n.p.prompt,
+          msg: n.msg,
+          job: n.job,
           createdBy: n.createdBy,
-        }));
+          linked: n.links.includes(prompts[0]?.id),
+        })),
+        prompts: prompts.map((n) => ({ k: n.k, text: n.text, shot: n.shot })),
+      };
     });
-    eq(made.length, 1, "同一 assetKey 只建一个素材节点");
-    eq(made[0].k, "image", "按素材卡生成列建图片节点");
-    eq(made[0].assetKey, "prop.黄铜钥匙");
-    eq(made[0].prompt, "铜钥匙特写", "生成提示词来自素材卡");
+    eq(made.gens.length, 1, "同一 assetKey 只搭一组节点");
+    eq(made.gens[0].k, "image", "按素材卡生成列建图片节点");
+    eq(made.gens[0].assetKey, "prop.黄铜钥匙");
+    eq(made.gens[0].msg, "待运行", "状态停在待运行");
+    eq(made.gens[0].job, undefined, "不自动入队");
+    eq(made.gens[0].prompt, undefined, "提示词不再写进生成节点");
+    eq(made.prompts.length, 1, "同时建一个提示词节点");
+    eq(made.prompts[0].k, "text");
+    ok(made.prompts[0].text.includes("铜钥匙特写"), "提示词来自素材卡");
+    eq(made.gens[0].linked, true, "提示词节点自动接到生成节点");
+    const gapAfter = await page.locator("#story .materialGaps").innerText();
+    ok(gapAfter.includes("节点待运行"), "缺口行显示待运行");
+    eq(
+      await page.locator('#story .materialGaps [data-action="material-gap-gen"]').count(),
+      0,
+      "已搭台不再出现建节点按钮",
+    );
     await page.locator('#story [data-action="material-gap-all"]').click();
     await page.waitForTimeout(300);
     eq(
@@ -1331,7 +1366,14 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         () => window.telaCanvas.getBoard().nodes.filter((n) => n.materialKey).length,
       ),
       1,
-      "重复生成复用素材节点",
+      "重复执行复用素材节点",
+    );
+    eq(
+      await page.evaluate(
+        () => window.telaCanvas.getBoard().nodes.filter((n) => n.materialFor).length,
+      ),
+      1,
+      "提示词节点也不重复",
     );
   }, {
     nodes: [
@@ -1380,6 +1422,370 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         createdBy: "storyboard",
         portCount: 3,
         ports: [],
+      },
+    ],
+  });
+
+  await caseRun("建模缺口只提示负责人，不建任何节点", async (page) => {
+    await page.locator("#story .materialGaps").waitFor({ timeout: 5000 });
+    const gapText = await page.locator("#story .materialGaps").innerText();
+    ok(gapText.includes("建模由建模负责人处理，暂不支持自动生成"), "建模缺口给出负责人提示");
+    ok(gapText.includes("厨房"), "缺口保留素材名");
+    eq(
+      await page.locator('#story .materialGaps [data-action="material-gap-gen"]').count(),
+      0,
+      "建模缺口没有生成按钮",
+    );
+    await page.locator('#story [data-action="material-gap-all"]').click();
+    await page.waitForTimeout(300);
+    eq(
+      await page.evaluate(() => window.telaCanvas.getBoard().nodes.length),
+      1,
+      "建模缺口不生成任何节点",
+    );
+    ok(
+      (await page.locator("#toast").innerText()).includes("建模由建模负责人处理"),
+      "全部建节点也跳过建模",
+    );
+  }, {
+    nodes: [
+      {
+        id: "story",
+        k: "story",
+        x: 40,
+        y: 96,
+        links: [],
+        p: {},
+        md: `## 镜头 1
+- 时长：5 秒
+- 素材：模型·厨房｜必需｜模型预览｜1
+- 键：S1
+
+厨房全景。`,
+        assets: [
+          {
+            key: "model.厨房",
+            role: "模型",
+            name: "厨房",
+            aliases: [],
+            requirement: "必需",
+            generate: { kind: "model3d", prompt: "厨房白模" },
+          },
+        ],
+      },
+    ],
+  });
+
+  await caseRun("启动托管入口默认隐藏，设置开关后显示", async (page) => {
+    await page.locator("#story").waitFor({ timeout: 5000 });
+    eq(await page.locator('#story [data-work="auto"]').count(), 0, "默认不显示托管入口");
+    await page.locator('header [data-action="preferences"]').click();
+    const toggle = page.locator('#preferences [data-change="toggle-managed"]');
+    await toggle.waitFor({ timeout: 5000 });
+    eq(await toggle.isChecked(), false, "设置开关默认关闭");
+    await toggle.check();
+    await page.locator("#preferences [data-action='close-dialog']").click();
+    await page.waitForTimeout(250);
+    eq(await page.locator('#story [data-work="auto"]').count(), 1, "打开后显示托管入口");
+    ok(
+      (await page.locator('#story [data-work="auto"]').innerText()).includes("启动托管"),
+      "入口仍使用原有托管逻辑",
+    );
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] }],
+  });
+
+  await caseRun("空创作台只显示使用手册、对话和素材接口", async (page) => {
+    await page.locator("#story .deskSkeleton").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .prepTabs").count(), 0, "不显示剧本/分镜/素材页签");
+    eq(await page.locator("#story .shotTable").count(), 0, "空态不显示分镜表");
+    eq(await page.locator("#story .materialGaps").count(), 0, "空态不显示素材缺口");
+    eq(await page.locator("#story .scriptCard").count(), 0, "还没有剧本卡");
+    ok((await page.locator("#story .deskManual summary").innerText()).includes("使用手册"), "顶部有使用手册入口");
+    await page.locator("#story .deskManual summary").click();
+    ok((await page.locator("#story .deskManual").innerText()).includes("拖到画布"), "手册展开为静态说明");
+    eq(await page.locator('#story [data-input="desk-chat"]').count(), 1, "有对话输入框");
+    const materials = await page.locator("#story .deskMaterials button").allInnerTexts();
+    eq(materials.join("/"), "图像/视频/音频/文本", "素材接口一排四类");
+    eq(await page.locator('#story [data-work="auto"]').count(), 0, "空态不出现托管入口");
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskInput: "" }],
+  });
+
+  await caseRun("对话生成剧本卡，失败重试保留输入", async (page) => {
+    const prompt = "雨夜站台，男人在列车进站前找回丢失的车票，30 秒。";
+    await page.locator('#story [data-input="desk-chat"]').fill(prompt);
+    await page.locator('#story [data-action="desk-send"]').click();
+    await page.locator("#story .deskError").waitFor({ timeout: 10000 });
+    ok((await page.locator("#story .deskError").innerText()).includes("重试"), "失败给出重试入口");
+    eq(await page.locator('#story [data-input="desk-chat"]').inputValue(), prompt, "失败后输入不丢");
+    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
+    ok((await page.locator("#story .scriptBody").innerText()).includes("还没有正文"), "剧本卡先占位");
+    await page.locator('#story [data-action="desk-retry"]').click();
+    await page.waitForFunction(
+      () => document.querySelector("#story .scriptBody")?.textContent.includes("林默"),
+      undefined,
+      { timeout: 10000 },
+    );
+    await page.waitForTimeout(300);
+    eq(await page.locator("#story .deskError").count(), 0, "重试成功后清掉错误");
+    ok((await page.locator("#story .scriptBody").innerText()).includes("雨夜站台"), "阅读显示剧本正文");
+    eq(await page.locator('#story [data-action="script-next"]').count(), 2, "给出两个快捷入口");
+    eq(await page.locator('#story .scriptCard[data-docked="desk"]').count(), 1, "剧本卡放在台内");
+    eq(await page.locator('#story [data-input="desk-chat"]').inputValue(), "", "成功后清空输入");
+    const saved = await page.evaluate(() => {
+      const n = window.telaCanvas.getBoard().nodes.find((x) => x.id === "story");
+      return { script: n.script, busy: n.deskBusy, job: n.job, links: n.links.length };
+    });
+    ok(saved.script.includes("雨夜站台"), "正文写回 story.script");
+    eq(saved.busy, false, "生成完成后解除忙碌");
+    eq(saved.job, undefined, "不自动入队");
+    eq(saved.links, 0, "空态没有额外连线");
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskInput: "" }],
+    setup: async (page, base) => {
+      let calls = 0;
+      await page.route(base + "/tools/config", (route) =>
+        route.fulfill({ json: { base, model: "local-test", hasKey: false } }));
+      await page.route(base + "/prod/ai", (route) => {
+        calls += 1;
+        return route.fulfill({
+          json: calls === 1
+            ? { text: "这次先不按分类返回。" }
+            : { text: JSON.stringify({ script: "雨夜站台，林默在列车进站前找回丢失的车票。", inventory: "暂无", missing: "暂无" }) },
+        });
+      });
+    },
+  });
+
+  await caseRun("剧本卡阅读/编辑/保存，放到画布后收回", async (page) => {
+    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .scriptBody").innerText(), "第一版正文", "阅读只显示正文");
+    eq(await page.locator("#story .scriptCard textarea").count(), 0, "阅读模式没有编辑框");
+    await page.locator('#story [data-action="script-next"][data-arg="self"]').click();
+    await page.locator("#story .scriptDocEdit").waitFor({ timeout: 3000 });
+    eq(await page.locator("#story .scriptBlockEdit").count(), 1, "编辑按块列出");
+    const editor = page.locator('#story [data-input="script-block"][data-prop="content"]').first();
+    eq(await editor.inputValue(), "第一版正文", "编辑先带入现有正文");
+    await editor.fill("第二版正文\n第二段。");
+    await page.locator('#story [data-action="script-save"]').click();
+    await page.waitForTimeout(250);
+    const reading = await page.locator("#story .scriptBody").innerText();
+    ok(reading.includes("第二版正文") && reading.includes("第二段"), "保存后回到阅读");
+    const saved = await page.evaluate(() => window.telaCanvas.getBoard().nodes.find((n) => n.id === "story").script);
+    eq(saved, "第二版正文\n第二段。", "保存写回现有 story 数据");
+
+    await page.locator('#story [data-action="script-detach"]').click();
+    await page.locator("#cards article.script").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .scriptCard").count(), 0, "拖到画布后台内不再重复显示");
+    ok((await page.locator("#story .scriptDockNote").innerText()).includes("收回"), "台内保留收回提示");
+    ok((await page.locator("#cards article.script .scriptBody").innerText()).includes("第二段"), "画布卡复用同一份正文");
+    const detached = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      const card = nodes.find((n) => n.k === "script");
+      return { owner: card.owner, id: card.id, pos: nodes.find((n) => n.id === "story").scriptPos };
+    });
+    eq(detached.owner, "story", "画布剧本卡归属不变");
+    eq(detached.pos, "canvas");
+
+    await page.locator('#cards article.script [data-action="script-recall"]').click();
+    await page.waitForTimeout(250);
+    eq(await page.locator("#cards article.script").count(), 0, "收回移除画布卡");
+    eq(await page.locator("#story .scriptCard").count(), 1, "正文回到台内");
+
+    const head = await page.locator('#story .scriptCard[data-docked="desk"] .scriptCardHead').boundingBox();
+    const cardBox = await page.locator("#story").boundingBox();
+    await page.mouse.move(head.x + head.width / 2, head.y + head.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(cardBox.x + cardBox.width + 260, cardBox.y + 120, { steps: 12 });
+    await page.mouse.up();
+    await page.waitForTimeout(350);
+    const dragged = await page.evaluate(() => {
+      const nodes = window.telaCanvas.getBoard().nodes;
+      return {
+        cards: nodes.filter((n) => n.k === "script").length,
+        pos: nodes.find((n) => n.id === "story").scriptPos,
+      };
+    });
+    eq(dragged.cards, 1, "拖动剧本卡到画布会生成画布卡");
+    eq(dragged.pos, "canvas", "拖出后位置切到画布");
+  }, {
+    nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true, script: "第一版正文" }],
+  });
+
+  await caseRun("剧本按场阅读，编辑块并把转场留在场尾", async (page) => {
+    await page.locator("#story .scriptCard").waitFor({ timeout: 5000 });
+    eq(await page.locator("#story .scriptSceneRead").count(), 2, "阅读按场分节");
+    ok(
+      (await page.locator("#story .scriptSceneTitle").first().innerText()).includes("场 1 · 内景 · 站台 · 夜"),
+      "场头显示场号、地点与时间",
+    );
+    eq(
+      await page.locator("#story .scriptDialogue .scriptSpeaker").first().innerText(),
+      "林默（低声）",
+      "对白带说话人",
+    );
+    eq(
+      await page.locator("#story .scriptDialogue .scriptLine").first().innerText(),
+      "I thought you'd be gone.",
+      "对白单独成行",
+    );
+    const reading = await page.locator("#story .scriptBody").innerText();
+    ok(!reading.includes("说话人") && !reading.includes("对白"), "阅读不显示字段名");
+
+    await page.locator('#story [data-action="script-edit"]').click();
+    await page.locator("#story .scriptSceneEdit").first().waitFor({ timeout: 3000 });
+    eq(await page.locator("#story .scriptSceneEdit").count(), 2, "编辑按场列出块");
+
+    const transition = page.locator('#story .scriptBlockEdit[data-type="transition"]').first();
+    eq(
+      await transition.locator('[data-change="script-block-type"]').inputValue(),
+      "transition",
+      "转场块类型正确",
+    );
+    await transition.locator('[data-action="script-block-move"][data-arg="up"]').click();
+    await page.locator("#toast").filter({ hasText: "场尾" }).waitFor({ timeout: 3000 });
+    const lastType = await page
+      .locator("#story .scriptSceneEdit")
+      .first()
+      .locator(".scriptBlockEdit")
+      .last()
+      .locator('[data-change="script-block-type"]')
+      .inputValue();
+    eq(lastType, "transition", "转场自动回到场尾");
+
+    const firstScene = page.locator("#story .scriptSceneEdit").first();
+    await firstScene
+      .locator(".scriptBlockEdit")
+      .first()
+      .locator('[data-input="script-block"][data-prop="content"]')
+      .fill("雨刷停了。");
+    const before = await firstScene.locator(".scriptBlockEdit").count();
+    await firstScene.locator('[data-action="script-add-block"][data-arg="dialogue"]').click();
+    eq(await firstScene.locator(".scriptBlockEdit").count(), before + 1, "可以增加块");
+
+    await page.locator('#story [data-action="script-save"]').click();
+    await page.waitForTimeout(300);
+    const after = await page.evaluate(() => {
+      const n = window.telaCanvas.getBoard().nodes.find((x) => x.id === "story");
+      return {
+        script: n.script,
+        scenes: n.scriptDoc.scenes.length,
+        last: n.scriptDoc.scenes[0].blocks.at(-1).type,
+        dialogue: n.scriptDoc.scenes[0].blocks.find((block) => block.type === "dialogue")?.content,
+      };
+    });
+    eq(after.scenes, 2, "scriptDoc 保留两场");
+    eq(after.last, "transition", "保存后转场仍在场尾");
+    eq(after.dialogue, "I thought you'd be gone.", "结构保留对白");
+    ok(after.script.includes("雨刷停了。"), "正文写回 story.script");
+    ok(after.script.includes("I thought you'd be gone."), "对白同步写回纯文本");
+    ok((await page.locator("#story .scriptBody").innerText()).includes("雨刷停了。"), "保存后回到阅读");
+  }, {
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      deskSkeleton: true,
+      deskSent: true,
+      script: [
+        "场 1｜内景·站台·夜",
+        "摘要：雨夜，林默在站台等车。",
+        "",
+        "△ 雨刷扫过玻璃。",
+        "林默（低声）：I thought you'd be gone.",
+        "音效：远处列车进站。",
+        "转场：切至站台外。",
+        "",
+        "场 2｜外景·站台外·清晨",
+        "他抬头看向电子屏。",
+      ].join("\n"),
+    }],
+  });
+
+  await caseRun("图片缩略图双击放大、滚轮拖动与键盘切换", async (page) => {
+    const view = await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      return { z: board.z, x: board.x, y: board.y };
+    });
+    await page.locator("#img1 img.media").dblclick();
+    eq(await page.locator("#zoomLayer").isVisible(), true, "画布内浮层打开");
+    const fitted = await page.locator("#zoomImage").evaluate((img) => img.style.transform);
+    ok(/scale\(/.test(fitted), "打开后适应窗口");
+    const box = await page.locator("#zoomCanvas").boundingBox();
+    await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+    await page.mouse.wheel(0, -240);
+    await page.waitForTimeout(150);
+    const afterWheel = await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      return {
+        z: board.z,
+        x: board.x,
+        y: board.y,
+        transform: document.querySelector("#zoomImage").style.transform,
+        meta: document.querySelector("#zoomMeta").textContent,
+      };
+    });
+    eq(afterWheel.z, view.z, "放大时滚轮不缩放画布");
+    eq(afterWheel.x, view.x, "滚轮不横向平移画布");
+    eq(afterWheel.y, view.y, "滚轮不纵向平移画布");
+    ok(afterWheel.transform !== fitted, "滚轮放大了图片");
+    ok(afterWheel.meta.includes("·"), "状态栏显示张数与比例");
+
+    await page.mouse.move(box.x + 300, box.y + 300);
+    await page.mouse.down();
+    await page.mouse.move(box.x + 380, box.y + 340, { steps: 8 });
+    await page.mouse.up();
+    await page.waitForTimeout(120);
+    const afterDrag = await page.evaluate(() => {
+      const board = window.telaCanvas.getBoard();
+      return { x: board.x, y: board.y, transform: document.querySelector("#zoomImage").style.transform };
+    });
+    eq(afterDrag.x, view.x, "拖动不横向平移画布");
+    eq(afterDrag.y, view.y, "拖动不纵向平移画布");
+    ok(afterDrag.transform !== afterWheel.transform, "拖动平移了图片");
+
+    await page.locator('[data-action="zoom-reset"]').click();
+    ok(
+      /scale\(1\)$/.test(await page.locator("#zoomImage").evaluate((img) => img.style.transform)),
+      "复位到 100%",
+    );
+    await page.locator('[data-action="zoom-fit"]').click();
+    ok(
+      (await page.locator("#zoomMeta").innerText()).includes("339%"),
+      "适应窗口重新计算比例",
+    );
+    await page.keyboard.press("Escape");
+    eq(await page.locator("#zoomLayer").isVisible(), false, "Esc 关闭浮层");
+
+    await page.locator("#v1 .pictures img").first().dblclick();
+    eq(await page.locator("#zoomMeta").innerText(), "1 / 2 · 800%", "参考组从第一张开始");
+    const firstSrc = await page.locator("#zoomImage").getAttribute("src");
+    await page.keyboard.press("ArrowRight");
+    const secondSrc = await page.locator("#zoomImage").getAttribute("src");
+    ok(secondSrc !== firstSrc, "方向键切换同组图片");
+    eq(await page.locator("#zoomMeta").innerText(), "2 / 2 · 800%", "切到第二张");
+    await page.mouse.click(box.x + 20, box.y + 20);
+    await page.waitForTimeout(100);
+    eq(await page.locator("#zoomLayer").isVisible(), false, "点击遮罩关闭");
+
+    await page.locator("#img1 img.media").dblclick();
+    await page.locator('[data-action="zoom-close"]').click();
+    eq(await page.locator("#zoomLayer").isVisible(), false, "关闭按钮生效");
+  }, {
+    nodes: [
+      { id: "f1", k: "file", x: 40, y: 96, links: [], p: {}, path: "ref.png", url: TINY },
+      { id: "f2", k: "file", x: 40, y: 400, links: [], p: {}, path: "next.png", url: TINY2 },
+      {
+        id: "v1", k: "video", x: 460, y: 96, links: ["f1", "f2"],
+        p: { aspect: "16:9", mp: "0.5", seconds: 5 }, url: TINY, path: "out.mp4",
+      },
+      {
+        id: "img1", k: "image", x: 1120, y: 96, links: [], url: BIG_IMAGE, path: "out.png",
+        completed: true, p: { aspect: "16:9", megapixels: "4mp" },
       },
     ],
   });
@@ -1512,6 +1918,43 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(edited.scrolls, true, "超长提示词在分区内滚动");
   }, { nodes: [{ id: "pic", k: "image", x: 80, y: 120, links: [], p: { image_submode: "inpaint", aspect: "16:9", megapixels: 4 } }] });
 
+  await caseRun("视频卡不显示提示词，缺提示词给出接线提示", async (page) => {
+    const withPrompt = page.locator("#vid");
+    const bare = page.locator("#vid2");
+    await withPrompt.waitFor({ timeout: 5000 });
+    eq(await withPrompt.locator("textarea, .inlinePrompt").count(), 0, "视频卡没有提示词输入框");
+    eq(await bare.locator("textarea, .inlinePrompt").count(), 0, "空态视频卡也没有提示词框");
+    eq(
+      (await withPrompt.innerText()).includes("SECRET_PROMPT_XYZ"),
+      false,
+      "视频卡一个字也不显示提示词",
+    );
+    ok((await withPrompt.innerText()).includes("生成结果将在这里显示"), "空态只保留结果占位");
+    await bare.locator('[data-action="run"]').click();
+    await page.waitForTimeout(300);
+    ok(
+      (await page.locator("#toast").innerText()).includes("接一个提示词节点，或从分镜节点生成"),
+      "缺提示词语义改为接线提示",
+    );
+    ok(
+      (await bare.locator(".validationHint").innerText()).includes("接一个提示词节点"),
+      "卡内提示不再指向输入框",
+    );
+    eq(await bare.locator(".inlinePrompt").count(), 0, "校验后仍不出现提示词输入框");
+  }, {
+    nodes: [
+      { id: "t1", k: "text", x: 40, y: 96, links: [], p: {}, text: "SECRET_PROMPT_XYZ" },
+      {
+        id: "vid", k: "video", x: 520, y: 96, links: ["t1"],
+        p: { aspect: "16:9", mp: "0.5", seconds: 5 },
+      },
+      {
+        id: "vid2", k: "video", x: 520, y: 420, links: [],
+        p: { aspect: "16:9", mp: "0.5", seconds: 5 },
+      },
+    ],
+  });
+
   await caseRun("AI 创作卡把托管与场景按钮并进底部主操作行", async (page) => {
     await page.locator("#story").waitFor({ timeout: 5000 });
     const row = await page.evaluate(() => {
@@ -1543,6 +1986,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(row.audit, true, "托管与审核折叠区保留");
     eq(row.gates, 1, "审核开关仍在折叠区里");
   }, {
+    prefs: { managedEntry: "on" },
     nodes: [{
       id: "story",
       k: "story",

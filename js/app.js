@@ -128,14 +128,48 @@ import {
   targetDirOf,
 } from "./materials.js";
 import {
+  centerPosition,
+  fitScale,
+  formatZoom,
+  panBy,
+  stepIndex,
+  zoomAtPoint,
+} from "./zoom-view.js";
+import {
   ensureMaterialNode,
   ensureReferenceNode,
   libraryMaterialEntry,
   materialGaps,
-  materialNodeOf,
   mergeMaterialIndex,
   tempMaterialEntry,
 } from "./material-gaps.js";
+import {
+  DESK_MANUAL,
+  DESK_MATERIALS,
+  beginScriptEdit,
+  cancelScriptEdit,
+  deskStarted,
+  detachScriptCard,
+  dockScriptCard,
+  isDeskStory,
+  overlapRatio,
+  saveScriptDraft,
+  scriptNodeOf,
+  scriptStoryOf,
+} from "./creation-desk.js";
+import {
+  SCRIPT_BLOCK_LABELS,
+  SCRIPT_BLOCK_TYPES,
+  SCRIPT_LANGUAGES,
+  addScriptBlock,
+  detectLanguage,
+  ensureScriptScene,
+  moveScriptBlock,
+  parseScriptText,
+  removeScriptBlock,
+  scriptDocOf,
+  setScriptBlockType,
+} from "./script-doc.js";
 import {
   SHOT_ASPECTS,
   SHOT_MODE_OPTIONS,
@@ -1265,6 +1299,7 @@ function addNode(k, pointer, workflow = "") {
   const group = workflow ? workflowGroup(String(workflow).split("/")[0]) : null;
   const picked = group?.workflows.find((item) => item.id === String(workflow).slice(group.id.length + 1));
   if (group?.param && picked) n.p[group.param] = picked.value;
+  if (k === "story") n.deskSkeleton = true;
   while (B.nodes.some((m) => Math.abs(m.x - n.x) < 340 && Math.abs(m.y - n.y) < 215)) {
     n.y += 260;
   }
@@ -1429,6 +1464,244 @@ function fileMediaHtml(n) {
     </div>
     <div class="fileFoot"><span title="${esc(n.path)}">${esc(name)}</span><button data-action="pick" data-node="${n.id}">${n.url ? "替换" : "重新关联"}</button></div>`;
 }
+
+// ---------- In-canvas image zoom ----------
+
+const zoomState = {
+  open: false,
+  items: [],
+  index: 0,
+  scale: 1,
+  x: 0,
+  y: 0,
+  natural: { w: 0, h: 0 },
+  dragging: false,
+  moved: false,
+  origin: null,
+  lastFocus: null,
+};
+const zoomLayer = /** @type {HTMLElement} */ ($("#zoomLayer"));
+const zoomCanvas = /** @type {HTMLElement} */ ($("#zoomCanvas"));
+const zoomImage = /** @type {HTMLImageElement} */ ($("#zoomImage"));
+const zoomMeta = /** @type {HTMLElement} */ ($("#zoomMeta"));
+
+function zoomViewport() {
+  const rect = zoomCanvas.getBoundingClientRect();
+  return { width: rect.width, height: rect.height };
+}
+
+// A picture strip is one group; a single card image is a group of one.
+function zoomItemsFrom(img) {
+  const strip = img.closest("#cards .pictures");
+  const source = strip ? [...strip.querySelectorAll("img")] : [img];
+  const images = [];
+  for (const node of source) {
+    if (node instanceof HTMLImageElement && !node.hidden && (node.currentSrc || node.src)) {
+      images.push(node);
+    }
+  }
+  return images.map((node) => ({
+    src: node.currentSrc || node.src,
+    title: node.closest("[title]")?.getAttribute("title") || node.alt || "",
+  }));
+}
+
+function updateZoomBar() {
+  zoomMeta.textContent = `${zoomState.index + 1} / ${zoomState.items.length} · ${formatZoom(zoomState.scale)}`;
+  const single = zoomState.items.length < 2;
+  for (const action of ["zoom-prev", "zoom-next"]) {
+    const button = zoomLayer.querySelector(`[data-action="${action}"]`);
+    if (button instanceof HTMLButtonElement) button.disabled = single;
+  }
+}
+
+function applyZoom() {
+  const { natural, scale, x, y } = zoomState;
+  if (natural.w && natural.h) {
+    zoomImage.style.width = natural.w + "px";
+    zoomImage.style.height = natural.h + "px";
+  }
+  zoomImage.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+  updateZoomBar();
+}
+
+function fitZoom() {
+  const width = zoomImage.naturalWidth;
+  const height = zoomImage.naturalHeight;
+  const view = zoomViewport();
+  if (!width || !height || !view.width || !view.height) return;
+  const scale = fitScale(width, height, view.width, view.height);
+  const spot = centerPosition(scale, width, height, view.width, view.height);
+  Object.assign(zoomState, { scale, x: spot.x, y: spot.y, natural: { w: width, h: height } });
+  applyZoom();
+}
+
+function resetZoom() {
+  if (!zoomState.open) return;
+  const { w, h } = zoomState.natural;
+  const view = zoomViewport();
+  const spot = centerPosition(1, w, h, view.width, view.height);
+  Object.assign(zoomState, { scale: 1, x: spot.x, y: spot.y });
+  applyZoom();
+}
+
+function showZoomImage() {
+  const item = zoomState.items[zoomState.index];
+  if (!item) return closeZoom();
+  const src = item.src;
+  zoomImage.onload = () => {
+    if (zoomState.items[zoomState.index]?.src === src) fitZoom();
+  };
+  zoomImage.onerror = () => {
+    zoomMeta.textContent = "图片加载失败";
+  };
+  zoomImage.alt = item.title || `图片 ${zoomState.index + 1}`;
+  zoomImage.src = src;
+  zoomImage.style.transform = "";
+  if (zoomImage.complete && zoomImage.naturalWidth) fitZoom();
+  updateZoomBar();
+}
+
+function openZoom(img) {
+  const items = zoomItemsFrom(img);
+  if (!items.length) return;
+  const src = img.currentSrc || img.src;
+  zoomState.open = true;
+  zoomState.items = items;
+  zoomState.index = Math.max(0, items.findIndex((item) => item.src === src));
+  zoomState.natural = { w: 0, h: 0 };
+  zoomState.lastFocus = document.activeElement;
+  zoomLayer.hidden = false;
+  document.body.classList.add("zooming");
+  showZoomImage();
+  requestAnimationFrame(() => {
+    const close = zoomLayer.querySelector('[data-action="zoom-close"]');
+    if (close instanceof HTMLElement) close.focus({ preventScroll: true });
+  });
+}
+
+function closeZoom() {
+  if (!zoomState.open) return;
+  zoomState.open = false;
+  zoomState.dragging = false;
+  zoomLayer.hidden = true;
+  zoomLayer.classList.remove("dragging");
+  zoomImage.removeAttribute("src");
+  zoomImage.style.transform = "";
+  document.body.classList.remove("zooming");
+  if (zoomState.lastFocus instanceof HTMLElement) {
+    zoomState.lastFocus.focus({ preventScroll: true });
+  }
+}
+
+function stepZoom(step) {
+  if (!zoomState.open || zoomState.items.length < 2) return;
+  zoomState.index = stepIndex(zoomState.index, zoomState.items.length, step);
+  showZoomImage();
+}
+
+function zoomBy(factor, point) {
+  const next = zoomAtPoint(zoomState, factor, point);
+  Object.assign(zoomState, next);
+  applyZoom();
+}
+
+function zoomPointFrom(event) {
+  const rect = zoomCanvas.getBoundingClientRect();
+  return { x: event.clientX - rect.left, y: event.clientY - rect.top };
+}
+
+zoomLayer.addEventListener(
+  "wheel",
+  (event) => {
+    if (!zoomState.open) return;
+    event.preventDefault();
+    event.stopPropagation();
+    zoomBy(event.deltaY > 0 ? 1 / 1.18 : 1.18, zoomPointFrom(event));
+  },
+  { passive: false },
+);
+
+zoomCanvas.addEventListener("pointerdown", (event) => {
+  if (!zoomState.open || event.button !== 0) return;
+  zoomState.dragging = true;
+  zoomState.moved = false;
+  zoomState.origin = {
+    x: event.clientX,
+    y: event.clientY,
+    left: zoomState.x,
+    top: zoomState.y,
+  };
+  zoomLayer.classList.add("dragging");
+  try {
+    zoomCanvas.setPointerCapture(event.pointerId);
+  } catch {}
+  event.preventDefault();
+  event.stopPropagation();
+});
+
+zoomCanvas.addEventListener("pointermove", (event) => {
+  if (!zoomState.dragging || !zoomState.origin) return;
+  const dx = event.clientX - zoomState.origin.x;
+  const dy = event.clientY - zoomState.origin.y;
+  if (Math.abs(dx) + Math.abs(dy) > 3) zoomState.moved = true;
+  const next = panBy({ x: zoomState.origin.left, y: zoomState.origin.top }, dx, dy);
+  zoomState.x = next.x;
+  zoomState.y = next.y;
+  applyZoom();
+  event.preventDefault();
+});
+
+function endZoomDrag(event) {
+  if (!zoomState.dragging) return;
+  zoomState.dragging = false;
+  zoomState.origin = null;
+  zoomLayer.classList.remove("dragging");
+  try {
+    zoomCanvas.releasePointerCapture(event.pointerId);
+  } catch {}
+}
+zoomCanvas.addEventListener("pointerup", endZoomDrag);
+zoomCanvas.addEventListener("pointercancel", endZoomDrag);
+
+zoomCanvas.addEventListener("click", (event) => {
+  if (!zoomState.open) return;
+  if (zoomState.moved) {
+    zoomState.moved = false;
+    return;
+  }
+  if (event.target === zoomImage) return;
+  closeZoom();
+});
+
+document.addEventListener("keydown", (event) => {
+  if (!zoomState.open) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    closeZoom();
+  } else if (event.key === "ArrowLeft") {
+    event.preventDefault();
+    event.stopPropagation();
+    stepZoom(-1);
+  } else if (event.key === "ArrowRight") {
+    event.preventDefault();
+    event.stopPropagation();
+    stepZoom(1);
+  } else if (event.key === "0") {
+    event.preventDefault();
+    resetZoom();
+  }
+}, true);
+
+$("#cards").addEventListener("dblclick", (event) => {
+  if (!(event.target instanceof Element)) return;
+  const img = event.target.closest("#cards .pictures img, #cards img.media");
+  if (!(img instanceof HTMLImageElement) || img.hidden || !img.src) return;
+  event.preventDefault();
+  event.stopPropagation();
+  openZoom(img);
+});
 
 // A decode error can mean a temporary outage. Preserve the saved reference.
 function showFileError(media, failed) {
@@ -1908,25 +2181,27 @@ function materialGapSectionHtml(n, gaps) {
     .map((gap) => {
       const state = {
         missing: "",
-        idle: gap.nodeKind === "scene" ? "节点待搭建" : "节点待生成",
+        idle: "节点待运行",
         running: "生成中",
         failed: "上次失败",
         ready: "已产出",
       }[gap.nodeState];
       const action =
-        gap.nodeState === "running"
-          ? '<span class="gapState">生成中…</span>'
-          : gap.canGenerate
-            ? `<button data-action="material-gap-gen" data-node="${n.id}" data-arg="${esc(gap.key)}">${gap.nodeState === "failed" ? "重试" : gap.nodeId ? "生成" : `建${kindLabel(gap)}节点`}</button>`
-            : gap.nodeKind === "scene" && gap.nodeState !== "missing"
-              ? `<button data-action="jump" data-node="${gap.nodeId}">定位节点</button>`
-              : `<span class="gapState">${gap.generate?.prompt ? "已产出" : "缺生成提示词"}</span>`;
+        gap.generate?.kind === "model3d"
+          ? '<span class="gapState">建模由建模负责人处理，暂不支持自动生成</span>'
+          : gap.nodeState === "running"
+            ? '<span class="gapState">生成中…</span>'
+            : gap.canGenerate
+              ? `<button data-action="material-gap-gen" data-node="${n.id}" data-arg="${esc(gap.key)}">${gap.nodeState === "failed" ? "重建节点" : `建${kindLabel(gap)}节点`}</button>`
+              : gap.nodeId
+                ? `<button data-action="jump" data-node="${gap.nodeId}">定位节点</button>`
+                : `<span class="gapState">${gap.generate?.prompt ? "已产出" : "缺生成提示词"}</span>`;
       return `<li><div><b>${esc(gap.role)}·${esc(gap.name)}</b><small>${esc(gap.requirement)} · 镜头 ${gap.shots.join("、")} · ${esc(state || gap.reasons[0] || "")}</small></div>${action}</li>`;
     })
     .join("");
-  return `<section class="materialGaps"><div class="prepHeading"><strong>待生成素材 · ${gaps.length}</strong><div class="sp"></div><button data-action="material-gap-all" data-node="${n.id}">全部生成</button></div>
+  return `<section class="materialGaps"><div class="prepHeading"><strong>待生成素材 · ${gaps.length}</strong><div class="sp"></div><button data-action="material-gap-all" data-node="${n.id}">全部建节点</button></div>
     <ul>${rows}</ul>
-    <small>按素材卡「生成」列建图片 / 建模 / 视频节点；同一 assetKey 只建一个节点，产出后自动回填镜头与视频节点。建模节点建好后在节点上搭建场景。</small></section>`;
+    <small>按素材卡「生成」列搭好提示词节点与图片 / 视频生成节点，停在待运行、不自动入队；同一 assetKey 只搭一组，产出后自动回填镜头与视频节点。建模由建模负责人处理。</small></section>`;
 }
 
 function materialName(ref) {
@@ -2159,7 +2434,7 @@ function prepWorkspaceHtml(n, b, area) {
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
-    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${b("auto", "启动托管", "play")}${b("scene", "搭建场景", "box")}<div class="sp"></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${readPref("managedEntry", "off") === "on" ? b("auto", "启动托管", "play") : ""}${b("scene", "搭建场景", "box")}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
     <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
@@ -2203,6 +2478,237 @@ function clipRowHtml(cut, clip, i) {
   </div>`;
 }
 
+// ---------- Creation desk skeleton (phase 1) ----------
+// Empty desk shows only the manual, the chat box and material entries. Once a
+// chat turn is sent the script card appears and can dock inside or on canvas.
+
+function scriptSceneTitle(scene) {
+  const meta = [scene.space, scene.place, scene.time].filter(Boolean).join(" · ");
+  return meta ? `<div class="scriptSceneTitle">场 ${esc(scene.no)} · ${esc(meta)}</div>` : "";
+}
+
+function scriptBlockReadHtml(block) {
+  const content = esc(block.content);
+  if (block.type === "dialogue") {
+    const speaker = block.speaker
+      ? `<span class="scriptSpeaker">${esc(block.speaker)}${
+          block.emotion ? `<em>（${esc(block.emotion)}）</em>` : ""
+        }</span>`
+      : "";
+    return `<p class="scriptDialogue">${speaker}<span class="scriptLine">${content}</span></p>`;
+  }
+  const className =
+    {
+      sound: "scriptSound",
+      transition: "scriptTransition",
+      text: "scriptText",
+      free: "scriptFree",
+    }[block.type] || "scriptAction";
+  return `<p class="${className}">${content}</p>`;
+}
+
+/** 阅读模式：按场排成自然段落，不显示字段名与类型标记。 */
+function scriptReadHtml(story) {
+  const doc = scriptDocOf(story);
+  const scenes = doc.scenes.filter(
+    (scene) =>
+      scene.blocks.some((block) => block.content.trim()) ||
+      [scene.space, scene.place, scene.time, scene.summary].some(Boolean),
+  );
+  if (!scenes.length) {
+    return `<div class="scriptBody" aria-label="剧本正文"><span class="scriptEmpty">还没有正文。可以点「我自己写」直接写，或重试生成。</span></div>`;
+  }
+  return `<div class="scriptBody" aria-label="剧本正文">${scenes
+    .map((scene) => {
+      const summary = scene.summary ? `<p class="scriptSummary">${esc(scene.summary)}</p>` : "";
+      const blocks = scene.blocks
+        .filter((block) => block.content.trim())
+        .map(scriptBlockReadHtml)
+        .join("");
+      return `<section class="scriptSceneRead">${scriptSceneTitle(scene)}${summary}${blocks}</section>`;
+    })
+    .join("")}</div>`;
+}
+
+function scriptDraftDocOf(story) {
+  if (!story.scriptDraftDoc?.scenes?.length) story.scriptDraftDoc = ensureScriptScene(scriptDocOf(story));
+  return story.scriptDraftDoc;
+}
+
+function scriptBlockEditHtml(block, sceneIndex, blockIndex, bindId, total) {
+  const attrs = `data-node="${bindId}" data-scene="${sceneIndex}" data-block="${blockIndex}"`;
+  const types = SCRIPT_BLOCK_TYPES.map(
+    (type) => `<option value="${type}" ${block.type === type ? "selected" : ""}>${SCRIPT_BLOCK_LABELS[type]}</option>`,
+  ).join("");
+  const langs = Object.entries(SCRIPT_LANGUAGES)
+    .map(([key, label]) => `<option value="${key}" ${block.lang === key ? "selected" : ""}>${label}</option>`)
+    .join("");
+  const dialogue = block.type === "dialogue"
+    ? `<input data-input="script-block" data-prop="speaker" ${attrs} value="${esc(block.speaker)}" placeholder="说话人" aria-label="说话人">
+      <input data-input="script-block" data-prop="emotion" ${attrs} value="${esc(block.emotion)}" placeholder="情绪" aria-label="情绪">`
+    : "";
+  return `<div class="scriptBlockEdit" data-type="${block.type}">
+    <div class="scriptBlockHead">
+      <select data-change="script-block-type" ${attrs} aria-label="块类型">${types}</select>
+      <select data-change="script-block-lang" ${attrs} aria-label="语言">${langs}</select>
+      ${dialogue}
+      <div class="sp"></div>
+      <button data-action="script-block-move" data-arg="up" ${attrs} ${blockIndex ? "" : "disabled"} title="上移" aria-label="上移">${icon("arrow-up")}</button>
+      <button data-action="script-block-move" data-arg="down" ${attrs} ${blockIndex < total - 1 ? "" : "disabled"} title="下移" aria-label="下移">${icon("arrow-down")}</button>
+      <button data-action="script-block-remove" ${attrs} title="删除" aria-label="删除">${icon("x")}</button>
+    </div>
+    <textarea rows="2" data-input="script-block" data-prop="content" ${attrs} aria-label="${SCRIPT_BLOCK_LABELS[block.type]}内容" placeholder="写这一块的内容">${esc(block.content)}</textarea>
+    <input class="scriptBlockNote" data-input="script-block" data-prop="note" ${attrs} value="${esc(block.note)}" placeholder="备注（可选）" aria-label="备注">
+  </div>`;
+}
+
+function scriptSceneEditHtml(scene, sceneIndex, bindId) {
+  const meta = [scene.space, scene.place, scene.time].filter(Boolean).join(" · ") || "未标地点";
+  const summary = scene.summary ? `<small>${esc(scene.summary)}</small>` : "";
+  const blocks = scene.blocks
+    .map((block, blockIndex) => scriptBlockEditHtml(block, sceneIndex, blockIndex, bindId, scene.blocks.length))
+    .join("");
+  const add = (type, label) =>
+    `<button data-action="script-add-block" data-arg="${type}" data-node="${bindId}" data-scene="${sceneIndex}">+ ${label}</button>`;
+  return `<section class="scriptSceneEdit">
+    <div class="scriptSceneHead"><strong>场 ${esc(scene.no)}</strong><span>${esc(meta)}</span>${summary}</div>
+    ${blocks || '<div class="scriptBlockEmpty">这一场还没有块，从下面添加。</div>'}
+    <div class="scriptBlockAdd">${add("dialogue", "对白")}${add("action", "动作")}${add("transition", "转场")}</div>
+  </section>`;
+}
+
+function scriptEditHtml(story, bindId) {
+  const doc = ensureScriptScene(scriptDraftDocOf(story));
+  return `<div class="scriptDocEdit">
+    ${doc.scenes.map((scene, index) => scriptSceneEditHtml(scene, index, bindId)).join("")}
+    <details class="scriptPaste"><summary>整段文本导入</summary>
+      <textarea rows="4" data-input="script-paste" data-node="${bindId}" placeholder="粘贴已有剧本或 AI 回复；认不出的段落会保留为原文块" aria-label="整段剧本文本">${esc(story.scriptPaste || "")}</textarea>
+      <div class="scriptPasteFoot"><small>没写场头的整段会存成原文块</small><div class="sp"></div><button data-action="script-parse-paste" data-node="${bindId}">解析成场</button></div>
+    </details>
+  </div>`;
+}
+
+function scriptCardHtml(story, dock, bindId = story.id) {
+  const editing = story.scriptMode === "edit";
+  const body = editing ? scriptEditHtml(story, bindId) : scriptReadHtml(story);
+  const foot = editing
+    ? `<div class="scriptCardFoot"><div class="sp"></div><button data-action="script-save" data-node="${bindId}">保存</button><button data-action="script-cancel" data-node="${bindId}">取消</button></div>`
+    : `<div class="scriptCardFoot"><button data-action="script-next" data-arg="board" data-node="${bindId}">只写分镜</button><button data-action="script-next" data-arg="self" data-node="${bindId}">我自己写</button><button data-action="script-edit" data-node="${bindId}">编辑</button><div class="sp"></div>${
+        dock === "desk"
+          ? `<button data-action="script-detach" data-node="${bindId}">放到画布</button>`
+          : `<button data-action="script-recall" data-node="${bindId}">收回</button>`
+      }</div>`;
+  return `<section class="scriptCard" data-docked="${dock}">
+    <div class="scriptCardHead"${dock === "desk" ? ' title="拖到画布上自由摆放"' : ""}>${icon("notebook-pen")}<strong>剧本卡</strong><span class="scriptPos">${dock === "desk" ? "台内" : "画布"}</span><div class="sp"></div><small>${editing ? "编辑剧本" : "阅读"}</small></div>
+    ${body}
+    ${foot}
+  </section>`;
+}
+
+function scriptCardEl(story) {
+  const node = story.scriptPos === "canvas" ? scriptNodeOf(store.current.nodes, story.id) : story;
+  return node ? el(node) : null;
+}
+
+function deskSkeletonHtml(n) {
+  const started = deskStarted(n);
+  const onCanvas = n.scriptPos === "canvas";
+  const card = started
+    ? onCanvas
+      ? `<div class="scriptDockNote">剧本卡已在画布上 · <button data-action="script-recall" data-node="${n.id}">收回</button></div>`
+      : scriptCardHtml(n, "desk")
+    : "";
+  const error = n.deskError
+    ? `<div class="deskError" role="alert"><span>${esc(n.deskError)}</span><button data-action="desk-retry" data-node="${n.id}">重试</button>${
+        n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""
+      }</div>`
+    : "";
+  const shots = n.md ? parseShots(n.md).length : 0;
+  return `<div class="deskSkeleton">
+    <details class="deskManual"><summary>${icon("book-open")}使用手册</summary><ol>${DESK_MANUAL.map((line) => `<li>${esc(line)}</li>`).join("")}</ol></details>
+    ${card}
+    ${error}
+    <div class="deskChat">
+      <textarea rows="3" aria-label="创作对话" placeholder="说说你想拍的内容，例如：雨夜站台，男人在列车进站前找回丢失的车票，30 秒。" data-input="desk-chat" data-node="${n.id}">${esc(n.deskInput || "")}</textarea>
+      <div class="deskChatFoot"><small>${n.deskBusy ? "正在生成剧本…" : "发送后先出剧本，再决定分镜"}</small><div class="sp"></div><button class="deskSend" data-action="desk-send" data-node="${n.id}" ${n.deskBusy ? "disabled" : ""}>${icon("sparkles")}${n.deskBusy ? "生成中" : "发送"}</button></div>
+    </div>
+    <div class="deskMaterials" role="group" aria-label="素材接口"><span class="deskMatLabel">素材</span>${DESK_MATERIALS.map(
+      (m) =>
+        `<button data-action="desk-material" data-node="${n.id}" data-arg="${m.kind}" title="添加${m.label}素材">${icon(m.icon)}${m.label}</button>`,
+    ).join("")}</div>
+    ${shots ? `<div class="deskBoardNote">分镜已写好 · ${shots} 镜 · <button data-action="desk-split" data-node="${n.id}">生成分镜节点</button></div>` : ""}
+  </div>`;
+}
+
+async function deskSend(storyId) {
+  const story = get(storyId);
+  if (!story || !isDeskStory(story)) return;
+  if (story.deskBusy) return toast("正在生成，请稍候");
+  if (director.isBusy) return toast("已有创作任务，请等待或结束托管");
+  const text = String(story.deskInput || "").trim();
+  if (!text) return toast("先写一句想拍的内容");
+  snapshot();
+  story.deskSent = true;
+  story.deskError = "";
+  story.deskBusy = true;
+  story.feedback = text;
+  if (!story.idea) story.idea = text;
+  delete story.rawReply;
+  draw();
+  await director.execute(storyId, "draft");
+  const after = get(storyId);
+  if (after !== story) return;
+  story.deskBusy = false;
+  if (String(story.script || "").trim()) {
+    story.scriptDoc = parseScriptText(story.script);
+    delete story.scriptDraftDoc;
+    delete story.scriptPaste;
+    story.deskError = "";
+    story.deskInput = "";
+  } else {
+    const note = String(story.note || "");
+    story.deskError = note.startsWith("已暂停 · ") ? note.slice(5) : "AI 没有返回剧本正文，可重试";
+  }
+  save();
+  draw();
+}
+
+function pickDeskMaterial(story, kind) {
+  if (kind === "text") return importDeskText(story);
+  const picker = $("#picker");
+  if (!(picker instanceof HTMLInputElement)) return;
+  const entry = DESK_MATERIALS.find((item) => item.kind === kind);
+  picker.accept = entry?.accept || "image/*,video/*,audio/*";
+  picker.value = "";
+  picker.onchange = () => {
+    const files = [...(picker.files || [])];
+    picker.value = "";
+    picker.accept = "image/*,video/*,audio/*";
+    return importFiles(null, files);
+  };
+  picker.click();
+}
+
+function importDeskText(story) {
+  const input = document.createElement("input");
+  input.type = "file";
+  input.accept = DESK_MATERIALS.find((item) => item.kind === "text")?.accept || ".txt,.md";
+  input.onchange = async () => {
+    const file = input.files?.[0];
+    if (!file) return;
+    if (file.size > 60000) return toast("文本素材请小于 60 KB");
+    const text = await file.text();
+    const live = get(story.id);
+    if (!live) return;
+    snapshot();
+    live.textFiles = [...(live.textFiles || []).filter((f) => f.name !== file.name), { name: file.name, text }].slice(-6);
+    save();
+    draw();
+    toast("已加入素材 · " + file.name);
+  };
+  input.click();
+}
+
 function workCardHtml(n, band, grip) {
   const id = n.id;
   const b = (fn, t, i = "chevron-right", arg) =>
@@ -2213,7 +2719,9 @@ function workCardHtml(n, band, grip) {
     `<label><input type="checkbox" ${(n[k] ?? def) ? "checked" : ""} data-change="node-bool" data-node="${id}" data-prop="${k}"> ${t}</label>`;
 
   let body = "";
-  if (n.k === "story") {
+  if (n.k === "story" && isDeskStory(n)) {
+    body = deskSkeletonHtml(n);
+  } else if (n.k === "story") {
     const shots = childrenOf(n, get);
     // Legacy boards keep their素材 wires; new boards start without them.
     const legacyLinks = storyStrictOf(store.current)
@@ -2239,6 +2747,11 @@ function workCardHtml(n, band, grip) {
         )
         .join("")}
       </details>${n.batch ? `<div class="workBtns">${b("continue", "批准并继续", "check")}${b("end", "结束托管", "square")}</div>` : ""}`;
+  } else if (n.k === "script") {
+    const story = scriptStoryOf(store.current.nodes, n);
+    body = story
+      ? scriptCardHtml(story, "canvas", n.id)
+      : `<section class="scriptCard" data-docked="canvas"><div class="scriptBody"><span class="scriptEmpty">原创作台已删除，这张剧本卡只保留位置。</span></div></section>`;
   } else if (n.k === COLLECTION_KIND) {
     body = collectionCardHtml(n);
   } else if (n.k === "scene") {
@@ -2251,8 +2764,10 @@ function workCardHtml(n, band, grip) {
   }
   const titleExtra = n.k === COLLECTION_KIND
     ? `<span class="nodeRefs">${collectionShots(n).length} 镜 · ${n.ports?.length || n.portCount || 0} 口</span>`
-    : "";
-  return `<article id="${id}" class="workNode ${n.k}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}<div class="workBody">${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</div>${grip}</article>`;
+    : n.k === "script" && scriptStoryOf(store.current.nodes, n)
+      ? '<span class="nodeRefs">托管 · 归属创作台</span>'
+      : "";
+  return `<article id="${id}" class="workNode ${n.k}${isDeskStory(n) ? " deskSkeleton" : ""}">${band}${nodeTitle(names[n.k], kindLabel(n), id, n.k, n.k, "", titleExtra)}<div class="workBody">${body}<p class="workNote">${esc(n.note)}</p>${(n.batch?.audit || n.auditLog)?.length ? `<details><summary>审片记录</summary><pre>${esc((n.batch?.audit || n.auditLog).join("\n"))}</pre></details>` : ""}</div>${grip}</article>`;
 }
 
 // A node's workflow token names either an official workflow (group/id) or a
@@ -2412,7 +2927,9 @@ function cardHtml(n, band, pictures) {
   ];
   const issue = validationIssues.get(id);
   const promptInvalid = issue?.field === "prompt" ? " invalid" : "";
-  const inlineKinds = ["video", "image", "mie", "swap"];
+  // Video cards take prompts from a prompt node or the storyboard only, so
+  // they never render an inline editor. Image / Mie / swap keep theirs.
+  const inlineKinds = ["image", "mie", "swap"];
   const emptyMedia = inlineKinds.includes(k)
     ? `<div class="drop empty composer"><textarea class="inlinePrompt${promptInvalid}" rows="2" placeholder="写一句提示词…" aria-label="提示词" data-input="inline-prompt" data-node="${esc(id)}">${esc(inlinePromptSource(n).value)}</textarea><div class="emptyRow"><button data-action="pick" data-node="${esc(id)}">${icon("image-plus")}导入参考</button><small>生成结果将在这里显示</small></div></div>`
     : `<div class="drop empty">${icon(k === "image" ? "image" : "film")}${
@@ -2577,7 +3094,7 @@ function draw() {
     if (node.k === "story") {
       const note = card.querySelector(".modelHint span");
       const label = provider.getModelLabel() || "读取模型设置中…";
-      if (note.textContent !== label) note.textContent = label;
+      if (note && note.textContent !== label) note.textContent = label;
       provider.ensureChecked();
     }
     for (const field of card.querySelectorAll('textarea[data-input="node-prop"]')) {
@@ -2842,6 +3359,10 @@ function boardPoint({ x, y }) {
 }
 
 view.addEventListener("wheel", (e) => {
+  if (zoomState.open) {
+    e.preventDefault();
+    return;
+  }
   if (drag || temp) {
     e.preventDefault();
     return;
@@ -2893,6 +3414,7 @@ function placeNode(k) {
       reverse ? source : { k, links: [] },
     ).ok;
   const n = createNode(k, x - (reverse ? 390 : 0), y - 40, source && !reverse && linkable ? [source.id] : [], uid);
+  if (k === "story") n.deskSkeleton = true;
   if (source && reverse && linkable) source.links.push(n.id);
   B.nodes.push(n);
   if (source && port && isCollection(source)) {
@@ -3043,6 +3565,7 @@ view.addEventListener("dragstart", (e) => {
 });
 
 view.addEventListener("pointerdown", (e) => {
+  if (zoomState.open) return;
   if (e.target.closest("#emptyGuide, #backendHint")) return;
   const grip = e.target.closest("[data-resize]");
   if (grip) return startResizeNode(e, grip);
@@ -3111,6 +3634,73 @@ view.addEventListener("pointerdown", (e) => {
     document.body.classList.add("canvasGesture");
   }
 });
+
+// Dragging the docked script card head detaches it into a canvas card and keeps
+// following the pointer. Dropping it back onto the desk card docks it again.
+view.addEventListener(
+  "pointerdown",
+  (e) => {
+    const target = e.target instanceof Element ? e.target : null;
+    const head = target?.closest('.scriptCard[data-docked="desk"] .scriptCardHead');
+    if (!head || e.button !== 0 || target?.closest("button,input,textarea,select,a,summary")) return;
+    const story = get(head.closest("article")?.id);
+    if (!story || !isDeskStory(story)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const start = boardPoint(viewPoint(e));
+    let grabbing = false;
+    let node = null;
+    const move = (event) => {
+      if (!grabbing) {
+        if (Math.hypot(event.clientX - e.clientX, event.clientY - e.clientY) < 6) return;
+        grabbing = true;
+        snapshot();
+        node = detachScriptCard(store.current, story, start.x - 40, start.y - 18, uid);
+        if (!node) return;
+        selected = node.id;
+        store.notify("script-detach");
+        draw();
+        toast("剧本卡已放到画布 · 拖回台内或点「收回」");
+      }
+      if (!node) return;
+      const point = boardPoint(viewPoint(event));
+      node.x = point.x - 40;
+      node.y = point.y - 18;
+      const card = el(node);
+      if (card) {
+        card.style.left = node.x + "px";
+        card.style.top = node.y + "px";
+      }
+      lines();
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      document.body.classList.remove("canvasGesture");
+      if (!grabbing || !node) return;
+      const live = get(story.id);
+      const scriptEl = el(node);
+      const storyEl = live ? el(live) : null;
+      if (
+        live &&
+        scriptEl &&
+        storyEl &&
+        overlapRatio(scriptEl.getBoundingClientRect(), storyEl.getBoundingClientRect()) >= 0.35
+      ) {
+        dockScriptCard(store.current, live);
+        selected = live.id;
+        draw();
+      }
+      save();
+    };
+    document.body.classList.add("canvasGesture");
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  },
+  true,
+);
 
 window.addEventListener("pointermove", (e) => {
   if (e.pointerId === gestureId) {
@@ -3214,6 +3804,24 @@ window.addEventListener("pointerup", (e) => {
     if (target) draw();
     else lines();
     save();
+  }
+  if (drag?.moved && drag.n?.k === "script") {
+    const story = get(drag.n.owner);
+    const scriptEl = el(drag.n);
+    const storyEl = story ? el(story) : null;
+    if (
+      story &&
+      scriptEl &&
+      storyEl &&
+      overlapRatio(scriptEl.getBoundingClientRect(), storyEl.getBoundingClientRect()) >= 0.35
+    ) {
+      dockScriptCard(store.current, story);
+      selected = story.id;
+      drag.moved = false;
+      draw();
+      save();
+      toast("剧本卡已收回台内");
+    }
   }
   stopGesture();
 });
@@ -3412,7 +4020,6 @@ const jobs = createJobController({
         toast(`素材已产出 · 更新 ${result.updated} 个视频节点，${result.stale} 个已有产物待同步`);
       }
     }
-    void advanceMaterialQueue();
   },
   getAdapter,
   validateUpstreamReady,
@@ -3739,7 +4346,7 @@ function preferences() {
       )
       .join("")}</div>
     <label class="artSetting"><input type="checkbox" ${rootUI.dataset.art === "on" ? "checked" : ""} data-change="toggle-art"> 显示画布装饰</label>
-    <label>经典配色</label><div class="swatches">${Object.entries(PALETTES)
+    <div class="paletteRow"><label>经典配色</label><label class="prefCheck"><input type="checkbox" ${readPref("managedEntry", "off") === "on" ? "checked" : ""} data-change="toggle-managed"> 显示「启动托管」入口</label></div><div class="swatches">${Object.entries(PALETTES)
       .slice(0, 4)
       .map(
         ([k, v]) =>
@@ -5670,38 +6277,9 @@ function batchShotVideos(set, story) {
   return summary;
 }
 
-// ---------- Material gap generation queue ----------
+// ---------- Material gap scaffolding (no auto-run) ----------
 
-const materialQueue = [];
-let materialQueueRunning = false;
-
-function hasLiveJob() {
-  return store.current.nodes.some((node) => node.job || node.submissionId || node.busy);
-}
-
-async function advanceMaterialQueue() {
-  if (materialQueueRunning) return;
-  materialQueueRunning = true;
-  try {
-    while (materialQueue.length) {
-      if (hasLiveJob()) return;
-      const id = materialQueue.shift();
-      const node = get(id);
-      if (!node || node.completed || node.path) continue;
-      try {
-        await runNode(id, store.current, "");
-      } catch {
-        continue;
-      }
-      if (!node.job && !node.busy && !node.submissionId) continue;
-      return;
-    }
-  } finally {
-    materialQueueRunning = false;
-  }
-}
-
-async function generateMaterials(storyId, key, all) {
+function generateMaterials(storyId, key, all) {
   const story = get(storyId);
   if (story?.k !== "story") return toast("来源创作台已删除");
   const gaps = materialGaps(storyShots(story), {
@@ -5711,40 +6289,45 @@ async function generateMaterials(storyId, key, all) {
     storyId: story.id,
   });
   const targets = all ? gaps : gaps.filter((gap) => gap.key === key);
+  if (!targets.length) return toast("没有待生成的素材");
+  if (!all && targets.some((gap) => gap.generate?.kind === "model3d")) {
+    return toast("建模由建模负责人处理，暂不支持自动生成");
+  }
   const ready = targets.filter((gap) => gap.canGenerate);
   const blocked = targets.length - ready.length;
   if (!ready.length) {
-    return toast(blocked ? "这些素材暂时不能生成（缺生成提示词或正在生成）" : "没有待生成的素材");
+    if (targets.some((gap) => gap.nodeState === "running")) return toast("素材正在生成，请稍候");
+    if (targets.some((gap) => gap.generate?.kind === "model3d")) {
+      return toast("建模由建模负责人处理，暂不支持自动生成");
+    }
+    if (targets.every((gap) => gap.nodeId)) {
+      return toast("素材节点已搭好，运行请到节点上点「开始生成」");
+    }
+    return toast("这些素材缺生成提示词，先在素材卡里补「生成」列");
   }
   snapshot();
-  const created = [];
+  const built = [];
   for (const gap of ready) {
-    const { node, created: fresh } = ensureMaterialNode(store.current, story, gap, uid);
-    if (fresh) created.push(node);
+    const result = ensureMaterialNode(store.current, story, gap, uid);
+    if (result.created) built.push(result);
   }
-  if (created.length) {
-    let x = story.x;
-    const baseY = story.y + (el(story)?.offsetHeight || 700) + 80;
-    for (const node of created) {
-      const spot = freeSpot(x, baseY, 320, 240);
-      node.x = spot.x;
-      node.y = spot.y;
-      x = spot.x + 360;
+  let y = story.y + (el(story)?.offsetHeight || 700) + 80;
+  for (const { node, prompt } of built) {
+    const promptSpot = freeSpot(story.x, y, 320, 180);
+    if (prompt) {
+      prompt.x = promptSpot.x;
+      prompt.y = promptSpot.y;
     }
+    const spot = freeSpot(promptSpot.x + 380, promptSpot.y, 340, 240);
+    node.x = spot.x;
+    node.y = spot.y;
+    y = Math.max(promptSpot.y + 200, spot.y + 260) + 60;
   }
   store.notify("material-gen");
   draw();
   save();
-  let queued = 0;
-  for (const gap of ready) {
-    const node = materialNodeOf(store.current.nodes, story.id, gap.key);
-    if (!node || node.k === "scene") continue;
-    materialQueue.push(node.id);
-    queued += 1;
-  }
-  void advanceMaterialQueue();
-  const built = created.length ? `新建 ${created.length} 个节点` : "复用已有节点";
-  toast(`素材生成 · ${built}${queued ? ` · 排队 ${queued}` : ""}${blocked ? ` · 跳过 ${blocked}` : ""}`);
+  const summary = built.length ? `搭好 ${built.length} 组节点` : "复用已有节点";
+  toast(`素材搭台 · ${summary} · 待运行${blocked ? ` · 跳过 ${blocked}` : ""}`);
 }
 
 const director = new DirectorEngine({
@@ -5794,6 +6377,7 @@ function newWork(k) {
   panel.hidden = true;
   const B = store.current;
   const n = createNode(k, Math.max(0, ...B.nodes.map((a) => a.x)) + 650, 0, [], uid);
+  if (k === "story") n.deskSkeleton = true;
   snapshot();
   B.nodes.push(n);
   store.notify("new-work");
@@ -5802,7 +6386,7 @@ function newWork(k) {
 }
 
 function directorHome() {
-  const list = store.current.nodes.filter((n) => isSpecial(n.k));
+  const list = store.current.nodes.filter((n) => isSpecial(n.k) && n.k !== "script");
   show(
     "导演台",
     `<div class="workBtns">${actionBtn("new-work", "新建创作", "plus", { arg: "story" })}${actionBtn("existing-videos", "接管已有视频", "workflow")}${actionBtn("new-work", "剪辑台", "scissors", { arg: "cut" })}${actionBtn("new-work", "场景", "box", { arg: "scene" })}</div><p>创作 → 分镜 → 生成 → 审片 → 剪辑</p>${list.map((n) => actionBtn("jump", `${names[n.k]} · ${(n.note || n.idea || n.id).slice(0, 26)}`, glyph[n.k], { node: n.id })).join("")}${actionBtn("open-provider-tab", "共用提示词模型", "settings")}${actionBtn("read-book", "托管工作手册", "book-open")}<p>托管只运行本次勾选的镜头。右键生成节点顶部可单独设审核点。运行期间保持当前画布打开。</p>`,
@@ -6115,6 +6699,135 @@ document.addEventListener("click", (e) => {
       save();
       return draw();
     }
+    case "desk-send":
+    case "desk-retry": return deskSend(nodeId);
+    case "desk-material": {
+      const story = get(nodeId);
+      if (story) pickDeskMaterial(story, arg);
+      return;
+    }
+    case "desk-split": {
+      const story = get(nodeId);
+      if (story) return director.execute(story.id, "split");
+      return;
+    }
+    case "script-edit":
+    case "script-next": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      if (action === "script-edit" || arg === "self") {
+        beginScriptEdit(story);
+        draw();
+        save();
+        const card = scriptCardEl(story);
+        const field =
+          card?.querySelector('[data-input="script-block"][data-prop="content"]') ||
+          card?.querySelector('[data-input="script-paste"]');
+        if (field instanceof HTMLElement) field.focus();
+        return;
+      }
+      return director.execute(story.id, "board").then(() => {
+        const live = get(story.id);
+        if (!live) return;
+        draw();
+        save();
+        if (live.md) toast(`分镜已写好 · ${parseShots(live.md).length} 镜`);
+      });
+    }
+    case "script-cancel": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      cancelScriptEdit(story);
+      draw();
+      save();
+      return;
+    }
+    case "script-save": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      snapshot();
+      saveScriptDraft(story);
+      store.notify("script-save");
+      draw();
+      save();
+      toast("剧本已保存");
+      return;
+    }
+    case "script-add-block": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const doc = scriptDraftDocOf(story);
+      const block = addScriptBlock(doc, Number(btn.dataset.scene), arg || "action");
+      if (!block) return;
+      save();
+      draw();
+      return;
+    }
+    case "script-block-remove": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const removed = removeScriptBlock(
+        scriptDraftDocOf(story),
+        Number(btn.dataset.scene),
+        Number(btn.dataset.block),
+      );
+      if (!removed) return;
+      save();
+      draw();
+      return;
+    }
+    case "script-block-move": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const result = moveScriptBlock(
+        scriptDraftDocOf(story),
+        Number(btn.dataset.scene),
+        Number(btn.dataset.block),
+        arg === "up" ? -1 : 1,
+      );
+      if (!result.moved) return;
+      save();
+      draw();
+      if (result.notice) toast(result.notice);
+      return;
+    }
+    case "script-parse-paste": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const text = String(story.scriptPaste || "").trim();
+      if (!text) return toast("先粘贴整段剧本或 AI 回复");
+      story.scriptDraftDoc = ensureScriptScene(parseScriptText(text));
+      delete story.scriptPaste;
+      save();
+      draw();
+      toast("已按场解析，认不出的内容保留为原文块");
+      return;
+    }
+    case "script-detach": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      snapshot();
+      const node = detachScriptCard(store.current, story, story.x + 1040, story.y + 60, uid);
+      if (!node) return;
+      selected = node.id;
+      store.notify("script-detach");
+      draw();
+      save();
+      toast("剧本卡已放到画布 · 拖回台内或点「收回」");
+      return;
+    }
+    case "script-recall": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      snapshot();
+      dockScriptCard(store.current, story);
+      selected = story.id;
+      store.notify("script-dock");
+      draw();
+      save();
+      toast("剧本卡已收回台内");
+      return;
+    }
     case "more-history": return paintHistory(historyLimit + 24);
     case "reuse-record": return reuseRecord(Number(idx), false);
     case "reuse-prompt": return reuseRecord(Number(idx), true);
@@ -6337,6 +7050,11 @@ document.addEventListener("click", (e) => {
       }
       return;
     }
+    case "zoom-close": return closeZoom();
+    case "zoom-reset": return resetZoom();
+    case "zoom-fit": return fitZoom();
+    case "zoom-prev": return stepZoom(-1);
+    case "zoom-next": return stepZoom(1);
     case "preview-clip": return previewClip(nodeId, Number(idx));
     case "move-clip": {
       const i = Number(idx);
@@ -6379,9 +7097,32 @@ document.addEventListener("change", async (e) => {
     return;
   }
   const target = /** @type {HTMLInputElement} */ (hit);
-  const { change, node: nodeId, fieldKey, from, prop, idx, ref, shot } = target.dataset;
+  const { change, node: nodeId, fieldKey, from, prop, idx, ref, shot, scene, block: blockIndex } = target.dataset;
 
   switch (change) {
+    case "script-block-type": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (!story) return;
+      const result = setScriptBlockType(
+        scriptDraftDocOf(story),
+        Number(scene),
+        Number(blockIndex),
+        target.value,
+      );
+      if (!result.ok) return;
+      save();
+      draw();
+      if (result.notice) toast(result.notice);
+      return;
+    }
+    case "script-block-lang": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      const block = story?.scriptDraftDoc?.scenes?.[Number(scene)]?.blocks?.[Number(blockIndex)];
+      if (!block) return;
+      block.lang = Object.hasOwn(SCRIPT_LANGUAGES, target.value) ? target.value : "";
+      save();
+      return;
+    }
     case "set-val": return setVal(nodeId, fieldKey, target.value);
     case "ref-text": {
       const n = get(nodeId);
@@ -6609,6 +7350,7 @@ document.addEventListener("change", async (e) => {
     case "set-theme": return setTheme(target.value);
     case "liquid-glass": return setLiquidGlass(target.value === "on");
     case "toggle-art": rootUI.dataset.art = localStorage.telaArt = target.checked ? "on" : "off"; return;
+    case "toggle-managed": writePref("managedEntry", target.checked ? "on" : "off"); return draw();
     case "dock-side": localStorage.telaDock = target.value; return dockToolbar(target.value);
     case "grab-mode": writePref("grabMode", target.value); return draw();
     case "bg-mode": return background(target.value);
@@ -6662,12 +7404,41 @@ document.addEventListener("input", (e) => {
   ) {
     return;
   }
-  const { input: kind, node: nodeId, prop, ref, unit } = target.dataset;
+  const { input: kind, node: nodeId, prop, ref, unit, scene, block: blockIndex } = target.dataset;
 
   switch (kind) {
+    case "desk-chat": {
+      const n = get(nodeId);
+      if (n) {
+        n.deskInput = target.value;
+        save();
+      }
+      return;
+    }
+    case "script-block": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      const block = story?.scriptDraftDoc?.scenes?.[Number(scene)]?.blocks?.[Number(blockIndex)];
+      if (!block) return;
+      block[prop] = target.value;
+      if (prop === "content") {
+        block.lang = detectLanguage(target.value);
+        const select = target.closest(".scriptBlockEdit")?.querySelector('[data-change="script-block-lang"]');
+        if (select instanceof HTMLSelectElement) select.value = block.lang;
+      }
+      save();
+      return;
+    }
+    case "script-paste": {
+      const story = scriptStoryOf(store.current.nodes, get(nodeId));
+      if (story) {
+        story.scriptPaste = target.value;
+        save();
+      }
+      return;
+    }
     case "inline-prompt": {
       const n = get(nodeId);
-      if (!n) return;
+      if (!n || n.k === "video") return;
       const source = inlinePromptSource(n);
       if (source.node) source.node.text = target.value;
       else n.p.prompt = target.value;

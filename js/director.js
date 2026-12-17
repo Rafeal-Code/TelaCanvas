@@ -1208,6 +1208,7 @@ export class DirectorEngine {
     p.snapshot?.();
     p.newWork("story");
     const host = B.nodes.at(-1);
+    delete host.deskSkeleton;
     host.shots = [];
     for (const [i, v] of nodes.entries()) {
       const promptNode = v.links.map(getNode).find((m) => m?.k === "text");

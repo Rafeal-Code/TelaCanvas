@@ -4,6 +4,7 @@
 // Pure apart from the board mutation helpers; no DOM and no network here.
 
 import { createNode } from "./board-graph.js";
+import { shotVideoParams } from "./collection.js";
 import {
   assetKeyFor,
   assetKindOfPath,
@@ -124,6 +125,7 @@ export function materialGaps(
           shots: [],
           card,
           generate: card?.generate || null,
+          sample: shot,
         };
         gaps.set(key, gap);
       }
@@ -144,8 +146,7 @@ export function materialGaps(
             : node.job || node.busy || node.submissionId
               ? "running"
               : "idle";
-      const buildable =
-        gap.generate?.kind !== "model3d" || nodeState === "missing" || nodeState === "failed";
+      const buildable = nodeState === "missing" || nodeState === "failed";
       return {
         ...gap,
         reasons: [...gap.reasons],
@@ -153,11 +154,9 @@ export function materialGaps(
         nodeId: node?.id || "",
         nodeKind: node?.k || "",
         nodeState,
+        // model3d is owned by the modelling lead: never scaffolded here.
         canGenerate:
-          Boolean(gap.generate?.prompt) &&
-          buildable &&
-          nodeState !== "running" &&
-          nodeState !== "ready",
+          gap.generate?.kind !== "model3d" && Boolean(gap.generate?.prompt) && buildable,
       };
     })
     .sort(
@@ -173,17 +172,63 @@ export function materialNodeOf(nodes = [], storyId = "", key = "") {
   return nodes.find((node) => node.materialKey === materialKey) || null;
 }
 
+/** Editable prompt scaffold: anchor + views + the card's generation hint. */
+export function materialPromptText(gap) {
+  const card = gap.card || {};
+  const parts = [`${gap.role}·${gap.name}`];
+  const brief = String(card.brief || "").trim();
+  const views = Array.isArray(card.views) ? card.views.filter(Boolean) : [];
+  const prompt = String(gap.generate?.prompt || "").trim();
+  if (brief) parts.push(brief);
+  if (views.length) parts.push(`视图：${views.join("、")}`);
+  if (prompt) parts.push(prompt);
+  return parts.join("，");
+}
+
+function applyMaterialParams(node, gap) {
+  const shot = gap.sample || {};
+  if (node.k === "video") {
+    node.p = { ...(node.p || {}), ...shotVideoParams(shot) };
+    return;
+  }
+  if (node.k === "image") {
+    const aspect = String(shot.aspect || "").trim();
+    if (/^\d+:\d+$/.test(aspect)) node.p.aspect = aspect;
+    const resolution = String(shot.resolution || "").toLowerCase();
+    if (["4mp", "8mp", "16mp"].includes(resolution)) node.p.megapixels = resolution;
+  }
+}
+
 /**
- * Create or reuse the generation node of one gap. `model3d` becomes a scene
- * node (built manually), image/video map to the matching generation node.
+ * Scaffold one gap: an editable prompt node plus an image/video generation
+ * node wired together, parked at "待运行". Nothing is submitted automatically.
+ * model3d gaps are deliberately not scaffolded.
  */
 export function ensureMaterialNode(board, story, gap, idGen) {
+  if (gap.generate?.kind === "model3d") {
+    return { node: null, prompt: null, created: false, createdPrompt: false };
+  }
   const materialKey = materialKeyFor(story.id, gap.key);
   const existing = board.nodes.find((node) => node.materialKey === materialKey);
-  if (existing) return { node: existing, created: false };
-  const kind =
-    gap.generate?.kind === "model3d" ? "scene" : gap.generate?.kind === "video" ? "video" : "image";
-  const node = createNode(kind, 0, 0, [], idGen);
+  if (existing) {
+    return {
+      node: existing,
+      prompt: board.nodes.find((node) => node.materialFor === materialKey) || null,
+      created: false,
+      createdPrompt: false,
+    };
+  }
+  const kind = gap.generate?.kind === "video" ? "video" : "image";
+  const prompt = createNode("text", 0, 0, [], idGen);
+  Object.assign(prompt, {
+    text: materialPromptText(gap),
+    shot: `素材提示词 · ${gap.role}·${gap.name}`,
+    owner: story.id,
+    createdBy: "material",
+    materialFor: materialKey,
+    note: "素材生成提示词 · 可编辑",
+  });
+  const node = createNode(kind, 0, 0, [prompt.id], idGen);
   Object.assign(node, {
     shot: `${gap.role}·${gap.name}`,
     owner: story.id,
@@ -193,11 +238,11 @@ export function ensureMaterialNode(board, story, gap, idGen) {
     assetName: gap.name,
     assetRole: gap.role,
     note: "素材生成 · 素材卡",
-    msg: kind === "scene" ? "待搭建 3D 场景" : "待生成",
+    msg: "待运行",
   });
-  node.p = { ...(node.p || {}), prompt: gap.generate?.prompt || "" };
-  board.nodes.push(node);
-  return { node, created: true };
+  applyMaterialParams(node, gap);
+  board.nodes.push(prompt, node);
+  return { node, prompt, created: true, createdPrompt: true };
 }
 
 /**

@@ -5117,3 +5117,444 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 .assetKept[data-tone="ok"] { background: color-mix(in srgb, var(--success) 12%, transparent); }
 .assetState[data-state="deleting"] { color: #5a4a00; background: #efe7c8; }
 .assetState[data-state="missing"] { color: #6b4a8c; background: #ece0f7; }
+
+/* In-canvas image zoom layer */
+.zoomLayer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: color-mix(in srgb, #05070b 82%, transparent);
+  backdrop-filter: blur(3px);
+}
+.zoomLayer[hidden] {
+  display: none;
+}
+.zoomCanvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+.zoomLayer.dragging .zoomCanvas {
+  cursor: grabbing;
+}
+#zoomImage {
+  position: absolute;
+  top: 0;
+  left: 0;
+  max-width: none;
+  max-height: none;
+  transform-origin: 0 0;
+  user-select: none;
+  -webkit-user-drag: none;
+}
+.zoomHint {
+  position: absolute;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  margin: 0;
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.zoomBar {
+  position: absolute;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 8px 10px;
+  border: thin solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.14));
+  border-radius: 12px;
+  background: light-dark(rgba(255, 255, 255, 0.94), rgba(24, 26, 31, 0.94));
+  color: light-dark(#1a1a1a, #eee);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+.zoomBar button {
+  flex: none;
+  width: auto;
+  justify-content: center;
+  padding: 4px 10px;
+  border: thin solid light-dark(rgba(0, 0, 0, 0.12), rgba(255, 255, 255, 0.16));
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.zoomBar button:hover {
+  background: light-dark(rgba(0, 0, 0, 0.06), rgba(255, 255, 255, 0.08));
+}
+.zoomBar button:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.zoomMeta {
+  min-width: 9em;
+  text-align: center;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.75;
+}
+@media (max-width: 640px) {
+  .zoomHint {
+    display: none;
+  }
+  .zoomBar {
+    gap: 4px;
+    padding: 6px;
+  }
+}
+
+#preferences .paletteRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1) var(--space-3);
+}
+#preferences .paletteRow > label,
+#preferences .prefCheck {
+  margin: 0;
+}
+#preferences .prefCheck {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-sm);
+  font-weight: 500;
+  white-space: nowrap;
+}
+#preferences .prefCheck input {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--key);
+}
+
+/* ---------- Creation desk skeleton (phase 1) ---------- */
+.workNode.story.deskSkeleton {
+  --node-default-width: max(640px, 46em);
+}
+.workNode.script {
+  --node-default-width: 420px;
+}
+.deskSkeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding-block: var(--space-1);
+}
+.deskSkeleton .deskManual {
+  margin: 0;
+}
+.deskSkeleton .deskManual ol {
+  margin: var(--space-1) 0 0;
+  padding-inline-start: var(--space-5);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.deskChat {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.deskChat textarea {
+  min-height: 84px;
+}
+.deskChatFoot,
+.deskMaterials {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.deskChatFoot small {
+  color: var(--muted);
+}
+.deskSend {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding-inline: var(--space-3);
+  border-radius: var(--radius-ctrl);
+  background: var(--key);
+  color: var(--actionText);
+  font-weight: 600;
+}
+.deskSend:disabled {
+  opacity: 0.6;
+}
+.deskMaterials {
+  flex-wrap: wrap;
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+}
+.deskMatLabel {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.deskMaterials button {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  min-height: var(--space-8);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+.deskMaterials button:hover {
+  border-color: var(--line-strong);
+}
+.scriptCard {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+}
+.scriptCardHead {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-6);
+  cursor: grab;
+  user-select: none;
+}
+.scriptCard[data-docked="canvas"] .scriptCardHead {
+  cursor: default;
+}
+.scriptCardHead strong {
+  font-size: var(--text-sm);
+}
+.scriptCardHead small,
+.scriptPos {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.scriptBody {
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.scriptEmpty {
+  color: var(--muted);
+}
+.scriptSceneRead + .scriptSceneRead {
+  margin-top: var(--space-3);
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.scriptSceneTitle {
+  margin-bottom: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+.scriptBody p {
+  margin: 0 0 var(--space-1);
+}
+.scriptDialogue {
+  display: flex;
+  align-items: baseline;
+  gap: var(--space-2);
+}
+.scriptSpeaker {
+  flex: none;
+  color: var(--key);
+  font-weight: 600;
+}
+.scriptSpeaker em {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-style: normal;
+  font-weight: 400;
+}
+.scriptLine {
+  white-space: pre-wrap;
+}
+.scriptSound {
+  color: var(--muted);
+  font-style: italic;
+}
+.scriptTransition {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  text-align: right;
+}
+.scriptText {
+  color: var(--key);
+}
+.scriptFree {
+  color: var(--muted);
+}
+.scriptSummary {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.scriptDocEdit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+.scriptSceneEdit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+}
+.scriptSceneHead {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.scriptSceneHead strong {
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.scriptBlockEdit {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  padding: var(--space-2);
+  border-left: 2px solid var(--line);
+}
+.scriptBlockEdit:focus-within {
+  border-left-color: var(--key);
+}
+.scriptBlockHead {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.scriptBlockHead select,
+.scriptBlockHead input {
+  min-height: var(--space-6);
+}
+.scriptBlockHead input {
+  width: 96px;
+}
+.scriptBlockHead button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--space-6);
+  height: var(--space-6);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: transparent;
+  color: var(--ink);
+}
+.scriptBlockEdit textarea {
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+.scriptBlockNote {
+  font-size: var(--text-xs);
+}
+.scriptBlockEmpty {
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.scriptBlockAdd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.scriptBlockAdd button,
+.scriptPasteFoot button {
+  min-height: var(--space-6);
+  padding-inline: var(--space-2);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--radius-ctrl);
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.scriptBlockAdd button:hover,
+.scriptPasteFoot button:hover {
+  border-color: var(--key);
+  color: var(--ink);
+}
+.scriptPaste {
+  font-size: var(--text-xs);
+}
+.scriptPaste summary {
+  color: var(--muted);
+  cursor: pointer;
+}
+.scriptPaste textarea {
+  margin-top: var(--space-1);
+}
+.scriptPasteFoot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+  color: var(--muted);
+}
+.scriptCardFoot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
+.scriptCardFoot button,
+.scriptDockNote button,
+.deskBoardNote button,
+.deskError button {
+  min-height: var(--space-6);
+  padding-inline: var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-ctrl);
+  background: transparent;
+  color: var(--ink);
+  font-size: var(--text-xs);
+}
+.scriptCardFoot button:hover,
+.scriptDockNote button:hover,
+.deskBoardNote button:hover,
+.deskError button:hover {
+  border-color: var(--line-strong);
+}
+.scriptDockNote,
+.deskBoardNote {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+}
+.deskError {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--danger, var(--line-strong));
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-size: var(--text-sm);
+}
+.deskError details {
+  width: 100%;
+}

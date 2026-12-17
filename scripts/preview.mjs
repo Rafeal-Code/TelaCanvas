@@ -7,6 +7,7 @@ import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createMockHost } from "../tests/e2e/mock-host.mjs";
+import { parseScriptText, scriptDocToText } from "../js/script-doc.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.TELA_PREVIEW_PORT || 4310);
@@ -25,10 +26,39 @@ A soaked man in a grey trench coat steps onto the platform, neon signs reflectin
 - 时长：4 秒
 - 模式：首尾帧
 - 状态：待生成
-- 素材：角色·林默｜必需｜参考｜1；道具·黄铜钥匙｜可选｜参考｜2
+- 素材：角色·林默｜必需｜参考｜1；道具·黄铜钥匙｜可选｜参考｜2；道具·旧车票｜可选｜参考｜3
 - 参考：角色卡·林默；场景卡·S1；首帧·picture1
 
 Close-up of his hand clutching a torn ticket, rain dripping from the sleeve, shallow depth of field, flickering sign light.`;
+
+const DEMO_SCRIPT_TEXT = `场 1｜内景·站台·夜
+摘要：雨夜，林默在末班车前找回丢失的车票。
+
+△ 顶灯忽明忽暗，雨水顺着玻璃往下爬。
+林默（低声）：I thought you'd be gone.
+LIN MO: 车票还在我手里。
+广播（画外）：Last train to Harbor, boarding now.
+音效：远处列车进站，铁轨震动。
+转场：切至站台外。
+
+场 2｜外景·站台外·清晨
+摘要：雨停了，站台只剩一盏灯。
+
+CUT TO: 雨停了。
+他抬头看向电子屏，屏幕只剩一行英文。
+字幕：三年前
+转场：切至黑场。
+
+场 3｜内景·车厢·夜
+摘要：车票过期三年，他还是上了车。
+
+乘客（画外）：Mind the gap.
+乘务员：This ticket expired three years ago.
+林默：我知道。
+音效：车门合拢。`;
+
+const DEMO_SCRIPT_DOC = parseScriptText(DEMO_SCRIPT_TEXT);
+const DEMO_SCRIPT_SYNC = scriptDocToText(DEMO_SCRIPT_DOC);
 
 const DEMO_NODES = [
   {
@@ -73,6 +103,16 @@ const DEMO_NODES = [
         requirement: "可选",
         generate: { kind: "model3d", prompt: "黄铜钥匙 .blend + 三视图" },
       },
+      {
+        key: "prop.旧车票",
+        role: "道具",
+        name: "旧车票",
+        aliases: ["车票"],
+        brief: "边缘撕裂、雨水浸软",
+        views: ["特写"],
+        requirement: "可选",
+        generate: { kind: "image", prompt: "湿透的旧车票特写，冷光" },
+      },
     ],
     textFiles: [{ name: "旁白.md", text: "列车进站时，林默想起了那封没寄出的信。" }],
     prepTab: "md",
@@ -80,6 +120,8 @@ const DEMO_NODES = [
   { id: "demo-text", k: "text", x: 1020, y: 40, links: [], p: {}, text: "霓虹雨夜，镜头缓慢推进，湿润路面反射招牌。" },
   { id: "demo-ref", k: "file", assetKey: "char.林默", assetName: "林默", x: 1020, y: 300, path: "E:/preview/ref.png", url: "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='152' height='96'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%2367e8f9'/%3E%3Cstop offset='1' stop-color='%233b82f6'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='152' height='96' fill='url(%23g)'/%3E%3Ccircle cx='112' cy='30' r='14' fill='%23fff' opacity='.55'/%3E%3C/svg%3E", links: [], p: {} },
   { id: "demo-set", k: "shotset", x: 980, y: 900, links: [], p: {}, owner: "demo-story", createdBy: "storyboard", portCount: 3, ports: [] },
+  { id: "demo-desk", k: "story", x: 20, y: 1120, links: [], p: {}, deskSkeleton: true, deskInput: "", assets: [], textFiles: [] },
+  { id: "demo-script", k: "story", x: 20, y: 1760, links: [], p: {}, deskSkeleton: true, deskSent: true, deskInput: "", script: DEMO_SCRIPT_SYNC, scriptDoc: DEMO_SCRIPT_DOC, assets: [], textFiles: [] },
   { id: "demo-video", k: "video", x: 1430, y: 40, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "standard" } },
   { id: "demo-extend", k: "video", x: 1430, y: 380, links: ["demo-text"], p: { aspect: "16:9", mp: "0.5", seconds: 5, video_submode: "extend" } },
   { id: "demo-image", k: "image", x: 1430, y: 720, links: ["demo-text", "demo-ref"], p: { aspect: "16:9", megapixels: "4mp", image_submode: "inpaint" } },
@@ -90,7 +132,7 @@ const DEMO_NODES = [
 
 const BOOTSTRAP = `<script>
 (() => {
-  if (localStorage.getItem("telaPreviewSeed") !== "storyboard-3") {
+  if (localStorage.getItem("telaPreviewSeed") !== "storyboard-5") {
     localStorage.setItem("telaBoards", JSON.stringify({
       index: 0,
       boards: [{
@@ -102,7 +144,7 @@ const BOOTSTRAP = `<script>
         nodes: ${JSON.stringify(DEMO_NODES)},
       }],
     }));
-    localStorage.setItem("telaPreviewSeed", "storyboard-3");
+    localStorage.setItem("telaPreviewSeed", "storyboard-5");
   }
   localStorage.setItem("themeChoice", "dark");
 })();
@@ -314,6 +356,26 @@ const server = http.createServer(async (req, res) => {
   if (url.pathname === "/ports") {
     res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
     return res.end(JSON.stringify(SERVICE_MODES[serviceMode]));
+  }
+  // 创作台骨架：预览里给本地模型配置与一份剧本回复，对话流程可点通。
+  if (url.pathname === "/tools/config") {
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({ base: "http://127.0.0.1:17888", model: "preview-mock", hasKey: false }));
+  }
+  if (url.pathname === "/prod/ai") {
+    await readBody(req);
+    res.writeHead(200, { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" });
+    return res.end(JSON.stringify({
+      text: JSON.stringify({
+        script:
+          "主线：雨夜里，林默要在列车进站前找回丢失的旧车票，全长约 30 秒。\n\n" +
+          "场 1｜外景·站台·夜｜0–12 秒\n雨水压住顶灯，林默冲上站台，手在风衣口袋里反复摸索，口袋空了。他停住，回头看向刚经过的长椅。\n\n" +
+          "场 2｜外景·站台·夜｜12–24 秒\n长椅下，一张湿透的旧车票贴着地面。林默蹲下，指尖刚碰到车票，列车进站的风把车票掀起。\n\n" +
+          "场 3｜外景·站台·夜｜24–30 秒\n他用手掌把车票按回地面，捏紧。车灯扫过他的脸，他抬头，列车门在身后打开。",
+        inventory: "参考 1 角色卡·林默：黑短发、左侧眉尾旧疤、深灰长风衣。参考 2 场景卡·S1：雨夜站台、冷白顶灯、湿地面反光。",
+        missing: "道具·旧车票：可选，需要一张湿透、边缘撕裂的车票特写。",
+      }),
+    }));
   }
   // 资产页 P2：预览里给出一份和 /prod/temp 同结构的清单，保留流程可点通。
   if (url.pathname === "/prod/temp" && req.method === "GET") {
