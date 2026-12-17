@@ -4874,6 +4874,19 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   font-family: var(--mono, ui-monospace, monospace);
   font-size: var(--text-xs);
 }
+.shotMdError {
+  display: block;
+  margin-top: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-xs);
+  background: color-mix(in srgb, #d9534f 10%, transparent);
+  color: light-dark(#9a3412, #ffb59e);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.shotMdError[hidden] {
+  display: none;
+}
 
 /* Existing materials: canvas nodes plus text files, each with its type. */
 .materialBlock { margin-bottom: var(--space-2); }
