@@ -3755,7 +3755,10 @@ function draw() {
     }
     for (const field of card.querySelectorAll('textarea[data-input="node-prop"]')) {
       if (!(field instanceof HTMLTextAreaElement)) continue;
-      const value = node[field.dataset.prop] ?? "";
+      // 卡片可能是代持别人字段的 deskcard（如分镜卡里的「MD 原文」属于创作台），
+      // 回填时按 data-node 找回真正的属主，避免用卡片自己的空值清空输入框。
+      const owner = (field.dataset.node && get(field.dataset.node)) || node;
+      const value = owner[field.dataset.prop] ?? "";
       if (field.value !== value) field.value = value;
     }
     for (const tab of card.querySelectorAll("button[data-tab]")) {

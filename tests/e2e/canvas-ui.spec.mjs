@@ -1557,6 +1557,52 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     }],
   });
 
+  await caseRun("刷新与整卡重绘后 MD 原文仍回填当前分镜", async (page) => {
+    await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
+    const openMd = async () => {
+      const card = page.locator("#cards .deskStoryboard").first();
+      await card.locator(".deskMore > summary").click();
+      await card.locator(".shotMd > summary").click();
+      return card.locator('textarea[data-prop="md"]');
+    };
+    const first = await openMd();
+    const initial = await first.inputValue();
+    ok(initial.length > 0, `首次打开 MD 原文非空（${initial.length} 字符）`);
+    eq(initial, await page.evaluate(() => window.telaCanvas.getNode("story").md), "首屏 MD 原文等于 node.md");
+
+    // 刷新后仍要回填：卡片所属 deskcard 没有 md，必须按 data-node 找回 story
+    await page.waitForTimeout(400);
+    await page.reload({ waitUntil: "networkidle" });
+    await page.waitForTimeout(600);
+    const refreshed = await openMd();
+    const afterRefresh = await refreshed.inputValue();
+    ok(afterRefresh.length > 0, `刷新后 MD 原文非空（${afterRefresh.length} 字符）`);
+    eq(afterRefresh, await page.evaluate(() => window.telaCanvas.getNode("story").md), "刷新后 MD 原文等于 node.md");
+
+    // 展开/收起整卡会重绘节点，MD 原文同样不能丢
+    await page.locator('#cards [data-action="desk-card-expand"][data-arg="storyboard"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#cards [data-action="desk-card-expand"][data-arg="storyboard"]').click();
+    await page.waitForTimeout(300);
+    const redrawn = await openMd();
+    const afterRedraw = await redrawn.inputValue();
+    ok(afterRedraw.length > 0, `整卡重绘后 MD 原文非空（${afterRedraw.length} 字符）`);
+    eq(afterRedraw, await page.evaluate(() => window.telaCanvas.getNode("story").md), "整卡重绘后 MD 原文等于 node.md");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "雨夜，林默在空站台等车。",
+      md: [
+        "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n\n空站台全景，冷白顶灯映在湿地面。",
+        "## 镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n\n林默蹲在长椅边翻找车票。",
+        "## 镜头 3\n- 时长：6 秒\n- 画幅：16:9\n- 键：S3\n\n列车进站，风把衣角吹起。",
+        "## 镜头 4\n- 时长：3 秒\n- 画幅：16:9\n- 键：S4\n\n远景，站台灯一盏盏熄灭。",
+      ].join("\n\n"),
+    }],
+  });
+
   await caseRun("窄分镜节点横向滚动且状态列固定可见", async (page) => {
     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
     const scroll = await page.locator("#cards .deskTableWrap").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
