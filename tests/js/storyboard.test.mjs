@@ -11,6 +11,7 @@ import {
   SHOT_STATUS,
   SHOT_MODES,
   appendShot,
+  applyShotMaterial,
   formatShotRefs,
   isStoryboardNode,
   linkShotNodes,
@@ -21,6 +22,7 @@ import {
   patchStoryboard,
   serializeStoryboard,
   shotMarker,
+  shotMaterialTargets,
   shotSeconds,
 } from "../../js/storyboard.js";
 
@@ -298,4 +300,46 @@ test("分镜卡把表格与素材列表渲染进同一张卡，提示词只来�
   assert.match(app, /class="materialTable"/);
   assert.doesNotMatch(app, /class="inlinePrompt/);
   assert.match(app, /validationHint/);
+});
+
+test("素材确认只写进选中的那一镜，其他镜头保持原样", () => {
+  const shots = parseStoryboard(CONTRACT_MD);
+  assert.equal(shots.length, 2);
+  const card = { role: "道具", name: "红伞", requirement: "必需" };
+  const result = applyShotMaterial(shots, 1, card);
+  assert.equal(result.changed, true);
+  assert.equal(result.shot.number, shots[1].number);
+  assert.equal(result.shot.materials.at(-1).name, "红伞");
+  assert.equal(result.shot.materials.at(-1).role, "道具");
+  // 第 1 镜没有被顺带修改。
+  assert.deepEqual(result.shots[0], shots[0]);
+  // 原数组保持不变，取消时可以直接沿用旧绑定。
+  assert.deepEqual(shots[1].materials, parseStoryboard(CONTRACT_MD)[1].materials);
+});
+
+test("素材确认在目标不存在、重复或未选时拒绝写入并保留旧数据", () => {
+  const shots = parseStoryboard(CONTRACT_MD);
+  const card = { role: "道具", name: "红伞" };
+  const missing = applyShotMaterial(shots, 9, card);
+  assert.equal(missing.changed, false);
+  assert.equal(missing.shots, shots);
+  assert.equal(applyShotMaterial(shots, 0, { role: "道具", name: "" }).changed, false);
+  const once = applyShotMaterial(shots, 0, card);
+  const twice = applyShotMaterial(once.shots, 0, card);
+  assert.equal(twice.changed, false);
+  assert.equal(twice.reason, "duplicate");
+  assert.equal(twice.shots, once.shots);
+});
+
+test("素材目标清单标出每镜已有素材数量与是否已含该素材", () => {
+  const shots = [
+    { ...parseStoryboard(CONTRACT_MD)[0], materials: [{ role: "角色", name: "林默" }] },
+    { ...parseStoryboard(CONTRACT_MD)[1], materials: [] },
+  ];
+  const targets = shotMaterialTargets(shots, { name: "林默" });
+  assert.deepEqual(
+    targets.map((target) => [target.index, target.count, target.has]),
+    [[0, 1, true], [1, 0, false]],
+  );
+  assert.deepEqual(targets.map((target) => target.number), [1, 2]);
 });

@@ -2571,18 +2571,19 @@ body:has(> #batchStatus) #hint {
   --tone-prompt: light-dark(#7353be, #c9adff);
   --tone-reference: light-dark(#0c796b, #74ddc1);
   --tone-upscale: light-dark(#0b7fa8, #5ac8fa);
-  --text-title: 15px;
+  --text-title: max(15px, calc(var(--size, 16px) - 1px));
   --radius-xs: 4px;
   --radius-sm: 6px;
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
   --radius-full: 999px;
-  --text-xs: 12px;
-  --text-sm: 13px;
-  --text-md: 14px;
-  --text-lg: 16px;
-  --text-xl: 20px;
+  /* 字号令牌跟随「界面字号」滑杆：默认 16px 与旧值一致，调到 22px 时正文一起放大。 */
+  --text-xs: max(12px, calc(var(--size, 16px) - 4px));
+  --text-sm: max(13px, calc(var(--size, 16px) - 3px));
+  --text-md: max(14px, calc(var(--size, 16px) - 2px));
+  --text-lg: var(--size, 16px);
+  --text-xl: calc(var(--size, 16px) + 4px);
   --duration-fast: 120ms;
   --duration-normal: 180ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
@@ -3987,7 +3988,8 @@ body:has(> #selectionInfo:not([hidden])) #cards article.focus {
   font-family:
     "Segoe UI Variable Text", "Segoe UI", "PingFang SC", "Microsoft YaHei UI",
     "Microsoft YaHei", system-ui, sans-serif;
-  font-size: 13px;
+  /* 跟随界面字号：默认 16px 时是 14px，调到 22px 时正文到 20px。 */
+  font-size: var(--text-md, 14px);
   -webkit-font-smoothing: antialiased;
 }
 :root body header {

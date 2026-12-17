@@ -189,11 +189,13 @@ import {
   SHOT_REF_KINDS,
   SHOT_STATUS,
   appendShot,
+  applyShotMaterial,
   linkShotNodes,
   normalizeShotResolution,
   parseStoryboard,
   patchStoryboard,
   serializeStoryboard,
+  shotMaterialTargets,
 } from "./storyboard.js";
 import {
   bindRowShotTarget,
@@ -4076,21 +4078,61 @@ async function connectGapFromLibrary(story, gap) {
   toast(`已从素材库接入「${gap.name}」`);
 }
 
+// 素材补进分镜必须先选目标镜：素材卡只提供候选，用户确认哪一镜才写哪一镜。
 function addAssetToStoryboard(story, index) {
   const cards = assetCardList(story);
   const card = cards[index];
   if (!card) return;
   const shots = storyShots(story);
-  const target = shots.find((shot) => !(shot.materials || []).some((item) => item.name === card.name));
-  if (!target) return toast("每颗镜头都已写上这个素材");
+  if (!shots.length) return toast("分镜里还没有镜头，先在分镜卡点「镜头」加一行");
+  const targets = shotMaterialTargets(shots, card);
+  const usable = targets.filter((target) => !target.has);
+  if (!usable.length) return toast("每颗镜头都已写上这个素材");
+  const rows = targets
+    .map(
+      (target) => `<label class="assetTargetRow${target.has ? " is-done" : ""}">
+        <input type="radio" name="assetTargetShot" value="${target.index}" ${target.index === usable[0].index ? "checked" : ""} ${target.has ? "disabled" : ""}>
+        <span class="assetTargetNo">镜头 ${target.number}</span>
+        <span class="assetTargetMeta">${target.count ? `已有 ${target.count} 项素材` : "还没有素材"}${target.has ? " · 已含此素材" : ""}</span>
+        <span class="assetTargetPrompt">${esc(shots[target.index].prompt || "（未写提示词）")}</span>
+      </label>`,
+    )
+    .join("");
+  const dialog = modalStart(
+    "assetTarget",
+    "把素材补进哪一镜？",
+    `<p class="assetTargetIntro">素材「${esc(card.role)}·${esc(card.name)}」只会写进你选中的这一镜；取消或写入失败时，原来的素材绑定保持不变。</p>
+    <div class="assetTargetList" role="radiogroup" aria-label="目标镜头">${rows}</div>
+    <div class="assetTargetFoot"><span class="deskMuted">写入后仍可在分镜表里修改</span><div class="sp"></div><button data-action="close-dialog">取消</button><button class="dark" data-action="desk-asset-confirm" data-node="${esc(story.id)}" data-arg="${Number(index)}">确认写入</button></div>`,
+  );
+  dialog.setAttribute("aria-label", "选择素材目标镜头");
+}
+
+function confirmAssetTarget(story, index) {
+  const card = assetCardList(story)[Number(index)];
+  if (!card) return toast("素材卡已删除，原绑定保持不变");
+  const dialog = $("#assetTarget");
+  const picked = dialog?.querySelector('input[name="assetTargetShot"]:checked');
+  if (!picked) return toast("请先选择一个目标镜头");
+  const shots = storyShots(story);
+  const result = applyShotMaterial(shots, Number(picked.value), card);
+  if (!result.changed) {
+    dialog?.close();
+    return toast(
+      result.reason === "duplicate"
+        ? `镜头 ${result.shot?.number ?? ""} 已有这个素材，原绑定保持不变`
+        : "没有可写入的镜头，原绑定保持不变",
+    );
+  }
+  const md = serializeStoryboard(result.shots);
   snapshot();
-  target.materials = [...(target.materials || []), { role: card.role, name: card.name, requirement: card.requirement || "必需", usage: "参考" }];
-  story.md = serializeStoryboard(shots);
+  story.md = md;
   markDeskCard(story, "storyboard");
   ensureDeskCardNode(store.current, story, "storyboard", uid);
   save();
+  dialog?.close();
   draw();
-  toast(`已补进镜头 ${target.number} 的素材列`);
+  toast(`已把「${card.name}」补进镜头 ${result.shot.number} 的素材列`);
 }
 
 function deskShelfRowHtml(story, item) {
@@ -4140,9 +4182,11 @@ function deskNodeBodyHtml(story) {
       <textarea rows="${started ? 1 : 3}" aria-label="创作输入框" placeholder="${started ? "继续描述或修改，例如：把第 2 镜改成中近景……" : "描述你想拍的故事、画面或镜头……"}" data-input="desk-chat" data-node="${story.id}">${esc(story.deskInput || "")}</textarea>
       <div class="deskComposerFoot"><span class="deskHint">Enter 发送 · Shift+Enter 换行</span><div class="sp"></div><button class="deskSend" data-action="desk-send" data-node="${story.id}" ${story.deskBusy ? "disabled" : ""}>${icon("send")}${story.deskBusy ? "生成中" : "发送"}</button></div>
     </div>
-    <div class="deskDock" role="group" aria-label="素材接口">
+    <div class="deskDock${started ? "" : " deskDockEmpty"}" role="group" aria-label="素材接口" data-desk-empty="${started ? "0" : "1"}">
       <span class="deskDockLabel">添加素材</span>
-      ${DESK_MATERIALS.map((m) => `<button class="deskMatChip" data-action="desk-material" data-node="${story.id}" data-arg="${m.kind}" title="添加${m.label}素材">${icon(m.icon)}${m.label}<span aria-hidden="true">＋</span></button>`).join("")}
+      ${started
+        ? DESK_MATERIALS.map((m) => `<button class="deskMatChip" data-action="desk-material" data-node="${story.id}" data-arg="${m.kind}" title="添加${m.label}素材">${icon(m.icon)}${m.label}<span aria-hidden="true">＋</span></button>`).join("")
+        : `<button class="deskMatChip deskMatMenu" data-action="desk-add-menu" data-node="${story.id}" aria-haspopup="menu" title="选择图像、视频、音频、文本或 3D 素材">${icon("image-plus")}选择类型${icon("chevron-down")}</button>`}
       <button class="deskManualCreate" data-action="desk-create-menu" data-node="${story.id}" aria-haspopup="menu">手动创建${icon("chevron-down")}</button>
     </div>
     <div class="deskNote"><span>素材会先进入素材卡，不会自动开始生成</span><span>·</span><span>内容只保存在本机</span></div>
@@ -5989,17 +6033,17 @@ function preferences() {
       .map((label, i) => `<button role="tab" id="settingsTab${i}" data-action="pref-tab" data-arg="${i}">${label}</button>`)
       .join("")}</div>
     <section id="appearance">
-    <div class="prefGroup" aria-labelledby="prefThemeHead">
-      <div class="prefGroupHead" id="prefThemeHead"><b>主题</b><small>明暗模式、主题皮肤与经典配色</small></div>
+    <div class="prefGroup" data-pref-group="theme" aria-labelledby="prefThemeHead">
+      <div class="prefGroupHead" id="prefThemeHead"><b>主题与明暗</b><small>明暗模式与主题卡；苹果蔚蓝是默认强调色</small></div>
       <div class="prefOptions"><div><label for="scheme">明暗模式</label><select id="scheme" data-glass-field data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select></div></div>
-      <label class="prefGroupLabel" id="prefSkinLabel">主题皮肤</label><div class="swatches skins" role="group" aria-labelledby="prefSkinLabel">${Object.entries(PALETTES)
+      <label class="prefGroupLabel" id="prefSkinLabel">主题皮肤</label><div class="swatches skins themeGrid" role="group" aria-labelledby="prefSkinLabel">${Object.entries(PALETTES)
       .slice(4)
       .map(
         ([k, v]) =>
           `<button data-swatch="${k}" data-action="apply-palette" data-arg="${k}" aria-pressed="${readPref("canvasPalette") === k}"><i></i>${v}</button>`,
       )
       .join("")}</div>
-      <label class="prefGroupLabel" id="prefClassicLabel">经典配色</label><div class="swatches" role="group" aria-labelledby="prefClassicLabel">${Object.entries(PALETTES)
+      <label class="prefGroupLabel" id="prefClassicLabel">经典配色</label><div class="swatches themeGrid" role="group" aria-labelledby="prefClassicLabel">${Object.entries(PALETTES)
       .slice(0, 4)
       .map(
         ([k, v]) =>
@@ -6007,8 +6051,8 @@ function preferences() {
       )
       .join("")}</div>
     </div>
-    <div class="prefGroup" aria-labelledby="prefCanvasHead">
-      <div class="prefGroupHead" id="prefCanvasHead"><b>画布与交互</b><small>字号、工具栏位置、节点拖动方式与背景</small></div>
+    <div class="prefGroup" data-pref-group="canvas" aria-labelledby="prefCanvasHead">
+      <div class="prefGroupHead" id="prefCanvasHead"><b>阅读与画布</b><small>字号会放大正文；工具栏、拖动方式与背景</small></div>
       <div class="prefOptions">
       <div><label for="prefSize">界面字号　<b id="fontNum">${readPref("telaSize", 16)} px</b></label><input id="prefSize" type="range" min="14" max="22" value="${readPref("telaSize", 16)}" data-input="font-size"></div>
       <div><label for="prefDock">工具栏位置</label><select id="prefDock" data-glass-field data-change="dock-side">${optionsHtml({ top: "上方", bottom: "下方", left: "左侧", right: "右侧" }, toolbar.dataset.side)}</select></div>
@@ -6016,7 +6060,7 @@ function preferences() {
       <div><label for="prefBackground">画布背景</label><select id="prefBackground" data-glass-field data-change="bg-mode">${optionsHtml({ dots: "点阵", plain: "纯色" }, readPref("background") || "dots")}</select></div>
       </div>
     </div>
-    <div class="prefGroup" aria-labelledby="prefAdvancedHead">
+    <div class="prefGroup" data-pref-group="advanced" aria-labelledby="prefAdvancedHead">
       <div class="prefGroupHead" id="prefAdvancedHead"><b>高级外观</b><small>玻璃效果、画布装饰、入口与自定义配色</small></div>
       <div class="prefOptions">
       <div><label for="prefGlass">液态玻璃</label><select id="prefGlass" data-glass-field data-change="liquid-glass">${optionsHtml({ off: "关闭（默认）", on: "开启" }, isLiquidGlassEnabled() ? "on" : "off")}</select></div>
@@ -8711,6 +8755,11 @@ document.addEventListener("click", (e) => {
     case "desk-asset-shot": {
       const story = get(nodeId);
       if (story) addAssetToStoryboard(story, Number(arg));
+      return;
+    }
+    case "desk-asset-confirm": {
+      const story = get(nodeId);
+      if (story) confirmAssetTarget(story, Number(arg));
       return;
     }
     case "desk-pick-material": {

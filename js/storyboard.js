@@ -382,3 +382,48 @@ export function shotMarker(storyId, shot) {
 export function isStoryboardNode(node) {
   return node?.createdBy === "storyboard";
 }
+
+/**
+ * 素材卡「补进分镜」的目标清单。写入必须先选中其中一镜，不再自动挑第一颗
+ * 空白镜头：用户确认哪一镜，就只改哪一镜。
+ */
+export function shotMaterialTargets(shots = [], card = {}) {
+  const name = String(card?.name || "").trim();
+  return shots.map((shot, index) => {
+    const materials = shot.materials || [];
+    const has = Boolean(name) && materials.some((item) => String(item.name || "").trim() === name);
+    return { index, number: shot.number, key: shot.key, count: materials.length, has };
+  });
+}
+
+/**
+ * 只把素材写进指定镜头，返回新的镜头数组；取消、目标不存在或该镜已有同名
+ * 素材时原样返回，调用方据此保留旧绑定。
+ */
+export function applyShotMaterial(shots = [], index, card = {}) {
+  const at = Number(index);
+  const shot = Number.isInteger(at) ? shots[at] : null;
+  if (!shot) return { shots, shot: null, changed: false, reason: "missing" };
+  const name = String(card?.name || "").trim();
+  if (!name) return { shots, shot, changed: false, reason: "empty" };
+  if ((shot.materials || []).some((item) => String(item.name || "").trim() === name)) {
+    return { shots, shot, changed: false, reason: "duplicate" };
+  }
+  const next = shots.map((item, i) =>
+    i === at
+      ? {
+          ...item,
+          materials: [
+            ...(item.materials || []),
+            {
+              role: card.role || "道具",
+              name,
+              requirement: normalizeRequirement(card.requirement || "必需"),
+              usage: "参考",
+            },
+          ],
+        }
+      : item,
+  );
+  return { shots: next, shot: next[at], changed: true, reason: "" };
+}

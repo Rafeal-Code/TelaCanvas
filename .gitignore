@@ -32,3 +32,4 @@ studio_config.json
 .attachments/**/*.zip
 output/playwright/
 output/win-verify/
+deliverables/
