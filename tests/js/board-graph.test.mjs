@@ -122,6 +122,17 @@ test("剧本卡是托管卡，任何方向都不参与自由连线", () => {
   }
 });
 
+test("创作台分镜卡可把输出端口接到分镜集合，素材卡仍不可自由连线", () => {
+  const story = createNode("story", 0, 0);
+  const set = { id: "set-1", k: "shotset", links: [], p: {} };
+  const board = { storyStrict: true, nodes: [story, set] };
+  const storyboard = { id: "sb-1", k: "deskcard", deskCard: "storyboard", owner: story.id, links: [], p: {} };
+  const materials = { id: "mat-1", k: "deskcard", deskCard: "materials", owner: story.id, links: [], p: {} };
+  board.nodes.push(storyboard, materials);
+  assert.equal(connectionRule(board, storyboard, set).ok, true);
+  assert.equal(connectionRule(board, materials, set).ok, false);
+});
+
 test("computeLayout handles DAGs and tolerates malformed cycles without stack overflow", () => {
   const a = createNode("text", 0, 0);
   const b = createNode("video", 0, 0, [a.id]);

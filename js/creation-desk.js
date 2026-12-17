@@ -61,6 +61,93 @@ export function markDeskCard(n, type) {
 }
 
 export const DESK_CARD_WIDTH = { script: 460, storyboard: 720, materials: 420 };
+
+export const DESK_PLACEMENTS = ["desk", "canvas"];
+
+export function isDeskCardNode(n) {
+  if (!n) return false;
+  if (n.k === "script") return true;
+  return n.k === "deskcard" && DESK_CARDS.includes(n.deskCard);
+}
+
+/**
+ * 卡片默认在创作台内。迁移前创建的卡片没有 deskPlace 字段，继续按画布节点显示，
+ * 旧画布的观感与连线不会因为这次改版被动变化。
+ */
+export function deskPlacementOf(n) {
+  if (!isDeskCardNode(n)) return "canvas";
+  return n.deskPlace === "desk" ? "desk" : "canvas";
+}
+
+/**
+ * 只改位置：卡片归属、内容与数据都不动。收回台内时记住画布坐标，
+ * 下次移出直接回到原处。
+ */
+export function setDeskPlacement(n, place, at = null) {
+  if (!isDeskCardNode(n) || !DESK_PLACEMENTS.includes(place)) return null;
+  if (place === "canvas") {
+    if (Number.isFinite(at?.x) && Number.isFinite(at?.y)) {
+      n.x = at.x;
+      n.y = at.y;
+    } else if (Number.isFinite(n.deskLast?.x) && Number.isFinite(n.deskLast?.y)) {
+      n.x = n.deskLast.x;
+      n.y = n.deskLast.y;
+    }
+    n.deskLast = { x: n.x, y: n.y };
+  }
+  n.deskPlace = place;
+  return n;
+}
+
+/** 台内卡片按 DESK_CARDS 顺序返回，画布上的卡片不在其中。 */
+export function dockedDeskCards(nodes = [], storyId = "") {
+  return DESK_CARDS.map((type) => deskCardNodeOf(nodes, storyId, type))
+    .filter((node) => node && deskPlacementOf(node) === "desk");
+}
+
+/** 画布上的卡片（含迁移前没有 deskPlace 的卡片）。 */
+export function canvasDeskCards(nodes = [], storyId = "") {
+  return DESK_CARDS.map((type) => deskCardNodeOf(nodes, storyId, type))
+    .filter((node) => node && deskPlacementOf(node) === "canvas");
+}
+
+/** 「此创作台管理的卡片」：台内和画布上的都列出来，标注位置。 */
+export function deskShelf(nodes = [], storyId = "") {
+  return DESK_CARDS.map((type) => {
+    const node = deskCardNodeOf(nodes, storyId, type);
+    return node ? { type, node, placement: deskPlacementOf(node) } : null;
+  }).filter(Boolean);
+}
+
+/**
+ * 端口样式统一由这里给出：正常、悬停、拖线时可接入、已接入。
+ * 悬停由 CSS :hover 处理，其余状态在这里拼类名。
+ */
+export function deskPortClass({ side = "out", linked = false, linkable = false, dragging = false } = {}) {
+  const names = ["port", "deskPort", side === "in" ? "in" : "out"];
+  if (linked) names.push("is-linked");
+  if (dragging && linkable) names.push("can-connect");
+  return names.join(" ");
+}
+
+/**
+ * 旧版大页签创作台转入新版创作台：把已有剧本、分镜与素材映射成台内卡片。
+ * 不改写 script/md/assets 本身；只补 deskSkeleton 与卡片节点。
+ */
+export function migrateLegacyStory(board, story, idGen = null) {
+  if (!board || !story || story.k !== "story" || isDeskStory(story)) return null;
+  const gen = idGen || (() => `desk${board.nodes.length + 1}`);
+  story.deskSkeleton = true;
+  if (!story.width) story.width = 560;
+  const migrated = [];
+  if (String(story.script || "").trim()) migrated.push("script");
+  if (String(story.md || "").trim()) migrated.push("storyboard");
+  if (story.assets?.length || story.textFiles?.length) migrated.push("materials");
+  for (const type of migrated) markDeskCard(story, type);
+  const nodes = syncDeskCardNodes(board, story, gen);
+  for (const node of nodes) node.deskPlace = "desk";
+  return { story, types: migrated, nodes };
+}
 // 估算值按卡片常见内容高度给，落位时优先用节点已测高度，避免上下重叠。
 const CARD_EST_HEIGHT = { script: 460, storyboard: 450, materials: 320 };
 const DESK_GAP = 56;
@@ -156,7 +243,7 @@ export function ensureDeskCardNode(board, story, type, idGen, spot = null) {
   }
   if (type === "script") {
     node = createNode("script", at.x, at.y, [story.id], idGen);
-    Object.assign(node, { owner: story.id, createdBy: "desk", note: "剧本 · 归属创作台", width });
+    Object.assign(node, { owner: story.id, createdBy: "desk", note: "剧本 · 归属创作台", width, deskPlace: "desk" });
   } else {
     node = createNode("deskcard", at.x, at.y, [], idGen);
     Object.assign(node, {
@@ -165,6 +252,7 @@ export function ensureDeskCardNode(board, story, type, idGen, spot = null) {
       createdBy: "desk",
       note: type === "storyboard" ? "分镜 · 归属创作台" : "素材 · 归属创作台",
       width,
+      deskPlace: "desk",
     });
     if (type === "storyboard") {
       const script = scriptNodeOf(board.nodes, story.id);

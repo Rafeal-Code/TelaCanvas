@@ -358,9 +358,14 @@ export function connectionRule(board, fromNode, toNode) {
     };
   }
   if (toNode.k === "shotset" && fromNode.k !== "story") {
+    // 新版创作台的分镜卡虽然是托管卡，但它的输出端口可以接到分镜集合；
+    // 剧本卡与素材卡仍不参与自由连线。
+    if (fromNode.k === "deskcard" && fromNode.deskCard === "storyboard") {
+      return { ok: true, reason: "" };
+    }
     return {
       ok: false,
-      reason: "分镜节点只接收创作台的连线：素材请在镜头行的素材声明里引用",
+      reason: "分镜节点只接收创作台或创作台分镜卡的连线：素材请在镜头行的素材声明里引用",
     };
   }
   if (fromNode.k === "story" && toNode.k === "shotset") return { ok: true, reason: "" };

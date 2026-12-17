@@ -2,12 +2,22 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  canvasDeskCards,
+  deskCardNodeOf,
+  deskCardVisible,
+  deskPlacementOf,
+  deskPortClass,
+  deskShelf,
+  dockedDeskCards,
+  isDeskCardNode,
+  migrateLegacyStory,
+  setDeskPlacement,
+} from "../../js/creation-desk.js";
+import {
   DESK_MANUAL,
   DESK_MATERIALS,
   beginScriptEdit,
   cancelScriptEdit,
-  deskCardNodeOf,
-  deskCardVisible,
   deskStarted,
   deskVisibleCards,
   ensureDeskCardNode,
@@ -150,4 +160,90 @@ test("手动保存剧本后仍只显示已手动创建的卡片，不连带弹�
   const board = { nodes: [n] };
   const nodes = syncDeskCardNodes(board, n, uid);
   assert.deepEqual(nodes.map((item) => item.k), ["script"]);
+});
+
+test("新建卡片默认在创作台内；迁移前的卡片保持在画布，不被动换位置", () => {
+  const n = story();
+  const board = { nodes: [n] };
+  markDeskCard(n, "script");
+  const script = ensureDeskCardNode(board, n, "script", uid);
+  assert.equal(deskPlacementOf(script), "desk", "新建卡片落在台内");
+  assert.equal(isDeskCardNode(script), true);
+
+  const legacy = { id: "legacy-script", k: "script", owner: n.id, links: [n.id], x: 10, y: 20 };
+  const legacyCard = { id: "legacy-card", k: "deskcard", deskCard: "storyboard", owner: n.id, links: [], x: 30, y: 40 };
+  const mixed = { nodes: [n, script, legacyCard] };
+  assert.equal(deskPlacementOf(legacy), "canvas", "没有 deskPlace 的旧卡继续按画布节点显示");
+  assert.deepEqual(dockedDeskCards(mixed.nodes, n.id).map((item) => item.id), [script.id]);
+  assert.deepEqual(canvasDeskCards(mixed.nodes, n.id).map((item) => item.id), [legacyCard.id]);
+});
+
+test("移出/收回只改位置，不动归属与内容", () => {
+  const n = story({ script: "正文", md: "## 镜头 1" });
+  const board = { nodes: [n] };
+  markDeskCard(n, "script");
+  const script = ensureDeskCardNode(board, n, "script", uid);
+  script.script = "正文";
+  script.links = [n.id];
+
+  setDeskPlacement(script, "canvas", { x: 900, y: 240 });
+  assert.equal(script.deskPlace, "canvas");
+  assert.equal(script.x, 900);
+  assert.equal(script.y, 240);
+  assert.equal(script.owner, n.id, "归属不变");
+  assert.deepEqual(script.links, [n.id], "连线不变");
+  assert.equal(script.script, "正文", "内容不变");
+
+  setDeskPlacement(script, "desk");
+  assert.equal(script.deskPlace, "desk");
+  assert.equal(script.x, 900, "收回不清坐标，下次移出回到原处");
+
+  setDeskPlacement(script, "canvas");
+  assert.equal(script.x, 900, "没有新落点时回到上次画布坐标");
+  assert.equal(setDeskPlacement({ k: "video" }, "canvas"), null, "非卡片节点不接受摆放状态");
+  assert.equal(setDeskPlacement(script, "floating"), null, "未知位置被拒绝");
+
+  const shelf = deskShelf(board.nodes, n.id);
+  assert.deepEqual(shelf.map((item) => [item.type, item.placement]), [["script", "canvas"]]);
+});
+
+test("端口类名区分正常、悬停、可接入与已接入", () => {
+  assert.equal(deskPortClass(), "port deskPort out");
+  assert.equal(deskPortClass({ side: "in" }), "port deskPort in");
+  assert.equal(deskPortClass({ side: "in", linked: true }), "port deskPort in is-linked");
+  assert.equal(
+    deskPortClass({ side: "out", linkable: true, dragging: true }),
+    "port deskPort out can-connect",
+  );
+  assert.equal(deskPortClass({ side: "out", linkable: true }), "port deskPort out", "不拖线时不显示可接入");
+  assert.equal(
+    deskPortClass({ side: "out", linked: true, linkable: true, dragging: true }),
+    "port deskPort out is-linked can-connect",
+    "已接入同时可作为拖线起点",
+  );
+});
+
+test("旧版大页签创作台迁移后内容无损并落在台内", () => {
+  const legacyStory = {
+    id: "old-story",
+    k: "story",
+    x: 40,
+    y: 60,
+    links: [],
+    script: "老剧本正文",
+    md: "## 镜头 1\n- 时长：5\n- 提示词：老分镜",
+    assets: [{ key: "k1", role: "角色", name: "林默", requirement: "必需" }],
+  };
+  const board = { nodes: [legacyStory] };
+  const result = migrateLegacyStory(board, legacyStory, uid);
+  assert.equal(isDeskStory(legacyStory), true);
+  assert.deepEqual(result.types, ["script", "storyboard", "materials"]);
+  assert.equal(legacyStory.script, "老剧本正文", "剧本原文不改");
+  assert.match(legacyStory.md, /老分镜/, "分镜原文不改");
+  assert.equal(legacyStory.assets[0].name, "林默", "素材不改");
+  const docked = dockedDeskCards(board.nodes, legacyStory.id);
+  assert.deepEqual(docked.map((item) => item.k), ["script", "deskcard", "deskcard"]);
+  assert.equal(scriptNodeOf(board.nodes, legacyStory.id), docked[0]);
+  assert.deepEqual(docked[0].links, [legacyStory.id], "创作台 → 剧本 结构线保留");
+  assert.equal(migrateLegacyStory(board, legacyStory, uid), null, "已在台内的创作台不重复迁移");
 });
