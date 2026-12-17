@@ -384,6 +384,26 @@ test("每镜素材按 assetKey 匹配，缺失与类型问题逐条说明", () =
   assert.match(missing[1].reason, /未找到/);
 });
 
+test("显式绑定后的 assetKey 优先于同名，已有 3D 资产可满足模型声明", () => {
+  const boundIndex = buildMaterialIndex([
+    { id: "unkeyed-a", path: "D:/ref/linmo-a.png" },
+    { id: "bound-b", path: "D:/ref/linmo-b.png", assetKey: "char.林默" },
+  ]);
+  const shot = { materials: parseMaterials("角色·林默｜必需｜参考｜1").items };
+  const bound = resolveShotMaterials(shot, { index: boundIndex });
+  assert.deepEqual(bound.refs.map((ref) => ref.nodeId), ["bound-b"], "明确绑定的 key 胜出，不再同名歧义");
+  assert.equal(bound.missing.length, 0);
+
+  const modelIndex = buildMaterialIndex([
+    { id: "m1", path: "D:/ref/keys.blend", assetKey: "model.钥匙" },
+  ]);
+  const modelShot = { materials: parseMaterials("模型·钥匙｜必需｜模型预览｜1").items };
+  const model = resolveShotMaterials(modelShot, { index: modelIndex });
+  assert.equal(model.missing.length, 0, "已有 .blend 3D 资产可直接接入，不进入建模缺口");
+  assert.equal(model.refs[0].kind, "model");
+  assert.equal(model.refs[0].nodeId, "m1");
+});
+
 test("素材匹配兼容别名、歧义与单镜参考上限，旧 refs 也能解析", () => {
   const cards = [normalizeAssetCard({ key: "char.林默", role: "角色", name: "林默", aliases: ["阿默"] })];
   const aliasIndex = buildMaterialIndex([

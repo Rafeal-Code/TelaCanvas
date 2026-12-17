@@ -1718,6 +1718,199 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     }],
   });
 
+  await caseRun("总览显示 AI 生成中/失败状态并可定位现有创作台，不新建节点", async (page) => {
+    await page.locator("#cards .deskPanel").waitFor({ timeout: 5000 });
+    const nodesBefore = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    await page.locator("#overviewBtn").click();
+    const panel = page.locator("#panel");
+    await panel.waitFor({ state: "visible", timeout: 3000 });
+    ok((await panel.locator(".ovNotice.ovInfo").innerText()).includes("AI 正在写"), "生成中在侧栏显示状态");
+    await panel.locator('[data-action="overview-locate-story"]').click();
+    await page.waitForTimeout(200);
+    eq(await page.locator("#cards #story-ai").evaluate((el) => el.classList.contains("current")), true, "生成中可定位现有创作台");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), nodesBefore, "定位状态不新建节点");
+    await page.evaluate(() => {
+      const story = window.telaCanvas.getNode("story-ai");
+      story.deskBusy = false;
+      story.deskError = "模拟失败：模型暂时不可用";
+      window.telaCanvas.draw();
+    });
+    await page.waitForTimeout(250);
+    ok((await panel.locator(".ovNotice.ovWarn").innerText()).includes("模拟失败：模型暂时不可用"), "失败在侧栏可读");
+    await panel.locator('[data-action="overview-locate-story"]').click();
+    await page.waitForTimeout(200);
+    eq(await page.locator("#cards #story-ai").evaluate((el) => el.classList.contains("current")), true, "失败也可定位现有创作台");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), nodesBefore, "失败定位不新建节点");
+    eq(await page.locator("#cards .deskError").innerText().then((text) => text.includes("模拟失败：模型暂时不可用")), true, "原有错误重试入口仍保留");
+  }, {
+    nodes: [{
+      id: "story-ai", k: "story", x: 40, y: 96, links: [], p: {},
+      deskSkeleton: true, deskSent: true, deskBusy: true,
+      script: "雨夜站台，林默在等车。",
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 状态：待生成\n- 键：S1\n\n空站台全景。",
+    }],
+  });
+
+  const gapPrompts = [
+    ["6", "16:9"], ["8", "9:16"], ["7", "16:9"], ["9", "16:9"],
+  ].map(([seconds, aspect], i) =>
+    `## 镜头 ${i + 1}\n- 时长：${seconds} 秒\n- 画幅：${aspect}\n- 分辨率：0.5\n- 模式：${i === 1 ? "多参合拍" : "文生 / 单图"}\n- 状态：待生成\n${i === 1 ? "- 素材：角色·林默｜必需｜参考；道具·旧车票｜必需｜参考；道具·雨伞｜必需｜参考\n" : ""}- 键：S${i + 1}\n\n第${i + 1}镜：雨夜的站台被冷白色顶灯照亮，林默拖着旧皮箱沿湿石板路向前走，远处列车进站。`,
+  ).join("\n\n");
+  await caseRun("总览素材缺口闭环：先绑已有资产，新素材手动搭台、确认后才回填，失败保留旧引用", async (page) => {
+    await page.locator("#cards .deskStoryboard").waitFor({ timeout: 5000 });
+    await page.locator("#overviewBtn").click();
+    await page.locator(".ovGapRow").first().waitFor({ state: "visible", timeout: 3000 });
+    eq(await page.locator(".ovGapRow").count(), 2, "第二镜两项目录缺口逐项列出");
+    const ticketRow = page.locator('.ovGapRow[data-gap-key="prop.旧车票"]');
+    const ticketActions = await ticketRow.locator("button").allInnerTexts();
+    ok(ticketActions.some((text) => text.includes("绑定已有") && text.includes("旧车票_正面")), `有候选时优先给出绑定已有入口 ${ticketActions.join("/")}`);
+    const umbrellaRow = page.locator('.ovGapRow[data-gap-key="prop.雨伞"]');
+    eq(await umbrellaRow.locator('[data-action="overview-bind-gap"]').count(), 0, "没有候选的新素材不伪造已有资产");
+    eq(await umbrellaRow.locator('[data-action="material-gap-gen"]').count(), 0, "还没有生成提示词时不搭生成节点");
+    ok((await umbrellaRow.innerText()).includes("补素材项"), "先补素材项");
+    // 1) 绑定已有旧车票：不建任何生成节点，不跑推理
+    const nodesBefore = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    await ticketRow.locator('[data-action="overview-bind-gap"]').first().click();
+    await page.waitForTimeout(350);
+    eq(await page.evaluate(() => window.telaCanvas.getNode("cand-ticket").assetKey), "prop.旧车票", "已有文件节点显式绑定到缺口 assetKey");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), nodesBefore, "绑定已有资产不新建节点");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.some((n) => n.materialKey || n.materialFor)), false, "绑定已有资产不建提示词或生成节点");
+    eq(await page.locator(".ovGapRow").count(), 1, "旧车票缺口已消除");
+    eq(await page.locator('.ovGapRow[data-gap-key="prop.雨伞"]').count(), 1, "无候选的雨伞缺口仍在");
+    ok((await page.locator('.ovShotRow[data-key="S2"]').innerText()).includes("缺 1 素材"), "第二镜仍如实显示还缺一项");
+    // 2) 无候选项：补素材项定位到素材卡的生成提示词输入
+    await page.locator('.ovGapRow[data-gap-key="prop.雨伞"] [data-action="overview-gap-item"]').click();
+    await page.waitForTimeout(400);
+    eq(await page.evaluate(() => document.activeElement?.dataset?.field), "generate", "定位对应素材项并聚焦生成提示词");
+    eq(await page.locator("#mat1 details.deskMore").evaluate((el) => el.open), true, "素材详情与生成自动展开");
+    eq(await page.locator("#mat1 .deskAssetRow").count(), 3, "确需新素材才补进素材卡");
+    await page.keyboard.type("图片：透明长柄雨伞特写，纯色背景");
+    await page.keyboard.press("Tab");
+    await page.waitForTimeout(400);
+    eq((await page.evaluate(() => window.telaCanvas.getNode("story").assets.find((c) => c.name === "雨伞")?.generate))?.kind, "image", "生成提示词按图片类型保存");
+    if (!(await page.locator("#panel").isVisible())) await page.locator("#overviewBtn").click();
+    await page.waitForTimeout(200);
+    // 3) 只为雨伞搭一组：提示词 + 图片生成节点，链路接通但不入队
+    const beforeBuild = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    const umbrellaBuild = page.locator('.ovGapRow[data-gap-key="prop.雨伞"] [data-action="material-gap-gen"]');
+    ok((await umbrellaBuild.innerText()).includes("搭生成节点"), "有生成提示词后才出现搭生成节点");
+    await umbrellaBuild.click();
+    await page.waitForTimeout(500);
+    const built = await page.evaluate(() => {
+      const b = window.telaCanvas.getBoard();
+      const gen = b.nodes.find((n) => n.materialKey);
+      const pr = b.nodes.find((n) => n.materialFor);
+      return {
+        added: b.nodes.length,
+        gen: gen ? { id: gen.id, k: gen.k, key: gen.assetKey, links: gen.links, job: gen.job || null, busy: Boolean(gen.busy), submissionId: gen.submissionId || null, msg: gen.msg } : null,
+        pr: pr ? { id: pr.id, k: pr.k, text: pr.text, shot: pr.shot } : null,
+        gap: document.querySelector('.ovGapRow[data-gap-key="prop.雨伞"]')?.innerText || "",
+      };
+    });
+    eq(built.added, beforeBuild + 2, "只新增一个提示词节点和一个匹配的生成节点");
+    eq(built.gen?.k, "image", "雨伞生成提示词是图片，生成节点也是图片");
+    eq(built.gen?.key, "prop.雨伞", "生成节点绑定该缺口 assetKey");
+    eq(built.gen?.links.includes(built.pr.id), true, "提示词节点自动接到生成节点输入");
+    ok(built.pr?.text.includes("透明长柄雨伞特写"), "提示词节点携带素材卡生成提示词");
+    eq(built.gen?.job, null, "搭台后没有自动入队");
+    eq(built.gen?.busy, false, "搭台后没有自动忙碌");
+    eq(built.gen?.submissionId, null, "没有自动提交任务");
+    ok(built.gap.includes("待运行") && built.gap.includes("去运行"), "缺口行停在待运行并给出运行入口");
+    const materialId = built.gen.id;
+    // 4) 模拟成功产出但未确认：不改镜头素材，必须等待用户在总览确认
+    await page.evaluate((id) => {
+      const n = window.telaCanvas.getNode(id);
+      n.path = "outputs/materials/雨伞.png";
+      n.url = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='4' fill='%239bc7ff'/%3E%3C/svg%3E";
+      n.materialPending = true;
+      window.telaCanvas.draw();
+      window.telaCanvas.save();
+    }, materialId);
+    await page.waitForTimeout(350);
+    if (!(await page.locator("#panel").isVisible())) await page.locator("#overviewBtn").click();
+    await page.waitForTimeout(200);
+    const umbrellaPending = page.locator('.ovGapRow[data-gap-key="prop.雨伞"]');
+    ok((await umbrellaPending.innerText()).includes("结果待确认"), "结果已产出先停在待确认");
+    ok((await page.locator('.ovShotRow[data-key="S2"]').innerText()).includes("缺 1 素材"), "未确认前不静默算作已回填");
+    ok((await page.locator(".ovMatRow").filter({ hasText: "雨伞" }).innerText()).includes("待补"), "未确认前素材卡不标就绪");
+    // 5) 模拟失败：原素材引用保留，缺口留在总览可重建
+    await page.evaluate((id) => {
+      const n = window.telaCanvas.getNode(id);
+      delete n.path; delete n.url; n.materialPending = false; n.failed = true; n.error = "模拟失败，未调用推理";
+      window.telaCanvas.draw(); window.telaCanvas.save();
+    }, materialId);
+    await page.waitForTimeout(350);
+    if (!(await page.locator("#panel").isVisible())) await page.locator("#overviewBtn").click();
+    await page.waitForTimeout(200);
+    const umbrellaFailed = page.locator('.ovGapRow[data-gap-key="prop.雨伞"]');
+    ok((await umbrellaFailed.innerText()).includes("上次失败 · 保留原素材"), "失败在侧栏明示且保留原素材");
+    ok((await page.locator(".ovMatRow").filter({ hasText: "旧车票" }).innerText()).includes("素材齐"), "已绑定的旧车票保持素材齐");
+    ok((await page.locator('.ovShotRow[data-key="S2"]').innerText()).includes("缺 1 素材"), "失败后镜头仍保留原始素材声明");
+    eq((await page.evaluate((id) => Boolean(window.telaCanvas.getNode(id).failed), materialId)), true, "失败节点可定位");
+    await umbrellaFailed.locator('[data-action="material-gap-gen"]').click();
+    await page.waitForTimeout(350);
+    const rebuilt = await page.evaluate((id) => {
+      const n = window.telaCanvas.getNode(id);
+      return { failed: Boolean(n.failed), msg: n.msg, job: n.job || null, nodes: window.telaCanvas.getBoard().nodes.length };
+    }, materialId);
+    eq(rebuilt.failed, false, "重建清掉失败状态");
+    eq(rebuilt.msg, "待运行", "重建后回到待运行");
+    eq(rebuilt.job, null, "重建不自动运行");
+    eq(rebuilt.nodes, built.added, "重建复用同一组节点");
+    // 6) 再次成功后由用户确认 → 回填第二镜与素材卡
+    await page.evaluate((id) => {
+      const n = window.telaCanvas.getNode(id);
+      n.path = "outputs/materials/雨伞.png";
+      n.url = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='4' height='4'%3E%3Crect width='4' height='4' fill='%239bc7ff'/%3E%3C/svg%3E";
+      n.materialPending = true;
+      window.telaCanvas.draw(); window.telaCanvas.save();
+    }, materialId);
+    await page.waitForTimeout(350);
+    if (!(await page.locator("#panel").isVisible())) await page.locator("#overviewBtn").click();
+    await page.waitForTimeout(200);
+    await page.locator('.ovGapRow[data-gap-key="prop.雨伞"] [data-action="overview-apply-gap"]').click();
+    await page.waitForTimeout(500);
+    eq(await page.locator(".ovGapRow").count(), 0, "确认后缺口全部消除");
+    ok(!(await page.locator('.ovShotRow[data-key="S2"]').innerText()).includes("缺 1 素材"), "确认后第二镜不再显示缺素材");
+    ok((await page.locator(".ovMatRow").filter({ hasText: "雨伞" }).innerText()).includes("素材齐"), "确认后素材卡雨伞就绪");
+    eq(await page.evaluate((id) => Boolean(window.telaCanvas.getNode(id).materialPending), materialId), false, "确认清掉待确认标记");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("story").materialApplied?.["prop.雨伞"]), "outputs/materials/雨伞.png", "确认记录结果路径");
+    eq(await page.evaluate((id) => window.telaCanvas.getNode(id).path, materialId), "outputs/materials/雨伞.png", "确认后结果仍留在生成节点");
+    // 刷新后确认状态仍在
+    await page.evaluate(() => window.telaCanvas.save());
+    await page.reload({ waitUntil: "domcontentloaded" });
+    await page.waitForTimeout(800);
+    await page.locator("#overviewBtn").click();
+    await page.locator(".ovShotRow").first().waitFor({ state: "visible", timeout: 3000 });
+    eq(await page.locator(".ovGapRow").count(), 0, "刷新后确认后的缺口保持消除");
+    ok((await page.locator('.ovShotRow[data-key="S2"]').innerText()).includes("素材齐"), "刷新后第二镜保持素材齐");
+    ok((await page.locator(".ovMatRow").filter({ hasText: "雨伞" }).innerText()).includes("素材齐"), "刷新后雨伞仍就绪");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      deskSkeleton: true,
+      deskSent: true,
+      deskCards: { storyboard: true, materials: true },
+      md: gapPrompts,
+      assets: [{ key: "char.林默", role: "角色", name: "林默", aliases: [], brief: "黑色短发、深灰风衣", views: [], requirement: "必需" }],
+    }, {
+      id: "sb1", k: "deskcard", x: 40, y: 520, width: 720, links: ["story"], p: {}, owner: "story", deskCard: "storyboard", createdBy: "desk",
+    }, {
+      id: "mat1", k: "deskcard", x: 40, y: 1080, width: 420, links: [], p: {}, owner: "story", deskCard: "materials", createdBy: "desk",
+    }, {
+      id: "ref-lin", k: "file", x: 800, y: 140, links: [], p: {}, path: "refs/林默.png", url: "", assetKey: "char.林默", assetName: "林默", readOnly: true,
+    }, {
+      id: "cand-ticket", k: "file", x: 800, y: 280, links: [], p: {}, path: "props/旧车票_正面.png", url: "", readOnly: true,
+    }],
+  });
+
   await caseRun("初始态手动创建菜单三项完整可见可点", async (page) => {
     await page.locator("#cards .deskPanel").waitFor({ timeout: 5000 });
     await page.locator("#cards .deskManualCreate").click();

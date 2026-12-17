@@ -689,3 +689,38 @@ test("素材产出后回填视频参考，已有产物只标待同步", () => {
   assert.deepEqual(done.links, [], "已有产物不自动换参考");
   assert.equal(done.path, "D:/out/shot2.mp4");
 });
+
+test("逐镜手动连线的视频目标在显式确认回填时才接素材引用", () => {
+  const story = {
+    id: "story-row",
+    k: "story",
+    md: "## 镜头 2\n- 时长：8 秒\n- 素材：道具·雨伞｜必需｜参考｜1\n- 键：S2\n\n雨夜，林默撑伞。",
+    assets: [{ key: "prop.雨伞", role: "道具", name: "雨伞", aliases: [], requirement: "必需" }],
+  };
+  const material = {
+    id: "mat-umbrella",
+    k: "image",
+    materialKey: "mat:story-row:prop.雨伞",
+    assetKey: "prop.雨伞",
+    assetName: "雨伞",
+    owner: "story-row",
+    createdBy: "material",
+    path: "D:/gen/umbrella.png",
+    links: [],
+    p: {},
+  };
+  const row = {
+    id: "row-2", k: "text", owner: "story-row", createdBy: "storyboard", sbFrom: "row", sbKey: "S2", links: [], p: {},
+  };
+  const target = {
+    id: "v-manual", k: "video", sbSource: "row-2", sbKey: "S2", links: ["row-2"], materialRefs: [], p: {},
+  };
+  const board = { nodes: [story, material, row, target] };
+  assert.deepEqual(backfillMaterialNode(board, story, material), { updated: 0, stale: 0 }, "未确认时不改手动视频");
+  assert.deepEqual(target.links, ["row-2"]);
+  assert.deepEqual(backfillMaterialNode(board, story, material, { rowTargets: true }), { updated: 1, stale: 0 });
+  assert.deepEqual(target.links, ["row-2", "mat-umbrella"]);
+  assert.equal(target.materialRefs.length, 1);
+  assert.equal(target.materialMissing.length, 0);
+  assert.equal(target.materialRefs[0].name, "雨伞");
+});
