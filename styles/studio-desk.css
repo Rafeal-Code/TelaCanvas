@@ -1615,6 +1615,38 @@ aside.overview .ovGapBtn.ovBindBtn {
   gap: var(--space-2);
   min-width: 0;
 }
+.deskTop {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.deskTopText {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+.deskTopText b {
+  color: var(--ink);
+  font-size: 17px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+.deskTopText small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
+.deskTopMeta {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--key) 9%, transparent);
+  color: var(--key);
+  font-size: 11px;
+  white-space: nowrap;
+}
 .deskShelfCards {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
