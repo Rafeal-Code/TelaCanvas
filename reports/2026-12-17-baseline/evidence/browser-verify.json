@@ -1,0 +1,94 @@
+{
+  "base": "http://127.0.0.1:17888",
+  "profile": "/workspace/tela-test-profile",
+  "consoleErrors": [],
+  "pageErrors": [],
+  "failedRequests": [],
+  "stylesheets": [
+    {
+      "url": "/styles/style.css",
+      "status": 200
+    },
+    {
+      "url": "/styles/skins.css",
+      "status": 200
+    },
+    {
+      "url": "/styles/setup-ui.css",
+      "status": 200
+    },
+    {
+      "url": "/styles/nodes.css",
+      "status": 200
+    },
+    {
+      "url": "/styles/shell-ui.css",
+      "status": 200
+    },
+    {
+      "url": "/styles/inspector.css",
+      "status": 200
+    },
+    {
+      "url": "/styles/liquid.css",
+      "status": 200
+    },
+    {
+      "url": "/styles/studio-desk.css",
+      "status": 200
+    }
+  ],
+  "checks": {
+    "title": "Tela Canvas · 创作画布",
+    "headerVisible": true,
+    "canvasToolsVisible": true,
+    "cardsRoot": 1,
+    "scaleText": "112%",
+    "bodyFontSize": "13px",
+    "themeAttr": "light",
+    "emptyGuideHidden": true,
+    "width1024": {
+      "toolbarVisible": true,
+      "headerOverflow": false,
+      "scaleText": "112%"
+    },
+    "zoomAfter85": "95%",
+    "zoomAfterReset": "100%",
+    "prefsOpen": true,
+    "schemeOptions": [
+      "跟随系统",
+      "白天",
+      "黑夜"
+    ],
+    "fontRange": {
+      "min": "14",
+      "max": "22",
+      "value": "16"
+    },
+    "darkThemeAttr": "dark",
+    "fontNumText": "22 px",
+    "fontSizeAfter22": "13px",
+    "boardsMenuVisible": true,
+    "hasCreateBoard": 5,
+    "createBoardLabels": [
+      "新建空白项目",
+      "新建创作台",
+      "视频",
+      "二阶段",
+      "图片"
+    ],
+    "localStorageKeys": [
+      "background",
+      "canvasPalette",
+      "telaBoards",
+      "telaBoards.meta",
+      "telaSize",
+      "themeChoice"
+    ]
+  },
+  "screenshots": [
+    "canvas-1440-light.png",
+    "prefs-dark-22px.png",
+    "boards-menu.png"
+  ]
+}
