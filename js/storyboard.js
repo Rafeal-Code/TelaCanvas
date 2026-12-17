@@ -66,8 +66,15 @@ const META_FIELD = {
   键: "key",
 };
 
-const SHOT_HEADING =
-  /^[ \t]*(?:#{1,6}[ \t]*)?(?:[-*][ \t]+)?(?:\*\*)?[【\[]?[ \t]*(?:(?:镜头|分镜|shot)[ \t]*#?[ \t]*(\d+|[一二三四五六七八九十]{1,3})|第[ \t]*(\d+|[一二三四五六七八九十]{1,3})[ \t]*镜头?)[ \t]*[】\]]?(?:\*\*)?[ \t]*(?:[:：、.．\-—][ \t]*)?(?:\*\*)?[ \t]*/gim;
+// Canonical files (including everything this module serializes) use Markdown
+// headings. While a document contains those headings, a prompt that starts
+// with "第 2 镜：…" or even mentions "## 镜头 2" as prose must stay prompt text.
+const SHOT_HEADING_MARKDOWN =
+  /^[ \t]*#{1,6}[ \t]*(?:镜头|分镜|shot)[ \t]*#?[ \t]*(\d+|[一二三四五六七八九十]{1,3})[ \t]*(?:[:：、.．\-—][ \t]*)?(?:\*\*)?[ \t]*/gim;
+// Legacy hand-written storyboards use bare "镜头 1：…" / "第1镜：…" lines.
+// Keep this fallback line-anchored and only use it when no Markdown heading exists.
+const SHOT_HEADING_BARE =
+  /^[ \t]*(?:[-*][ \t]+)?(?:\*\*)?[【\[]?[ \t]*(?:(?:镜头|分镜|shot)[ \t]*#?[ \t]*(\d+|[一二三四五六七八九十]{1,3})|第[ \t]*(\d+|[一二三四五六七八九十]{1,3})[ \t]*镜头?)[ \t]*[】\]]?(?:\*\*)?[ \t]*(?:[:：、.．\-—][ \t]*)?(?:\*\*)?[ \t]*/gim;
 
 export function shotNumber(value) {
   if (/^\d+$/.test(value)) return Number(value);
@@ -224,7 +231,8 @@ export function parseShotBlocks(source = "", numbered = true) {
     .trim()
     .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
     .trim();
-  let parts = [...md.matchAll(SHOT_HEADING)];
+  let parts = [...md.matchAll(SHOT_HEADING_MARKDOWN)];
+  if (!parts.length) parts = [...md.matchAll(SHOT_HEADING_BARE)];
   if (!parts.length && numbered) {
     parts = [...md.matchAll(/^[ \t]*(\d+)(?:[、)）]|[.．](?!\d))[ \t]*/gm)];
     if (parts[0]?.index || parts.some((m, i) => Number(m[1]) !== i + 1)) return [];

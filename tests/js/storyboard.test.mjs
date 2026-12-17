@@ -251,6 +251,44 @@ test("空分镜也能加第一行，镜号与键稳定且不覆盖已有行", ()
   assert.match(second.md, /## 镜头 1[\s\S]*## 镜头 2/);
 });
 
+test("正文中的「第2镜」或 Markdown 字样不会被当成新分镜标题", () => {
+  const shots = Array.from({ length: 4 }, (_, i) => ({
+    key: `S${i + 1}`,
+    number: i + 1,
+    seconds: 5,
+    aspect: i === 1 ? "9:16" : "16:9",
+    resolution: "0.5",
+    mode: "standard",
+    status: "draft",
+    refs: { cast: [], scenes: [], first: "", last: "", extra: [] },
+    materials: [],
+    prompt: i === 1
+      ? "第2镜：请严格竖屏构图。\n第二段提到 ## 镜头 3 也只是画面文字。"
+      : `第${i + 1}镜：普通正文。`,
+  }));
+  const md = serializeStoryboard(shots);
+  const parsed = parseStoryboard(md);
+  assert.equal(parsed.length, 4);
+  assert.equal(parsed[1].prompt, shots[1].prompt);
+  assert.equal(parsed[1].aspect, "9:16");
+  // 表格改时长的整行重写也不能把提示词里的「第2镜」当成标题而复制/清空。
+  const patched = patchStoryboard(md, 1, { seconds: "8" });
+  const after = parseStoryboard(patched.md);
+  assert.equal(after.length, 4);
+  assert.equal(after[1].prompt, shots[1].prompt);
+  assert.equal(after[1].seconds, 8);
+});
+
+test("没有 Markdown 标题时仍兼容旧版行首「镜头 N」「第N镜」标题", () => {
+  const legacy = parseStoryboard("镜头 1：列车进站\n镜头 2：车门打开");
+  assert.deepEqual(legacy.map((shot) => [shot.number, shot.prompt]), [[1, "列车进站"], [2, "车门打开"]]);
+  const numbered = parseStoryboard("第一镜：雨夜站台\n第二镜：车门打开");
+  assert.deepEqual(numbered.map((shot) => shot.number), [1, 2]);
+  // 行中间提到的字样不是标题。
+  const prose = parseStoryboard("雨夜站台，第2镜要改成近景。\n下一行继续写。");
+  assert.equal(prose.length, 0);
+});
+
 test("分镜卡把表格与素材列表渲染进同一张卡，提示词只来自表格与连线", () => {
   const app = readFileSync(new URL("../../js/app.js", import.meta.url), "utf8");
   assert.match(app, /class="shotTable"/);
