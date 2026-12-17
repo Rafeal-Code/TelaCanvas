@@ -989,7 +989,7 @@ document.addEventListener("keydown", (e) => {
 function show(title, html, isBoards = false) {
   historyRequest?.abort();
   delete panel.dataset.node;
-  panel.classList.remove("matrix", "historyView", "dockHistory", "library", "editor", "expanded");
+  panel.classList.remove("matrix", "historyView", "dockHistory", "library", "editor", "expanded", "overview");
   panel.classList.toggle("boards", isBoards);
   panel.hidden = false;
   glass.disposeControls(panel);
@@ -1188,6 +1188,301 @@ function toggleBoardsMenu() {
   }
   boardMenuIndex = null;
   renderBoardsPanel();
+}
+
+// ---------- Project overview (same aside, collapsed by default) ----------
+
+function currentDeskStory() {
+  return store.current?.nodes?.find(isDeskStory) || null;
+}
+
+function deskHasOverview(story) {
+  if (!story || !isDeskStory(story)) return false;
+  return Boolean(
+    story.script?.trim() ||
+      story.md?.trim() ||
+      story.assets?.length ||
+      story.textFiles?.length ||
+      story.deskSent ||
+      story.deskBusy,
+  );
+}
+
+function overviewStoryboardNode(story) {
+  return (
+    store.current.nodes.find(
+      (node) =>
+        node.k === "deskcard" && node.owner === story.id && node.deskCard === "storyboard",
+    ) || null
+  );
+}
+
+function overviewMaterialsNode(story) {
+  return (
+    store.current.nodes.find(
+      (node) =>
+        node.k === "deskcard" && node.owner === story.id && node.deskCard === "materials",
+    ) || null
+  );
+}
+
+function overviewMaterialReady(card, index) {
+  const names = [card.name, ...(card.aliases || [])].map((name) => normalizeName(name));
+  return index.some(
+    (entry) =>
+      (entry.key && entry.key === card.key) ||
+      names.some(
+        (name) =>
+          name && [entry.name, ...(entry.aliases || [])].map((item) => normalizeName(item)).includes(name),
+      ),
+  );
+}
+
+function overviewShotState(story, shot, rowNode, materialsIndex) {
+  const cards = assetCardList(story);
+  const missing = resolveShotMaterials(shot, { cards, index: materialsIndex }).missing || [];
+  const badges = [];
+  if (missing.length) {
+    badges.push({
+      text: `缺 ${missing.length} 素材`,
+      tone: "warn",
+      title: missing.map((item) => `${item.name}：${item.reason}`).join("；"),
+    });
+  } else if ((shot.materials || []).length) {
+    badges.push({ text: "素材齐", tone: "ok", title: "这一镜引用的素材已有可用来源" });
+  }
+  if (rowNode) badges.push({ text: "已拆出", tone: "info", title: "点这一行会定位已拆出的镜头节点" });
+
+  const targets = rowNode
+    ? store.current.nodes.filter(
+        (node) =>
+          (node.k === "video" || node.k === "mie") &&
+          (node.links || []).includes(rowNode.id),
+      )
+    : [];
+  const running = targets.find((node) => node.job || node.submissionId || node.busy);
+  const produced = targets.find(
+    (node) => node.completed || node.path || node.url || node.result?.attempt_id,
+  );
+  const failed = targets.find((node) => node.failed || node.error);
+  let result = SHOT_STATUS[shot.status] || "待生成";
+  let resultTone = shot.status === "done" ? "ok" : shot.status === "rework" ? "warn" : shot.status === "running" ? "info" : "";
+  if (running) {
+    result = "生成中";
+    resultTone = "info";
+  } else if (produced) {
+    result = "有结果";
+    resultTone = "ok";
+  } else if (failed) {
+    result = "生成失败";
+    resultTone = "warn";
+  } else if (shot.output) {
+    result = "有产物";
+    resultTone = "ok";
+  }
+  return { badges, result, resultTone, missing };
+}
+
+function overviewHtml(story) {
+  const shots = storyShots(story);
+  const cards = assetCardList(story);
+  const materialsIndex = materialIndex();
+  const gaps = materialGaps(shots, {
+    cards,
+    index: materialsIndex,
+    nodes: store.current.nodes,
+    storyId: story.id,
+  });
+  const activeGaps = gaps.filter((gap) => !story.gapSkipped?.[gap.key]);
+  const requiredGaps = activeGaps.filter((gap) => gap.requirement === "必需").length;
+  const total = shots.reduce((sum, shot) => sum + Number(shot.seconds || 0), 0);
+  const sceneCount = scriptDocOf(story).scenes.filter(
+    (scene) =>
+      scene.blocks.some((block) => block.content.trim()) ||
+      [scene.space, scene.place, scene.time, scene.summary].some(Boolean),
+  ).length;
+  const scriptCard = scriptNodeOf(store.current.nodes, story.id);
+  const scriptPreview = String(story.script || "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 120);
+  const scriptLine = scriptPreview
+    ? `${sceneCount || 1} 场 · ${scriptPreview}${String(story.script || "").trim().length > 120 ? "…" : ""}`
+    : scriptCard
+      ? "剧本卡正在编辑，还没有保存正文。"
+      : "还没有剧本。";
+  const scriptSourceLabel = !scriptPreview && !scriptCard ? "未写" : deskSourceOf(story, "script");
+  const boardCard = overviewStoryboardNode(story);
+  const materialCard = overviewMaterialsNode(story);
+  const shotRows = shots
+    .map((shot) => {
+      const rowNode = findRowShotNode(store.current, story.id, shot.key);
+      const state = overviewShotState(story, shot, rowNode, materialsIndex);
+      const pills = [
+        `<span class="ovPill ${state.resultTone ? `ov-${state.resultTone}` : "ov-muted"}" title="分镜结果状态">${esc(state.result)}</span>`,
+        ...state.badges.map(
+          (badge) => `<span class="ovPill ov-${badge.tone}" title="${esc(badge.title || "")}">${esc(badge.text)}</span>`,
+        ),
+      ].join("");
+      const prompt = String(shot.prompt || "").replace(/\s+/g, " ").trim();
+      return `<button type="button" class="ovShotRow" data-action="overview-locate-shot" data-node="${esc(story.id)}" data-key="${esc(shot.key)}" title="${rowNode ? "定位已拆出的镜头节点" : "定位分镜表中这一镜"}">
+        <span class="ovShotNo">${esc(shot.number)}</span>
+        <span class="ovShotMain">
+          <span class="ovShotLine"><b>${esc(shot.seconds)} 秒</b><span class="ovAspect">${esc(shot.aspect)}</span>${pills}</span>
+          <span class="ovShotPrompt">${prompt ? esc(prompt) : "还没写这一镜的提示词"}</span>
+        </span>
+      </button>`;
+    })
+    .join("");
+  const materialRows = cards
+    .map((card, i) => {
+      const ready = overviewMaterialReady(card, materialsIndex);
+      return `<button type="button" class="ovMatRow" data-action="overview-locate-material" data-node="${esc(story.id)}" data-idx="${i}" title="定位素材卡里的 ${esc(card.role)}·${esc(card.name)}">
+        <span class="ovMatRole">${esc(card.role || "素材")}</span>
+        <span class="ovMatName">${esc(card.name || "未命名素材")}</span>
+        <span class="ovPill ${ready ? "ov-ok" : "ov-warn"}">${ready ? "素材齐" : "待补"}</span>
+      </button>`;
+    })
+    .join("");
+  const materialSections = [
+    cards.length ? materialRows : "",
+    story.textFiles?.length
+      ? `<div class="ovMutedLine">文本素材 ${story.textFiles.length} 项</div>`
+      : "",
+  ]
+    .filter(Boolean)
+    .join("");
+  return `<div class="ovProject">
+      <div class="ovProjectName">${esc(store.current.title || "未命名项目")}</div>
+      <div class="ovStats"><span>${shots.length} 镜</span><span>${total} 秒</span>${activeGaps.length ? `<span class="ovStatWarn">缺 ${activeGaps.length} 项素材${requiredGaps ? ` · ${requiredGaps} 必需` : ""}</span>` : `<span class="ovStatOk">素材齐</span>`}</div>
+    </div>
+    <div class="ovHint">只读导航 · 点击定位已有节点或表行，不新建节点</div>
+    <section class="ovSection">
+      <div class="ovSectionHead"><span class="ovSectionIcon">${icon("notebook-pen")}</span><strong>剧本</strong><span class="ovCount">${esc(scriptSourceLabel)}${story.scriptMode === "edit" ? " · 编辑中" : ""}</span><div class="sp"></div>${scriptCard ? `<button type="button" data-action="overview-locate-script" data-node="${esc(story.id)}">定位剧本卡</button>` : ""}</div>
+      <p class="ovPreview">${esc(scriptLine)}</p>
+    </section>
+    <section class="ovSection">
+      <div class="ovSectionHead"><span class="ovSectionIcon">${icon("table")}</span><strong>分镜</strong><span class="ovCount">${shots.length} 行</span><div class="sp"></div>${boardCard ? `<button type="button" data-action="overview-locate-storyboard" data-node="${esc(story.id)}">定位分镜表</button>` : ""}</div>
+      ${shots.length ? `<div class="ovShots" role="list">${shotRows}</div>` : `<div class="ovEmpty">还没有分镜。可以到分镜卡手动写，或让 AI 写。</div>`}
+    </section>
+    <section class="ovSection">
+      <div class="ovSectionHead"><span class="ovSectionIcon">${icon("image")}</span><strong>素材</strong><span class="ovCount">${cards.length + (story.textFiles?.length || 0)} 项</span><div class="sp"></div>${materialCard ? `<button type="button" data-action="overview-locate-materials" data-node="${esc(story.id)}">定位素材卡</button>` : ""}</div>
+      ${materialSections || `<div class="ovEmpty">还没有素材卡。可以从素材接口加入，或在分镜缺口里补齐。</div>`}
+    </section>`;
+}
+
+const overviewFlashTimers = new Map();
+
+function pulseOverviewTarget(target, className = "ovFlash", ms = 1800) {
+  const card = target instanceof HTMLElement ? target : el(target);
+  if (!(card instanceof HTMLElement)) return;
+  card.classList.remove(className);
+  void card.offsetWidth;
+  card.classList.add(className);
+  clearTimeout(overviewFlashTimers.get(card));
+  overviewFlashTimers.set(
+    card,
+    setTimeout(() => {
+      card.classList.remove(className);
+      overviewFlashTimers.delete(card);
+    }, ms),
+  );
+}
+
+function syncOverviewButton(story = currentDeskStory()) {
+  const button = $("#overviewBtn");
+  if (!(button instanceof HTMLButtonElement)) return;
+  const available = deskHasOverview(story);
+  const open = !panel.hidden && panel.classList.contains("overview");
+  button.hidden = !available;
+  button.setAttribute("aria-expanded", String(available && open));
+}
+
+function renderOverviewPanel({ preserveScroll = false, story = currentDeskStory() } = {}) {
+  if (!story || !deskHasOverview(story)) {
+    if (!panel.hidden && panel.classList.contains("overview")) closePanel();
+    syncOverviewButton(story);
+    return;
+  }
+  const top = preserveScroll && !panel.hidden && panel.classList.contains("overview") ? panel.scrollTop : 0;
+  show("项目总览", overviewHtml(story));
+  panel.classList.add("overview");
+  panel.dataset.overviewStory = story.id;
+  panel.scrollTop = top;
+  syncOverviewButton(story);
+}
+
+function syncOverviewPanel() {
+  const story = currentDeskStory();
+  const open = !panel.hidden && panel.classList.contains("overview");
+  if (!deskHasOverview(story)) {
+    if (open) closePanel();
+    syncOverviewButton(story);
+    return;
+  }
+  if (open) renderOverviewPanel({ preserveScroll: true, story });
+  else syncOverviewButton(story);
+}
+
+function locateOverviewStoryboard(story) {
+  const card = overviewStoryboardNode(story);
+  if (!card) {
+    toast("还没有分镜卡节点");
+    return null;
+  }
+  jump(card);
+  pulseOverviewTarget(card);
+  return card;
+}
+
+function locateOverviewShot(story, key) {
+  const shot = storyShots(story).find((item) => item.key === key);
+  if (!shot) return null;
+  const rowNode = findRowShotNode(store.current, story.id, key);
+  if (rowNode) {
+    jump(rowNode);
+    pulseOverviewTarget(rowNode);
+    return rowNode;
+  }
+  const card = locateOverviewStoryboard(story);
+  if (!card) return null;
+  const reveal = () => {
+    for (const box of storyboardSurfaces(story.id)) {
+      const row = [...box.querySelectorAll(".deskShotTable tbody tr")].find(
+        (item) => item instanceof HTMLElement && item.dataset.key === key,
+      );
+      if (!row) continue;
+      row.scrollIntoView({ block: "center", inline: "nearest" });
+      pulseOverviewTarget(row, "shotRowFlash");
+      return true;
+    }
+    return false;
+  };
+  if (!reveal()) requestAnimationFrame(reveal);
+  return card;
+}
+
+function locateOverviewMaterial(story, index) {
+  const card = assetCardList(story)[Number(index)];
+  const node = overviewMaterialsNode(story);
+  if (!node) {
+    toast("还没有素材卡节点");
+    return null;
+  }
+  jump(node);
+  pulseOverviewTarget(node);
+  if (card) {
+    requestAnimationFrame(() => {
+      const row = [...(el(node)?.querySelectorAll(".deskAssetRow") || [])].find(
+        (item) => item instanceof HTMLElement && item.dataset.assetKey === card.key,
+      );
+      if (row) {
+        row.scrollIntoView({ block: "center", inline: "nearest" });
+        pulseOverviewTarget(row);
+      }
+    });
+  }
+  return node;
 }
 
 function openBoardRename(index = store.db.index) {
@@ -2408,7 +2703,7 @@ function shotRowsHtml(n) {
       const missNote = missing.length
         ? `<small class="shotMiss" title="${esc(missing.map((m) => `${m.name}：${m.reason}`).join("；"))}">缺失 ${missing.length}：${esc(missing.map((m) => m.name).join("、"))}</small>`
         : "";
-      return `<tr>
+      return `<tr data-key="${esc(shot.key)}">
       <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-change="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
       <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-change="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
       <td><select aria-label="${label}画幅" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
@@ -3096,7 +3391,7 @@ function deskShotRowsHtml(story, shots = storyShots(story)) {
       const editingPrompt = shotPromptEditors.has(shotPromptKey(story.id, shot.key));
       const promptPlaceholder = "点击填写这一镜的提示词…";
       const rowNode = findRowShotNode(store.current, story.id, shot.key);
-      return `<tr>
+      return `<tr data-key="${esc(shot.key)}">
         <td class="c-no"><input type="number" min="1" max="99" value="${shot.number}" aria-label="镜头 ${shot.number} 镜号" data-input="shot-field" data-change="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="number"></td>
         <td class="c-seconds"><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" value="${shot.seconds}" aria-label="镜头 ${shot.number} 时长" data-input="shot-field" data-change="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="seconds"></td>
         <td class="c-aspect"><select aria-label="镜头 ${shot.number} 画幅" data-change="shot-mode" data-node="${esc(story.id)}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
@@ -3156,7 +3451,7 @@ function deskMaterialsCardHtml(story, dock, cardId = "") {
   const rows = cards
     .map((card, i) => {
       const ready = readyOf(card);
-      return `<div class="deskAssetRow">
+      return `<div class="deskAssetRow" data-asset-key="${esc(card.key)}">
         <span class="deskAssetThumb">${esc(card.role)}</span>
         <div class="deskAssetInfo"><b>${esc(card.name || "未命名素材")}</b><small>${esc(card.brief || card.key)}</small></div>
         <span class="deskBadge ${ready ? "ok" : "warn"}">${ready ? "已就绪" : "待补"}</span>
@@ -3926,6 +4221,7 @@ function draw() {
   const B = store.current;
   const deskStory = B.nodes.find(isDeskStory);
   if (deskStory) syncDeskCardNodes(B, deskStory, uid);
+  syncOverviewButton(deskStory);
   $("#boards").innerHTML = "<span>" + esc(B.title) + "</span>" + icon("chevron-down");
   $("#boards").title = "工作空间 · " + B.title;
   $("#boards").setAttribute("aria-label", "工作空间 · " + B.title);
@@ -4001,6 +4297,7 @@ function draw() {
   lines();
   renderCanvasHints();
   restoreEditor?.();
+  syncOverviewPanel();
 }
 
 let backendHintDismissed = false;
@@ -4608,8 +4905,21 @@ window.addEventListener("pointerup", (e) => {
 window.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && !document.querySelector("dialog[open]")) {
     if (!choices.hidden) return dismissChoices();
-    if (!panel.hidden && (panel.classList.contains("boards") || panel.querySelector(".serviceCheck"))) return closePanel();
-    if (!panel.hidden && panel.classList.contains("historyView")) return closePanel();
+    if (!panel.hidden && panel.classList.contains("overview")) {
+      closePanel();
+      syncOverviewButton();
+      return;
+    }
+    if (!panel.hidden && (panel.classList.contains("boards") || panel.querySelector(".serviceCheck"))) {
+      closePanel();
+      syncOverviewButton();
+      return;
+    }
+    if (!panel.hidden && panel.classList.contains("historyView")) {
+      closePanel();
+      syncOverviewButton();
+      return;
+    }
     if (!panel.hidden && panel.classList.contains("editor")) {
       if (e.target instanceof HTMLInputElement && e.target.type === "search" && e.target.value) return;
       return closePanel();
@@ -7353,6 +7663,49 @@ document.addEventListener("click", (e) => {
   switch (action) {
     case "preferences": return preferences();
     case "toggle-boards": return toggleBoardsMenu();
+    case "toggle-overview": {
+      if (!panel.hidden && panel.classList.contains("overview")) {
+        closePanel();
+        syncOverviewButton();
+        return;
+      }
+      const story = currentDeskStory();
+      if (!deskHasOverview(story)) return toast("有剧本、分镜或素材后可打开项目总览");
+      renderOverviewPanel({ story });
+      return;
+    }
+    case "overview-locate-script": {
+      const story = get(nodeId);
+      if (!story) return;
+      const card = scriptNodeOf(store.current.nodes, story.id);
+      if (!card) return toast("还没有独立剧本卡");
+      jump(card);
+      pulseOverviewTarget(card);
+      return;
+    }
+    case "overview-locate-storyboard": {
+      const story = get(nodeId);
+      if (story) locateOverviewStoryboard(story);
+      return;
+    }
+    case "overview-locate-shot": {
+      const story = get(nodeId);
+      if (story) locateOverviewShot(story, btn.dataset.key);
+      return;
+    }
+    case "overview-locate-material": {
+      const story = get(nodeId);
+      if (story) locateOverviewMaterial(story, Number(idx));
+      return;
+    }
+    case "overview-locate-materials": {
+      const story = get(nodeId);
+      const card = story ? overviewMaterialsNode(story) : null;
+      if (!card) return toast("还没有素材卡节点");
+      jump(card);
+      pulseOverviewTarget(card);
+      return;
+    }
     case "open-lib": return openLib();
     case "hardware": return hardwarePanel();
     case "director-home": return directorHome();
@@ -7386,12 +7739,19 @@ document.addEventListener("click", (e) => {
     case "layout": return layout();
     case "zoom": return zoom(Number(arg));
     case "fit": return fit();
-    case "close-panel": return closePanel();
+    case "close-panel":
+      closePanel();
+      syncOverviewButton();
+      return;
     case "close-dialog": btn.closest("dialog")?.close(); return;
     case "close-vault": return closeLib();
     case "change-board":
       if (btn.closest(".wsMenu")) return;
-      return Number(arg) === store.db.index ? closePanel() : changeBoard(Number(arg));
+      if (Number(arg) === store.db.index) {
+        closePanel();
+        syncOverviewButton();
+      } else changeBoard(Number(arg));
+      return;
     case "board-more": {
       boardMenuIndex = boardMenuIndex === Number(arg) ? null : Number(arg);
       return renderBoardsPanel();
