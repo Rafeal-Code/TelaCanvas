@@ -1437,6 +1437,51 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   });
 
 
+  await caseRun("主分镜表与详情表双向同步，MD 原文回填且改动即刷新表格", async (page) => {
+    await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
+    const main = page.locator("#cards .deskShotTable").first();
+    const card = page.locator("#cards .deskStoryboard").first();
+
+    // D1 正向：主表改提示词与时长 → 展开详情表应当读到同一份数据
+    await main.locator('textarea[data-prop="prompt"]').first().fill("主表第一镜：雨夜月台。");
+    await main.locator('input[data-prop="seconds"]').first().fill("7");
+    await page.waitForTimeout(250);
+    await card.locator(".deskMore > summary").click();
+    const detail = card.locator(".shotTable");
+    eq(await detail.locator('textarea[data-prop="prompt"]').first().inputValue(), "主表第一镜：雨夜月台。", "详情表跟着主表显示提示词");
+    eq(await detail.locator('input[data-prop="seconds"]').first().inputValue(), "7", "详情表时长同步 7 秒");
+
+    // D1 反向：详情表改画幅 → 主表跟着变
+    await detail.locator('select[data-prop="aspect"]').first().selectOption("9:16");
+    await page.waitForTimeout(250);
+    eq(await main.locator('select[data-prop="aspect"]').first().inputValue(), "9:16", "主表画幅跟着详情表变");
+    ok(await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("画幅：9:16")), "画幅写回 MD");
+
+    // D2：MD 原文要回填当前 Markdown
+    await card.locator(".shotMd > summary").click();
+    const md = card.locator('textarea[data-prop="md"]');
+    const filled = await md.inputValue();
+    ok(filled.length > 0, `MD 原文已回填（${filled.length} 字符）`);
+    ok(filled.includes("主表第一镜：雨夜月台。") && filled.includes("画幅：9:16"), "回填的是最新内容");
+
+    // D2：直接改 MD → 两张可见表格立即刷新，无需刷新页面
+    await md.fill("## 镜头 1\n- 时长：6 秒\n- 画幅：9:16\n\n只留一镜。");
+    await page.waitForTimeout(300);
+    eq(await main.locator("tbody tr").count(), 1, "主表刷新成 1 行");
+    eq(await detail.locator("tbody tr").count(), 1, "详情表刷新成 1 行");
+    eq(await main.locator('input[data-prop="seconds"]').first().inputValue(), "6", "新时长进主表");
+    eq(await detail.locator('textarea[data-prop="prompt"]').first().inputValue(), "只留一镜。", "新提示词进详情表");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "雨夜，林默在空站台等车。",
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考\n\n空站台全景。\n\n## 镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n\n中近景。",
+      assets: [{ key: "loc.站台", role: "场景", name: "站台", requirement: "必需" }],
+    }],
+  });
+
   await caseRun("窄分镜节点横向滚动且状态列固定可见", async (page) => {
     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
     const scroll = await page.locator("#cards .deskTableWrap").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
