@@ -1513,6 +1513,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   await caseRun("空创作台只显示手册条、输入框和一排素材接口", async (page) => {
     await page.locator("#cards .deskPanel").waitFor({ timeout: 5000 });
     eq(await page.locator("#cards .deskCard").count(), 0, "初始态没有任何卡片");
+    eq(await page.locator("#overviewBtn").isVisible(), false, "空台不出现项目总览入口");
     eq(await page.locator("#cards .shotTable").count(), 0, "空态不显示分镜表");
     eq(await page.locator("#cards .materialGaps").count(), 0, "空态不显示素材缺口");
     ok((await page.locator("#cards .deskManualBar").innerText()).includes("操作手册"), "顶部有操作手册");
@@ -1623,6 +1624,97 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       script: "雨夜，林默在空站台等车。",
       md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考\n\n空站台全景。",
       assets: [{ key: "loc.站台", role: "场景", name: "站台", aliases: [], brief: "冷白顶灯", views: [], requirement: "必需" }],
+    }],
+  });
+
+  const overviewPrompts = Array.from(
+    { length: 14 },
+    (_, i) =>
+      `第${i + 1}镜：雨夜的站台被冷白色顶灯照亮，林默拖着旧皮箱沿湿石板路向前走，远处列车进站。`,
+  );
+  const overviewMd = overviewPrompts
+    .map((prompt, i) => {
+      const number = i + 1;
+      const status = ["draft", "done", "draft", "rework"][i % 4];
+      const materials =
+        number === 2 ? "- 素材：角色·林默｜必需｜参考；道具·旧车票｜必需｜参考\n" : "";
+      return `## 镜头 ${number}\n- 时长：${[6, 8, 5, 7, 9, 4][i % 6]} 秒\n- 画幅：${number % 3 === 0 ? "9:16" : "16:9"}\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：${status}\n${materials}- 键：S${number}\n\n${prompt}`;
+    })
+    .join("\n\n");
+  await caseRun("项目总览默认收起：14 镜扫读并定位现有节点/表行/素材项，不新建", async (page) => {
+    await page.locator("#cards .deskStoryboard").waitFor({ timeout: 5000 });
+    eq(await page.locator("#panel").isVisible(), false, "项目总览默认收起");
+    eq(await page.locator("#overviewBtn").isVisible(), true, "有内容后出现总览入口");
+    eq(await page.locator("#overviewBtn").getAttribute("aria-expanded"), "false", "收起时按钮未展开");
+    const nodesBefore = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    await page.locator("#overviewBtn").click();
+    const panel = page.locator("#panel");
+    await panel.waitFor({ state: "visible", timeout: 3000 });
+    ok((await panel.getAttribute("class")).includes("overview"), "复用现有侧栏并带 overview 样式");
+    eq(await page.locator(".ovShotRow").count(), 14, "一行一镜显示 14 行");
+    const shot2 = page.locator('.ovShotRow[data-key="S2"]');
+    const shot2Text = await shot2.innerText();
+    for (const want of ["2", "8 秒", "16:9", "缺 1 素材", "已拆出", "已生成"]) {
+      ok(shot2Text.includes(want), `第 2 镜行显示实际状态「${want}」`);
+    }
+    ok((await panel.innerText()).includes("雨夜的站台"), "总览展示剧本预览");
+    eq(await page.locator(".ovMatRow").count(), 1, "素材区列出素材卡项");
+    ok((await page.locator(".ovMatRow").innerText()).includes("素材齐"), "可命中的林默显示素材齐");
+    // 无独立节点的镜头 → 定位到分镜表的对应行
+    await page.locator('.ovShotRow[data-key="S3"]').click();
+    await page.waitForTimeout(240);
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), nodesBefore, "定位表行不新建节点");
+    eq(await page.locator("#cards #sb1").evaluate((el) => el.classList.contains("current")), true, "定位时选中现有分镜卡");
+    eq(await page.locator('#cards .deskShotTable tr.shotRowFlash[data-key="S3"]').count(), 1, "对应表行被定位高亮");
+    eq(await panel.isVisible(), true, "定位后总览仍可用于继续跳转");
+    // 已拆出的镜头 → 定位现有独立节点
+    await shot2.click();
+    await page.waitForTimeout(240);
+    eq(await page.locator("#cards #row2").evaluate((el) => el.classList.contains("current")), true, "定位选中已拆出的第 2 镜节点");
+    eq(await page.locator("#cards #row2").evaluate((el) => el.classList.contains("ovFlash")), true, "已有镜头节点被高亮");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), nodesBefore, "定位已有镜头不新建节点");
+    // 素材项 → 定位素材卡上的对应行
+    await page.locator(".ovMatRow").first().click();
+    await page.waitForTimeout(260);
+    eq(await page.locator("#cards #mat1").evaluate((el) => el.classList.contains("current")), true, "定位素材卡节点");
+    eq(await page.locator('#cards #mat1 .deskAssetRow.ovFlash[data-asset-key="char.林默"]').count(), 1, "定位到对应素材项");
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), nodesBefore, "定位素材项不新建节点");
+    await page.locator("#overviewBtn").click();
+    await page.waitForTimeout(160);
+    eq(await page.locator("#panel").isVisible(), false, "再次点击总览收起");
+    eq(await page.locator("#overviewBtn").getAttribute("aria-expanded"), "false", "收起点后按钮状态复位");
+    await page.locator("#overviewBtn").click();
+    await page.waitForTimeout(160);
+    await page.keyboard.press("Escape");
+    await page.waitForTimeout(160);
+    eq(await page.locator("#panel").isVisible(), false, "Esc 可收起总览");
+    eq(await page.locator("#overviewBtn").getAttribute("aria-expanded"), "false", "Esc 后按钮状态复位");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story",
+      k: "story",
+      x: 40,
+      y: 96,
+      links: [],
+      p: {},
+      deskSkeleton: true,
+      deskSent: true,
+      deskCards: { storyboard: true, materials: true },
+      script: "雨夜，林默在空站台等车，旧车票被雨水打湿。",
+      scriptSource: "manual",
+      md: overviewMd,
+      assets: [{ key: "char.林默", role: "角色", name: "林默", aliases: [], brief: "深灰风衣、旧皮箱", views: [], requirement: "必需" }],
+    }, {
+      id: "sb1", k: "deskcard", x: 40, y: 520, width: 720, links: ["story"], p: {}, owner: "story", deskCard: "storyboard", createdBy: "desk",
+    }, {
+      id: "mat1", k: "deskcard", x: 40, y: 1080, width: 420, links: [], p: {}, owner: "story", deskCard: "materials", createdBy: "desk",
+    }, {
+      id: "ref-lin", k: "file", x: 800, y: 140, links: [], p: {}, path: "lin.png", url: "", assetKey: "char.林默", assetName: "林默",
+    }, {
+      id: "row2", k: "text", x: 840, y: 24, links: [], p: {},
+      text: overviewPrompts[1], shot: "镜头 2", owner: "story", createdBy: "storyboard", sbFrom: "row", sbKey: "S2",
     }],
   });
 
