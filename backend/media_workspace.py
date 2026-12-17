@@ -18,7 +18,7 @@ import uuid
 from datetime import datetime
 from pathlib import Path, PureWindowsPath
 from typing import Callable, Iterable
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from PIL import Image, ImageOps, UnidentifiedImageError
 
@@ -57,6 +57,19 @@ SUBTITLE_NAME_PATTERN = re.compile(r"[A-Za-z0-9_.-]+\.(?:srt|ass)", re.IGNORECAS
 
 HIDDEN_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 _INVALID_FOLDER_CHARS = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+MAX_SOURCE_URL = 2000
+
+
+def normalize_library_source(raw: object) -> str:
+    value = str(raw or "").strip()
+    if not value:
+        return ""
+    if len(value) > MAX_SOURCE_URL:
+        raise ValueError("来源网址过长")
+    parts = urlsplit(value)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("来源网址只支持 http:// 或 https://")
+    return value
 
 
 class PathSecurityError(PermissionError):
@@ -170,12 +183,14 @@ class MediaWorkspace:
         self.trash_dir = self.here / "回收区"
         self.scenes_dir = self.here / "场景"
         self.config_file = self.here / "libraries.json"
+        self.links_file = self.here / "library-links.json"
         self.audit_file = self.here / "vault-moves.jsonl"
         self.legacy_moves_csv = self.here / "moves.csv"
         self.cli = cli or MediaCLI()
         self._choose_folder = choose_folder_fn or _default_choose_folder
         self._lock = threading.RLock()
         self._roots: list[str] = self._load_roots()
+        self._links: list[str] = self._load_links()
         self._cache: dict[str, dict[str, dict[str, str]]] = {}
         self._cache_gen: dict[str, int] = {}
 
@@ -205,10 +220,53 @@ class MediaWorkspace:
         finally:
             tmp_path.unlink(missing_ok=True)
 
+    def _load_links(self) -> list[str]:
+        if not self.links_file.exists():
+            return []
+        try:
+            data = json.loads(self.links_file.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            return []
+        if not isinstance(data, list):
+            return []
+        links: list[str] = []
+        for raw in data:
+            if not isinstance(raw, str):
+                continue
+            try:
+                url = normalize_library_source(raw)
+            except ValueError:
+                continue
+            if url and url not in links:
+                links.append(url)
+        return links
+
+    def _save_links(self) -> None:
+        self.links_file.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf8",
+            dir=self.links_file.parent,
+            prefix=".library-links-",
+            suffix=".tmp",
+            delete=False,
+        ) as tf:
+            tmp_path = Path(tf.name)
+            tf.write(json.dumps(self._links, ensure_ascii=False))
+        try:
+            os.replace(tmp_path, self.links_file)
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
     @property
     def roots(self) -> list[str]:
         with self._lock:
             return list(self._roots)
+
+    @property
+    def library_links(self) -> list[str]:
+        with self._lock:
+            return list(self._links)
 
     @property
     def generated_roots(self) -> list[Path]:
@@ -410,7 +468,28 @@ class MediaWorkspace:
             and all(term in item["rel"].casefold() for term in terms)
         ]
         offset = max(0, int(skip))
-        return {"items": filtered[offset : offset + 36], "total": len(filtered)}
+        return {
+            "items": filtered[offset : offset + 36],
+            "total": len(filtered),
+        }
+
+    def add_library_link(self, raw_url: object) -> list[str]:
+        url = normalize_library_source(raw_url)
+        if not url:
+            raise ValueError("素材来源网址不能为空")
+        with self._lock:
+            if url not in self._links:
+                self._links.append(url)
+                self._save_links()
+            return list(self._links)
+
+    def remove_library_link(self, raw_url: object) -> list[str]:
+        url = normalize_library_source(raw_url)
+        with self._lock:
+            if url in self._links:
+                self._links.remove(url)
+                self._save_links()
+            return list(self._links)
 
     def resolve_library_file(self, url_path: str) -> tuple[Path, dict[str, str]]:
         for r_str in self.roots:
@@ -485,7 +564,10 @@ class MediaWorkspace:
                 }
             )
         start = max(0, int(skip))
-        return {"items": items[start : start + 36], "total": len(items)}
+        return {
+            "items": items[start : start + 36],
+            "total": len(items),
+        }
 
     def mkdir(self, root_str: str | None, folder: str, name: str) -> Path:
         root = self._require_registered_root(root_str)

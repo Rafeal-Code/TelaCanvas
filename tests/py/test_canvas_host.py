@@ -285,6 +285,45 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         r_trav = await self.main_client.get("/js/../server.py")
         self.assertEqual(r_trav.status, 404)
 
+    async def test_prompt_template_library_roundtrip_and_validation(self) -> None:
+        r_missing = await self.main_client.get("/prompt-templates")
+        self.assertEqual(r_missing.status, 200)
+        self.assertEqual(await r_missing.json(), {"templates": None})
+
+        template = {
+            "id": "custom.one",
+            "name": "我的模板",
+            "category": "自定义",
+            "target": "image",
+            "description": "测试",
+            "text": "A quiet watercolor landscape.",
+            "builtin": False,
+        }
+        r_save = await self.main_client.post(
+            "/prompt-templates",
+            json={"templates": [template]},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_save.status, 200)
+        self.assertEqual((await r_save.json())["templates"], [template])
+        r_load = await self.main_client.get("/prompt-templates")
+        self.assertEqual((await r_load.json())["templates"], [template])
+
+        r_bad = await self.main_client.post(
+            "/prompt-templates",
+            json={"templates": [{**template, "id": "bad id"}]},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_bad.status, 400)
+        r_shape = await self.main_client.post(
+            "/prompt-templates",
+            json={"templates": "not-a-list"},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_shape.status, 400)
+        r_after = await self.main_client.get("/prompt-templates")
+        self.assertEqual((await r_after.json())["templates"], [template])
+
     async def test_lib_and_vault_move_invalidate_cache_in_same_host(self) -> None:
         img = self.lib_dir / "shot.png"
         _write_png(img)
@@ -318,6 +357,37 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(r_thumb.status, 200)
         self.assertEqual(r_thumb.content_type, "image/jpeg")
 
+        # Library-level link sources are independent from asset files.
+        r_links = await self.main_client.get("/lib/links")
+        self.assertEqual(r_links.status, 200)
+        self.assertEqual(await r_links.json(), [])
+        r_link_add = await self.main_client.post(
+            "/lib/links",
+            json={"url": "https://example.com/shot"},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_link_add.status, 200)
+        self.assertEqual(await r_link_add.json(), ["https://example.com/shot"])
+        r_links2 = await self.main_client.get("/lib/links")
+        self.assertEqual(await r_links2.json(), ["https://example.com/shot"])
+        r_bad_link = await self.main_client.post(
+            "/lib/links",
+            json={"url": "javascript:alert(1)"},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(r_bad_link.status, 400)
+        r_search2 = await self.main_client.get(
+            "/lib/search", params={"root": str(self.lib_dir)}
+        )
+        shot_item2 = next(i for i in (await r_search2.json())["items"] if i["name"] == "shot.png")
+        self.assertNotIn("sourceUrl", shot_item2)
+        r_link_remove = await self.main_client.post(
+            "/lib/links",
+            json={"remove": "https://example.com/shot"},
+            headers=self._post_headers(),
+        )
+        self.assertEqual(await r_link_remove.json(), [])
+
         # Create folder and move via /vault/*
         r_mk = await self.main_client.post(
             "/vault/mkdir",
@@ -335,6 +405,9 @@ class CanvasHostIntegrationTests(unittest.IsolatedAsyncioTestCase):
         # Old cached URL MUST return 404 immediately!
         r_stale = await self.main_client.get(old_url)
         self.assertEqual(r_stale.status, 404)
+        r_after = await self.main_client.get("/lib/search", params={"root": str(self.lib_dir)})
+        moved_item = next(i for i in (await r_after.json())["items"] if i["name"] == "shot.png")
+        self.assertNotIn("sourceUrl", moved_item)
 
         # /vault/moves returns repair mapping
         r_moves = await self.main_client.get("/vault/moves")

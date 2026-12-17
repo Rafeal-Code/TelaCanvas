@@ -245,6 +245,20 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     { id: "blank", k: "image", x: 1380, y: 82, links: [], p: { aspect: "16:9", megapixels: "4mp" } },
   ] });
 
+  await caseRun("点击参数标签可展开下拉并修改设置", async page => {
+    for (const [id, key, index, next] of [["blankV", "aspect", 0, "9:16"], ["blankI", "megapixels", 1, "8mp"]]) {
+      const field = page.locator(`#${id} > .row [data-field-key="${key}"]`);
+      await page.locator(`#${id} > .row label`).nth(index).click();
+      eq(await field.evaluate(el => el.matches(":open")), true, `${key} 标签点击展开下拉`);
+      await page.keyboard.press("ArrowDown");
+      await page.keyboard.press("Enter");
+      eq(await page.evaluate(([node, prop]) => window.telaCanvas.getNode(node).p[prop], [id, key]), next, `${key} 选择写回节点`);
+    }
+  }, { nodes: [
+    { id: "blankV", k: "video", x: 452, y: 82, links: [], p: { aspect: "16:9", mp: "0.5", seconds: 5 }, note: "", msg: "" },
+    { id: "blankI", k: "image", x: 918, y: 82, links: [], p: { aspect: "16:9", megapixels: "4mp" }, note: "", msg: "" },
+  ] });
+
   await caseRun("属性栏临时适配小画布，收起还原，手动变焦优先", async page => {
     const view = () => page.evaluate(() => {
       const { x, y, z } = window.telaCanvas.getBoard();
@@ -717,6 +731,326 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => sessionStorage.exports), "1", "只导出一次");
     eq(await page.evaluate(() => window.telaCanvas.getNode("story").note), "成片已导出 · final.mp4", "完成导出");
   }, { nodes: batchNodes() });
+
+  await caseRun("视频节点可手动抽尾帧为素材，不自动改连线", async (page) => {
+    const calls = [];
+    const framePath = "outputs/frames/frame_manual_tail.png";
+    await page.route("**/prod/frame", async (route) => {
+      calls.push(route.request().postDataJSON());
+      await route.fulfill({ json: { path: framePath, url: TINY } });
+    });
+    const button = page.locator('#cards [data-action="tail-frame"][data-node="v1"]');
+    eq(await button.count(), 1, "只有带成片的视频节点显示抽帧按钮");
+    eq(await page.locator('#cards .fileNode [data-action="tail-frame"]').count(), 0, "参考素材节点没有抽帧按钮");
+    const first = page.waitForResponse("**/prod/frame");
+    await button.click();
+    await first;
+    await page.waitForFunction(
+      (path) => window.telaCanvas.getBoard().nodes.some((n) => n.k === "file" && n.path === path),
+      framePath,
+    );
+    eq(calls.length, 1, "发出一次抽帧请求");
+    eq(calls[0].path, "out.mp4", "用来源视频的路径");
+    eq(calls[0].at, 0.98, "默认取 98% 处");
+    const after = await page.evaluate((path) => {
+      const board = window.telaCanvas.getBoard();
+      const files = board.nodes.filter((n) => n.k === "file" && n.path === path);
+      return {
+        count: files.length,
+        msg: files[0]?.msg,
+        links: [...(files[0]?.links || [])],
+        videoLinks: [...board.nodes.find((n) => n.id === "v1").links],
+      };
+    }, framePath);
+    eq(after.count, 1, "生成一个参考素材节点");
+    eq(after.msg, "尾帧素材 · 98%", "节点保留来源说明");
+    eq(after.links.length, 0, "不自动连线");
+    eq(JSON.stringify(after.videoLinks), JSON.stringify(["p1", "f1"]), "不改来源视频连线");
+    const second = page.waitForResponse("**/prod/frame");
+    await page.evaluate(() => document.querySelector('#cards [data-action="tail-frame"][data-node="v1"]').click());
+    await second;
+    await page.waitForTimeout(100);
+    const count = await page.evaluate(
+      (path) => window.telaCanvas.getBoard().nodes.filter((n) => n.k === "file" && n.path === path).length,
+      framePath,
+    );
+    eq(count, 1, "同一帧再次点击复用素材");
+    eq(calls.length, 2, "再次抽帧仍请求同一帧");
+  });
+
+  await caseRun("抽尾帧失败时保留原画布并提示", async (page) => {
+    await page.route("**/prod/frame", (route) => route.fulfill({
+      status: 400,
+      json: { detail: "抽帧失败，未生成图片" },
+    }));
+    const before = await page.evaluate(() => window.telaCanvas.getBoard().nodes.length);
+    const response = page.waitForResponse("**/prod/frame");
+    await page.locator('#cards [data-action="tail-frame"][data-node="v1"]').click();
+    await response;
+    await page.waitForFunction(() => document.querySelector("#toast")?.textContent.includes("抽帧失败"));
+    eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), before, "失败不新增节点");
+    eq(
+      await page.evaluate(() => JSON.stringify(window.telaCanvas.getNode("v1").links)),
+      JSON.stringify(["p1", "f1"]),
+      "失败不改原视频连线",
+    );
+  });
+
+  const imageTargetNodes = [
+    { id: "p1", k: "text", x: 40, y: 96, links: [], p: {}, note: "", text: "old prompt", width: 342 },
+    {
+      id: "img1", k: "image", x: 452, y: 82, links: ["p1"],
+      p: { aspect: "16:9", megapixels: "4mp" }, note: "", url: TINY, path: "out.png",
+      msg: "已完成", completed: true,
+    },
+  ];
+
+  await caseRun("图片目标也可使用六段结构入口，模板仍可用", async (page) => {
+    const buttons = await page.locator("#cards article.promptNode .writeButtons button").allInnerTexts();
+    eq(JSON.stringify(buttons.map((text) => text.trim())), JSON.stringify(["模板", "AI 扩写", "六段结构"]), "提示词节点保留模板、AI 扩写和六段结构入口");
+    const sixPart = page.locator('[data-action="write-prompt"][data-node="p1"][data-method="structure"]');
+    eq(await sixPart.isEnabled(), true, "图片目标可使用六段结构");
+    await sixPart.click();
+    await page.locator("#writer[open]").waitFor();
+    ok((await page.locator("#draft").inputValue()).startsWith("subject_definitions:"), "图片目标也能生成六段草稿");
+    await page.locator('#writer [data-action="close-dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector("#writer")?.open);
+    await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+    await page.locator("#promptTemplates[open]").waitFor();
+    const values = await page.locator("#templatePick option").evaluateAll(
+      (options) => options.map((option) => option.value),
+    );
+    ok(values.length >= 8, "显示内置图片模板");
+    ok(values.includes("image.character.turnaround"), "包含角色三视图");
+    ok(!values.includes("video.reference.six-sections"), "图片目标不含视频六段模板");
+    await page.locator("#templatePick").selectOption("image.character.turnaround");
+    await page.locator("#templateReplace").click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates").open);
+    let text = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(text.includes("character turnaround sheet"), "模板已替换正文");
+    await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+    await page.locator("#promptTemplates[open]").waitFor();
+    await page.locator("#templatePick").selectOption("image.style.pixel");
+    await page.locator("#templateAppend").click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates").open);
+    const appended = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(appended.startsWith(text) && appended.includes("pixel-art scene"), "追加模板保留原文");
+  }, { nodes: imageTargetNodes });
+
+  await caseRun("视频多参考目标可生成六段结构并写回节点", async (page) => {
+    const sixPart = page.locator('[data-action="write-prompt"][data-node="p1"][data-method="structure"]');
+    eq(await sixPart.isEnabled(), true, "视频多参考目标启用六段结构");
+    await sixPart.click();
+    await page.locator("#writer[open]").waitFor();
+    const draft = await page.locator("#draft").inputValue();
+    ok(draft.startsWith("subject_definitions:") && draft.includes("<Subject 1>"), "生成六段草稿");
+    await page.locator("#applyDraft").click();
+    await page.waitForFunction(
+      () => document.querySelector("#applyDraft")?.textContent === "已应用"
+        && window.telaCanvas.getNode("p1").text.startsWith("subject_definitions:"),
+    );
+    await page.locator('#writer [data-action="close-dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector("#writer")?.open);
+    const text = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(text.startsWith("subject_definitions:") && text.includes("<Subject 1>"), "六段草稿已写回节点");
+  }, {
+    nodes: baseNodes().map((node) =>
+      node.id === "p1" ? { ...node, text: "雨夜，咖啡馆暖光下，她坐在窗边缓缓抬头。" } : node),
+  });
+
+  await caseRun("视频多参考目标可以使用六段结构模板", async (page) => {
+    await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+    await page.locator("#promptTemplates[open]").waitFor();
+    const values = await page.locator("#templatePick option").evaluateAll(
+      (options) => options.map((option) => option.value),
+    );
+    ok(values.includes("video.reference.six-sections"), "视频多参考目标包含六段模板");
+    ok(!values.includes("image.character.turnaround"), "视频目标不显示图片模板");
+    await page.locator("#templatePick").selectOption("video.reference.six-sections");
+    const preview = await page.locator("#templatePreview").inputValue();
+    ok(preview.startsWith("subject_definitions:") && preview.includes("<Subject 1>"), "生成六段骨架");
+    await page.locator("#templateReplace").click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates").open);
+    const text = await page.evaluate(() => window.telaCanvas.getNode("p1").text);
+    ok(text.startsWith("subject_definitions:") && text.includes("<Subject 1>"), "六段骨架已填入节点");
+  });
+
+  await caseRun("提示词模板可新增、搜索、修改、删除并重新载入", async (page) => {
+    let saved = null;
+    const saves = [];
+    await page.route("**/prompt-templates", async (route) => {
+      const request = route.request();
+      if (request.method() === "GET") return route.fulfill({ json: { templates: saved } });
+      if (request.method() === "POST") {
+        const body = request.postDataJSON();
+        saves.push(body);
+        saved = body.templates;
+        return route.fulfill({ json: { templates: saved } });
+      }
+      return route.fulfill({ status: 405, json: { detail: "method not allowed" } });
+    });
+
+    const open = async () => {
+      await page.locator('[data-action="prompt-template"][data-node="p1"]').click();
+      await page.locator("#promptTemplates[open]").waitFor();
+      await page.waitForFunction(() => !document.querySelector("#templateNew")?.disabled);
+    };
+    await open();
+    eq(await page.locator("#templateNew").isEnabled(), true, "模板库读取完成后可新建");
+
+    await page.locator("#templateNew").click();
+    await page.locator("#templateEdit[open]").waitFor();
+    await page.locator("#templateEditName").fill("我的水彩模板");
+    await page.locator("#templateEditCategory").fill("我的分类");
+    await page.locator("#templateEditTarget").selectOption("image");
+    await page.locator("#templateEditDescription").fill("用于测试的原创模板");
+    await page.locator("#templateEditText").fill("zebra-moon-937 watercolor landscape with a quiet fox.");
+    await page.locator("#templateEditSave").click();
+    await page.waitForFunction(() => !document.querySelector("#templateEdit")?.open);
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value.startsWith("custom."));
+    eq(saves.length, 1, "新建模板保存一次");
+    const created = saves[0].templates.find((template) => template.name === "我的水彩模板");
+    ok(created && created.id.startsWith("custom."), "自定义模板获得独立 ID");
+    eq(created.target, "image", "新建模板保存适用范围");
+    eq(created.builtin, false, "新建模板标记为自定义");
+    eq(created.category, "我的分类", "新建模板保存分类");
+    eq(created.description, "用于测试的原创模板", "新建模板保存说明");
+    eq(created.text, "zebra-moon-937 watercolor landscape with a quiet fox.", "新建模板保存正文");
+
+    await page.locator("#templateSearch").fill("zebra-moon-937");
+    await page.waitForFunction(() => document.querySelectorAll("#templatePick option").length === 1);
+    eq(await page.locator("#templatePick").inputValue(), created.id, "可按正文关键词查到新模板");
+    await page.locator("#templateEditAction").click();
+    await page.locator("#templateEdit[open]").waitFor();
+    eq(await page.locator("#templateEditName").inputValue(), "我的水彩模板", "编辑模板时带出原内容");
+    await page.locator("#templateEditName").fill("我的水彩模板（已修改）");
+    await page.locator("#templateEditDescription").fill("修改后的说明");
+    await page.locator("#templateEditText").fill("zebra-moon-937 updated watercolor landscape.");
+    await page.locator("#templateEditSave").click();
+    await page.waitForFunction(() => !document.querySelector("#templateEdit")?.open);
+    await page.waitForFunction(() => document.querySelector("#templatePick option:checked")?.textContent.includes("已修改"));
+    eq(saves.length, 2, "修改模板保存一次");
+    const edited = saves[1].templates.find((template) => template.id === created.id);
+    eq(edited.name, "我的水彩模板（已修改）", "修改后的名称已保存");
+    eq(edited.description, "修改后的说明", "修改后的说明已保存");
+    eq(edited.text, "zebra-moon-937 updated watercolor landscape.", "修改后的正文已保存");
+    eq(saves[1].templates.length, saves[0].templates.length, "修改不会改变模板数量");
+
+    await page.locator('#promptTemplates [data-action="close-dialog"]').click();
+    await page.waitForFunction(() => !document.querySelector("#promptTemplates")?.open);
+    await open();
+    await page.locator("#templateSearch").fill("zebra-moon-937");
+    await page.waitForFunction(() => document.querySelectorAll("#templatePick option").length === 1);
+    eq(await page.locator("#templatePick option").innerText(), "我的水彩模板（已修改）", "重新打开后读取已保存模板");
+    eq(await page.locator("#templatePreview").inputValue(), "zebra-moon-937 updated watercolor landscape.", "重新载入时正文一致");
+
+    await page.locator("#templateSearch").fill("完全不可能匹配的词-xyz");
+    await page.waitForFunction(() => document.querySelector("#templatePick option")?.textContent.includes("没有匹配"));
+    eq(await page.locator("#templatePick").isDisabled(), true, "无匹配时模板下拉禁用");
+    await page.locator("#templateScope").selectOption("all");
+    await page.locator("#templateSearch").fill("六段结构");
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value === "video.reference.six-sections");
+    eq(await page.locator("#templateReplace").isDisabled(), true, "全部模板范围中不适用模板只读");
+    await page.locator("#templateScope").selectOption("target");
+    await page.locator("#templateSearch").fill("zebra-moon-937");
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value.startsWith("custom."));
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator("#templateDelete").click();
+    await page.waitForFunction(() => document.querySelector("#templatePick")?.value === "");
+    eq(saves.length, 3, "删除模板保存一次");
+    eq(saves[2].templates.some((template) => template.id === created.id), false, "删除后模板不再进入模板库");
+    ok(saves[2].templates.some((template) => template.id === "image.character.turnaround"), "删除不会影响内置模板");
+  }, { nodes: imageTargetNodes });
+
+  await caseRun("图片目标的 AI 扩写仍使用 image 模式", async (page) => {
+    let call;
+    await page.route("**/tools/config", (route) => route.fulfill({
+      json: { base: "http://127.0.0.1:11434/v1", model: "test-model", hasKey: false },
+    }));
+    await page.route("**/tools/write", async (route) => {
+      call = route.request().postDataJSON();
+      await route.fulfill({ json: { prompt: "A single studio portrait." } });
+    });
+    await page.locator('[data-action="write-prompt"][data-node="p1"][data-method="write"]').click();
+    await page.locator("#writer[open]").waitFor();
+    await page.locator("#aiGo").click();
+    await page.waitForFunction(() => document.querySelector("#draft")?.value.includes("studio portrait"));
+    eq(call.args.mode, "image", "图片目标使用 image 模式");
+    eq(call.method, "polish", "无参考图片时使用 polish 接口");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("p1").text), "old prompt", "应用前不改原文");
+  }, { nodes: imageTargetNodes });
+
+  await caseRun("素材库接入可选添加网址或本地文件夹", async (page) => {
+    const root = "D:\\Tela\\_testlib";
+    const asset = {
+      name: "hero.png", path: root + "\\hero.png", rel: "hero.png", kind: "image", url: TINY,
+    };
+    let links = [];
+    const posts = [];
+    const picks = [];
+    await page.route(/\/lib\/roots(?:\?.*)?$/, async (route) => {
+      if (route.request().method() === "POST") {
+        const data = route.request().postDataJSON();
+        if (data?.pick) picks.push(data);
+      }
+      await route.fulfill({ json: [root] });
+    });
+    await page.route(/\/lib\/links$/, async (route) => {
+      if (route.request().method() === "POST") {
+        const data = route.request().postDataJSON();
+        posts.push(data);
+        if (typeof data.remove === "string") links = links.filter((url) => url !== data.remove);
+        else if (typeof data.url === "string" && !links.includes(data.url)) links.push(data.url);
+      }
+      await route.fulfill({ json: links });
+    });
+    await page.route(/\/lib\/search\?/, (route) => route.fulfill({ json: { items: [{ ...asset }], total: 1 } }));
+    await page.route(/\/vault\/tree\?/, (route) => route.fulfill({ json: [] }));
+    await page.route(/\/vault\/browse\?/, (route) => route.fulfill({ json: { items: [{ ...asset }], total: 1 } }));
+    await page.locator('header [data-action="open-lib"]').click();
+    await page.locator("#vault:not([hidden])").waitFor();
+    await page.locator("#assets .asset").first().waitFor();
+    eq(await page.locator("#assets .asset > a.assetPreview").count(), 1, "素材预览链接保留");
+    eq(await page.locator("#assets .asset .assetSource").count(), 0, "素材卡片不再显示来源网址");
+    eq((await page.locator("#assets .asset").first().innerText()).includes("添加来源"), false, "素材卡片不再有添加来源入口");
+
+    await page.locator('#vault > .title [data-action="lib-attach"]').click();
+    await page.locator("#libAttach[open]").waitFor();
+    eq(await page.locator('#libAttach [data-action="lib-pick"]').count(), 1, "接入菜单提供选择本地文件夹");
+    eq(await page.locator("#libAttach #libLinkUrl").count(), 1, "接入菜单提供网址输入框");
+    await page.locator("#libLinkUrl").fill("javascript:alert(1)");
+    await page.locator("#libLinkAdd").click();
+    await page.waitForFunction(() => document.querySelector("#libLinkState")?.textContent.includes("只支持"));
+    eq(posts.length, 0, "危险协议不发送来源请求");
+
+    await page.locator("#libLinkUrl").fill("https://example.com/hero");
+    await page.locator("#libLinkAdd").click();
+    await page.locator("#links .linkRoot a").waitFor();
+    eq(posts.length, 1, "合法网址只提交一次");
+    eq(posts[0].url, "https://example.com/hero", "来源网址已规范化");
+    eq(posts[0].root, undefined, "网址来源不绑定单个素材");
+    const sourceLink = page.locator("#links .linkRoot a");
+    eq(await sourceLink.getAttribute("href"), "https://example.com/hero", "来源列表显示可点击网址");
+    eq(await sourceLink.getAttribute("rel"), "noopener noreferrer", "外部链接安全属性");
+    eq(await page.locator("#assets .asset .assetSource").count(), 0, "添加来源后素材卡片仍无来源入口");
+
+    await page.locator('#vault > .title [data-action="lib-attach"]').click();
+    await page.locator("#libAttach[open]").waitFor();
+    await page.locator('#libAttach [data-action="lib-pick"]').click();
+    await page.waitForFunction(() => !document.querySelector("#libAttach")?.open);
+    await page.waitForFunction(() => document.querySelectorAll("#tree .root").length >= 1);
+    eq(picks.length, 1, "本地文件夹选项触达目录选择器");
+    eq(picks[0].pick, true, "选择本地文件夹走既有系统目录选择");
+
+    page.once("dialog", (dialog) => dialog.accept());
+    await page.locator('#links .linkRoot [data-action="detach-link"]').click();
+    await page.waitForFunction(() => document.querySelectorAll("#links .linkRoot").length === 0);
+    eq(posts.length, 2, "移除来源会发送请求");
+    eq(posts[1].remove, "https://example.com/hero", "移除对应网址来源");
+    eq(await page.locator("#assets .asset .assetSource").count(), 0, "来源移除后素材卡片不变");
+  });
+
 
   const STORY_MD = `## 镜头 1
 - 时长：5 秒

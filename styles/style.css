@@ -1093,7 +1093,7 @@ aside.library {
   text-overflow: ellipsis;
   overflow: hidden;
 }
-.asset a {
+.asset > a.assetPreview {
   position: absolute;
   top: 6px;
   right: 6px;
@@ -1217,6 +1217,8 @@ aside.library {
   flex: none;
 }
 #tree .root button:first-child,
+#tree .root a:first-child,
+#links .root a:first-child,
 #breadcrumb span {
   flex: 1;
   min-width: 0;
@@ -1224,6 +1226,34 @@ aside.library {
   overflow: hidden;
   text-overflow: ellipsis;
   font-size: 0.875em;
+}
+#tree .sourceLabel,
+#links .sourceLabel {
+  padding: 6px 8px 4px;
+  color: var(--muted);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+#tree .root a:first-child,
+#links .root a:first-child {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--space-8);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-ctrl);
+  color: var(--key-text);
+  text-decoration: none;
+}
+#tree .root a:first-child span,
+#links .root a:first-child span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+#tree .root a:first-child:hover span,
+#links .root a:first-child:hover span {
+  text-decoration: underline;
 }
 #branches details {
   padding-left: 13px;
@@ -1289,7 +1319,7 @@ aside.library {
 #branches svg {
   color: #7b7b7b;
 }
-#vault .asset button {
+#vault .asset > button[data-action="put-asset"] {
   width: 100%;
 }
 #vault #pages {
@@ -1565,16 +1595,76 @@ dialog small {
   border: 0;
   border-radius: 10px;
 }
-#writer {
+#writer,
+#promptTemplates,
+#templateEdit {
   width: min(740px, 96vw);
 }
-#writer textarea {
+#writer textarea,
+#promptTemplates textarea,
+#templateEdit textarea {
   margin: 8px 0;
   font-size: 1em;
   line-height: 1.7;
 }
-#writer .row {
+#writer .row,
+#promptTemplates .row,
+#templateEdit .row {
   margin-top: 12px;
+}
+#promptTemplates #templateInfo,
+#promptTemplates #templateStoreState,
+#templateEdit #templateEditHelp,
+#templateEdit #templateEditState {
+  display: block;
+  margin-top: 8px;
+  color: var(--mut);
+  line-height: 1.55;
+}
+#promptTemplates .templateSearchRow input {
+  flex: 1;
+  min-width: 0;
+}
+#promptTemplates .templateSearchRow select,
+#promptTemplates .templateSearchRow button {
+  flex: none;
+}
+#promptTemplates .templateSearchRow select {
+  width: auto;
+}
+#promptTemplates .templateSearchRow button,
+#promptTemplates .templateManageRow button {
+  padding: var(--space-1) var(--space-2);
+  border: thin solid var(--surface-edge);
+  border-radius: var(--radius-ctrl);
+  background: var(--sheet);
+  box-shadow: var(--control-shadow);
+}
+#promptTemplates .templateSearchRow button:hover:not(:disabled),
+#promptTemplates .templateManageRow button:hover:not(:disabled) {
+  background: var(--selected);
+}
+#promptTemplates .templateManageRow {
+  flex-wrap: wrap;
+}
+#promptTemplates .templateManageRow .sp {
+  flex: 1;
+}
+#templateEdit .templateEditForm label {
+  margin-top: 10px;
+}
+#templateEdit .templateEditForm > label:first-child {
+  margin-top: 0;
+}
+#templateEdit .templateEditForm .row {
+  align-items: flex-end;
+}
+#templateEdit .templateEditForm .row > div {
+  flex: 1;
+  min-width: 0;
+}
+#templateEdit textarea:disabled {
+  opacity: 0.65;
 }
 #monitor {
   position: fixed;
@@ -1704,7 +1794,7 @@ dialog small {
 [data-theme="dark"] :is(aside p, pre) {
   color: var(--mut);
 }
-[data-theme="dark"] .asset a {
+[data-theme="dark"] .asset > a.assetPreview {
   background: #222c;
 }
 [data-theme="dark"] .dark {
@@ -4475,11 +4565,19 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   padding-bottom: var(--space-1);
   scrollbar-width: thin;
 }
+#vault #links {
+  flex: none;
+  max-height: 24%;
+  overflow: auto;
+  padding-bottom: var(--space-1);
+  scrollbar-width: thin;
+}
+#vault #links:empty { display: none; }
 #vault #tree .root button:first-child {
   justify-content: start;
   font-size: var(--text-sm);
 }
-#vault :is(.root.active, #branches .current, #flat[aria-pressed="true"], .title [data-action="lib-pick"]) {
+#vault :is(.root.active, #branches .current, #flat[aria-pressed="true"], .title [data-action="lib-attach"]) {
   color: var(--key-text);
   background: var(--selected);
 }
@@ -4516,7 +4614,7 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   background: var(--input);
 }
 #vault .asset > svg.lucide { padding: var(--space-6); color: var(--key-text); }
-#vault .asset a {
+#vault .asset > a.assetPreview {
   top: var(--space-1);
   right: var(--space-1);
   background: var(--surface-glass);
@@ -4525,6 +4623,64 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 #vault .asset :is(a, button):focus-visible { outline-offset: -2px; }
 #vault .asset :is(a, button):hover { color: var(--key-text); background: var(--selected); }
 #vault #pages:empty { display: none; }
+
+#libAttach .attachHint {
+  margin: 0 0 var(--space-3);
+  color: var(--muted);
+  font-size: var(--text-sm);
+  line-height: 1.6;
+}
+#libAttach .attachOption {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  margin: 0 0 var(--space-3);
+  padding: var(--space-3);
+  border: thin solid var(--surface-edge);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+  text-align: left;
+  cursor: pointer;
+}
+#libAttach .attachOption > svg {
+  flex: none;
+  color: var(--key-text);
+}
+#libAttach .attachOption > span {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+#libAttach .attachOption small {
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+#libAttach .attachLink {
+  padding-top: var(--space-3);
+  border-top: thin solid var(--surface-edge);
+}
+#libAttach .attachLink label {
+  margin: 0 0 var(--space-2);
+  font-weight: 600;
+}
+#libAttach .attachLink .row {
+  align-items: stretch;
+}
+#libAttach .attachLink input {
+  min-width: 0;
+}
+#libAttach .attachLink button {
+  flex: none;
+}
+#libAttach #libLinkState {
+  display: block;
+  margin-top: var(--space-2);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.5;
+}
 @media (max-width: 600px), (max-height: 650px) {
   :root body #vault:not([hidden]) { padding: var(--space-3); gap: var(--space-1); }
   #vault #tree { max-height: var(--space-16); }
@@ -5612,4 +5768,3 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
 .deskError details {
   width: 100%;
 }
-

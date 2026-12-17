@@ -16,6 +16,8 @@ active.txt
 cpu.txt
 sensor-error.txt
 libraries.json
+library-links.json
+prompt-templates.json
 studio_config.json
 .asset-lifecycle.json
 .asset-lifecycle.json.broken-*

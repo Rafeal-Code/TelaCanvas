@@ -3,6 +3,7 @@
 import { DEEPSEEK_BASE, isLocalUrl, libApi, modelIssue, vaultApi } from "./api.js";
 import { createNode, isGen } from "./board-graph.js";
 import { replaceFileMedia } from "./media-import.js";
+import { normalizeSourceUrl } from "./reference-meta.js";
 
 const DEEPSEEK_MODELS = {
   "deepseek-flash": "DeepSeek · Flash",
@@ -304,12 +305,14 @@ export function createLibraryController(ports) {
     onSelectNode,
     onBeforeOpen,
     focusOpenBtn,
+    modalStart,
     storage = globalThis.localStorage,
     libRequest = libApi,
     vaultRequest = vaultApi,
   } = ports;
 
   let roots = [];
+  let libraryLinks = [];
   let assets = [];
   let assetRev = 0;
   let branch = [];
@@ -361,6 +364,96 @@ export function createLibraryController(ports) {
       if (control instanceof HTMLButtonElement || control instanceof HTMLSelectElement) {
         control.disabled = !ready;
       }
+    }
+  }
+
+  function paintLibraryLinks() {
+    const host = q("#links");
+    if (!host) return;
+    host.replaceChildren();
+    if (!libraryLinks.length) return;
+    const label = document.createElement("div");
+    label.className = "sourceLabel";
+    label.textContent = "网址来源";
+    host.append(label);
+    for (const [i, raw] of libraryLinks.entries()) {
+      const source = normalizeSourceUrl(raw);
+      if (!source.ok || !source.url) continue;
+      const line = document.createElement("div");
+      line.className = "root row linkRoot";
+      line.innerHTML =
+        `<a href="${esc(source.url)}" target="_blank" rel="noopener noreferrer" title="打开网址来源：${esc(source.url)}">${icon("external-link")}<span>${esc(source.url.replace(/^https?:\/\//, ""))}</span></a>` +
+        `<button data-action="detach-link" data-idx="${i}" title="移除来源网址，不删除素材" aria-label="移除来源网址">${icon("unlink")}</button>`;
+      host.append(line);
+    }
+    icons();
+  }
+
+  function attachLibrary() {
+    const d = modalStart?.(
+      "libAttach",
+      "接入素材",
+      `<p class="attachHint">选择本地文件夹浏览素材，或添加一个可随时打开的素材来源网址。</p>
+      <button type="button" class="attachOption" data-action="lib-pick">${icon("folder")}<span><b>选择本地文件夹</b><small>图片、视频和音频留在本机，按文件夹浏览</small></span></button>
+      <form id="libLinkForm" class="attachLink">
+        <label for="libLinkUrl">添加网址</label>
+        <div class="row"><input id="libLinkUrl" type="text" inputmode="url" autocomplete="url" spellcheck="false" placeholder="https://example.com/source" aria-describedby="libLinkState"><button class="dark" type="submit" id="libLinkAdd">添加网址</button></div>
+        <small id="libLinkState" role="status">只保存来源链接，不会抓取网页或下载素材。</small>
+      </form>`,
+    );
+    if (!d) return;
+    const form = d.querySelector("#libLinkForm");
+    const input = d.querySelector("#libLinkUrl");
+    const state = d.querySelector("#libLinkState");
+    const addButton = d.querySelector("#libLinkAdd");
+    if (
+      !(form instanceof HTMLFormElement) ||
+      !(input instanceof HTMLInputElement) ||
+      !(state instanceof HTMLElement) ||
+      !(addButton instanceof HTMLButtonElement)
+    ) {
+      return;
+    }
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const source = normalizeSourceUrl(input.value);
+      if (!source.ok || !source.url) {
+        state.textContent = source.error || "请输入素材来源网址";
+        input.focus();
+        return;
+      }
+      addButton.disabled = true;
+      state.textContent = "正在保存…";
+      try {
+        const saved = await libRequest("links", { url: source.url });
+        libraryLinks = Array.isArray(saved)
+          ? saved.filter((value) => typeof value === "string")
+          : libraryLinks;
+        if (d.open) d.close();
+        if (!vault.hidden) await openLib(undefined, true);
+        toast("已添加来源网址");
+      } catch (error) {
+        state.textContent = "添加失败：" + (error?.message || "请检查素材库服务");
+        addButton.disabled = false;
+        input.focus();
+      }
+    });
+    d.querySelector(".attachOption")?.focus();
+  }
+
+  async function detachLibraryLink(i) {
+    const url = libraryLinks[i];
+    if (!url) return;
+    if (!confirm(`移除这个来源网址？不会删除任何素材文件。\n\n${url}`)) return;
+    try {
+      const saved = await libRequest("links", { remove: url });
+      libraryLinks = Array.isArray(saved)
+        ? saved.filter((value) => typeof value === "string")
+        : [];
+      if (!vault.hidden) await openLib(undefined, true);
+      toast("已移除来源网址");
+    } catch (error) {
+      toast("移除来源网址失败：" + (error?.message || "请检查素材库服务"));
     }
   }
 
@@ -523,7 +616,7 @@ export function createLibraryController(ports) {
           (a, i) => `<div class="asset" draggable="true" title="${esc(a.rel)}" data-drag-asset="${i}">
           ${a.kind === "image" ? `<img loading="lazy" draggable="false" src="${esc(a.url)}?thumb=1">` : a.kind === "video" ? `<video muted preload="metadata" data-hover-play="1" src="${esc(a.url)}"></video>` : icon("music")}
           <button data-action="put-asset" data-idx="${i}" title="添加到画布 · ${esc(a.name)}"><span>${esc(a.name)}</span>${icon("plus")}</button>
-          <a target="_blank" href="${esc(a.url)}" title="预览" aria-label="预览 ${esc(a.name)}">${icon("expand")}</a></div>`,
+          <a class="assetPreview" target="_blank" href="${esc(a.url)}" title="预览" aria-label="预览 ${esc(a.name)}">${icon("expand")}</a></div>`,
         )
         .join("") || `<p role="status">${queryVal || kind ? "没有匹配的素材，试试其他关键词或类型。" : "这里还没有图片、视频或音频。"}</p>`;
 
@@ -632,20 +725,35 @@ export function createLibraryController(ports) {
     }
     if (seq !== rootsRun) return;
     roots = items;
+    let nextLinks = libraryLinks;
+    try {
+      const saved = await libRequest("links");
+      if (Array.isArray(saved)) nextLinks = saved.filter((url) => typeof url === "string");
+    } catch {
+      // Link sources are optional metadata; an older host must not block local folders.
+    }
+    if (seq !== rootsRun) return;
+    libraryLinks = nextLinks;
     if (action?.pick || !items.includes(storage.activeRoot)) {
       storage.activeRoot = items.at(-1) || "";
     }
     activeRoot = storage.activeRoot;
     vault.hidden = false;
-    const tools = items.length
-      ? '<button title="接入文件夹" data-action="lib-pick">' + icon("folder-plus") + '接入</button><button title="刷新" data-action="lib-refresh">' + icon("refresh-cw") + "</button>"
-      : "";
+    const tools =
+      '<button title="接入素材" data-action="lib-attach">' +
+      icon("folder-plus") +
+      '接入</button>' +
+      (items.length
+        ? '<button title="刷新" data-action="lib-refresh">' + icon("refresh-cw") + "</button>"
+        : "");
+    const emptyBody = `<div class="libraryEmpty">${icon("folder-open")}<b>还没有接入文件夹</b><p>选择本地文件夹浏览图片、视频和音频，<br>或添加网址记录素材来源。</p>${actionBtn("lib-attach", "接入素材", "folder-plus")}</div>`;
     vault.innerHTML =
       title(tools) +
       (items.length
-        ? `<div class="row"><input id="query" type="search" aria-label="搜索当前素材库" placeholder="搜索文件名或路径" data-input="lib-query"><select id="kind" aria-label="素材类型" data-change="lib-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></div><div id="tree"></div><div class="row" id="breadcrumb"></div><div class="row" id="vaultTools"><small id="count" role="status">正在读取…</small><button title="在当前目录新建文件夹" data-action="new-folder">${icon("folder-plus")}</button><button id="flat" data-action="toggle-flat">含子目录</button></div><div id="results"><div id="assets"></div><div class="row" id="pages"></div></div>`
-        : `<div class="libraryEmpty">${icon("folder-open")}<b>还没有接入文件夹</b><p>从本机浏览图片、视频和音频，<br>拖到画布即可使用。</p>${actionBtn("lib-pick", "接入文件夹", "folder-plus")}</div>`);
+        ? `<div class="row"><input id="query" type="search" aria-label="搜索当前素材库" placeholder="搜索文件名或路径" data-input="lib-query"><select id="kind" aria-label="素材类型" data-change="lib-kind"><option value="">全部</option><option value="image">图片</option><option value="video">视频</option><option value="audio">音频</option></select></div><div id="links"></div><div id="tree"></div><div class="row" id="breadcrumb"></div><div class="row" id="vaultTools"><small id="count" role="status">正在读取…</small><button title="在当前目录新建文件夹" data-action="new-folder">${icon("folder-plus")}</button><button id="flat" data-action="toggle-flat">含子目录</button></div><div id="results"><div id="assets"></div><div class="row" id="pages"></div></div>`
+        : (libraryLinks.length ? '<div id="links"></div>' : "") + emptyBody);
     icons();
+    paintLibraryLinks();
     focusLibrary();
     if (items.length) await loadTree(true);
   }
@@ -739,6 +847,8 @@ export function createLibraryController(ports) {
     newFolder,
     listAssets,
     putAsset,
+    attachLibrary,
+    detachLibraryLink,
     getAsset: (idx) => assets[idx],
   };
 }
