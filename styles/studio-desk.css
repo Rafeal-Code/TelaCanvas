@@ -572,25 +572,25 @@
   line-height: 1.5;
 }
 .deskShotTable .c-no {
-  width: 44px;
+  width: 40px;
 }
 .deskShotTable .c-seconds {
-  width: 52px;
+  width: 50px;
 }
 .deskShotTable .c-aspect {
-  width: 74px;
+  width: 70px;
 }
 .deskShotTable .c-prompt {
   width: auto;
 }
 .deskShotTable .c-materials {
-  width: 78px;
+  width: 64px;
 }
 .deskShotTable .c-action {
-  width: 84px;
+  width: 86px;
 }
 .deskShotTable .c-status {
-  width: 76px;
+  width: 74px;
 }
 .deskTableHint {
   flex: none;
@@ -601,15 +601,29 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  height: 30px;
+  height: 32px;
   padding: 0 8px;
   background: var(--sheet);
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
+  letter-spacing: 0.02em;
   text-align: left;
   vertical-align: middle;
+  white-space: nowrap;
+}
+.deskShotTable th:is(:nth-child(1), :nth-child(2), :nth-child(3), :nth-child(6), :nth-child(7)) {
+  padding-inline: 4px;
+  text-align: center;
+}
+.deskShotTable th.c-prompt::after {
+  content: "点开编辑";
+  margin-left: 4px;
+  color: var(--faint);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
   white-space: nowrap;
 }
 .deskShotTable td {
@@ -632,13 +646,13 @@
 .deskShotTable th:last-child {
   z-index: 3;
 }
-/* 六列控件统一 32px 高：与提示词框同高，点击区域不再是一条缝 */
+/* 数值控件 34px 高，行内垂直居中，聚焦/悬停才出现描边。 */
 .deskShotTable input,
 .deskShotTable select,
 .deskShotTable textarea {
   width: 100%;
-  height: 32px;
-  min-height: 32px;
+  height: 34px;
+  min-height: 34px;
   margin: 0;
   padding: 0 7px;
   border: 1px solid transparent;
@@ -646,7 +660,7 @@
   background: transparent;
   color: var(--ink);
   font-size: 13px;
-  line-height: 30px;
+  line-height: 32px;
 }
 .deskShotTable input:hover,
 .deskShotTable select:hover,
@@ -657,52 +671,144 @@
   border-color: var(--key);
   outline: none;
 }
-.deskShotTable textarea {
-  max-height: 88px;
-  padding: 6px 7px;
-  line-height: 18px;
-  resize: vertical;
-  overflow: auto;
+.shotPromptCell {
+  min-width: 0;
 }
-/* 长提示词平时最多三行，表格保持可扫读；点进去正在编辑的那一格自动展开。 */
-.deskShotTable textarea[data-prop="prompt"] {
+/* 默认是 2 行纯文本预览，不再是一排多行小输入框；点开后原格展开完整编辑器。 */
+.shotPromptPreview {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  width: 100%;
+  min-height: 34px;
+  margin: 0;
+  padding: 3px 6px;
+  overflow: hidden;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  line-height: 19px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.shotPromptPreview:hover {
+  border-color: var(--line);
+  background: color-mix(in srgb, var(--key) 4%, transparent);
+}
+.shotPromptPreview:focus-visible {
+  outline: 2px solid var(--key);
+  outline-offset: -2px;
+}
+.shotPromptPreview.empty {
+  color: var(--muted);
+}
+.deskShotTable .shotPromptPreview[hidden],
+.deskShotTable .shotPromptEditor[hidden] {
+  display: none !important;
+}
+.deskShotTable .shotPromptEditor {
   field-sizing: content;
   height: auto;
-  min-height: 32px;
-  max-height: 72px;
-  line-height: 18px;
+  min-height: 72px;
+  max-height: 220px;
+  padding: 6px 7px;
+  border-color: var(--key);
+  background: var(--input, var(--sheet));
+  line-height: 19px;
   resize: vertical;
 }
-.deskShotTable textarea[data-prop="prompt"]:focus {
-  max-height: 220px;
-}
-.shotSplitBtn {
+.shotSplitBtn,
+.shotLocateBtn {
   width: 100%;
-  min-height: 32px;
-  padding: 0 5px;
+  min-height: 34px;
+  padding: 0 4px;
   border: 1px solid var(--line);
   border-radius: 6px;
   color: var(--key);
-  font-size: 12px;
-  line-height: 30px;
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 32px;
   white-space: nowrap;
 }
 .shotSplitBtn:hover,
-.shotSplitBtn:focus-visible {
+.shotSplitBtn:focus-visible,
+.shotLocateBtn:hover,
+.shotLocateBtn:focus-visible {
   border-color: var(--key);
   background: color-mix(in srgb, var(--key) 6%, transparent);
   outline: none;
+}
+.shotLocateBtn {
+  padding-inline: 2px;
+  border-color: color-mix(in srgb, var(--key) 35%, var(--line));
+  background: color-mix(in srgb, var(--key) 8%, transparent);
+  font-size: 11.5px;
+}
+/* 下游视频/Mie 卡上的只读来源摘要：只说明来自哪一镜和关键画幅/时长，不放提示词。 */
+.shotSourceSummary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 2px 0 4px;
+  padding: 5px 8px;
+  border: 1px solid color-mix(in srgb, var(--key) 22%, var(--line));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--key) 6%, transparent);
+  color: var(--muted);
+  font-size: var(--text-xs);
+  line-height: 1.45;
+}
+.shotSourceSummary svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--key);
+}
+.shotSourceSummary span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--ink);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 /* 32px 宽的镜号格放不下原生数字微调箭头，藏掉它并居中数字 */
 .deskShotTable input[type="number"] {
   appearance: textfield;
   padding-inline: 2px;
   text-align: center;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 .deskShotTable input[type="number"]::-webkit-outer-spin-button,
 .deskShotTable input[type="number"]::-webkit-inner-spin-button {
   appearance: none;
   margin: 0;
+}
+.deskShotTable td.c-aspect select {
+  padding-inline: 3px;
+  text-align: center;
+  text-align-last: center;
+  font-weight: 600;
+}
+.deskShotTable td.c-status select {
+  padding-inline: 5px;
+  font-weight: 600;
+}
+.deskShotTable td.status-done select {
+  color: light-dark(#16734a, #6ee7b7);
+}
+.deskShotTable td.status-running select {
+  color: var(--key);
+}
+.deskShotTable td.status-rework select {
+  color: light-dark(#975500, #f5c46b);
 }
 .deskMatPill {
   display: inline-block;
