@@ -22,7 +22,7 @@ backend/media_production.py backend/render_planner.py backend/scene_export.py ba
 assets/scene_build.py seed.json 托管工作手册.md
 vendor/liquid.js vendor/icons.js vendor/LIQUID-GLASS-LICENSE.txt vendor/UI-LICENSES.txt vendor/LUCIDE-LICENSE.txt
 index.html
-styles/style.css styles/skins.css styles/nodes.css styles/setup-ui.css styles/shell-ui.css styles/inspector.css styles/liquid.css
+styles/style.css styles/skins.css styles/nodes.css styles/setup-ui.css styles/shell-ui.css styles/inspector.css styles/liquid.css styles/studio-desk.css
 js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js
 js/card-renderer.js js/collection.js js/consistency.js js/director-batch.js js/director.js js/engines.js
 js/history.js js/inspector.js js/job-lifecycle.js js/materials.js js/media-import.js

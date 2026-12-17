@@ -63,6 +63,7 @@ STATIC_ROOT_FILES = frozenset(
         "/styles/shell-ui.css",
         "/styles/inspector.css",
         "/styles/liquid.css",
+        "/styles/studio-desk.css",
         "/vendor/icons.js",
         "/vendor/liquid.js",
     }
