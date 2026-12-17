@@ -4445,6 +4445,74 @@ function clampDeskCardToView(card) {
     px >= v.left - 0.5 && px + width <= v.right + 0.5 &&
     py >= v.top - 0.5 && py + height <= v.bottom + 0.5;
 
+  // 多卡：只针对“已移出卡片组”适配。优先并排，按整组（含间隙与边距）算缩放，
+  // clamp 在 [0.78, 当前缩放]：默认不动 85%，放不下才降，且绝不更低。
+  if (moved.length) {
+    const gapX = 20;
+    const padX = 16;
+    const padTop = 70;
+    const padBottom = 70;
+    const all = [
+      ...moved.map((item) => ({ id: item.id, w: item.w, h: item.h })),
+      { id: card.id, w: width, h: height },
+    ].sort((a, b) => {
+      const ax = get(a.id)?.x ?? 0;
+      const bx = get(b.id)?.x ?? 0;
+      return ax - bx || String(a.id).localeCompare(String(b.id));
+    });
+    const groupW = all.reduce((sum, item) => sum + item.w, 0) + gapX * (all.length - 1);
+    const groupH = Math.max(...all.map((item) => item.h));
+    // 台面可以移出视口，但卡片落位区不能和台面或其它节点相交。
+    const areaClear = (ax, ay) => {
+      let px = ax;
+      return all.every((item) => {
+        const ok = !(desk && boxHits(desk, px, ay, item.w, item.h)) &&
+          !solid.some((rect) => boxHits(rect, px, ay, item.w, item.h));
+        px += item.w + gapX;
+        return ok;
+      });
+    };
+    const anchors = desk
+      ? [
+          { key: "创作台右侧", x: desk.x + desk.w + 24, y: desk.y },
+          { key: "创作台下方", x: desk.x, y: desk.y + desk.h + 24 },
+          { key: "创作台左侧", x: desk.x - groupW - 24, y: desk.y },
+          { key: "创作台上方", x: desk.x, y: desk.y - groupH - 24 },
+        ]
+      : [{ key: "画布空白处", x: card.x, y: card.y }];
+    const anchor = anchors.find((item) => areaClear(item.x, item.y)) || anchors[0];
+    const place = [];
+    let cursor = anchor.x;
+    for (const item of all) {
+      place.push({ id: item.id, x: cursor, y: anchor.y, w: item.w, h: item.h });
+      cursor += item.w + gapX;
+    }
+    const availW = innerWidth - padX * 2;
+    const availH = innerHeight - padTop - padBottom;
+    const fitRaw = Math.min(availW / groupW, availH / groupH);
+    const zNext = Math.max(0.78, Math.min(z, fitRaw));
+    const zoomChanged = zNext < z - 0.001;
+    if (zoomChanged) board.z = zNext;
+    const overW = groupW * zNext > availW + 0.5;
+    const overH = groupH * zNext > availH + 0.5;
+    board.x = padX + Math.max(0, (availW - groupW * zNext) / 2) - anchor.x * zNext;
+    board.y = overH
+      ? padTop - anchor.y * zNext
+      : padTop + (availH - groupH * zNext) / 2 - anchor.y * zNext;
+    for (const item of place) {
+      const node = item.id === card.id ? card : get(item.id);
+      if (!node) continue;
+      node.x = item.x;
+      node.y = item.y;
+      node.deskLast = { x: item.x, y: item.y };
+    }
+    const notes = [];
+    if (zoomChanged) notes.push(`已适配到 ${Math.round(zNext * 100)}%，可手动恢复`);
+    else notes.push(`缩放保持 ${Math.round(z * 100)}%`);
+    if (overW || overH) notes.push("当前视口放不下整组，已对齐顶部并保留端口");
+    return `${anchor.key}（${notes.join("；")}）`;
+  }
+
   const groupOf = (px, py) => {
     const rects = [...moved, { x: px, y: py, w: width, h: height }];
     const x0 = Math.min(...rects.map((r) => r.x));
