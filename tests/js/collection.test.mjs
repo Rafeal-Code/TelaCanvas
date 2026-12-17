@@ -104,6 +104,7 @@ test("端口目标按口查询，断开只移除自己的线", () => {
   video.port = "p1";
   video.owner = "story-1";
   video.sbSource = set.id;
+  video.sbKey = "S1";
   const other = createNode("video", 0, 0, []);
   const board = { nodes: [set, video, other] };
   assert.deepEqual(portTargets(board, set, "p1"), [video]);
@@ -113,6 +114,7 @@ test("端口目标按口查询，断开只移除自己的线", () => {
   assert.deepEqual(video.links, []);
   assert.equal(video.port, undefined);
   assert.equal(video.sbSource, undefined);
+  assert.equal(video.sbKey, undefined);
   assert.deepEqual(other.links, []);
 });
 
@@ -174,4 +176,18 @@ test("拆分只作用于指定镜头，未选中的已有镜头节点保留", ()
     story.shots.map((id) => getNode(id).sbKey),
     ["S1", "S2", "S3"],
   );
+});
+
+test("只拆指定镜头时，其他未选镜头为空或整稿超过 32 镜都不阻断", () => {
+  const story = createNode("story", 0, 0);
+  story.md = Array.from({ length: 33 }, (_, i) =>
+    `## 镜头 ${i + 1}\n${i === 1 ? "Shot B" : ""}`,
+  ).join("\n\n");
+  const board = { nodes: [story] };
+  const getNode = (id) => board.nodes.find((node) => node.id === id);
+  let seq = 0;
+  const only = createShotNodes(board, story, getNode, () => `n${++seq}`, { only: ["S2"] });
+  assert.equal(only.pairs.length, 1);
+  assert.equal(only.pairs[0][0].sbKey, "S2");
+  assert.equal(board.nodes.filter((node) => node.k === "video").length, 1);
 });

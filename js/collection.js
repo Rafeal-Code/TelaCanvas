@@ -105,7 +105,10 @@ export function detachPort(board, node, id) {
   for (const target of targets) {
     target.links = target.links.filter((from) => from !== node.id);
     delete target.port;
-    if (target.sbSource === node.id) delete target.sbSource;
+    if (target.sbSource === node.id) {
+      delete target.sbSource;
+      delete target.sbKey;
+    }
   }
   return targets;
 }
@@ -127,7 +130,14 @@ export function shotVideoParams(shot) {
 }
 
 export function applyShotToNode(shot, target) {
-  if (target?.k !== "video") return false;
+  if (!target || (target.k !== "video" && target.k !== "mie")) return false;
+  if (target.k === "mie") {
+    // Mie exposes duration as a frame count at 24 fps (server snap_frames
+    // aligns it before execution), while keeping the same aspect field.
+    const frames = Math.max(5, Math.round(Number(shot.seconds) * 24) || 120);
+    target.p = { ...(target.p || {}), aspect: shot.aspect, frames };
+    return true;
+  }
   target.p = { ...(target.p || {}), ...shotVideoParams(shot) };
   return true;
 }

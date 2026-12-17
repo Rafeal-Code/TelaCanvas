@@ -4762,6 +4762,14 @@ aside:has(.serviceCheck) > .title { margin-bottom: 0; }
   line-height: 18px;
   resize: vertical;
 }
+.shotTable textarea[data-prop="prompt"] {
+  field-sizing: content;
+  height: auto;
+  max-height: 72px;
+}
+.shotTable textarea[data-prop="prompt"]:focus {
+  max-height: 220px;
+}
 .shotTable .shotEmpty {
   padding: var(--space-3);
   color: var(--muted);

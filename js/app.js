@@ -187,6 +187,14 @@ import {
   serializeStoryboard,
 } from "./storyboard.js";
 import {
+  applyRowShotText,
+  bindRowShotTarget,
+  createRowShotNode,
+  findRowShotNode,
+  isRowShotNode,
+  linkedRowShotNode,
+} from "./shot-row.js";
+import {
   COLLECTION_KIND,
   PORT_LIMIT,
   applyShotToNode,
@@ -1462,6 +1470,10 @@ function removeNodes(ids) {
   store.current.nodes = store.current.nodes.filter((n) => !gone.has(n.id));
   store.current.nodes.forEach((n) => {
     n.links = n.links.filter((x) => !gone.has(x));
+    if (n.sbSource && gone.has(n.sbSource)) {
+      delete n.sbSource;
+      delete n.sbKey;
+    }
   });
   if (gone.has(panel.dataset.node) && panel.classList.contains("editor")) panel.hidden = true;
   if (selected && gone.has(selected)) selected = undefined;
@@ -2082,15 +2094,29 @@ function patchShot(n, index, patch) {
   if (!result) return null;
   n.md = result.md;
   const shot = result.shots[Number(index)];
-  // 表格提交即视为保存：先丢掉未保存的 MD 草稿，之后重绘按 story.md 回填。
-  mdDrafts.delete(n.id);
-  setShotMdError(n.id, "");
+  // 表格改动写回「上一次有效分镜」。若 MD 原文尚有未应用的非法草稿，
+  // 草稿必须保留，不能被一次表格编辑悄悄抹掉。
+  const draft = mdDraftOf(n);
+  if (draft) {
+    n.mdDraft = {
+      ...draft,
+      error: "表格修改已写回上次有效分镜；MD 草稿仍保留，修正为合法分镜后才会覆盖表格。",
+    };
+    setShotMdError(n.id, n.mdDraft.error);
+  } else {
+    setShotMdError(n.id, "");
+  }
   syncShotDownstream(n, shot, patch);
   save();
   const active = document.activeElement;
   for (const box of storyboardSurfaces(n.id)) {
     const field = box.querySelector('textarea[data-prop="md"]');
-    if (field instanceof HTMLTextAreaElement && field !== active && field.value !== result.md) {
+    if (
+      !draft &&
+      field instanceof HTMLTextAreaElement &&
+      field !== active &&
+      field.value !== result.md
+    ) {
       field.value = result.md;
     }
   }
@@ -2099,9 +2125,11 @@ function patchShot(n, index, patch) {
   return shot;
 }
 
-// 「MD 原文」里尚未保存的草稿（含解析失败的提示）：整卡重绘时按创作台 id
-// 回填，避免正在输入的正文被模板里的已保存 md 覆盖；保存成功即清除。
-const mdDrafts = new Map();
+// 「MD 原文」里尚未应用的草稿（含解析失败的提示）挂在创作台节点上，
+// 因此整卡重绘、撤销和刷新都不会把它覆盖成已保存的 md。
+function mdDraftOf(node) {
+  return node?.mdDraft?.text !== undefined ? node.mdDraft : null;
+}
 
 // Storyboard facts live on the 创作台 node, but its tables render inside the
 // separate 剧本/分镜 card nodes. Every edit therefore has to reach the story
@@ -2167,6 +2195,7 @@ function refreshStoryboardTables(story) {
         ? deskShotRowsHtml(story)
         : shotRowsHtml(story);
     }
+    syncDeskTableHints(box);
   }
   updateDeskStoryboardMeta(story);
 }
@@ -2224,11 +2253,36 @@ function syncShotDownstream(story, shot, patch) {
   if (!movedPrompt && !movedMedia) return;
   for (const node of store.current.nodes) {
     if (node.sbKey !== shot.key) continue;
-    if (node.owner !== story.id && !node.sbSource) continue;
-    if (movedPrompt && node.k === "text" && node.createdBy === "storyboard") {
-      node.text = shotNodeText(story, shot);
+    const source = node.sbSource ? get(node.sbSource) : null;
+    if (node.owner !== story.id && source?.owner !== story.id) continue;
+    if (movedPrompt) {
+      if (node.k === "text" && node.createdBy === "storyboard") {
+        node.text = shotNodeText(story, shot);
+      }
+      // 「生成视频节点」把提示词内联在 p.prompt；它没有文本上游时，
+      // 提交时读的就是这里，因此编辑表格也必须同步。
+      if (node.k === "video" && node.sbFrom === "batch") {
+        node.p = { ...(node.p || {}), prompt: shot.prompt };
+      }
     }
-    if (movedMedia && node.k === "video") applyShotToNode(shot, node);
+    if (movedMedia && (node.k === "video" || node.k === "mie")) applyShotToNode(shot, node);
+  }
+}
+
+// A valid MD edit can change any shot field at once. Compare with the last
+// committed shots so only changed facts reach already wired/bound nodes.
+function syncStoryboardEdits(story, before) {
+  if (!story) return;
+  const previous = new Map((before || []).map((shot) => [shot.key, shot]));
+  for (const shot of storyShots(story)) {
+    const old = previous.get(shot.key);
+    if (!old) continue;
+    const patch = {};
+    if (old.prompt !== shot.prompt) patch.prompt = shot.prompt;
+    for (const key of ["seconds", "aspect", "resolution", "mode", "status"]) {
+      if (String(old[key]) !== String(shot[key])) patch[key] = shot[key];
+    }
+    if (Object.keys(patch).length) syncShotDownstream(story, shot, patch);
   }
 }
 
@@ -2272,8 +2326,8 @@ function shotRowsHtml(n) {
         ? `<small class="shotMiss" title="${esc(missing.map((m) => `${m.name}：${m.reason}`).join("；"))}">缺失 ${missing.length}：${esc(missing.map((m) => m.name).join("、"))}</small>`
         : "";
       return `<tr>
-      <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
-      <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
+      <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-change="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
+      <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-change="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
       <td><select aria-label="${label}画幅" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
       <td><select aria-label="${label}分辨率" title="按视频工作流的像素档位" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="resolution">${optionsHtml(shotResolutionOptions(shot), normalizeShotResolution(shot.resolution))}</select></td>
       <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
@@ -2412,6 +2466,7 @@ function assetCardsHtml(n) {
 
 function shotTableHtml(n) {
   const id = n.id;
+  const draft = mdDraftOf(n);
   const gaps = materialGaps(storyShots(n), {
     cards: assetCardList(n),
     index: materialIndex(),
@@ -2425,7 +2480,7 @@ function shotTableHtml(n) {
   </table></div>
   ${materialGapSectionHtml(n, gaps)}
   <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 素材 / 参考 / 状态 / 产物 / 键。素材列写「类型·名称｜必需性｜用途｜顺序」，用「；」分隔多个。</small>
-  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md">${esc(mdDrafts.get(id)?.text ?? shotSource(n) ?? "")}</textarea><small class="shotMdError" role="alert" ${mdDrafts.get(id)?.error ? "" : "hidden"}>${esc(mdDrafts.get(id)?.error || "")}</small></details>
+  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md">${esc(draft?.text ?? shotSource(n) ?? "")}</textarea><small class="shotMdError" role="alert" ${draft?.error ? "" : "hidden"}>${esc(draft?.error || "")}</small></details>
   ${assetCardsHtml(n)}`;
 }
 
@@ -2944,22 +2999,24 @@ function deskGapBranchHtml(story, gaps) {
 }
 
 function deskShotRowsHtml(story, shots = storyShots(story)) {
-  return shots
+  const rows = shots
     .map((shot, index) => {
       const materials = parseMaterials(formatMaterials(shot.materials)).items;
       const pills = materials.length
         ? materials.map((item) => `<span class="deskMatPill">${esc(item.role)}·${esc(item.name)}</span>`).join("")
         : `<span class="deskMuted">—</span>`;
       return `<tr>
-        <td class="c-no"><input type="number" min="1" max="99" value="${shot.number}" aria-label="镜头 ${shot.number} 镜号" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="number"></td>
-        <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" value="${shot.seconds}" aria-label="镜头 ${shot.number} 时长" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="seconds"></td>
+        <td class="c-no"><input type="number" min="1" max="99" value="${shot.number}" aria-label="镜头 ${shot.number} 镜号" data-input="shot-field" data-change="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="number"></td>
+        <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" value="${shot.seconds}" aria-label="镜头 ${shot.number} 时长" data-input="shot-field" data-change="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="seconds"></td>
         <td><select aria-label="镜头 ${shot.number} 画幅" data-change="shot-mode" data-node="${esc(story.id)}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
         <td><textarea rows="1" aria-label="镜头 ${shot.number} 提示词" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea></td>
         <td class="deskMatCell">${pills}</td>
+        <td class="c-action"><button class="shotSplitBtn" data-action="desk-split-shot" data-node="${esc(story.id)}" data-idx="${index}" title="只把镜头 ${shot.number} 拆成独立画布节点">拆出本镜</button></td>
         <td><select aria-label="镜头 ${shot.number} 状态" data-change="shot-status" data-node="${esc(story.id)}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
       </tr>`;
     })
     .join("");
+  return rows || `<tr><td colspan="7" class="shotEmpty">还没有分镜。点「镜头」加一行，或在下方「MD 原文」按「## 镜头 1」书写。</td></tr>`;
 }
 
 function deskStoryboardCardHtml(story, dock, cardId = "") {
@@ -2977,11 +3034,8 @@ function deskStoryboardCardHtml(story, dock, cardId = "") {
   const badge = activeGaps.length
     ? `<span class="deskBadge warn">${icon("alert-triangle")}缺 ${required} 项必需${optional ? ` · ${optional} 项可选` : ""}</span>`
     : `<span class="deskBadge ok">${icon("check")}素材齐</span>`;
-  const rows = deskShotRowsHtml(story, shots);
   const total = shots.reduce((sum, shot) => sum + Number(shot.seconds || 0), 0);
-  const body = rows
-    ? `<div class="deskTableWrap"><table class="deskShotTable" aria-label="分镜表格"><colgroup><col class="c-no"><col class="c-seconds"><col class="c-aspect"><col class="c-prompt"><col class="c-materials"><col class="c-status"></colgroup><thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>提示词</th><th>素材</th><th>状态</th></tr></thead><tbody>${rows}</tbody></table></div><small class="deskTableHint" hidden>↔ 横向滚动查看全部列（含素材与状态）</small>`
-    : `<div class="deskEmpty">还没有分镜。点「镜头」加一行，或让 AI 按剧本生成。</div>`;
+  const body = `<div class="deskTableWrap"><table class="deskShotTable" aria-label="分镜表格"><colgroup><col class="c-no"><col class="c-seconds"><col class="c-aspect"><col class="c-prompt"><col class="c-materials"><col class="c-action"><col class="c-status"></colgroup><thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th>提示词</th><th>素材</th><th>拆出</th><th>状态</th></tr></thead><tbody>${deskShotRowsHtml(story, shots)}</tbody></table></div><small class="deskTableHint" hidden>↔ 横向滚动查看全部列（含素材、拆出与状态）</small>`;
   const more = `<details class="deskMore"><summary>分镜详情与节点</summary>${shotTableHtml(story)}</details>`;
   const gapBranch = gaps.length ? deskGapBranchHtml(story, gaps) : "";
   const expanded = Boolean(story.deskExpanded?.storyboard);
@@ -3776,7 +3830,7 @@ function draw() {
       const owner = (field.dataset.node && get(field.dataset.node)) || node;
       // 正在编辑或有未保存草稿时不回填：重绘不能覆盖用户手里的正文与光标。
       if (field === document.activeElement) continue;
-      if (field.dataset.prop === "md" && mdDrafts.has(owner.id)) continue;
+      if (field.dataset.prop === "md" && mdDraftOf(owner)) continue;
       const value = owner[field.dataset.prop] ?? "";
       if (field.value !== value) field.value = value;
     }
@@ -4016,6 +4070,7 @@ function startResizeNode(e, grip) {
     n.width = Math.max(1, Math.round(width + (event.clientX - e.clientX) / z));
     n.height = Math.max(120, Math.round(height + (event.clientY - e.clientY) / z));
     sizeCard(cardEl, n);
+    syncDeskTableHints(cardEl);
     lines();
   };
   const onLost = () => {
@@ -4097,6 +4152,7 @@ function placeNode(k) {
   if (k === "story") n.deskSkeleton = true;
   if (source && reverse && linkable) source.links.push(n.id);
   B.nodes.push(n);
+  if (source && !reverse && linkable) syncRowShotTarget(n);
   if (source && port && isCollection(source)) {
     const entry = collectionPorts(source, collectionShots(source)).find((p) => p.id === port);
     if (entry?.item) bindPortTarget(source, entry, n);
@@ -4410,6 +4466,7 @@ window.addEventListener("pointerup", (e) => {
       snapshot();
       const rule = connectionRule(store.current, a, b);
       if (rule.ok && toggleConnection(store.current, a.id, b.id)) {
+        syncRowShotTarget(b);
         clearValidation(b.id);
         if (!panel.hidden && panel.classList.contains("editor") && panel.dataset.node === b.id) {
           details(b.id);
@@ -6777,6 +6834,65 @@ async function askDirector(instruction, text, path, story, split = false, signal
 
 // Default split stops at one collection node. `all` / `only` perform the real
 // per-shot split from inside that card or from the supervised batch.
+function placeRowShotNode(story, index) {
+  if (!story) return null;
+  const shot = storyShots(story)[Number(index)];
+  if (!shot) return null;
+  if (!String(shot.prompt || "").trim()) {
+    toast(`镜头 ${shot.number} 还没有提示词，先写好内容再拆出`);
+    return null;
+  }
+  const board = store.current;
+  let node = findRowShotNode(board, story.id, shot.key);
+  if (!node) {
+    const card =
+      board.nodes.find(
+        (item) =>
+          item.k === "deskcard" &&
+          item.owner === story.id &&
+          item.deskCard === "storyboard",
+      ) || story;
+    const width = el(card)?.offsetWidth || card.width || 720;
+    const spot = freeSpot(card.x + width + 110, card.y + 24, 342, 230);
+    snapshot();
+    node = createRowShotNode(story, shot, spot.x, spot.y, uid, shotNodeText(story, shot));
+    board.nodes.push(node);
+    selected = node.id;
+    store.notify("desk-split-shot");
+    draw();
+    jump(node);
+    save();
+    toast(`已拆出镜头 ${shot.number}：把它的输出端口连到 Tela 或 Mie 视频节点`);
+    return node;
+  }
+  applyRowShotText(node, shot, shotNodeText(story, shot));
+  selected = node.id;
+  jump(node);
+  save();
+  toast(`镜头 ${shot.number} 已经拆出，已定位到它的独立节点`);
+  return node;
+}
+
+// A row node's single output is a normal prompt wire. After a generic
+// connection changes, mirror the bound shot's media facts onto its video target
+// (and stop following when the last row node is disconnected). No generation is
+// started here.
+function syncRowShotTarget(target) {
+  if (!target || (target.k !== "video" && target.k !== "mie")) return false;
+  const board = store.current;
+  const source = linkedRowShotNode(board, target);
+  if (source) {
+    const story = get(source.owner);
+    const shot = story ? storyShots(story).find((item) => item.key === source.sbKey) : null;
+    return story && shot ? bindRowShotTarget(source, story, shot, target) : false;
+  }
+  if (target.sbSource && isRowShotNode(get(target.sbSource))) {
+    delete target.sbSource;
+    delete target.sbKey;
+  }
+  return false;
+}
+
 function splitShotsOnCanvas(n, options = {}) {
   const all = Boolean(options.all);
   const only = Array.isArray(options.only) ? options.only : null;
@@ -7452,6 +7568,11 @@ document.addEventListener("click", (e) => {
       if (story) return director.execute(story.id, "split");
       return;
     }
+    case "desk-split-shot": {
+      const story = get(nodeId);
+      if (story) placeRowShotNode(story, Number(btn.dataset.idx));
+      return;
+    }
     case "script-edit":
     case "script-next": {
       const story = scriptStoryOf(store.current.nodes, get(nodeId));
@@ -7854,6 +7975,15 @@ document.addEventListener("change", async (e) => {
       draw();
       return toast("已加入已有素材 · " + file.name);
     }
+    case "shot-field": {
+      const n = get(nodeId);
+      if (!n) return;
+      const shot = patchShot(n, target.dataset.idx, { [prop]: target.value });
+      if (shot && (prop === "seconds" || prop === "number")) {
+        target.value = String(shot[prop]);
+      }
+      return;
+    }
     case "shot-mode":
     case "shot-status": {
       const n = get(nodeId);
@@ -8183,21 +8313,25 @@ document.addEventListener("input", (e) => {
       const n = get(nodeId);
       if (!n) return;
       if (prop === "md") {
+        const before = parseStoryboard(shotSource(n) || "");
         // 解析不出的正文只算草稿：保留输入框内容与上一份有效分镜，不清空表格。
         if (!mdParses(target.value)) {
           const message =
             "无法解析出镜头：正文需要「## 镜头 N」标题。表格仍是上一份有效分镜，草稿保留在输入框。";
-          mdDrafts.set(n.id, { text: target.value, error: message });
+          n.mdDraft = { text: target.value, error: message };
           setShotMdError(n.id, message);
+          save();
           return;
         }
-        mdDrafts.delete(n.id);
+        delete n.mdDraft;
         setShotMdError(n.id, "");
+        n[prop] = target.value;
+        refreshStoryboardTables(n);
+        syncStoryboardEdits(n, before);
+        save();
+        return;
       }
       n[prop] = target.value;
-      // Editing the raw Markdown refreshes every shot table in place, so the
-      // textarea keeps focus while the cards follow along.
-      if (prop === "md") refreshStoryboardTables(n);
       save();
       return;
     }

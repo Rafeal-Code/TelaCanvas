@@ -524,16 +524,16 @@ export function createShotNodes(board, storyNode, getNode, idGen, options = {}) 
   if (!all.length) {
     throw Error("未识别到分镜，请每镜另起一行，例如「镜头 1：列车进站」，或点击「生成分镜」");
   }
-  if (all.length > 32) {
-    throw Error(`一次最多拆 32 镜，当前有 ${all.length} 镜，请分批拆分`);
-  }
-  const empty = all.find((shot) => !shot.prompt);
-  if (empty) {
-    throw Error(`镜头 ${empty.number} 缺少内容，请在编号后或下一行写画面描述`);
-  }
   const only = options.only ? new Set(options.only) : null;
   const shots = only ? all.filter((shot) => only.has(shot.key)) : all;
   if (!shots.length) throw Error("请选择要拆出的镜头");
+  if (shots.length > 32) {
+    throw Error(`一次最多拆 32 镜，当前有 ${shots.length} 镜，请分批拆分`);
+  }
+  const empty = shots.find((shot) => !shot.prompt);
+  if (empty) {
+    throw Error(`镜头 ${empty.number} 缺少内容，请在编号后或下一行写画面描述`);
+  }
   const cast = parseCast(storyNode.cast);
   const scenes = parseScenes(storyNode.scenes);
   const carried = carriedRefs(storyNode, getNode, cast, scenes);

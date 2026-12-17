@@ -296,6 +296,9 @@
   scrollbar-width: thin;
   overscroll-behavior: contain;
 }
+.deskCardScroll > * {
+  flex: 0 0 auto;
+}
 .deskCardHead {
   display: flex;
   align-items: center;
@@ -562,7 +565,7 @@
 }
 .deskShotTable {
   width: 100%;
-  min-width: 620px;
+  min-width: 660px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
@@ -572,19 +575,22 @@
   width: 44px;
 }
 .deskShotTable .c-seconds {
-  width: 58px;
+  width: 52px;
 }
 .deskShotTable .c-aspect {
-  width: 78px;
+  width: 74px;
 }
 .deskShotTable .c-prompt {
   width: auto;
 }
 .deskShotTable .c-materials {
-  width: 88px;
+  width: 78px;
+}
+.deskShotTable .c-action {
+  width: 84px;
 }
 .deskShotTable .c-status {
-  width: 82px;
+  width: 76px;
 }
 .deskTableHint {
   flex: none;
@@ -596,7 +602,7 @@
   top: 0;
   z-index: 1;
   height: 30px;
-  padding: 0 13px;
+  padding: 0 8px;
   background: var(--sheet);
   border-bottom: 1px solid var(--line);
   color: var(--muted);
@@ -657,6 +663,35 @@
   line-height: 18px;
   resize: vertical;
   overflow: auto;
+}
+/* 长提示词平时最多三行，表格保持可扫读；点进去正在编辑的那一格自动展开。 */
+.deskShotTable textarea[data-prop="prompt"] {
+  field-sizing: content;
+  height: auto;
+  min-height: 32px;
+  max-height: 72px;
+  line-height: 18px;
+  resize: vertical;
+}
+.deskShotTable textarea[data-prop="prompt"]:focus {
+  max-height: 220px;
+}
+.shotSplitBtn {
+  width: 100%;
+  min-height: 32px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--key);
+  font-size: 12px;
+  line-height: 30px;
+  white-space: nowrap;
+}
+.shotSplitBtn:hover,
+.shotSplitBtn:focus-visible {
+  border-color: var(--key);
+  background: color-mix(in srgb, var(--key) 6%, transparent);
+  outline: none;
 }
 /* 32px 宽的镜号格放不下原生数字微调箭头，藏掉它并居中数字 */
 .deskShotTable input[type="number"] {
@@ -803,6 +838,27 @@
   border-radius: 0;
   background: transparent;
   box-shadow: none;
+}
+/* 调高节点时让卡片和内部滚动区一起长高；默认未调尺寸时仍保持紧凑上限。 */
+#cards article.is-sized .workBody > .deskCard {
+  flex: 1 1 0;
+  min-height: 0;
+  max-height: none;
+}
+/* 节点调高或点「展开卡片」后让分镜表占满滚动视口；默认小卡片仍保留紧凑上限。 */
+#cards article.is-sized .deskStoryboard .deskTableWrap,
+#cards article .deskStoryboard.expanded .deskTableWrap {
+  max-height: none;
+}
+/* 创作台内的折叠区由 .deskCardScroll 统一滚动，不能把 MD 编辑区压成标题条。 */
+#cards article .deskCard details {
+  max-height: none;
+  overflow: visible;
+}
+#cards article .deskCard .shotMd > textarea {
+  min-height: 12em;
+  max-height: none;
+  resize: vertical;
 }
 .deskNodeMenu {
   flex: none;
