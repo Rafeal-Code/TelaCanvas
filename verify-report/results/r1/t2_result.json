@@ -1,0 +1,359 @@
+{
+  "item": "T2 卡片移出/收回保留 ID、数据、归属与连线",
+  "checks": [
+    {
+      "name": "三张卡片都渲染为台内节点",
+      "ok": true,
+      "detail": "{\"story\":\"fx-1\",\"script\":\"fx-2\",\"storyboard\":\"fx-3\",\"materials\":\"fx-4\"}"
+    },
+    {
+      "name": "卡片 script 移到画布后仍是原节点（ID/数据/归属/连线一致）",
+      "ok": true,
+      "detail": "{\"before\":{\"id\":\"fx-2\",\"k\":\"script\",\"links\":[\"fx-1\"],\"p\":{},\"owner\":\"fx-1\",\"createdBy\":\"desk\",\"note\":\"剧本 · 归属创作台\",\"width\":460},\"after\":{\"id\":\"fx-2\",\"k\":\"script\",\"links\":[\"fx-1\"],\"p\":{},\"owner\":\"fx-1\",\"createdBy\":\"desk\",\"note\":\"剧本 · 归属创作台\",\"width\":460},\"info\":{\"tag\":\"ARTICLE\",\"parent\":\"cards\",\"insideDesk\":false,\"ids\":1,\"text\":\"剧本SCRIPT归属创作台 剧本 AI 生成 编辑收回创作台 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 剧本 · 归属创作台\",\"ports\":2,\"placeBtn\":\"收回创作台\"}}"
+    },
+    {
+      "name": "卡片 storyboard 移到画布后仍是原节点（ID/数据/归属/连线一致）",
+      "ok": true,
+      "detail": "{\"before\":{\"id\":\"fx-3\",\"k\":\"deskcard\",\"links\":[\"fx-2\"],\"p\":{},\"owner\":\"fx-1\",\"deskCard\":\"storyboard\",\"createdBy\":\"desk\",\"note\":\"分镜 · 归属创作台\",\"width\":720},\"after\":{\"id\":\"fx-3\",\"k\":\"deskcard\",\"links\":[\"fx-2\"],\"p\":{},\"owner\":\"fx-1\",\"deskCard\":\"storyboard\",\"createdBy\":\"desk\",\"note\":\"分镜 · 归属创作台\",\"width\":720},\"info\":{\"tag\":\"ARTICLE\",\"parent\":\"cards\",\"insideDesk\":false,\"ids\":1,\"text\":\"分镜创作台卡片 分镜 AI 生成 镜头收回创作台 素材齐2 镜 · 总时长 9 秒 镜号时长画幅提示词素材拆出状态 16:99:161:14:33:4 林默站在雨里 林默站在雨里 — 拆出本镜 待生成生成中已生成需返工 16:99:161:14:33:4 林默转身离开 林默转身离开 — 拆出本镜 待生成生成中已生成需返\",\"ports\":2,\"placeBtn\":\"收回创作台\"}}"
+    },
+    {
+      "name": "卡片 materials 移到画布后仍是原节点（ID/数据/归属/连线一致）",
+      "ok": true,
+      "detail": "{\"before\":{\"id\":\"fx-4\",\"k\":\"deskcard\",\"links\":[],\"p\":{},\"owner\":\"fx-1\",\"deskCard\":\"materials\",\"createdBy\":\"desk\",\"note\":\"素材 · 归属创作台\",\"width\":420},\"after\":{\"id\":\"fx-4\",\"k\":\"deskcard\",\"links\":[],\"p\":{},\"owner\":\"fx-1\",\"deskCard\":\"materials\",\"createdBy\":\"desk\",\"note\":\"素材 · 归属创作台\",\"width\":420},\"info\":{\"tag\":\"ARTICLE\",\"parent\":\"cards\",\"insideDesk\":false,\"ids\":1,\"text\":\"素材创作台卡片 素材 本地 添加素材收回创作台 1 项 · 0 项就绪 道具 雨夜.pngprop.雨夜-png 待补 补进分镜 素材详情与生成素材卡 · 1添加素材 键类型名称别名锚点视图默认生成 prop.雨夜-png 角色场景道具风格音频模型 必需可选 键由「类型·名称」派生（如 char.林默），分镜行的素材声\",\"ports\":0,\"placeBtn\":\"收回创作台\"}}"
+    },
+    {
+      "name": "卡片 script 收回后台内且数据未变",
+      "ok": true,
+      "detail": "{\"after\":{\"id\":\"fx-2\",\"k\":\"script\",\"links\":[\"fx-1\"],\"p\":{},\"owner\":\"fx-1\",\"createdBy\":\"desk\",\"note\":\"剧本 · 归属创作台\",\"width\":460},\"info\":{\"tag\":\"SECTION\",\"parent\":\"\",\"insideDesk\":true,\"ids\":1,\"text\":\" 剧本 AI 生成 编辑移到画布 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 \",\"ports\":0,\"placeBtn\":\"移到画布\"}}"
+    },
+    {
+      "name": "卡片 storyboard 收回后台内且数据未变",
+      "ok": true,
+      "detail": "{\"after\":{\"id\":\"fx-3\",\"k\":\"deskcard\",\"links\":[\"fx-2\"],\"p\":{},\"owner\":\"fx-1\",\"deskCard\":\"storyboard\",\"createdBy\":\"desk\",\"note\":\"分镜 · 归属创作台\",\"width\":720},\"info\":{\"tag\":\"SECTION\",\"parent\":\"\",\"insideDesk\":true,\"ids\":1,\"text\":\" 分镜 AI 生成 镜头移到画布 素材齐2 镜 · 总时长 9 秒 镜号时长画幅提示词素材拆出状态 16:99:161:14:33:4 林默站在雨里 林默站在雨里 — 拆出本镜 待生成生成中已生成需返工 16:99:161:14:33:4 林默转身离开 林默转身离开 — 拆出本镜 待生成生成中已生成需返工 ↔ 横向滚动\",\"ports\":0,\"placeBtn\":\"移到画布\"}}"
+    },
+    {
+      "name": "卡片 materials 收回后台内且数据未变",
+      "ok": true,
+      "detail": "{\"after\":{\"id\":\"fx-4\",\"k\":\"deskcard\",\"links\":[],\"p\":{},\"owner\":\"fx-1\",\"deskCard\":\"materials\",\"createdBy\":\"desk\",\"note\":\"素材 · 归属创作台\",\"width\":420},\"info\":{\"tag\":\"SECTION\",\"parent\":\"\",\"insideDesk\":true,\"ids\":1,\"text\":\" 素材 本地 添加素材移到画布 1 项 · 0 项就绪 道具 雨夜.pngprop.雨夜-png 待补 补进分镜 素材详情与生成素材卡 · 1添加素材 键类型名称别名锚点视图默认生成 prop.雨夜-png 角色场景道具风格音频模型 必需可选 键由「类型·名称」派生（如 char.林默），分镜行的素材声明按这个键引用；\",\"ports\":0,\"placeBtn\":\"移到画布\"}}"
+    },
+    {
+      "name": "拖动标题栏可把卡片刻度外移到画布（ID/数据不变）",
+      "ok": true,
+      "detail": "{\"info\":{\"tag\":\"ARTICLE\",\"parent\":\"cards\",\"insideDesk\":false,\"ids\":1,\"text\":\"剧本SCRIPT归属创作台 剧本 AI 生成 编辑收回创作台 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 剧本 · 归属创作台\",\"ports\":2,\"placeBtn\":\"收回创作台\"},\"state\":{\"deskPlace\":\"canvas\",\"x\":1168,\"y\":198,\"dockedCards\":2},\"node\":{\"id\":\"fx-2\",\"k\":\"script\",\"links\":[\"fx-1\"],\"p\":{},\"owner\":\"fx-1\",\"createdBy\":\"desk\",\"note\":\"剧本 · 归属创作台\",\"width\":460}}"
+    },
+    {
+      "name": "拖回创作台后仍是同一节点且数据未变",
+      "ok": true,
+      "detail": "{\"info\":{\"tag\":\"SECTION\",\"parent\":\"\",\"insideDesk\":true,\"ids\":1,\"text\":\" 剧本 AI 生成 编辑移到画布 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 \",\"ports\":0,\"placeBtn\":\"移到画布\"},\"state\":{\"deskPlace\":\"desk\",\"x\":350,\"y\":135}}"
+    },
+    {
+      "name": "刷新后卡片仍在台内、内容与连线保留",
+      "ok": true,
+      "detail": "{\"afterReload\":{\"tag\":\"SECTION\",\"parent\":\"\",\"insideDesk\":true,\"ids\":1,\"text\":\" 剧本 AI 生成 编辑移到画布 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 \",\"ports\":0,\"placeBtn\":\"移到画布\"},\"storyNode\":{\"links\":[],\"script\":\"第一场\\n林默站在雨里。\\n\\n第二场\\n林默转身离开。\",\"md\":\"## 镜头 1\\n- 时长：4 秒\\n- 画幅：16:9\\n- 分辨率：0.5\\n- 模式：文生 / 单图\\n- 状态：待生成\\n- 键：S1\\n\\n林默站在雨里\\n\\n## 镜头 2\\n- 时长：5 秒\\n- 画幅：16:9\\n- 分辨率：0.5\\n- 模式：文生 / 单图\\n- 状态：待生成\\n- 键：S2\\n\\n林默转身离开\",\"assets\":[{\"id\":\"a1\",\"kind\":\"image\",\"name\":\"雨夜.png\",\"path\":\"C:/assets/rain.png\",\"ready\":true}]}}"
+    }
+  ],
+  "measurements": {
+    "ids": {
+      "story": "fx-1",
+      "script": "fx-2",
+      "storyboard": "fx-3",
+      "materials": "fx-4"
+    },
+    "before": {
+      "script": {
+        "node": {
+          "id": "fx-2",
+          "k": "script",
+          "links": [
+            "fx-1"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "createdBy": "desk",
+          "note": "剧本 · 归属创作台",
+          "width": 460
+        },
+        "tag": "SECTION",
+        "docked": "desk"
+      },
+      "storyboard": {
+        "node": {
+          "id": "fx-3",
+          "k": "deskcard",
+          "links": [
+            "fx-2"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "storyboard",
+          "createdBy": "desk",
+          "note": "分镜 · 归属创作台",
+          "width": 720
+        },
+        "tag": "SECTION",
+        "docked": "desk"
+      },
+      "materials": {
+        "node": {
+          "id": "fx-4",
+          "k": "deskcard",
+          "links": [],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "materials",
+          "createdBy": "desk",
+          "note": "素材 · 归属创作台",
+          "width": 420
+        },
+        "tag": "SECTION",
+        "docked": "desk"
+      }
+    },
+    "movedOut": {
+      "script": {
+        "node": {
+          "id": "fx-2",
+          "k": "script",
+          "links": [
+            "fx-1"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "createdBy": "desk",
+          "note": "剧本 · 归属创作台",
+          "width": 460
+        },
+        "tag": "ARTICLE",
+        "docked": "canvas",
+        "info": {
+          "tag": "ARTICLE",
+          "parent": "cards",
+          "insideDesk": false,
+          "ids": 1,
+          "text": "剧本SCRIPT归属创作台 剧本 AI 生成 编辑收回创作台 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 剧本 · 归属创作台",
+          "ports": 2,
+          "placeBtn": "收回创作台"
+        }
+      },
+      "storyboard": {
+        "node": {
+          "id": "fx-3",
+          "k": "deskcard",
+          "links": [
+            "fx-2"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "storyboard",
+          "createdBy": "desk",
+          "note": "分镜 · 归属创作台",
+          "width": 720
+        },
+        "tag": "ARTICLE",
+        "docked": "canvas",
+        "info": {
+          "tag": "ARTICLE",
+          "parent": "cards",
+          "insideDesk": false,
+          "ids": 1,
+          "text": "分镜创作台卡片 分镜 AI 生成 镜头收回创作台 素材齐2 镜 · 总时长 9 秒 镜号时长画幅提示词素材拆出状态 16:99:161:14:33:4 林默站在雨里 林默站在雨里 — 拆出本镜 待生成生成中已生成需返工 16:99:161:14:33:4 林默转身离开 林默转身离开 — 拆出本镜 待生成生成中已生成需返",
+          "ports": 2,
+          "placeBtn": "收回创作台"
+        }
+      },
+      "materials": {
+        "node": {
+          "id": "fx-4",
+          "k": "deskcard",
+          "links": [],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "materials",
+          "createdBy": "desk",
+          "note": "素材 · 归属创作台",
+          "width": 420
+        },
+        "tag": "ARTICLE",
+        "docked": "canvas",
+        "info": {
+          "tag": "ARTICLE",
+          "parent": "cards",
+          "insideDesk": false,
+          "ids": 1,
+          "text": "素材创作台卡片 素材 本地 添加素材收回创作台 1 项 · 0 项就绪 道具 雨夜.pngprop.雨夜-png 待补 补进分镜 素材详情与生成素材卡 · 1添加素材 键类型名称别名锚点视图默认生成 prop.雨夜-png 角色场景道具风格音频模型 必需可选 键由「类型·名称」派生（如 char.林默），分镜行的素材声",
+          "ports": 0,
+          "placeBtn": "收回创作台"
+        }
+      }
+    },
+    "movedBack": {
+      "script": {
+        "node": {
+          "id": "fx-2",
+          "k": "script",
+          "links": [
+            "fx-1"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "createdBy": "desk",
+          "note": "剧本 · 归属创作台",
+          "width": 460
+        },
+        "tag": "SECTION",
+        "docked": "desk",
+        "info": {
+          "tag": "SECTION",
+          "parent": "",
+          "insideDesk": true,
+          "ids": 1,
+          "text": " 剧本 AI 生成 编辑移到画布 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 ",
+          "ports": 0,
+          "placeBtn": "移到画布"
+        }
+      },
+      "storyboard": {
+        "node": {
+          "id": "fx-3",
+          "k": "deskcard",
+          "links": [
+            "fx-2"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "storyboard",
+          "createdBy": "desk",
+          "note": "分镜 · 归属创作台",
+          "width": 720
+        },
+        "tag": "SECTION",
+        "docked": "desk",
+        "info": {
+          "tag": "SECTION",
+          "parent": "",
+          "insideDesk": true,
+          "ids": 1,
+          "text": " 分镜 AI 生成 镜头移到画布 素材齐2 镜 · 总时长 9 秒 镜号时长画幅提示词素材拆出状态 16:99:161:14:33:4 林默站在雨里 林默站在雨里 — 拆出本镜 待生成生成中已生成需返工 16:99:161:14:33:4 林默转身离开 林默转身离开 — 拆出本镜 待生成生成中已生成需返工 ↔ 横向滚动",
+          "ports": 0,
+          "placeBtn": "移到画布"
+        }
+      },
+      "materials": {
+        "node": {
+          "id": "fx-4",
+          "k": "deskcard",
+          "links": [],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "materials",
+          "createdBy": "desk",
+          "note": "素材 · 归属创作台",
+          "width": 420
+        },
+        "tag": "SECTION",
+        "docked": "desk",
+        "info": {
+          "tag": "SECTION",
+          "parent": "",
+          "insideDesk": true,
+          "ids": 1,
+          "text": " 素材 本地 添加素材移到画布 1 项 · 0 项就绪 道具 雨夜.pngprop.雨夜-png 待补 补进分镜 素材详情与生成素材卡 · 1添加素材 键类型名称别名锚点视图默认生成 prop.雨夜-png 角色场景道具风格音频模型 必需可选 键由「类型·名称」派生（如 char.林默），分镜行的素材声明按这个键引用；",
+          "ports": 0,
+          "placeBtn": "移到画布"
+        }
+      }
+    },
+    "dragOut": {
+      "node": {
+        "id": "fx-2",
+        "k": "script",
+        "links": [
+          "fx-1"
+        ],
+        "p": {},
+        "owner": "fx-1",
+        "createdBy": "desk",
+        "note": "剧本 · 归属创作台",
+        "width": 460
+      },
+      "info": {
+        "tag": "ARTICLE",
+        "parent": "cards",
+        "insideDesk": false,
+        "ids": 1,
+        "text": "剧本SCRIPT归属创作台 剧本 AI 生成 编辑收回创作台 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 剧本 · 归属创作台",
+        "ports": 2,
+        "placeBtn": "收回创作台"
+      },
+      "state": {
+        "deskPlace": "canvas",
+        "x": 1168,
+        "y": 198,
+        "dockedCards": 2
+      }
+    },
+    "dragBack": {
+      "node": {
+        "id": "fx-2",
+        "k": "script",
+        "links": [
+          "fx-1"
+        ],
+        "p": {},
+        "owner": "fx-1",
+        "createdBy": "desk",
+        "note": "剧本 · 归属创作台",
+        "width": 460
+      },
+      "info": {
+        "tag": "SECTION",
+        "parent": "",
+        "insideDesk": true,
+        "ids": 1,
+        "text": " 剧本 AI 生成 编辑移到画布 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 ",
+        "ports": 0,
+        "placeBtn": "移到画布"
+      },
+      "state": {
+        "deskPlace": "desk",
+        "x": 350,
+        "y": 135
+      }
+    },
+    "reload": {
+      "afterReload": {
+        "tag": "SECTION",
+        "parent": "",
+        "insideDesk": true,
+        "ids": 1,
+        "text": " 剧本 AI 生成 编辑移到画布 第一场林默站在雨里。第二场林默转身离开。阅读模式我自己写只写分镜 ",
+        "ports": 0,
+        "placeBtn": "移到画布"
+      },
+      "storyNode": {
+        "links": [],
+        "script": "第一场\n林默站在雨里。\n\n第二场\n林默转身离开。",
+        "md": "## 镜头 1\n- 时长：4 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S1\n\n林默站在雨里\n\n## 镜头 2\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S2\n\n林默转身离开",
+        "assets": [
+          {
+            "id": "a1",
+            "kind": "image",
+            "name": "雨夜.png",
+            "path": "C:/assets/rain.png",
+            "ready": true
+          }
+        ]
+      }
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "errors": [],
+    "failed": []
+  },
+  "video": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/t2_card_move.webm",
+  "pass": true
+}

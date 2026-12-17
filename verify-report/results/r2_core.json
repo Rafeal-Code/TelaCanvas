@@ -1,0 +1,240 @@
+{
+  "item": "R2 P0 回归",
+  "checks": [
+    {
+      "name": "T0 新建创作台+手动剧本卡+保存+刷新恢复",
+      "ok": true,
+      "detail": "{\"added\":{\"dom\":true,\"id\":\"4edc0d3a-200\",\"owner\":\"14253d91-8dc\",\"links\":[\"14253d91-8dc\"],\"desk\":true,\"dataDocked\":\"node\"},\"restored\":{\"same\":true,\"place\":\"desk\"}}"
+    },
+    {
+      "name": "T0 台内卡 data-docked=node",
+      "ok": true,
+      "detail": "node"
+    },
+    {
+      "name": "T0 全部 CSS 200",
+      "ok": true,
+      "detail": "[{\"href\":\"styles/style.css\",\"status\":200},{\"href\":\"styles/skins.css\",\"status\":200},{\"href\":\"styles/nodes.css\",\"status\":200},{\"href\":\"styles/setup-ui.css\",\"status\":200},{\"href\":\"styles/shell-ui.css\",\"status\":200},{\"href\":\"styles/inspector.css\",\"status\":200},{\"href\":\"styles/liquid.css\",\"status\":200},{\"href\":\"styles/studio-desk.css\",\"status\":200}]"
+    },
+    {
+      "name": "T2 三卡移出为 #cards 节点，ID/归属/连线/内容不变",
+      "ok": true,
+      "detail": "{\"outState\":[{\"id\":\"fx-2\",\"tag\":\"ARTICLE\",\"parent\":\"cards\",\"docked\":\"canvas\"},{\"id\":\"fx-3\",\"tag\":\"ARTICLE\",\"parent\":\"cards\",\"docked\":\"canvas\"},{\"id\":\"fx-4\",\"tag\":\"ARTICLE\",\"parent\":\"cards\",\"docked\":\"canvas\"}],\"ids\":{\"story\":\"fx-1\",\"script\":\"fx-2\",\"sb\":\"fx-3\",\"mat\":\"fx-4\"}}"
+    },
+    {
+      "name": "T2 三卡收回台内，数据仍不变",
+      "ok": true,
+      "detail": "{\"backState\":[{\"id\":\"fx-2\",\"tag\":\"SECTION\",\"inDesk\":true,\"docked\":\"node\"},{\"id\":\"fx-3\",\"tag\":\"SECTION\",\"inDesk\":true,\"docked\":\"node\"},{\"id\":\"fx-4\",\"tag\":\"SECTION\",\"inDesk\":true,\"docked\":\"node\"}]}"
+    },
+    {
+      "name": "T2 拖标题出台、拖回台内",
+      "ok": true,
+      "detail": "{\"dragOut\":{\"tag\":\"ARTICLE\",\"place\":\"canvas\"},\"dragBack\":{\"tag\":\"SECTION\",\"place\":\"desk\",\"inDesk\":true}}"
+    },
+    {
+      "name": "T3 两张画布卡各 2 端口且命中自身",
+      "ok": true,
+      "detail": "{\"script\":[{\"cls\":\"port deskPort in is-linked\",\"w\":18,\"h\":18,\"hitSelf\":true,\"x\":251,\"y\":770.4375},{\"cls\":\"port deskPort out is-linked\",\"w\":18,\"h\":18,\"hitSelf\":true,\"x\":709,\"y\":770.4375}],\"sb\":[{\"cls\":\"port deskPort in is-linked\",\"w\":18,\"h\":18,\"hitSelf\":true,\"x\":251,\"y\":523.34375},{\"cls\":\"port deskPort out\",\"w\":18,\"h\":18,\"hitSelf\":true,\"x\":969,\"y\":523.34375}]}"
+    },
+    {
+      "name": "T3 端口可抓（临时连线）",
+      "ok": true,
+      "detail": "{\"linesBefore\":4,\"during\":{\"linking\":true,\"paths\":6}}"
+    },
+    {
+      "name": "T3 重叠处命中前卡正文、不抢后卡点击",
+      "ok": true,
+      "detail": "{\"overlap\":{\"point\":{\"x\":659,\"y\":625},\"overlaps\":true,\"hitArticle\":\"fx-3\",\"hitBand\":false},\"before\":{\"x\":250,\"y\":560},\"after\":{\"pos\":{\"x\":250,\"y\":560},\"current\":\"fx-3\",\"sb\":\"fx-3\"}}"
+    },
+    {
+      "name": "T4 视频节点无提示词/上传/素材库/扩写结构入口，只读来源",
+      "ok": true,
+      "detail": "{\"textarea\":0,\"file\":0,\"lib\":0,\"expand\":0,\"source\":\"来自镜头 2 · 5 秒 · 16:9\",\"material\":\"参考 0缺 2：林默、雨伞（可选）\",\"ports\":2}"
+    },
+    {
+      "name": "T5 拆镜+手动连提示词/素材，刷新后连线仍在",
+      "ok": true,
+      "detail": "{\"promptNode\":{\"id\":\"a8640c67-b25\",\"sbKey\":\"S2\",\"text\":\"林默转身离开\"},\"links\":[\"a8640c67-b25\",\"mat-file\"],\"reloadLinks\":{\"links\":[\"a8640c67-b25\",\"mat-file\"],\"paths\":6}}"
+    },
+    {
+      "name": "T5 generate/preview 的 prompt/ref_image 均来自所连上游",
+      "ok": true,
+      "detail": "{\"generate\":{\"prompt\":\"第2镜独立改写：林默回头看一眼\",\"ref_image\":\"C:/assets/manual-lin.png\"},\"preview\":{\"prompt\":\"第2镜独立改写：林默回头看一眼\",\"ref_image\":\"C:/assets/manual-lin.png\"},\"stale\":{\"STALE_PROMPT\":\"节点内残留提示词\",\"STALE_REF\":\"C:/stale-residual.png\"}}"
+    },
+    {
+      "name": "T6 旧台不新建、兼容渲染并只在副本迁移",
+      "ok": true,
+      "detail": "{\"legacyDom\":{\"has\":true,\"migrate\":true,\"note\":\"旧版大页签创作台 · 数据原样保留转入新版创作台\"},\"after\":{\"count\":2,\"skeleton\":true,\"script\":\"第一场\\n雨夜，林默站在路灯下。\",\"md\":\"## 镜头 1\\n- 时长：4 秒\\n- 画幅：16:9\\n- 分辨率：0.5\\n- 模式：文生 / 单图\\n- 状态：待生成\\n- 键：S1\\n\\n林默站在雨里\\n\\n## 镜头 2\\n- 时长：5 秒\\n- 画幅：16:9\\n- 分辨率：0.5\\n- 模式：文生 / 单图\\n- 状态：待生成\\n- 素材：角色·林默｜必需｜参考｜1；道具·雨伞｜可选｜参考｜2\\n- 键：S2\\n\\n林默转身离开\",\"links\":[\"lg-file\"],\"cards\":3,\"originalCards\":0}}"
+    }
+  ],
+  "measurements": {
+    "t2": {
+      "ids": {
+        "story": "fx-1",
+        "script": "fx-2",
+        "sb": "fx-3",
+        "mat": "fx-4"
+      },
+      "before": {
+        "script": {
+          "id": "fx-2",
+          "k": "script",
+          "links": [
+            "fx-1"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "createdBy": "desk",
+          "note": "剧本 · 归属创作台",
+          "width": 460
+        },
+        "sb": {
+          "id": "fx-3",
+          "k": "deskcard",
+          "links": [
+            "fx-2"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "storyboard",
+          "createdBy": "desk",
+          "note": "分镜 · 归属创作台",
+          "width": 720
+        },
+        "mat": {
+          "id": "fx-4",
+          "k": "deskcard",
+          "links": [],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "materials",
+          "createdBy": "desk",
+          "note": "素材 · 归属创作台",
+          "width": 420
+        }
+      },
+      "outState": [
+        {
+          "id": "fx-2",
+          "tag": "ARTICLE",
+          "parent": "cards",
+          "docked": "canvas"
+        },
+        {
+          "id": "fx-3",
+          "tag": "ARTICLE",
+          "parent": "cards",
+          "docked": "canvas"
+        },
+        {
+          "id": "fx-4",
+          "tag": "ARTICLE",
+          "parent": "cards",
+          "docked": "canvas"
+        }
+      ],
+      "outSnap": {
+        "script": {
+          "id": "fx-2",
+          "k": "script",
+          "links": [
+            "fx-1"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "createdBy": "desk",
+          "note": "剧本 · 归属创作台",
+          "width": 460
+        },
+        "sb": {
+          "id": "fx-3",
+          "k": "deskcard",
+          "links": [
+            "fx-2"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "storyboard",
+          "createdBy": "desk",
+          "note": "分镜 · 归属创作台",
+          "width": 720
+        },
+        "mat": {
+          "id": "fx-4",
+          "k": "deskcard",
+          "links": [],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "materials",
+          "createdBy": "desk",
+          "note": "素材 · 归属创作台",
+          "width": 420
+        }
+      },
+      "backState": [
+        {
+          "id": "fx-2",
+          "tag": "SECTION",
+          "inDesk": true,
+          "docked": "node"
+        },
+        {
+          "id": "fx-3",
+          "tag": "SECTION",
+          "inDesk": true,
+          "docked": "node"
+        },
+        {
+          "id": "fx-4",
+          "tag": "SECTION",
+          "inDesk": true,
+          "docked": "node"
+        }
+      ],
+      "backSnap": {
+        "script": {
+          "id": "fx-2",
+          "k": "script",
+          "links": [
+            "fx-1"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "createdBy": "desk",
+          "note": "剧本 · 归属创作台",
+          "width": 460
+        },
+        "sb": {
+          "id": "fx-3",
+          "k": "deskcard",
+          "links": [
+            "fx-2"
+          ],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "storyboard",
+          "createdBy": "desk",
+          "note": "分镜 · 归属创作台",
+          "width": 720
+        },
+        "mat": {
+          "id": "fx-4",
+          "k": "deskcard",
+          "links": [],
+          "p": {},
+          "owner": "fx-1",
+          "deskCard": "materials",
+          "createdBy": "desk",
+          "note": "素材 · 归属创作台",
+          "width": 420
+        }
+      }
+    }
+  },
+  "logs": {
+    "console": [],
+    "errors": [],
+    "failed": []
+  },
+  "pass": true
+}

@@ -1,0 +1,200 @@
+{
+  "item": "T6 旧台：不新建旧大页签、旧数据兼容、副本迁移",
+  "checks": [
+    {
+      "name": "菜单不再提供旧大页签创作台入口",
+      "ok": true,
+      "detail": "[\"create-board|blank|新建空白项目\",\"create-board|studio|新建创作台\",\"create-board|video|视频\",\"create-board|mie|二阶段\",\"create-board|image|图片\",\"native-board|turbo|Turbo 3+1 · 1080p 级\",\"native-board|pika|Pika 4+2 · 多参考图\",\"ref-board||Ref 25 步 → SeedVR2\"]"
+    },
+    {
+      "name": "新建创作台一律是新版（deskSkeleton=true，无旧版迁移条）",
+      "ok": true,
+      "detail": "{\"deskSkeleton\":true,\"hasCards\":true,\"legacyNote\":false}"
+    },
+    {
+      "name": "旧画布正常渲染并标注「旧版大页签创作台 · 数据原样保留」",
+      "ok": true,
+      "detail": "{\"article\":true,\"migrateNote\":\"旧版大页签创作台 · 数据原样保留转入新版创作台\",\"migrateBtn\":true,\"legacyNote\":\"\",\"script\":\"第一场\\n雨夜，林默站在路灯下。\\n\\n第二场\\n林默转身离开。\",\"md\":\"## 镜头 1\\n- 时长：4 秒\\n- 画幅：16:9\\n- 分辨率：0.5\\n- 模式：文生 / 单图\\n- 状态：待生成\\n- 键：S1\\n\\n林默站在雨里\\n\\n## 镜头 2\\n- 时长：5 秒\\n- 画幅：16:9\\n- 分辨率：0.5\\n- 模式：文生 / 单图\\n- 状态：待生成\\n- 键：S2\\n\\n林默转身离开\",\"assets\":[{\"id\":\"a1\",\"kind\":\"image\",\"role\":\"角色\",\"name\":\"林默\",\"path\":\"C:/assets/lin.png\"}],\"links\":[\"lg-file\"],\"bodyHasScript\":false}"
+    },
+    {
+      "name": "旧数据内容与连线保留",
+      "ok": true,
+      "detail": "{\"links\":[\"lg-file\"]}"
+    },
+    {
+      "name": "复制工作空间后原画布未被改动",
+      "ok": true,
+      "detail": "{\"count\":2,\"index\":1}"
+    },
+    {
+      "name": "副本迁移成新版创作台并生成卡片",
+      "ok": true,
+      "detail": "[{\"id\":\"a7196e57-efa\",\"k\":\"script\",\"owner\":\"lg-story\",\"links\":[\"lg-story\"],\"deskPlace\":\"desk\"},{\"id\":\"f3ff9a63-a5a\",\"k\":\"deskcard\",\"deskCard\":\"storyboard\",\"owner\":\"lg-story\",\"links\":[\"a7196e57-efa\"],\"deskPlace\":\"desk\"},{\"id\":\"9c062b15-c06\",\"k\":\"deskcard\",\"deskCard\":\"materials\",\"owner\":\"lg-story\",\"links\":[],\"deskPlace\":\"desk\"}]"
+    },
+    {
+      "name": "迁移不改内容与连线",
+      "ok": true,
+      "detail": "{\"links\":[\"lg-file\"],\"script\":\"第一场\\n雨夜，林默站在路灯下。\\n\\n第二场\"}"
+    },
+    {
+      "name": "迁移只作用于副本，原画布仍是旧版",
+      "ok": true,
+      "detail": "{\"originalCards\":0}"
+    },
+    {
+      "name": "迁移后剧本卡显示原剧本内容",
+      "ok": true,
+      "detail": " 剧本 AI 生成 编辑移到画布 第一场雨夜，林默站在路灯下。第二场林默转身离开。阅读模式我自己写只写分镜 "
+    }
+  ],
+  "measurements": {
+    "createEntries": [
+      "create-board|blank|新建空白项目",
+      "create-board|studio|新建创作台",
+      "create-board|video|视频",
+      "create-board|mie|二阶段",
+      "create-board|image|图片",
+      "native-board|turbo|Turbo 3+1 · 1080p 级",
+      "native-board|pika|Pika 4+2 · 多参考图",
+      "ref-board||Ref 25 步 → SeedVR2"
+    ],
+    "newDesk": {
+      "deskSkeleton": true,
+      "hasCards": true,
+      "legacyNote": false
+    },
+    "legacyDom": {
+      "article": true,
+      "migrateNote": "旧版大页签创作台 · 数据原样保留转入新版创作台",
+      "migrateBtn": true,
+      "legacyNote": "",
+      "script": "第一场\n雨夜，林默站在路灯下。\n\n第二场\n林默转身离开。",
+      "md": "## 镜头 1\n- 时长：4 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S1\n\n林默站在雨里\n\n## 镜头 2\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S2\n\n林默转身离开",
+      "assets": [
+        {
+          "id": "a1",
+          "kind": "image",
+          "role": "角色",
+          "name": "林默",
+          "path": "C:/assets/lin.png"
+        }
+      ],
+      "links": [
+        "lg-file"
+      ],
+      "bodyHasScript": false
+    },
+    "copy": {
+      "count": 2,
+      "index": 1,
+      "originalStory": {
+        "id": "lg-story",
+        "k": "story",
+        "x": 80,
+        "y": 120,
+        "links": [
+          "lg-file"
+        ],
+        "p": {},
+        "script": "第一场\n雨夜，林默站在路灯下。\n\n第二场\n林默转身离开。",
+        "md": "## 镜头 1\n- 时长：4 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S1\n\n林默站在雨里\n\n## 镜头 2\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S2\n\n林默转身离开",
+        "deskSent": true,
+        "width": 760,
+        "assets": [
+          {
+            "id": "a1",
+            "kind": "image",
+            "role": "角色",
+            "name": "林默",
+            "path": "C:/assets/lin.png"
+          }
+        ],
+        "note": "旧版创作台"
+      }
+    },
+    "afterMigrate": {
+      "index": 1,
+      "deskSkeleton": true,
+      "script": "第一场\n雨夜，林默站在路灯下。\n\n第二场\n林默转身离开。",
+      "md": "## 镜头 1\n- 时长：4 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S1\n\n林默站在雨里\n\n## 镜头 2\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S2\n\n林默转身离开",
+      "assets": [
+        {
+          "id": "a1",
+          "kind": "image",
+          "role": "角色",
+          "name": "林默",
+          "path": "C:/assets/lin.png"
+        }
+      ],
+      "links": [
+        "lg-file"
+      ],
+      "cards": [
+        {
+          "id": "a7196e57-efa",
+          "k": "script",
+          "owner": "lg-story",
+          "links": [
+            "lg-story"
+          ],
+          "deskPlace": "desk"
+        },
+        {
+          "id": "f3ff9a63-a5a",
+          "k": "deskcard",
+          "deskCard": "storyboard",
+          "owner": "lg-story",
+          "links": [
+            "a7196e57-efa"
+          ],
+          "deskPlace": "desk"
+        },
+        {
+          "id": "9c062b15-c06",
+          "k": "deskcard",
+          "deskCard": "materials",
+          "owner": "lg-story",
+          "links": [],
+          "deskPlace": "desk"
+        }
+      ],
+      "scriptCardText": " 剧本 AI 生成 编辑移到画布 第一场雨夜，林默站在路灯下。第二场林默转身离开。阅读模式我自己写只写分镜 ",
+      "original": {
+        "id": "lg-story",
+        "k": "story",
+        "x": 80,
+        "y": 120,
+        "links": [
+          "lg-file"
+        ],
+        "p": {},
+        "script": "第一场\n雨夜，林默站在路灯下。\n\n第二场\n林默转身离开。",
+        "md": "## 镜头 1\n- 时长：4 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S1\n\n林默站在雨里\n\n## 镜头 2\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 模式：文生 / 单图\n- 状态：待生成\n- 键：S2\n\n林默转身离开",
+        "deskSent": true,
+        "width": 760,
+        "assets": [
+          {
+            "id": "a1",
+            "kind": "image",
+            "role": "角色",
+            "name": "林默",
+            "path": "C:/assets/lin.png"
+          }
+        ],
+        "note": "旧版创作台"
+      },
+      "originalCards": 0
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "errors": [],
+    "failed": []
+  },
+  "video": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/t6_legacy.webm",
+  "pass": true
+}

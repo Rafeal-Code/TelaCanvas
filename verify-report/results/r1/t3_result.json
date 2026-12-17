@@ -1,0 +1,198 @@
+{
+  "item": "T3 端口可抓 / 重叠不抢点击 / 端口不被隐藏",
+  "checks": [
+    {
+      "name": "剧本卡与分镜卡在画布上各有 2 个圆形端口（in/out）",
+      "ok": true,
+      "detail": "{\"s\":2,\"b\":2}"
+    },
+    {
+      "name": "端口可见且命中自身（未被卡片裁切）",
+      "ok": true,
+      "detail": "[{\"cls\":\"port deskPort in is-linked\",\"x\":251,\"y\":721.234375,\"w\":18,\"h\":18,\"display\":\"block\",\"visibility\":\"visible\",\"opacity\":\"1\",\"zIndex\":\"4\",\"hitSelf\":true,\"hitTag\":\"DIV\",\"hitCls\":\"port deskPort in is-linked\"},{\"cls\":\"port deskPort out is-linked\",\"x\":709,\"y\":721.234375,\"w\":18,\"h\":18,\"display\":\"block\",\"visibility\":\"visible\",\"opacity\":\"1\",\"zIndex\":\"4\",\"hitSelf\":true,\"hitTag\":\"DIV\",\"hitCls\":\"port deskPort out is-linked\"},{\"cls\":\"port deskPort in is-linked\",\"x\":251,\"y\":526.59375,\"w\":18,\"h\":18,\"display\":\"block\",\"visibility\":\"visible\",\"opacity\":\"1\",\"zIndex\":\"4\",\"hitSelf\":true,\"hitTag\":\"DIV\",\"hitCls\":\"port deskPort in is-linked\"},{\"cls\":\"port deskPort out\",\"x\":969,\"y\":526.59375,\"w\":18,\"h\":18,\"disp"
+    },
+    {
+      "name": "小圆端口可抓（拖动产生临时连线与可接入提示）",
+      "ok": true,
+      "detail": "{\"linesBefore\":4,\"during\":{\"linking\":true,\"paths\":6,\"canConnect\":0}}"
+    },
+    {
+      "name": "后方卡顶部拖动条不会透到前卡正文（命中前卡内容）",
+      "ok": true,
+      "detail": "{\"point\":{\"x\":659,\"y\":637},\"bandRect\":{\"x\":271,\"y\":631,\"width\":418,\"height\":12,\"top\":631,\"right\":689,\"bottom\":643,\"left\":271},\"bodyRect\":{\"x\":267,\"y\":335,\"width\":686,\"height\":395.1875,\"top\":335,\"right\":953,\"bottom\":730.1875,\"left\":267},\"overlaps\":true,\"hitArticle\":\"fx-3\",\"hitSelf\":false,\"hitCls\":\"\",\"hitTag\":\"SUMMARY\"}"
+    },
+    {
+      "name": "重叠处点击不抢后方卡（不选中/不移动后方卡）",
+      "ok": true,
+      "detail": "{\"scriptBeforeClick\":{\"x\":250,\"y\":560},\"afterClick\":{\"scriptPos\":{\"x\":250,\"y\":560},\"current\":\"fx-3\",\"selectedScript\":false,\"selectedSb\":true}}"
+    },
+    {
+      "name": "端口被另一张卡正文覆盖时仍可见可命中",
+      "ok": true,
+      "detail": "{\"hitIsPort\":true,\"hitArticle\":\"fx-2\",\"hitCls\":\"port deskPort out is-linked\"}"
+    }
+  ],
+  "measurements": {
+    "ids": {
+      "story": "fx-1",
+      "script": "fx-2",
+      "sb": "fx-3"
+    },
+    "ports": {
+      "script": {
+        "count": 2,
+        "articleOverflow": "visible",
+        "ports": [
+          {
+            "cls": "port deskPort in is-linked",
+            "x": 251,
+            "y": 721.234375,
+            "w": 18,
+            "h": 18,
+            "display": "block",
+            "visibility": "visible",
+            "opacity": "1",
+            "zIndex": "4",
+            "hitSelf": true,
+            "hitTag": "DIV",
+            "hitCls": "port deskPort in is-linked"
+          },
+          {
+            "cls": "port deskPort out is-linked",
+            "x": 709,
+            "y": 721.234375,
+            "w": 18,
+            "h": 18,
+            "display": "block",
+            "visibility": "visible",
+            "opacity": "1",
+            "zIndex": "4",
+            "hitSelf": true,
+            "hitTag": "DIV",
+            "hitCls": "port deskPort out is-linked"
+          }
+        ]
+      },
+      "storyboard": {
+        "count": 2,
+        "articleOverflow": "visible",
+        "ports": [
+          {
+            "cls": "port deskPort in is-linked",
+            "x": 251,
+            "y": 526.59375,
+            "w": 18,
+            "h": 18,
+            "display": "block",
+            "visibility": "visible",
+            "opacity": "1",
+            "zIndex": "4",
+            "hitSelf": true,
+            "hitTag": "DIV",
+            "hitCls": "port deskPort in is-linked"
+          },
+          {
+            "cls": "port deskPort out",
+            "x": 969,
+            "y": 526.59375,
+            "w": 18,
+            "h": 18,
+            "display": "block",
+            "visibility": "visible",
+            "opacity": "1",
+            "zIndex": "4",
+            "hitSelf": true,
+            "hitTag": "DIV",
+            "hitCls": "port deskPort out"
+          }
+        ]
+      }
+    },
+    "portDrag": {
+      "linesBefore": 4,
+      "during": {
+        "linking": true,
+        "paths": 6,
+        "canConnect": 0
+      }
+    },
+    "overlap": {
+      "point": {
+        "x": 659,
+        "y": 637
+      },
+      "bandRect": {
+        "x": 271,
+        "y": 631,
+        "width": 418,
+        "height": 12,
+        "top": 631,
+        "right": 689,
+        "bottom": 643,
+        "left": 271
+      },
+      "bodyRect": {
+        "x": 267,
+        "y": 335,
+        "width": 686,
+        "height": 395.1875,
+        "top": 335,
+        "right": 953,
+        "bottom": 730.1875,
+        "left": 267
+      },
+      "overlaps": true,
+      "hitArticle": "fx-3",
+      "hitSelf": false,
+      "hitCls": "",
+      "hitTag": "SUMMARY"
+    },
+    "click": {
+      "scriptBeforeClick": {
+        "x": 250,
+        "y": 560
+      },
+      "afterClick": {
+        "scriptPos": {
+          "x": 250,
+          "y": 560
+        },
+        "current": "fx-3",
+        "selectedScript": false,
+        "selectedSb": true
+      }
+    },
+    "portCover": {
+      "port": {
+        "x": 700,
+        "y": 712.234375,
+        "width": 18,
+        "height": 18,
+        "top": 712.234375,
+        "right": 718,
+        "bottom": 730.234375,
+        "left": 700
+      },
+      "sb": {
+        "x": 250,
+        "y": 306,
+        "width": 720,
+        "height": 446.6875,
+        "top": 306,
+        "right": 970,
+        "bottom": 752.6875,
+        "left": 250
+      },
+      "hits": true
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)"
+    ],
+    "errors": [],
+    "failed": []
+  },
+  "video": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/t3_ports_overlap.webm",
+  "pass": true
+}

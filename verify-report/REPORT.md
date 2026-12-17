@@ -1,8 +1,9 @@
 # Tela Canvas 创作台 P0 节点化 · 独立验收报告
 
-- 验收人：测试工程师（独立复测，只测不改）
-- 日期：2026-12-17
-- 结论：**P0 六项功能全部通过；但同一补丁引入 2 处确定性 e2e 回归（画布模板间距、设置-外观页溢出），按团队规则不判定为可交付。**
+- 验收人：测试工程师（独立复测，只测不改产品代码；经用户授权仅更新过期 e2e 用例）
+- 日期：2026-12-17（第一轮）、2026-12-18（fix1 复测）
+- 结论（第二轮 fix1）：**D1/D2/D3 已修复；P0 六项回归通过；canvas-ui 台内卡断言确认过期，已更新用例并通过；canvas-ui 81 用例、preferences 5 用例全绿。**
+- 第一轮结论（`89b3ce4`）：P0 六项通过，但 D1/D2 两处 e2e 回归导致不可交付。历史记录保留在 §1–§10。
 - 未验证：Windows 实机 CanvasHost（17888）、真实 Studio/Mie/SeedVR2、模型生成与 FFmpeg/Blender 链路 —— 本环境为 Linux 云端，仅验证前端 UI、DOM、连线与请求体。
 
 ---
@@ -192,6 +193,8 @@ CHROME_PATH=/opt/google/chrome/chrome node tests/e2e/run.mjs
 
 ### D1（P1，确定性回归）全局拖动条改为流内 12px，压缩画布模板间距
 
+> 复测状态：**已修复**。fix1 中提示词节点高度恢复 222px，模板间距 34px（≥24），拖动条与标题不重叠、拖标题不移动；详见 §11.2。
+
 - 位置：`styles/studio-desk.css` 第 1861–1875 行（`#cards article > .dragBand { position:relative; height:12px; ... }`，按 `89b3ce4` 树）
 - 现象：默认「Tela 视频」模板中提示词节点高度 222→234px，与素材节点间距 34→22px，低于仓库 e2e 断言 `gap >= 24`。
 - 复现：`node tests/e2e/run.mjs`（或单独 canvas-ui 套件），实现版 3/3 失败，基线 2/2 通过。
@@ -200,6 +203,8 @@ CHROME_PATH=/opt/google/chrome/chrome node tests/e2e/run.mjs
 
 ### D2（P1，确定性回归）设置-外观三段式布局在 1366×768 默认字号下溢出，需滚动
 
+> 复测状态：**已修复**。fix1 后 `#appearance` 在 1366×768 与 1024×768 均 `scrollHeight=clientHeight=578`，溢出 0；preferences 5 用例 / 170 断言全通过；详见 §11.3。
+
 - 位置：`js/app.js` 第 5986–6040 行（外观页拆成三个 `prefGroup`）、`styles/studio-desk.css` 第 1877–1893 行（`#appearance .prefGroup { grid-column:1/-1 }`），按 `89b3ce4` 树
 - 实测：`#appearance` `scrollHeight=1020`、`clientHeight=578`，溢出 **442px**；基线为 578/578（无溢出）。
 - 复现：1366×768 打开设置 → 外观；实现版 preferences 套件在「桌面默认字号无需滚动即可使用外观快捷操作」失败，基线该断言通过（基线失败点在更后面的几何用例）。
@@ -207,6 +212,8 @@ CHROME_PATH=/opt/google/chrome/chrome node tests/e2e/run.mjs
 - 说明：与已知基线「preferences 几何 54 vs 44」不是同一断言，属新增。
 
 ### D3（P3，仓库卫生）补丁/分支误提交二进制附件
+
+> 复测状态：**已修复**。fix1 树中 `.attachments` 路径与 `*.zip` 计数均为 0，`.gitignore` 新增 `.attachments/**/*.zip`；详见 §11.4。
 
 - 路径：`.attachments/file__1s0f5.eq55j92-509bc57b/file__1s0f5.eq55j92_Tela Canvas · 创作台重构线框图.zip`（49,667 字节）
 - 内容：`design/TelaCanvas-创作台重构设计.md`（66KB）+ `design/wireframe.html`（99KB）；未被前端引用、未被脚本执行。
@@ -261,6 +268,164 @@ CHROME_PATH=/opt/google/chrome/chrome node tests/e2e/run.mjs
 
 ## 10. 交付判定
 
-- **P0 功能验收：六项全部通过**（证据齐全、可复现）。
-- **整体交付：不通过**。原因：同一补丁引入 D1、D2 两处确定性 e2e 回归（仓库自带套件由通过转失败），需修复并补回用例后重新验收。
-- 基线已知波动（glass、320px overviewBtn、菜单 13 对 11、import-retry 双命中、visual S01）与 preferences 基线几何问题已单列，不计入本次 P0 缺陷。
+- 第一轮（`89b3ce4`）：**P0 六项通过，整体不通过**（D1、D2 两处确定性 e2e 回归）。
+- 第二轮（`3d4faf1` / fix1）：**D1、D2、D3 全部修复；P0 六项与请求体回归通过；canvas-ui 81 用例 / 789 断言、preferences 5 用例 / 170 断言全通过。按功能与回归结果，本轮判定可交付。**
+- 交付附带：更新后的过期 e2e 用例补丁 `verify-report/patches/canvas-ui-desk-card-test.patch`（仅测试代码）。
+- 基线已知波动（glass、320px overviewBtn、菜单 13 对 11、import-retry 双命中、visual S01）与基线 preferences 几何问题单列，不计入 P0 缺陷；Windows 实机未验单列于 §8、§11.7。
+
+---
+
+## 11. 第二轮复测（fix1，2026-12-18）
+
+### 11.1 版本与补丁核对
+
+| 项 | 值 | 结果 |
+|---|---|---|
+| 分支 / HEAD | `feat/studio-desk-canvas-overnight` / `3d4faf1d4e8189ffe3ebcdfc3d69da473845ae2a` | 已 fetch |
+| 补丁 | `phase0-canvas-fix1.patch`，66,174 字节 | sha256 `491016eee260d803e53423a37d7c9cb8f766ce0483641e02fe935677664fa497`，与给定一致 |
+| `git apply --check` | 通过 | — |
+| 应用结果 | 9 文件 +1026/−54 | 与实现侧声明一致 |
+| 本地等价提交 | `c823dccc31621564c31f79e99cbbb70cc1c78ae8` | 树 `31a4956573c77ab5520342e68a5739506e032414`，与分支 HEAD 树完全相同 |
+
+改动面：`js/app.js`、`js/board-graph.js`、`js/creation-desk.js`、`js/wires.js`、`styles/studio-desk.css`、`styles/setup-ui.css`、`.gitignore`、`tests/js/*`（2 个）。本轮只改测试用例，未改任何产品代码。
+
+### 11.2 D1 复验（间距 / 拖动条）
+
+| 检查 | 结果 | 实测（1366×768） |
+|---|---|---|
+| 提示词/素材间距 ≥24 且不重叠 | 通过 | `gap=34`，提示词节点高 `222`，素材 `top=256`（与基线一致） |
+| 拖动条与标题不重叠 | 通过 | 拖动条 `13.44px`（12×fit1.12），底部 179.04 < 标题顶部 181.28 |
+| 不穿透/不抢点击 | 通过 | 标题中心 `elementFromPoint` 命中 `.title`，不是 `.dragBand` |
+| 拖标题不移动、拖拖动条移动 | 通过 | 拖标题后坐标 `(0,0)` 不变；拖拖动条后 `(44.64,26.79)` |
+| 两张卡重叠时后方拖动条不抢点击 | 通过 | 重叠点命中前卡正文，`hitBand=false`，点击后选中前卡且后卡坐标不变 |
+
+证据：`evidence/r2/r2_d1_dash.webm`、`r2_d1_storyboard.png`、`results/r2_measure.json`、`results/r2_core.json`。
+
+### 11.3 D2 复验（外观页溢出）
+
+| 分辨率 | 结果 | `#appearance` scrollHeight / clientHeight / 溢出 | 页签行数 |
+|---|---|---|---|
+| 1366×768 | 通过 | 578 / 578 / **0** | 1 |
+| 1024×768 | 通过 | 578 / 578 / **0** | 1 |
+
+`preferences` 套件：**5 用例 / 170 断言全通过**（基线在同一套件存在已知几何失败，fix1 已不受影响）。
+
+证据：`evidence/r2/r2_prefs_1366.png`、`r2_prefs_1024_appearance.png`、`results/r2_measure.json`。
+
+### 11.4 D3 复验（附件 ZIP）
+
+- `git ls-tree -r HEAD` 中 `attachments` 计数 **0**，`*.zip` 计数 **0**；工作树无残留 ZIP。
+- `.gitignore` 新增 `.attachments/**/*.zip`，后续误提交会被忽略。
+- 本轮 9 个文件全部为代码/样式/测试/忽略规则，无二进制附件。
+
+### 11.5 canvas-ui「剧本与素材是独立节点…」断言判定与更新
+
+**判定：原断言已过期。** 依据用户给出的新架构：
+
+1. 创作台本体是普通画布节点；
+2. 台内卡片渲染在创作台节点内部，只有移到画布后才成为 `#cards` 下的节点；
+3. 移出/收回必须保留原 ID、数据、归属与连线。
+
+原用例要求台内卡直接是 `#cards article.script`，把「独立节点」误解为「必须直接挂在 #cards」，与第 1、2 条冲突。第一轮 T2 已实测移出/收回保留全部字段，因此不改实现、改为按新架构断言。
+
+更新内容（未删除覆盖，仅改写并扩充同一用例）：
+
+- 台内：卡在 `article.story` 内、保留节点 ID、`data-docked="node"`、卡头为「剧本」、节点菜单存在、`owner=创作台`、`links=[创作台]`；
+- 素材：素材卡仍在台内，标题/来源/两个动作/五类添加菜单照旧；
+- 移出：同一 ID 变为 `#cards > article.script`，台内不再有该卡，`owner/links/script` 不变，外层标题不重复；
+- 收回：回到台内、同 ID、`#cards article.script` 计数 0，`owner/links/script` 再次核对不变。
+
+| 指标 | 改前（fix1 原用例） | 改后 |
+|---|---|---|
+| canvas-ui 用例数 | 81（跑到第 67 个失败） | **81（全通过）** |
+| canvas-ui 断言数 | 中断，未统计完 | **789** |
+| 与基线（81/773）对比 | 第 67 个失败 | 全通过，断言 +16 |
+
+- 用例补丁：`patches/canvas-ui-desk-card-test.patch`（78 行，仅 `tests/e2e/canvas-ui.spec.mjs`）。
+- 改前失败记录：`results/canvasui_before_edit.log`（66 个 PASS 后在该用例等待 `#cards article.script` 超时）。
+
+### 11.6 三处旁改复验
+
+| 旁改 | 结果 | 实测 |
+|---|---|---|
+| 台内卡恢复 `data-docked="node"` | 通过 | 台内剧本/分镜/素材卡均为 `node`；移出后内部卡为 `canvas`，外层为 `#cards` 的 `article` |
+| 分镜卡 660 不溢出 | 通过 | 卡宽 800，`scrollWidth=clientWidth=800`；主表宽 789（`min-width:660`），无横向溢出 |
+| 940 详情表可横向滚动 | 通过 | 详情 `.shotTableWrap` 可视 800、`scrollWidth=940`，`overflow-x:auto`；表宽 940、`min-width:940px` |
+| 1024 宽创作台默认 720 | 通过 | 新建节点 `width=720`，`offsetWidth=720` |
+
+证据：`evidence/r2/r2_storyboard_660_940.png`、`r2_d1_storyboard.png`、`r2_prefs_1024.png`、`results/r2_measure.json`。
+
+### 11.7 P0 回归与套件
+
+P0 六项 + 最小用例在 fix1 上重跑，13 项检查全部通过：
+
+| 回归项 | 结果 | 关键实测 |
+|---|---|---|
+| 最小用例（新建→手动剧本卡→保存→刷新） | 通过 | 同 ID、`deskPlace=desk`、`data-docked=node`；8 个 CSS 全 200 |
+| 三卡移出/收回 | 通过 | ID/owner/links/script/md/assets 逐字段不变；移出 `article`、收回 `section` |
+| 拖标题出台/拖回 | 通过 | `deskPlace: canvas → desk`，回到台内 |
+| 端口/重叠 | 通过 | 各 2 端口、可抓（paths 4→6）、重叠不抢点击 |
+| 视频节点职责 | 通过 | 0 textarea/上传/素材库/扩写；`来自镜头 2`、`参考 0 缺 2`；2 端口 |
+| 主链路 | 通过 | 刷新后两连线仍在；`prompt=第2镜独立改写…`、`ref_image=C:/assets/manual-lin.png`，未被节点内残留值污染；preview 与 generate 一致 |
+| 旧台副本迁移 | 通过 | 副本 3 卡、内容/连线保留；原画布仍为旧版且 0 卡 |
+
+套件：
+
+| 套件 | 基线 `5aaac19` | fix1 `3d4faf1` | 差异 |
+|---|---|---|---|
+| tests/js | 333 / 0 | **338 / 0** | +5（补丁新增用例） |
+| tests/py | 254 / 0 | **254 / 0** | 无 |
+| canvas-ui | 81 / 773 | **81 / 789** | 全通过；断言 +16（更新用例） |
+| preferences | 失败（基线几何） | **5 / 170 通过** | 修复 |
+
+全量 e2e（逐套件收集，两版同环境）：
+
+| 套件 | 基线 | fix1 | 判定 |
+|---|---|---|---|
+| glass | FAIL | FAIL（同文案） | 已知基线波动 |
+| shell-ui | FAIL | FAIL（同文案） | 已知基线波动 |
+| dock | FAIL | FAIL（同文案） | 已知基线波动 |
+| import-retry | FAIL | FAIL（同文案） | 已知基线波动 |
+| visual S01 | FAIL 10/31 | FAIL 10/31（同文案） | 基线同样失败 |
+| preferences | FAIL | **OK 5/170** | 修复 |
+| canvas-ui | OK 81/773 | **OK 81/789** | 通过（用例已更新） |
+| 其余 13 套件 + storage-recovery | OK | OK，用例/断言数完全一致 | 无回归 |
+
+证据：`results/r2_core.json`、`results/e2e2_impl.log`、`results/e2e2_base.log`。
+
+### 11.8 实现者自述 vs 实际观测
+
+| 项 | 实现者自述 | 实际观测 |
+|---|---|---|
+| 补丁 | 9 文件 +1026/−54，树 `31a4956` | 完全一致，本地提交 `c823dcc` |
+| D1 修复 | 已修 | 间距 34、拖动条不重叠不穿透、拖标题不移动 |
+| D2 修复 | 已修 | 1366/1024 溢出均为 0；preferences 5/170 通过 |
+| D3 修复 | 已修 | 树内 `.attachments` 与 `*.zip` 均为 0，`.gitignore` 已加规则 |
+| data-docked | 恢复 `node` | 台内 `node`、画布 `canvas` |
+| 分镜卡 660 / 940 | 已改 | 卡 800 无溢出，表 660；详情表 940 可横向滚动 |
+| 1024 默认 720 | 已改 | `width=720`、`offsetWidth=720` |
+| canvas-ui 失败用例 | 交由验收判定 | 判定为过期，已改写用例（未删覆盖），81/789 通过 |
+
+### 11.9 新增证据索引
+
+| 文件 | 说明 |
+|---|---|
+| `evidence/r2/r2_d1_dash.webm` | D1 间距、拖动条、拖标题/拖条行为 |
+| `evidence/r2/r2_d1_storyboard.png` | 台内卡与移出后的画布卡、连线 |
+| `evidence/r2/r2_storyboard_660_940.png` | 分镜卡主表（660）与 940 详情表横向滚动 |
+| `evidence/r2/r2_prefs_1366.png` / `r2_prefs_1024_appearance.png` | D2 两种分辨率外观页（无滚动） |
+| `evidence/r2/r2_prefs_1024.png` | 1024 宽下新建创作台默认 720 |
+| `evidence/r2/r2_t0_minimal.webm` | 最小用例回归 |
+| `evidence/r2/r2_t2_cards.webm` | 三卡移出/收回/拖回 |
+| `evidence/r2/r2_t3_ports.webm` | 端口、重叠、拖动条不抢点击 |
+| `evidence/r2/r2_t5_chain.webm` | 主链路与请求体 |
+| `evidence/r2/r2_t6_legacy.webm` | 旧台副本迁移 |
+| `results/r2_measure.json` / `r2_core.json` | 本轮全部机器可读测量/检查 |
+| `results/e2e2_impl.log` / `e2e2_base.log` | 两版全量 e2e 对照 |
+| `patches/canvas-ui-desk-card-test.patch` | 过期用例更新补丁（仅测试代码） |
+
+### 11.10 本轮未验证
+
+- **Windows 未验**：真实 CanvasHost（17888/17891）、PowerShell 启动、FFmpeg/Blender、nvidia-smi 均未运行。
+- 真实 Studio/Mie/SeedVR2 与模型生成未验；仍为模拟回包。
+- 未验证真实鼠标拖拽在 Windows 高 DPI 下的像素差异（Linux/Chrome 157 下已验）。

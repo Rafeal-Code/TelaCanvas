@@ -1,0 +1,142 @@
+{
+  "item": "T5 主链路：拆镜→手动连提示词/素材→刷新→请求体核对",
+  "checks": [
+    {
+      "name": "第 2 镜拆出得到独立提示词节点",
+      "ok": true,
+      "detail": "{\"id\":\"2260cda6-d96\",\"text\":\"林默转身离开\",\"sbKey\":\"S2\"}"
+    },
+    {
+      "name": "S2 视频节点已生成",
+      "ok": true,
+      "detail": "{\"id\":\"cf9611a6-2bd\",\"links\":[],\"p\":{\"aspect\":\"16:9\",\"mp\":\"0.5\",\"seconds\":5,\"video_submode\":\"standard\",\"prompt\":\"林默转身离开\"}}"
+    },
+    {
+      "name": "提示词节点与素材节点都已手动连到视频节点",
+      "ok": true,
+      "detail": "{\"links\":[\"2260cda6-d96\",\"mat-file\"],\"paths\":4,\"promptText\":\"第2镜独立改写：林默回头看一眼\"}"
+    },
+    {
+      "name": "刷新后两条连线仍在",
+      "ok": true,
+      "detail": "{\"links\":[\"2260cda6-d96\",\"mat-file\"],\"paths\":6}"
+    },
+    {
+      "name": "提交命中 POST /t/api/generate/video",
+      "ok": true,
+      "detail": "{\"aspect\":\"16:9\",\"mp\":\"0.5\",\"seconds\":5,\"video_submode\":\"standard\",\"prompt\":\"第2镜独立改写：林默回头看一眼\",\"ref_image\":\"C:/assets/manual-lin.png\"}"
+    },
+    {
+      "name": "payload.prompt 来自所连提示词节点（不是节点内残留）",
+      "ok": true,
+      "detail": "{\"got\":\"第2镜独立改写：林默回头看一眼\",\"want\":\"第2镜独立改写：林默回头看一眼\",\"stale\":\"节点内残留提示词\",\"nodeText\":\"第2镜独立改写：林默回头看一眼\"}"
+    },
+    {
+      "name": "payload.ref_image 来自所连素材节点（不是节点内残留）",
+      "ok": true,
+      "detail": "{\"got\":\"C:/assets/manual-lin.png\",\"want\":\"C:/assets/manual-lin.png\",\"stale\":\"C:/stale-residual.png\"}"
+    },
+    {
+      "name": "/t/api/preview-cmd 与 generate 的 prompt/ref_image 同源一致",
+      "ok": true,
+      "detail": "{\"preview\":{\"prompt\":\"第2镜独立改写：林默回头看一眼\",\"ref_image\":\"C:/assets/manual-lin.png\"},\"generate\":{\"prompt\":\"第2镜独立改写：林默回头看一眼\",\"ref_image\":\"C:/assets/manual-lin.png\"}}"
+    }
+  ],
+  "measurements": {
+    "afterSplit": {
+      "id": "2260cda6-d96",
+      "text": "林默转身离开",
+      "sbKey": "S2"
+    },
+    "video": {
+      "id": "cf9611a6-2bd",
+      "links": [],
+      "p": {
+        "aspect": "16:9",
+        "mp": "0.5",
+        "seconds": 5,
+        "video_submode": "standard",
+        "prompt": "林默转身离开"
+      }
+    },
+    "ports": {
+      "fromPrompt": {
+        "x": 1398.46240234375,
+        "y": 622.128173828125
+      },
+      "fromMat": {
+        "x": 1280.267333984375,
+        "y": 449.1476287841797
+      },
+      "toVideo": {
+        "x": 1208.6016845703125,
+        "y": 814.5125732421875
+      }
+    },
+    "linked": {
+      "links": [
+        "2260cda6-d96",
+        "mat-file"
+      ],
+      "paths": 4,
+      "promptText": "第2镜独立改写：林默回头看一眼"
+    },
+    "afterReload": {
+      "links": [
+        "2260cda6-d96",
+        "mat-file"
+      ],
+      "paths": 6
+    },
+    "stale": {
+      "p": {
+        "aspect": "16:9",
+        "mp": "0.5",
+        "seconds": 5,
+        "video_submode": "standard",
+        "prompt": "节点内残留提示词",
+        "ref_image": "C:/stale-residual.png"
+      },
+      "links": [
+        "2260cda6-d96",
+        "mat-file"
+      ]
+    },
+    "requests": {
+      "preview": {
+        "task": "video",
+        "params": {
+          "aspect": "16:9",
+          "mp": "0.5",
+          "seconds": 5,
+          "video_submode": "standard",
+          "prompt": "第2镜独立改写：林默回头看一眼",
+          "ref_image": "C:/assets/manual-lin.png"
+        }
+      },
+      "generate": {
+        "aspect": "16:9",
+        "mp": "0.5",
+        "seconds": 5,
+        "video_submode": "standard",
+        "prompt": "第2镜独立改写：林默回头看一眼",
+        "ref_image": "C:/assets/manual-lin.png"
+      },
+      "count": 2
+    }
+  },
+  "logs": {
+    "console": [
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: the server responded with a status of 404 (Not Found)",
+      "Failed to load resource: net::ERR_CONNECTION_REFUSED"
+    ],
+    "errors": [],
+    "failed": [
+      "http://127.0.0.1:17860/media/out.mp4 net::ERR_CONNECTION_REFUSED"
+    ]
+  },
+  "video": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/t5_main_chain.webm",
+  "pass": true
+}

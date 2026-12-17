@@ -1,0 +1,137 @@
+{
+  "item": "R2 D1/D2/旁改测量",
+  "checks": [
+    {
+      "name": "D1 模板提示词/素材间距 ≥24 且不重叠",
+      "ok": true,
+      "detail": "{\"gap\":34,\"textH\":222,\"fileTop\":256}"
+    },
+    {
+      "name": "D1 拖动条与标题不重叠，标题点击不被拖动条接管",
+      "ok": true,
+      "detail": "{\"band\":{\"top\":165.60000610351562,\"bottom\":179.0399932861328,\"h\":13.439987182617188,\"pos\":\"relative\",\"pe\":\"auto\"},\"title\":{\"top\":181.27999877929688,\"bottom\":226.0800018310547},\"overlap\":false,\"titleHit\":\"title\"}"
+    },
+    {
+      "name": "D1 拖标题不移动、拖拖动条移动",
+      "ok": true,
+      "detail": "{\"before\":{\"x\":0,\"y\":0},\"afterTitle\":{\"x\":0,\"y\":0},\"afterBand\":{\"x\":44.64285714285714,\"y\":26.78571428571429}}"
+    },
+    {
+      "name": "分镜卡自身不横向溢出（表 660 ≤ 卡内宽）",
+      "ok": true,
+      "detail": "{\"cardW\":800,\"cardScrollW\":800,\"cardClientW\":800,\"tableW\":789,\"wrapW\":789,\"wrapOverflowX\":\"auto\",\"detailWrapW\":800,\"detailWrapScrollW\":940,\"detailOverflowX\":\"auto\",\"detailTableW\":940,\"detailMinW\":\"940px\"}"
+    },
+    {
+      "name": "940 详情表在卡内可横向滚动",
+      "ok": true,
+      "detail": "{\"cardW\":800,\"cardScrollW\":800,\"cardClientW\":800,\"tableW\":789,\"wrapW\":789,\"wrapOverflowX\":\"auto\",\"detailWrapW\":800,\"detailWrapScrollW\":940,\"detailOverflowX\":\"auto\",\"detailTableW\":940,\"detailMinW\":\"940px\"}"
+    },
+    {
+      "name": "台内卡恢复 data-docked=\"node\"",
+      "ok": true,
+      "detail": "{\"value\":\"node\",\"id\":\"fx-2\"}"
+    },
+    {
+      "name": "移出后成为 #cards 节点且内部标记为 canvas",
+      "ok": true,
+      "detail": "{\"tag\":\"ARTICLE\",\"inCards\":\"cards\",\"innerDocked\":\"canvas\"}"
+    },
+    {
+      "name": "D2 1366×768 #appearance 溢出为 0",
+      "ok": true,
+      "detail": "{\"scrollH\":578,\"clientH\":578,\"overflow\":0,\"tabRows\":1}"
+    },
+    {
+      "name": "D2 1024×768 #appearance 溢出为 0",
+      "ok": true,
+      "detail": "{\"scrollH\":578,\"clientH\":578,\"overflow\":0,\"tabRows\":1}"
+    },
+    {
+      "name": "1024 宽新建创作台默认宽 720",
+      "ok": true,
+      "detail": "{\"width\":720,\"offsetW\":720,\"viewport\":1024}"
+    }
+  ],
+  "measurements": {
+    "gap": {
+      "gap": 34,
+      "textH": 222,
+      "fileTop": 256
+    },
+    "band": {
+      "band": {
+        "top": 165.60000610351562,
+        "bottom": 179.0399932861328,
+        "h": 13.439987182617188,
+        "pos": "relative",
+        "pe": "auto"
+      },
+      "title": {
+        "top": 181.27999877929688,
+        "bottom": 226.0800018310547
+      },
+      "overlap": false,
+      "titleHit": "title"
+    },
+    "dragBand": {
+      "before": {
+        "x": 0,
+        "y": 0
+      },
+      "afterTitle": {
+        "x": 0,
+        "y": 0
+      },
+      "afterBand": {
+        "x": 44.64285714285714,
+        "y": 26.78571428571429
+      }
+    },
+    "storyboard": {
+      "cardW": 800,
+      "cardScrollW": 800,
+      "cardClientW": 800,
+      "tableW": 789,
+      "wrapW": 789,
+      "wrapOverflowX": "auto",
+      "detailWrapW": 800,
+      "detailWrapScrollW": 940,
+      "detailOverflowX": "auto",
+      "detailTableW": 940,
+      "detailMinW": "940px"
+    },
+    "docked": {
+      "value": "node",
+      "id": "fx-2"
+    },
+    "canvasDocked": {
+      "tag": "ARTICLE",
+      "inCards": "cards",
+      "innerDocked": "canvas"
+    },
+    "prefs_1366": {
+      "scrollH": 578,
+      "clientH": 578,
+      "overflow": 0,
+      "tabRows": 1
+    },
+    "prefs_1024": {
+      "scrollH": 578,
+      "clientH": 578,
+      "overflow": 0,
+      "tabRows": 1
+    },
+    "desk1024": {
+      "width": 720,
+      "offsetW": 720,
+      "viewport": 1024
+    }
+  },
+  "logs": {
+    "console": [],
+    "errors": [],
+    "failed": []
+  },
+  "videoD1": "/workspace/TelaCanvas-if8oyx56/verify-report/evidence/r2/r2_d1_dash.webm",
+  "pass": true
+}
