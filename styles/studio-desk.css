@@ -562,7 +562,7 @@
 }
 .deskShotTable {
   width: 100%;
-  min-width: 648px;
+  min-width: 632px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
@@ -578,7 +578,7 @@
   width: 60px;
 }
 .deskShotTable .c-prompt {
-  width: 336px;
+  width: 320px;
 }
 .deskShotTable .c-materials {
   width: 96px;
@@ -772,10 +772,18 @@
   border-color: var(--key);
 }
 
-/* 画布上的创作台卡只保留卡头一层标题 */
+/* 生成物节点的卡头已包含标题，外层节点标题不再重复 */
 #cards article.script > .title,
 #cards article.deskcard > .title {
   display: none;
+}
+/* 生成物是普通画布节点：去掉内层卡片的第二层边框与底色。 */
+#cards article .deskCard {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
 }
 .deskNodeMenu {
   flex: none;

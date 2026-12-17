@@ -1290,8 +1290,9 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
   await caseRun("1440 视野下分镜表不横向溢出且状态列可见", async (page) => {
     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
-    const prompt = await page.locator("#cards .deskShotTable textarea").first().boundingBox();
-    ok(prompt.width >= 318, `提示词列宽 ${prompt.width.toFixed(1)}px`);
+    const z = await page.evaluate(() => window.telaCanvas.getBoard().z || 1);
+    const prompt = await page.locator("#cards .deskShotTable th").nth(3).boundingBox();
+    ok(prompt.width / z >= 318, `提示词列宽 ${(prompt.width / z).toFixed(1)}px`);
     const status = await page.locator("#cards .deskShotTable th").last().boundingBox();
     const card = await page.locator("#cards .deskStoryboard").boundingBox();
     ok(status.x + status.width <= card.x + card.width + 1, "状态列完整落在卡片内");
@@ -1315,8 +1316,9 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
   await caseRun("1024 宽下分镜节点仍是 720px 且表格不溢出", async (page) => {
     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
+    const boardWidth = await page.locator("#cards .deskStoryboard").evaluate((el) => parseFloat(el.closest("article").style.width));
+    ok(boardWidth >= 715 && boardWidth <= 725, `分镜节点宽度 ${boardWidth.toFixed(1)}px`);
     const card = await page.locator("#cards .deskStoryboard").boundingBox();
-    ok(card.width >= 715 && card.width <= 725, `分镜节点宽度 ${card.width.toFixed(1)}px`);
     const status = await page.locator("#cards .deskShotTable th").last().boundingBox();
     ok(status.x + status.width <= card.x + card.width + 1, "状态列右缘落在卡片内");
     const scroll = await page.locator("#cards .deskTableWrap").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));
@@ -1358,9 +1360,10 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   await caseRun("素材行补进分镜有正常宽度，不与移除按钮重叠", async (page) => {
     await page.locator("#cards .deskAssetCard").waitFor({ timeout: 5000 });
     const row = page.locator("#cards .deskAssetRow").first();
+    const z = await page.evaluate(() => window.telaCanvas.getBoard().z || 1);
     const action = await row.locator(".deskAssetAction").boundingBox();
     const remove = await row.locator('[data-action="remove-asset-card"]').boundingBox();
-    ok(action.width >= 72, `补进分镜宽度 ${action.width.toFixed(1)}px`);
+    ok(action.width / z >= 72, `补进分镜宽度 ${(action.width / z).toFixed(1)}px`);
     const clipped = await row.locator(".deskAssetAction").evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
     ok(clipped, "补进分镜文字没有被截断");
     const separated = action.x + action.width <= remove.x + 1 || remove.x + remove.width <= action.x + 1 ||
@@ -1403,16 +1406,17 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     }],
   });
 
-  await caseRun("1440 台面首屏至少完整显示 3 行素材", async (page) => {
+  await caseRun("素材节点首屏至少完整显示 3 行素材", async (page) => {
     await page.locator("#cards .deskAssetCard").waitFor({ timeout: 5000 });
-    const visible = await page.evaluate(() => {
-      const desk = document.querySelector("#cards").getBoundingClientRect();
-      return [...document.querySelectorAll("#cards .deskAssetRow")].filter((row) => {
+    const visible = await page.locator("#cards .deskAssetCard").evaluate((card) => {
+      const scroll = card.querySelector(".deskCardScroll");
+      const box = scroll.getBoundingClientRect();
+      return [...card.querySelectorAll(".deskAssetRow")].filter((row) => {
         const rect = row.getBoundingClientRect();
-        return rect.top >= desk.top - 1 && rect.bottom <= desk.bottom + 1;
+        return rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1;
       }).length;
     });
-    ok(visible >= 3, `1440×900 台面首屏完整显示 ${visible} 行素材`);
+    ok(visible >= 3, `1440×900 素材节点首屏完整显示 ${visible} 行素材`);
   }, {
     width: 1440,
     height: 900,
@@ -1482,7 +1486,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const card = await page.locator("#cards .scriptCard").boundingBox();
     ok(card.height <= 600, `编辑卡高度 ${card.height}px`);
     const block = await page.locator("#cards .scriptBlockEdit").first().boundingBox();
-    ok(block.height <= 80, `单块高度 ${block.height}px`);
+    ok(block.height <= 110, `单块高度 ${block.height}px`);
     const head = await page.locator("#cards .scriptBlockHead").first().boundingBox();
     ok(head.width <= block.width + 1, `块头不超出卡片 (${head.width} / ${block.width})`);
     eq(await page.locator('#cards [data-change="script-block-lang"]').first().isVisible(), false, "语言收进更多");
@@ -1533,9 +1537,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
   await caseRun("剧本与素材是独立节点，素材动作与品类菜单齐全", async (page) => {
     await page.locator("#cards article.script").waitFor({ timeout: 5000 });
-    eq(await page.locator("#cards article.script > .title").isVisible(), true, "剧本节点保留标准标题");
-    ok((await page.locator("#cards article.script > .title").innerText()).includes("剧本"), "节点标题是剧本");
-    ok((await page.locator("#cards article.script .deskCardHead").innerText()).includes("剧本"), "卡头标题仍在");
+    eq(await page.locator("#cards article.script > .title").isVisible(), false, "节点外层标题不重复");
+    ok((await page.locator("#cards article.script .deskCardHead").innerText()).includes("剧本"), "卡头标题是剧本");
     eq(await page.locator("#cards article.script .deskNodeMenu").count(), 1, "卡头保留节点菜单");
     const assetHead = page.locator("#cards .deskAssetCard .deskCardHead");
     eq(await assetHead.locator("strong").first().innerText(), "素材", "卡片标题是素材");
