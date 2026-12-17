@@ -56,7 +56,8 @@
 #cards article .prepManuscript [data-prep] > * {
   min-width: 0;
 }
-#cards article .prepManuscript [data-prep] textarea {
+/* 只作用于「分镜/剧本」等页签正文的直属文本框；表格里的输入框自管高度 */
+#cards article .prepManuscript [data-prep] > textarea {
   height: auto;
   min-height: 15em;
   flex: 1 1 auto;

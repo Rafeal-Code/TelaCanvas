@@ -181,6 +181,7 @@ import {
   SHOT_STATUS,
   appendShot,
   linkShotNodes,
+  normalizeShotResolution,
   parseStoryboard,
   patchStoryboard,
   serializeStoryboard,
@@ -2130,6 +2131,17 @@ function shotRefsCell(n, index, shot) {
   }).join("")}</div>`;
 }
 
+// Resolution uses the same megapixel tiers as the video workflow; a custom
+// pixel box already stored on the shot is kept as its own option.
+function shotResolutionOptions(shot) {
+  const tiers = Object.keys(statusStore.studio.video_size_map || {}).length
+    ? Object.keys(statusStore.studio.video_size_map)
+    : DEFAULT_VIDEO_SIZE_KEYS;
+  const current = normalizeShotResolution(shot.resolution);
+  const values = [...new Set([...tiers.map(String), current])].filter(Boolean);
+  return Object.fromEntries(values.map((value) => [value, `${value} MP`]));
+}
+
 function shotRowsHtml(n) {
   const id = n.id;
   const shots = storyShots(n);
@@ -2146,9 +2158,9 @@ function shotRowsHtml(n) {
       <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
       <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
       <td><select aria-label="${label}画幅" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
-      <td><input value="${esc(shot.resolution)}" aria-label="${label}分辨率" title="像素档位，如 0.5；或 960x544" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="resolution"></td>
+      <td><select aria-label="${label}分辨率" title="按视频工作流的像素档位" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="resolution">${optionsHtml(shotResolutionOptions(shot), normalizeShotResolution(shot.resolution))}</select></td>
       <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
-      <td><textarea rows="3" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
+      <td><textarea rows="1" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
       <td><input class="shotMaterials" value="${esc(formatMaterials(shot.materials))}" placeholder="角色·林默｜必需｜参考" title="用「；」分隔多个素材：类型·名称｜必需性｜用途｜顺序" aria-label="${label}素材" data-change="shot-material" data-node="${id}" data-idx="${index}">${missNote}</td>
       <td>${shotRefsCell(n, index, shot)}</td>
       <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
@@ -2839,7 +2851,7 @@ function deskStoryboardCardHtml(story, dock, cardId = "") {
         <td class="c-no"><input type="number" min="1" max="99" value="${shot.number}" aria-label="镜头 ${shot.number} 镜号" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="number"></td>
         <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" value="${shot.seconds}" aria-label="镜头 ${shot.number} 时长" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="seconds"></td>
         <td><select aria-label="镜头 ${shot.number} 画幅" data-change="shot-mode" data-node="${esc(story.id)}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
-        <td><textarea rows="2" aria-label="镜头 ${shot.number} 提示词" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea></td>
+        <td><textarea rows="1" aria-label="镜头 ${shot.number} 提示词" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea></td>
         <td class="deskMatCell">${pills}</td>
         <td><select aria-label="镜头 ${shot.number} 状态" data-change="shot-status" data-node="${esc(story.id)}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
       </tr>`;

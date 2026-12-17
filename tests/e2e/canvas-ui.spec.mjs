@@ -1334,6 +1334,109 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     }],
   });
 
+  await caseRun("分镜表六列控件等高可点，画幅改 9:16 写回 MD 并同步下游视频", async (page) => {
+    await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
+    const table = page.locator("#cards .deskShotTable");
+    const row = table.locator("tbody tr").first();
+
+    // 1) 点击可达：控件中心的最上层就是控件本身（不是被节点备注或卡片 footer 盖住）
+    const reach = await row.evaluate((tr) =>
+      [...tr.querySelectorAll("input, select, textarea")].map((el) => {
+        const r = el.getBoundingClientRect();
+        const top = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+        return { prop: el.dataset.prop, hit: top === el || el.contains(top) };
+      }));
+    ok(reach.every((item) => item.hit), `六列控件都能直接点到：${reach.map((i) => `${i.prop}=${i.hit}`).join(" ")}`);
+
+    // 2) 同一行控件等高（含提示词框），落在 32–36px，行与行等高
+    const z = await page.evaluate(() => window.telaCanvas.getBoard().z || 1);
+    const heights = await row.evaluate((tr) =>
+      [...tr.querySelectorAll("input, select, textarea")].map((el) => el.getBoundingClientRect().height));
+    const logical = heights.map((h) => h / z);
+    ok(Math.max(...logical) - Math.min(...logical) <= 1, `同行控件等高 ${logical.map((h) => h.toFixed(1)).join("/")}`);
+    ok(logical.every((h) => h >= 31 && h <= 37), `控件高度 32–36px ${logical.map((h) => h.toFixed(1)).join("/")}`);
+    const rowHeights = await table.locator("tbody tr").evaluateAll((rows) =>
+      rows.map((tr) => Math.round(tr.getBoundingClientRect().height)));
+    ok(new Set(rowHeights).size === 1, `两行行高一致 ${rowHeights.join("/")}`);
+
+    // 3) 画幅下拉真实可点，改完写回 MD 并同步已绑定的下游视频节点
+    const aspect = row.locator('select[data-prop="aspect"]');
+    eq(await aspect.evaluate((el) => el.tagName), "SELECT", "画幅是原生下拉");
+    eq(await aspect.inputValue(), "16:9", "初始画幅 16:9");
+    // 真实鼠标点击必须落在下拉本身：被其它层盖住时 click 不会触发
+    await aspect.evaluate((el) => {
+      window.__shotClicks = 0;
+      el.addEventListener("click", () => { window.__shotClicks += 1; }, { once: true });
+    });
+    const box = await aspect.boundingBox();
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    eq(await page.evaluate(() => window.__shotClicks), 1, "真实鼠标点击落在画幅下拉上");
+    await page.keyboard.press("Escape");
+    await aspect.selectOption("9:16");
+    await page.waitForTimeout(250);
+    eq(await aspect.inputValue(), "9:16", "控件值变成 9:16");
+    ok(await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("画幅：9:16")), "MD 写回画幅 9:16");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("v1").p.aspect), "9:16", "下游视频节点画幅同步");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("v1").p.seconds), 5, "下游其它参数保持不变");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {}, deskSkeleton: true, deskSent: true,
+      script: "雨夜，林默在空站台等车。",
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考\n\n空站台全景。\n\n## 镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n\n中近景。",
+      assets: [{ key: "loc.站台", role: "场景", name: "站台", requirement: "必需" }],
+    }, {
+      id: "v1", k: "video", x: 900, y: 96, links: [], p: {}, sbKey: "S1", owner: "story",
+    }],
+  });
+
+  await caseRun("分镜详情表九列不横向溢出，画幅/分辨率/模式都是可点的下拉", async (page) => {
+    const table = page.locator("#story .shotTable");
+    await table.waitFor({ timeout: 5000 });
+    const overflow = await page.locator("#story .shotTableWrap:has(.shotTable)").evaluate((el) => ({
+      sw: el.scrollWidth,
+      cw: el.clientWidth,
+    }));
+    ok(overflow.sw <= overflow.cw + 1, `九列在默认宽度内放得下 (${overflow.sw}/${overflow.cw})`);
+
+    const z = await page.evaluate(() => window.telaCanvas.getBoard().z || 1);
+    const widths = await table.evaluate((t) => {
+      const w = (prop) => t.querySelector(`tbody tr [data-prop="${prop}"]`)?.getBoundingClientRect().width || 0;
+      return { aspect: w("aspect"), resolution: w("resolution"), mode: w("mode"), status: w("status") };
+    });
+    ok(widths.aspect / z >= 60, `画幅列宽 ${(widths.aspect / z).toFixed(1)}px`);
+    ok(widths.resolution / z >= 70, `分辨率列宽 ${(widths.resolution / z).toFixed(1)}px`);
+    ok(widths.mode / z >= 70, `模式列宽 ${(widths.mode / z).toFixed(1)}px`);
+    ok(widths.status / z >= 56, `状态列宽 ${(widths.status / z).toFixed(1)}px`);
+
+    const heights = await table.locator("tbody tr").first().evaluate((tr) =>
+      [...tr.querySelectorAll("input, select, textarea")].map((el) => el.getBoundingClientRect().height / (window.telaCanvas.getBoard().z || 1)));
+    ok(Math.max(...heights) - Math.min(...heights) <= 1, `详情表控件等高 ${heights.map((h) => h.toFixed(1)).join("/")}`);
+
+    eq(await table.locator('[data-prop="resolution"]').first().evaluate((el) => el.tagName), "SELECT", "分辨率是原生下拉");
+    ok(await table.locator('[data-prop="resolution"] option').count() >= 4, "分辨率档位齐全");
+    await table.locator('[data-prop="resolution"]').first().selectOption("0.98");
+    await page.waitForTimeout(250);
+    ok(await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("分辨率：0.98")), "分辨率写回 MD");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("v1").p.mp), "0.98", "下游视频节点分辨率同步");
+
+    await table.locator('[data-prop="aspect"]').first().selectOption("9:16");
+    await page.waitForTimeout(250);
+    ok(await page.evaluate(() => window.telaCanvas.getNode("story").md.includes("画幅：9:16")), "详情表改画幅写回 MD");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("v1").p.aspect), "9:16", "详情表改画幅同步下游");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{
+      id: "story", k: "story", x: 40, y: 96, links: [], p: {},
+      md: "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0.5\n\n空站台全景，冷白顶灯。",
+    }, {
+      id: "v1", k: "video", x: 1240, y: 96, links: [], p: {}, sbKey: "S1", owner: "story",
+    }],
+  });
+
+
   await caseRun("窄分镜节点横向滚动且状态列固定可见", async (page) => {
     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
     const scroll = await page.locator("#cards .deskTableWrap").evaluate((el) => ({ sw: el.scrollWidth, cw: el.clientWidth }));

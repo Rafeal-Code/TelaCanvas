@@ -544,7 +544,7 @@
 .deskTableWrap {
   flex: none;
   overflow: auto;
-  max-height: 232px;
+  max-height: 238px;
   border: 1px solid var(--line);
   border-radius: var(--radius-md);
   scrollbar-width: auto;
@@ -562,7 +562,7 @@
 }
 .deskShotTable {
   width: 100%;
-  min-width: 632px;
+  min-width: 620px;
   table-layout: fixed;
   border-collapse: collapse;
   font-size: 13px;
@@ -572,19 +572,19 @@
   width: 44px;
 }
 .deskShotTable .c-seconds {
-  width: 48px;
+  width: 58px;
 }
 .deskShotTable .c-aspect {
-  width: 60px;
+  width: 78px;
 }
 .deskShotTable .c-prompt {
-  width: 320px;
+  width: auto;
 }
 .deskShotTable .c-materials {
-  width: 96px;
+  width: 88px;
 }
 .deskShotTable .c-status {
-  width: 64px;
+  width: 82px;
 }
 .deskTableHint {
   flex: none;
@@ -595,19 +595,21 @@
   position: sticky;
   top: 0;
   z-index: 1;
-  padding: 6px;
+  height: 30px;
+  padding: 0 13px;
   background: var(--sheet);
   border-bottom: 1px solid var(--line);
   color: var(--muted);
   font-size: 12px;
   font-weight: 600;
   text-align: left;
+  vertical-align: middle;
   white-space: nowrap;
 }
 .deskShotTable td {
-  padding: 5px 6px;
+  padding: 4px 6px;
   border-bottom: 1px solid color-mix(in srgb, var(--line) 70%, transparent);
-  vertical-align: top;
+  vertical-align: middle;
 }
 .deskShotTable tr:last-child td {
   border-bottom: 0;
@@ -624,17 +626,21 @@
 .deskShotTable th:last-child {
   z-index: 3;
 }
+/* 六列控件统一 32px 高：与提示词框同高，点击区域不再是一条缝 */
 .deskShotTable input,
 .deskShotTable select,
 .deskShotTable textarea {
   width: 100%;
-  padding: 3px 5px;
+  height: 32px;
+  min-height: 32px;
+  margin: 0;
+  padding: 0 7px;
   border: 1px solid transparent;
-  border-radius: 5px;
+  border-radius: 6px;
   background: transparent;
   color: var(--ink);
   font-size: 13px;
-  line-height: 1.5;
+  line-height: 30px;
 }
 .deskShotTable input:hover,
 .deskShotTable select:hover,
@@ -646,9 +652,22 @@
   outline: none;
 }
 .deskShotTable textarea {
-  min-height: 48px;
-  max-height: 84px;
+  max-height: 88px;
+  padding: 6px 7px;
+  line-height: 18px;
   resize: vertical;
+  overflow: auto;
+}
+/* 32px 宽的镜号格放不下原生数字微调箭头，藏掉它并居中数字 */
+.deskShotTable input[type="number"] {
+  appearance: textfield;
+  padding-inline: 2px;
+  text-align: center;
+}
+.deskShotTable input[type="number"]::-webkit-outer-spin-button,
+.deskShotTable input[type="number"]::-webkit-inner-spin-button {
+  appearance: none;
+  margin: 0;
 }
 .deskMatPill {
   display: inline-block;
