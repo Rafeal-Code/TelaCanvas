@@ -2075,6 +2075,9 @@ function patchShot(n, index, patch) {
   if (!result) return null;
   n.md = result.md;
   const shot = result.shots[Number(index)];
+  // 表格提交即视为保存：先丢掉未保存的 MD 草稿，之后重绘按 story.md 回填。
+  mdDrafts.delete(n.id);
+  setShotMdError(n.id, "");
   syncShotDownstream(n, shot, patch);
   save();
   const active = document.activeElement;
@@ -2088,6 +2091,10 @@ function patchShot(n, index, patch) {
   updateDeskStoryboardMeta(n, result.shots);
   return shot;
 }
+
+// 「MD 原文」里尚未保存的草稿（含解析失败的提示）：整卡重绘时按创作台 id
+// 回填，避免正在输入的正文被模板里的已保存 md 覆盖；保存成功即清除。
+const mdDrafts = new Map();
 
 // Storyboard facts live on the 创作台 node, but its tables render inside the
 // separate 剧本/分镜 card nodes. Every edit therefore has to reach the story
@@ -2411,7 +2418,7 @@ function shotTableHtml(n) {
   </table></div>
   ${materialGapSectionHtml(n, gaps)}
   <small class="shotNote">表格与 MD 双向同步：每镜一条「## 镜头 N」加时长 / 画幅 / 分辨率 / 模式 / 素材 / 参考 / 状态 / 产物 / 键。素材列写「类型·名称｜必需性｜用途｜顺序」，用「；」分隔多个。</small>
-  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md">${esc(shotSource(n) || "")}</textarea><small class="shotMdError" role="alert" hidden></small></details>
+  <details class="shotMd"><summary>MD 原文</summary><textarea aria-label="分镜 MD" rows="8" placeholder="## 镜头 1&#10;- 时长：5 秒&#10;- 模式：文生 / 单图&#10;&#10;英文提示词…" data-input="node-prop" data-node="${id}" data-prop="md">${esc(mdDrafts.get(id)?.text ?? shotSource(n) ?? "")}</textarea><small class="shotMdError" role="alert" ${mdDrafts.get(id)?.error ? "" : "hidden"}>${esc(mdDrafts.get(id)?.error || "")}</small></details>
   ${assetCardsHtml(n)}`;
 }
 
@@ -3756,8 +3763,11 @@ function draw() {
     for (const field of card.querySelectorAll('textarea[data-input="node-prop"]')) {
       if (!(field instanceof HTMLTextAreaElement)) continue;
       // 卡片可能是代持别人字段的 deskcard（如分镜卡里的「MD 原文」属于创作台），
-      // 回填时按 data-node 找回真正的属主，避免用卡片自己的空值清空输入框。
+      // 回填时按 data-node 找回真正的属主，只取创作台已保存的 md。
       const owner = (field.dataset.node && get(field.dataset.node)) || node;
+      // 正在编辑或有未保存草稿时不回填：重绘不能覆盖用户手里的正文与光标。
+      if (field === document.activeElement) continue;
+      if (field.dataset.prop === "md" && mdDrafts.has(owner.id)) continue;
       const value = owner[field.dataset.prop] ?? "";
       if (field.value !== value) field.value = value;
     }
@@ -7784,12 +7794,13 @@ document.addEventListener("input", (e) => {
       if (prop === "md") {
         // 解析不出的正文只算草稿：保留输入框内容与上一份有效分镜，不清空表格。
         if (!mdParses(target.value)) {
-          setShotMdError(
-            n.id,
-            "无法解析出镜头：正文需要「## 镜头 N」标题。表格仍是上一份有效分镜，草稿保留在输入框。",
-          );
+          const message =
+            "无法解析出镜头：正文需要「## 镜头 N」标题。表格仍是上一份有效分镜，草稿保留在输入框。";
+          mdDrafts.set(n.id, { text: target.value, error: message });
+          setShotMdError(n.id, message);
           return;
         }
+        mdDrafts.delete(n.id);
         setShotMdError(n.id, "");
       }
       n[prop] = target.value;

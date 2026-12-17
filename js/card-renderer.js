@@ -3,7 +3,26 @@
 export function createCardRenderer(container, observer) {
   let previous = new Map();
   return function render(nodes, htmlFor) {
+    // 正在编辑的 node-prop 输入框：整卡被替换后按 data-node/prop 在新卡片里找回，
+    // 连同焦点、光标与滚动位置一起还原，避免重绘打断用户正在写的正文。
     const editor = document.activeElement;
+    const snapshot =
+      (editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) &&
+      editor.dataset.input === "node-prop"
+        ? {
+            element: editor,
+            prop: editor.dataset.prop,
+            node: editor.dataset.node || "",
+            type: editor.type,
+            value: editor.value,
+            selectionStart: editor.selectionStart,
+            selectionEnd: editor.selectionEnd,
+            selectionDirection: editor.selectionDirection,
+            scrollTop: editor.scrollTop,
+            scrollLeft: editor.scrollLeft,
+            wasExpanded: Boolean(editor.closest("details")?.open),
+          }
+        : null;
     let restoreEditor;
     const next = new Map();
     const changed = [];
@@ -18,26 +37,6 @@ export function createCardRenderer(container, observer) {
         // whole-card replacement that an edited note or status causes.
         const body = old?.element?.querySelector(".workBody");
         if (body) scrolls.push([node, body.scrollTop, body.scrollLeft]);
-        // A first edit can change a summary ("已填"), replacing the whole card.
-        // Match the original node object, not just its ID across different boards.
-        if ((editor instanceof HTMLTextAreaElement || editor instanceof HTMLInputElement) &&
-            editor.dataset.input === "node-prop" && old?.element.contains(editor)) {
-          const { selectionStart, selectionEnd, selectionDirection, scrollTop, scrollLeft, value } = editor;
-          const wasExpanded = editor.closest("details")?.open;
-          restoreEditor = () => {
-            const fields = next.get(node).element.querySelectorAll('[data-input="node-prop"]');
-            const field = Array.from(fields).find(el => el.dataset.prop === editor.dataset.prop);
-            if (!field || field.type !== editor.type || field.value !== value) return;
-            const panel = field.closest("details");
-            if (wasExpanded && panel) panel.open = true;
-            if (!field.getClientRects().length) return;
-            field.focus({ preventScroll: true });
-            // Numeric inputs support focus but do not support selection ranges.
-            if (selectionStart !== null) field.setSelectionRange(selectionStart, selectionEnd, selectionDirection);
-            field.scrollTop = scrollTop;
-            field.scrollLeft = scrollLeft;
-          };
-        }
         changed.push(node);
         next.set(node, { html, element: null });
       }
@@ -72,6 +71,34 @@ export function createCardRenderer(container, observer) {
         }
         cursor = record.element.nextElementSibling;
       }
+    }
+    if (snapshot && !snapshot.element.isConnected) {
+      restoreEditor = () => {
+        let field = null;
+        for (const el of container.querySelectorAll('[data-input="node-prop"]')) {
+          if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement)) continue;
+          if (el.dataset.prop !== snapshot.prop || el.type !== snapshot.type) continue;
+          if (snapshot.node && el.dataset.node !== snapshot.node) continue;
+          field = el;
+          break;
+        }
+        if (!field || field.value !== snapshot.value) return;
+        // 输入框可能嵌在两层 details 里（详情 → MD 原文），只打开最近一层
+        // 仍会被外层裁掉，导致聚焦失败、编辑器丢焦点。
+        if (snapshot.wasExpanded) {
+          for (let panel = field.closest("details"); panel; panel = panel.parentElement?.closest("details") ?? null) {
+            panel.open = true;
+          }
+        }
+        if (!field.getClientRects().length) return;
+        field.focus({ preventScroll: true });
+        // Numeric inputs support focus but do not support selection ranges.
+        if (snapshot.selectionStart !== null) {
+          field.setSelectionRange(snapshot.selectionStart, snapshot.selectionEnd, snapshot.selectionDirection);
+        }
+        field.scrollTop = snapshot.scrollTop;
+        field.scrollLeft = snapshot.scrollLeft;
+      };
     }
     previous = next;
     // The caller re-applies node sizes after this render; restore then, once

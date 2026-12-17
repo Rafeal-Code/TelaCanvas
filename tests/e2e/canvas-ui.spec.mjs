@@ -1561,33 +1561,75 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await page.locator("#cards .deskShotTable").waitFor({ timeout: 5000 });
     const openMd = async () => {
       const card = page.locator("#cards .deskStoryboard").first();
-      await card.locator(".deskMore > summary").click();
-      await card.locator(".shotMd > summary").click();
+      if (!(await card.locator(".deskMore").evaluate((d) => d.open))) await card.locator(".deskMore > summary").click();
+      if (!(await card.locator(".shotMd").evaluate((d) => d.open))) await card.locator(".shotMd > summary").click();
       return card.locator('textarea[data-prop="md"]');
     };
+    const storyMd = () => page.evaluate(() => window.telaCanvas.getNode("story").md);
     const first = await openMd();
     const initial = await first.inputValue();
     ok(initial.length > 0, `首次打开 MD 原文非空（${initial.length} 字符）`);
-    eq(initial, await page.evaluate(() => window.telaCanvas.getNode("story").md), "首屏 MD 原文等于 node.md");
+    eq(initial, await storyMd(), "首屏 MD 原文 === story.md");
+    eq((initial.match(/## 镜头 \d/g) || []).length, 4, "正文包含四镜");
 
-    // 刷新后仍要回填：卡片所属 deskcard 没有 md，必须按 data-node 找回 story
+    // 本次改动：主表改第一镜提示词，写回 story.md
+    await page.locator('#cards .deskShotTable textarea[data-prop="prompt"]').first().fill("本次改动：月台雨更密。");
+    await page.waitForTimeout(300);
+    const changedMd = await storyMd();
+    ok(changedMd.includes("本次改动：月台雨更密。"), "本次改动写回 story.md");
+    eq(await (await openMd()).inputValue(), changedMd, "改动后 MD 原文 === story.md");
+
+    // 刷新再打开：仍是同一份完整正文
     await page.waitForTimeout(400);
     await page.reload({ waitUntil: "networkidle" });
     await page.waitForTimeout(600);
-    const refreshed = await openMd();
-    const afterRefresh = await refreshed.inputValue();
-    ok(afterRefresh.length > 0, `刷新后 MD 原文非空（${afterRefresh.length} 字符）`);
-    eq(afterRefresh, await page.evaluate(() => window.telaCanvas.getNode("story").md), "刷新后 MD 原文等于 node.md");
+    const afterReload = await openMd();
+    eq(await afterReload.inputValue(), await storyMd(), "刷新后 MD 原文 === story.md");
+    eq(await afterReload.inputValue(), changedMd, "刷新后仍是同一份完整正文");
+    ok((await afterReload.inputValue()).includes("本次改动：月台雨更密。"), "刷新后仍含本次改动");
 
-    // 展开/收起整卡会重绘节点，MD 原文同样不能丢
+    // 收起再展开（整卡重绘）：仍等于同一份正文
     await page.locator('#cards [data-action="desk-card-expand"][data-arg="storyboard"]').click();
     await page.waitForTimeout(200);
     await page.locator('#cards [data-action="desk-card-expand"][data-arg="storyboard"]').click();
     await page.waitForTimeout(300);
-    const redrawn = await openMd();
-    const afterRedraw = await redrawn.inputValue();
-    ok(afterRedraw.length > 0, `整卡重绘后 MD 原文非空（${afterRedraw.length} 字符）`);
-    eq(afterRedraw, await page.evaluate(() => window.telaCanvas.getNode("story").md), "整卡重绘后 MD 原文等于 node.md");
+    const afterToggle = await openMd();
+    eq(await afterToggle.inputValue(), changedMd, "收起再展开后仍是同一份完整正文");
+    eq(await afterToggle.inputValue(), await storyMd(), "重绘后 MD 原文 === story.md");
+
+    // 编辑中触发重绘：草稿、焦点与光标都不能丢，也不能写回 md
+    const draft = "正在编辑的草稿，还没有镜头标题。";
+    await afterToggle.click();
+    await afterToggle.fill(draft);
+    await afterToggle.evaluate((el) => el.setSelectionRange(3, 3));
+    await page.waitForTimeout(150);
+    eq(await page.evaluate(() => document.activeElement?.dataset?.prop), "md", "焦点在 MD 原文");
+    eq(await afterToggle.inputValue(), draft, "草稿先落到输入框");
+    await page.evaluate(() => window.telaCanvas.draw());
+    await page.waitForTimeout(300);
+    eq(await afterToggle.inputValue(), draft, "重绘后草稿仍在");
+    eq(await page.evaluate(() => document.activeElement?.dataset?.prop), "md", "重绘后焦点仍在 MD 原文");
+    eq(await afterToggle.evaluate((el) => el.selectionStart), 3, "重绘后光标位置保留");
+    eq(await storyMd(), changedMd, "草稿没有写回 story.md");
+
+    // 即使整卡被重建，草稿也要跟着回来
+    await page.locator('#cards [data-action="desk-card-expand"][data-arg="storyboard"]').click();
+    await page.waitForTimeout(200);
+    await page.locator('#cards [data-action="desk-card-expand"][data-arg="storyboard"]').click();
+    await page.waitForTimeout(300);
+    const afterDraftRedraw = await openMd();
+    eq(await afterDraftRedraw.inputValue(), draft, "整卡重建后草稿不丢");
+    eq(await page.locator("#cards .deskStoryboard .shotMdError").isVisible(), true, "草稿的解析提示一起保留");
+
+    // 改成有效正文后，草稿清除、提示消失、回填跟随 story.md
+    const valid = "## 镜头 1\n- 时长：5 秒\n- 画幅：9:16\n\n回到有效正文。";
+    await afterDraftRedraw.fill(valid);
+    await page.waitForTimeout(300);
+    eq(await storyMd(), valid, "有效正文写回 story.md");
+    eq(await page.locator("#cards .deskStoryboard .shotMdError").isVisible(), false, "有效正文清掉提示");
+    await page.evaluate(() => window.telaCanvas.draw());
+    await page.waitForTimeout(300);
+    eq(await openMd().then((box) => box.inputValue()), valid, "保存后重绘按 story.md 回填");
   }, {
     width: 1440,
     height: 900,
