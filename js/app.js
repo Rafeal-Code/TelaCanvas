@@ -3602,9 +3602,12 @@ function deskCardHead(story, type, dock, cardId = "") {
       ? `<button class="deskPlaceBtn" data-action="desk-place" data-node="${esc(cardId)}" data-arg="desk" title="卡片仍由创作台管理，收回后内容与连线不变">${icon("arrow-left-to-line")}收回创作台</button>`
       : `<button class="deskPlaceBtn" data-action="desk-place" data-node="${esc(cardId)}" data-arg="canvas" title="移到画布后仍是同一个节点，可随时收回">${icon("arrow-right-to-line")}移到画布</button>`
     : "";
+  const linkedNote = dock === "desk" && card && (card.links || []).length
+    ? `<span class="deskLinkedNote" title="连线在创作台内部，画布不重复绘制这条线；移到画布后按普通节点连线显示">已连台内卡片</span>`
+    : "";
   return `<div class="deskCardHead scriptCardHead">
     <span class="deskCardIcon">${icon(meta.icon)}</span><strong>${meta.label}</strong>
-    <span class="deskSource">${esc(deskSourceOf(story, type))}</span>
+    <span class="deskSource">${esc(deskSourceOf(story, type))}</span>${linkedNote}
     <span class="sp"></span>${actions}${placeBtn}<button class="deskNodeMenu" title="节点操作" aria-label="节点操作" data-action="node-actions" data-node="${esc(cardId)}">${icon("ellipsis")}</button>
   </div>`;
 }
@@ -3703,7 +3706,7 @@ function deskShotRowsHtml(story, shots = storyShots(story)) {
       const more = materials.length - 1;
       const allNames = materials.map((item) => `${item.role}·${item.name}`).join("、");
       const pills = first
-        ? `<span class="deskMatLine"><span class="deskMatPill" title="${esc(allNames)}">${esc(first.role)}·${esc(first.name)}</span>${more > 0 ? `<span class="deskMatMore" title="${esc(allNames)}" aria-label="另有 ${more} 项素材：${esc(allNames)}">+${more}</span>` : ""}</span>`
+        ? `<span class="deskMatLine"><span class="deskMatPill" title="${esc(allNames)}">${esc(first.role)}·${esc(first.name)}</span>${more > 0 ? `<button type="button" class="deskMatMore" data-action="desk-shot-materials" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" aria-haspopup="menu" aria-expanded="false" title="本镜全部素材：${esc(allNames)}" aria-label="查看本镜全部 ${materials.length} 项素材：${esc(allNames)}">+${more}</button>` : ""}</span>`
         : `<span class="deskMuted">—</span>`;
       const editingPrompt = shotPromptEditors.has(shotPromptKey(story.id, shot.key));
       const promptPlaceholder = "点击填写这一镜的提示词…";
@@ -4341,27 +4344,84 @@ function importDeskText(story) {
 }
 
 function clampDeskCardToView(card) {
-  const el = document.querySelector(`#cards [id="${card.id}"]`);
-  if (!el) return;
+  const cardEl = document.querySelector(`#cards [id="${card.id}"]`);
+  if (!cardEl) return "";
   const board = store.current;
   const z = Number(board.z) || 1;
-  const width = el.offsetWidth || card.width || 460;
-  const height = el.offsetHeight || card.height || 300;
+  const width = cardEl.offsetWidth || card.width || 460;
+  const height = cardEl.offsetHeight || card.height || 300;
   const side = 16;
   const top = 70;
   const bottom = 70;
   const scroller = $("#view");
   const sx = scroller?.scrollLeft || 0;
   const sy = scroller?.scrollTop || 0;
-  const left = (side + sx - board.x) / z;
-  const right = (innerWidth - side + sx - board.x) / z;
-  const topWorld = (top + sy - board.y) / z;
-  const bottomWorld = (innerHeight - bottom + sy - board.y) / z;
-  if (width <= right - left) card.x = Math.min(Math.max(card.x, left), right - width);
-  else card.x = left;
-  if (height <= bottomWorld - topWorld) card.y = Math.min(Math.max(card.y, topWorld), bottomWorld - height);
-  else card.y = (topWorld + bottomWorld) / 2 - height / 2;
+  const viewBox = () => ({
+    left: (side + sx - board.x) / z,
+    right: (innerWidth - side + sx - board.x) / z,
+    top: (top + sy - board.y) / z,
+    bottom: (innerHeight - bottom + sy - board.y) / z,
+  });
+  let v = viewBox();
+  const clampX = (x) =>
+    width <= v.right - v.left ? Math.min(Math.max(x, v.left), v.right - width) : v.left;
+  const clampY = (y) =>
+    height <= v.bottom - v.top
+      ? Math.min(Math.max(y, v.top), v.bottom - height)
+      : (v.top + v.bottom) / 2 - height / 2;
+
+  let x = clampX(card.x);
+  let y = clampY(card.y);
+  let landing = "";
+
+  // P1-05：移出后不能压在 owner 创作台上。台面是普通 story 节点，
+  // 用它的世界坐标 + 真实渲染高宽做避让；右侧/左侧/下方/上方依次尝试。
+  const owner = deskNodeOf(card);
+  const ownerEl = owner ? el(owner) : null;
+  const desk = owner && ownerEl
+    ? {
+        x: owner.x,
+        y: owner.y,
+        w: ownerEl.offsetWidth || owner.width || 1080,
+        h: ownerEl.offsetHeight || owner.height || 700,
+      }
+    : null;
+  const hitsDesk = (px, py) =>
+    Boolean(desk) &&
+    px < desk.x + desk.w && px + width > desk.x &&
+    py < desk.y + desk.h && py + height > desk.y;
+  const inView = (px, py) =>
+    px >= v.left - 0.5 && px + width <= v.right + 0.5 &&
+    py >= v.top - 0.5 && py + height <= v.bottom + 0.5;
+
+  if (desk && hitsDesk(x, y)) {
+    const gap = 24;
+    const spots = [
+      { key: "创作台右侧", x: desk.x + desk.w + gap, y },
+      { key: "创作台左侧", x: desk.x - width - gap, y },
+      { key: "创作台下方", x: clampX(desk.x), y: desk.y + desk.h + gap },
+      { key: "创作台上方", x: clampX(desk.x), y: desk.y - height - gap },
+    ];
+    const direct = spots.find((spot) => inView(spot.x, spot.y) && !hitsDesk(spot.x, spot.y));
+    const spot = direct || spots.find((item) => !hitsDesk(item.x, item.y)) || spots[0];
+    x = spot.x;
+    y = spot.y;
+    landing = direct ? spot.key : `${spot.key}（已平移画布，整卡与端口都在视口内）`;
+    if (!direct) {
+      // 视口内没有空位：把画布平移到落点，保证整卡完整可见且不盖台面。
+      if (x < v.left) board.x = side + sx - x * z;
+      else if (x + width > v.right) board.x = innerWidth - side + sx - (x + width) * z;
+      if (y < v.top) board.y = top + sy - y * z;
+      else if (y + height > v.bottom) board.y = innerHeight - bottom + sy - (y + height) * z;
+      v = viewBox();
+      x = clampX(x);
+      y = clampY(y);
+    }
+  }
+  card.x = x;
+  card.y = y;
   card.deskLast = { x: card.x, y: card.y };
+  return landing;
 }
 
 function deskPortsHtml(n) {
@@ -5858,10 +5918,20 @@ const recheckJob = (id) => jobs.recheckJob(id);
 const schemeMedia = matchMedia("(prefers-color-scheme: dark)");
 let lastPaint = null;
 
+// 外观页只有真的超出一屏时才给底部吸附栏留等高间距：默认字号整页放得下，
+// 不额外制造滚动；大字号/展开配色时滚到底，最后一行不会被吸附按钮盖住。
+function syncAppearancePad() {
+  const box = $("#appearance");
+  if (!(box instanceof HTMLElement)) return;
+  box.classList.remove("prefPad");
+  if (box.scrollHeight > box.clientHeight + 1) box.classList.add("prefPad");
+}
+
 function fontSize(size) {
   writePref("telaSize", size);
   rootUI.style.setProperty("--size", size + "px");
   if ($("#fontNum")) $("#fontNum").textContent = size + " px";
+  syncAppearancePad();
   requestAnimationFrame(lines);
 }
 
@@ -6194,12 +6264,16 @@ function preferences() {
   $("#paintEditor")?.addEventListener("toggle", (e) => {
     if (e.target.open) {
       paintPanel();
+      syncAppearancePad();
       e.target.scrollIntoView({ block: "start" });
+    } else {
+      syncAppearancePad();
     }
   });
   prefTab(0);
   glass.enhancePreferences(preferencesDialog);
   renderPaint();
+  syncAppearancePad();
   syncStudioActions();
   studioHintUnsub?.();
   studioHintUnsub = statusStore.subscribe(syncStudioActions);
@@ -8745,14 +8819,15 @@ document.addEventListener("click", (e) => {
         setDeskPlacement(card, "desk");
       }
       selected = card.id;
-      // 卡片移出后整卡夹到当前视口内；卡片高于视口时至少让左右端口所在的中线可见。
+      // 卡片移出后整卡夹到当前视口内；并避让 owner 创作台，不压住台面。
+      let landing = "";
       if (arg === "canvas") {
         draw();
-        clampDeskCardToView(card);
+        landing = clampDeskCardToView(card);
       }
       save();
       draw();
-      toast(arg === "canvas" ? "卡片已移到画布 · 仍由创作台管理" : "卡片已收回创作台 · 内容与位置记录保留");
+      toast(arg === "canvas" ? `卡片已移到画布${landing ? " · 落在" + landing : ""} · 仍由创作台管理` : "卡片已收回创作台 · 内容与位置记录保留");
       return;
     }
     case "desk-migrate": {
@@ -8920,6 +8995,21 @@ document.addEventListener("click", (e) => {
     case "desk-split": {
       const story = get(nodeId);
       if (story) return director.execute(story.id, "split");
+      return;
+    }
+    case "desk-shot-materials": {
+      const story = get(nodeId);
+      if (!story) return;
+      const shot = storyShots(story)[Number(idx)];
+      const materials = parseMaterials(formatMaterials(shot?.materials)).items;
+      openDeskMenu(btn, materials.length
+        ? materials.map((item) => ({
+            action: "desk-material-info",
+            label: `${item.role}·${item.name}`,
+            icon: "image",
+            disabled: true,
+          }))
+        : [{ action: "desk-material-info", label: "本镜还没有素材", icon: "image", disabled: true }]);
       return;
     }
     case "desk-split-shot": {
