@@ -580,8 +580,9 @@
 }
 .deskShotTable {
   width: 100%;
-  /* 1024/85% 下可见区约 675px：表格按容器收窄，状态列回到自然位置，不再压住素材与拆出。 */
-  min-width: 620px;
+  /* 16px 保持 660px 原始密度；字号变大时按 2.5px/px 放宽，最多 675px
+     （1024/85% 的可见宽），22px 下状态列回到自然位置且不溢出。 */
+  min-width: clamp(660px, calc(660px + (var(--size, 16px) - 16px) * 2.5), 675px);
   table-layout: fixed;
   border-collapse: collapse;
   font-size: var(--text-table);
@@ -2095,6 +2096,10 @@ body.deskLinking #cards article.wireTargetOk {
     min-height: var(--space-8);
     margin: 0 var(--space-2) var(--space-2) 0;
     background: var(--sheet);
+    /* footer 是滚动区之外的独立行：sticky 只贴合面板底边，不会盖住内容。 */
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
   }
 }
 #preferences .prefGroup:last-of-type {
