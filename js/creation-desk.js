@@ -61,7 +61,8 @@ export function markDeskCard(n, type) {
 }
 
 export const DESK_CARD_WIDTH = { script: 460, storyboard: 720, materials: 420 };
-const CARD_EST_HEIGHT = { script: 380, storyboard: 320, materials: 300 };
+// 估算值按卡片常见内容高度给，落位时优先用节点已测高度，避免上下重叠。
+const CARD_EST_HEIGHT = { script: 460, storyboard: 450, materials: 320 };
 const DESK_GAP = 56;
 
 /** 生成物节点固定落在创作台右侧；位置只在首次创建时计算。 */

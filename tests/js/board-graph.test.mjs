@@ -23,6 +23,7 @@ import {
   insertionPoint,
   normalizeLegacyUrl,
   normalizePromptTags,
+  NODE_NAMES,
   paintContrast,
   pictureIndex,
   reorderPicture,
@@ -421,6 +422,8 @@ test("computeNativeSize guards against NaN from malformed size, scale, or second
 });
 
 test("新建创作台只放一个可见创作台节点，不预置生成物", () => {
+  // 节点标题、选择器与右键菜单共用同一份命名表。
+  assert.equal(NODE_NAMES.story, "创作台");
   const board = createStudioBoard(() => "n1");
   assert.equal(board.title, "未命名创作台");
   assert.equal(board.nodes.length, 1);

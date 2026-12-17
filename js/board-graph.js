@@ -12,7 +12,7 @@ export const NODE_NAMES = {
   swap: "Tela 角色替换",
   upscale: "Tela 超分辨率",
   seedvr: "SeedVR2 · 视频超分",
-  story: "AI 创作",
+  story: "创作台",
   script: "剧本卡",
   deskcard: "创作台卡片",
   shotset: "分镜集合",

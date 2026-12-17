@@ -1785,6 +1785,9 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     const picker = page.locator("#nodePicker");
     await page.locator('[data-action="menu"]').click();
     await picker.locator('[data-action="picker-group"]').first().waitFor({ timeout: 5000 });
+    eq((await picker.locator('[data-action="insert-node"][data-arg="story"]').innerText()).trim(), "创作台", "创作台与新建节点同名");
+    eq(await picker.locator('[data-action="insert-node"][data-arg="story"]').count(), 1, "选择器保留创作台入口");
+    ok(!(await picker.innerText()).includes("AI 创作"), "旧名 AI 创作 已统一");
     eq(await picker.locator('[data-action="insert-node"][data-arg="video"]').count(), 0, "视频不再单列入口");
     eq(await picker.locator('[data-action="picker-group"][data-arg="video"]').count(), 1, "视频收进分组");
     await picker.locator('[data-action="picker-group"][data-arg="video"]').click();
