@@ -127,7 +127,6 @@ export function saveScriptDraft(n) {
   n.scriptDoc = doc;
   n.script = scriptDocToText(doc);
   n.scriptMode = "read";
-  n.deskSent = true;
   delete n.scriptDraft;
   delete n.scriptDraftDoc;
   return n;

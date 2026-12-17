@@ -126,9 +126,28 @@ test("剧本阅读/编辑/保存复用 story.script，取消不覆盖正文", ()
   saveScriptDraft(n);
   assert.equal(n.script, "新正文");
   assert.equal(n.scriptMode, "read");
-  assert.equal(n.deskSent, true);
+  assert.notEqual(n.deskSent, true, "手动保存剧本不冒充已发送 AI 对话");
   assert.equal(n.scriptDoc.scenes[0].blocks[0].content, "新正文", "结构化数据同步保存");
   assert.equal("scriptDraft" in n, false);
   assert.equal("scriptDraftDoc" in n, false);
   assert.equal(scriptText(n), "新正文");
+});
+
+test("手动保存剧本后仍只显示已手动创建的卡片，不连带弹出分镜/素材", () => {
+  const n = story();
+  markDeskCard(n, "script");
+  beginScriptEdit(n);
+  n.scriptDraftDoc.scenes[0].blocks.push({
+    type: "action",
+    content: "我自己写的正文",
+    lang: "",
+    speaker: "",
+    emotion: "",
+    note: "",
+  });
+  saveScriptDraft(n);
+  assert.deepEqual(deskVisibleCards(n), ["script"]);
+  const board = { nodes: [n] };
+  const nodes = syncDeskCardNodes(board, n, uid);
+  assert.deepEqual(nodes.map((item) => item.k), ["script"]);
 });
