@@ -345,8 +345,13 @@
   }
 }
 @media (min-width: 360px) and (max-width: 480px) {
-  #preferences .prefTabs { grid-template-columns: 0.7fr 1.15fr 1.15fr 1fr; }
-  #preferences .prefTabs button { font-size: var(--text-sm); }
+  /* 字号调到 22px 时「Tela Studio」会换行，把页签撑高导致弹窗框跳动；
+     给该页签多一点列宽并禁止换行，四个页签始终同一行。 */
+  #preferences .prefTabs { grid-template-columns: 0.62fr 1.15fr 1.32fr 1fr; }
+  #preferences .prefTabs button {
+    font-size: var(--text-sm);
+    white-space: nowrap;
+  }
 }
 @media (max-width: 480px) {
   #preferences .swatches.skins button {

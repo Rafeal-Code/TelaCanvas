@@ -269,7 +269,11 @@ export function syncDeskCardNodes(board, story, idGen) {
   // 创作台是普通画布节点：默认宽度要放得下三张卡；只升级一次，之后尊重用户调整的尺寸。
   if (!story.deskWidthOnce) {
     story.deskWidthOnce = true;
-    if (!story.width || story.width === 560) story.width = 1080;
+    if (!story.width || story.width === 560) {
+      // 窄窗口给画布留出边距：1024 宽时落在 720，与分镜表的最小宽度一致。
+      const viewport = Number(globalThis.innerWidth) || 0;
+      story.width = Math.min(1080, viewport ? Math.max(720, viewport - 304) : 1080);
+    }
   }
   return DESK_CARDS.filter((type) => deskCardVisible(story, type))
     .map((type) => ensureDeskCardNode(board, story, type, idGen))

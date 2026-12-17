@@ -29,5 +29,6 @@ studio_config.json
 .packages/
 .job-receipts.sqlite3*
 .canvas-backups/
+.attachments/**/*.zip
 output/playwright/
 output/win-verify/

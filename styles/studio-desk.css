@@ -1578,53 +1578,35 @@ aside.overview .ovGapBtn.ovBindBtn {
 }
 .deskShelfCards {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr);
+  /* 剧本与素材并排在上，分镜表整宽在下：表格至少要 660px 才不横向滚动。 */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   align-items: start;
   gap: 14px;
   min-width: 0;
 }
 .deskShelfCards > [data-desk-type="script"] {
   grid-column: 1;
+  grid-row: 1;
 }
 .deskShelfCards > [data-desk-type="storyboard"] {
-  grid-column: 2;
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+/* 常见窗口下分镜卡保持 800px：主表 660px 放得下，940px 的详情表仍可横向滚动；
+   超宽屏铺满节点，九列详情表无需滚动。 */
+@media (max-width: 1560px) {
+  .deskShelfCards > [data-desk-type="storyboard"] {
+    max-width: 800px;
+  }
 }
 .deskShelfCards > [data-desk-type="materials"] {
-  grid-column: 1 / -1;
-}
-/* 三张卡同时在台内时按线框布局：剧本通栏两行，分镜在右上，素材在右下。 */
-.deskShelfCards:has(> [data-desk-type="script"]):has(> [data-desk-type="storyboard"]):has(
-    > [data-desk-type="materials"]
-  ) {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1.55fr);
-}
-.deskShelfCards:has(> [data-desk-type="script"]):has(> [data-desk-type="storyboard"]):has(
-    > [data-desk-type="materials"]
-  )
-  > [data-desk-type="script"] {
-  grid-column: 1;
-  grid-row: 1 / span 2;
-  align-self: stretch;
-}
-.deskShelfCards:has(> [data-desk-type="script"]):has(> [data-desk-type="storyboard"]):has(
-    > [data-desk-type="materials"]
-  )
-  > [data-desk-type="storyboard"] {
   grid-column: 2;
   grid-row: 1;
 }
-.deskShelfCards:has(> [data-desk-type="script"]):has(> [data-desk-type="storyboard"]):has(
-    > [data-desk-type="materials"]
-  )
-  > [data-desk-type="materials"] {
-  grid-column: 2;
-  grid-row: 2;
-}
-/* 台面网格按卡片实际数量自动排行，不沿用节点时代写死的 1/2 行跨行。 */
+/* 卡片保持自身内容高度，不再写死跨行。 */
 .deskShelfCards > .scriptCard,
 .deskShelfCards > .deskStoryboard,
 .deskShelfCards > .deskAssetCard {
-  grid-row: auto;
   max-height: none;
 }
 .deskShelfCards > .deskCard {
@@ -1866,7 +1848,9 @@ body.deskLinking #cards article.wireTargetOk {
   top: auto;
   z-index: auto;
   height: 12px;
-  margin: -2px 4px 2px;
+  /* 负外边距把 12px 拖条放回卡片原有的内边距区域：标题下移量不变，
+     节点高度与加拖条前一致，模板里提示词与素材的间距不会缩水。 */
+  margin: -14px 4px 2px;
   pointer-events: auto;
 }
 #cards article > .dragBand::after {
@@ -1883,12 +1867,58 @@ body.deskLinking #cards article.wireTargetOk {
   padding: 0 0 var(--space-3);
   border-bottom: 1px solid var(--line);
 }
-/* #appearance 在宽屏是两列网格；三个分组必须整行排列。 */
-#preferences #appearance .prefGroup {
-  grid-column: 1 / -1;
+/* #appearance 在宽屏仍是两列网格：分组只做标题分行，组内的标签与控件
+   沿用原来的左右节奏，避免三段式整段堆叠把快捷操作挤出首屏。 */
+@media (min-width: 680px) {
+  #preferences #appearance:not([hidden]) {
+    gap: 6px var(--space-3);
+    align-content: start;
+  }
+  /* 窄窗仍用 16px 行距，宽屏收紧到 6px 才能把快捷操作留在首屏。 */
+  #preferences #appearance .swatches button {
+    padding-block: var(--space-1);
+  }
+  #preferences #appearance .swatches.skins i {
+    height: 36px;
+  }
+  #preferences #appearance #paintEditor {
+    padding-block: var(--space-1);
+  }
+  #preferences #appearance .prefGroup {
+    display: contents;
+  }
+  #preferences #appearance .prefGroupHead,
+  #preferences #appearance .prefGroup .prefOptions,
+  #preferences #appearance .prefGroup details {
+    grid-column: 1 / -1;
+  }
+  #preferences #appearance .prefGroupLabel,
+  #preferences #appearance .prefGroup .swatches {
+    align-self: center;
+    margin: 0;
+  }
+  #preferences #appearance .prefGroupLabel {
+    grid-column: 1;
+  }
+  #preferences #appearance .prefGroup .swatches {
+    grid-column: 2;
+  }
+  /* 快捷参数一行排开，避免两行把操作区推离首屏。 */
+  #preferences #appearance .prefGroup .prefOptions {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+    gap: var(--space-2) var(--space-3);
+  }
+  #preferences #appearance > hr {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  #preferences #appearance > button {
+    grid-column: auto;
+    justify-self: start;
+    margin: 0;
+  }
 }
-#preferences #appearance > hr,
-#preferences #appearance > button {
+#preferences #appearance > hr {
   grid-column: 1 / -1;
 }
 #preferences .prefGroup:last-of-type {

@@ -3608,7 +3608,9 @@ function deskCardHead(story, type, dock, cardId = "") {
 
 function deskCardSection(story, type, dock, cardId, className, body) {
   const idAttr = dock === "desk" && cardId ? ` id="${esc(cardId)}"` : "";
-  return `<section${idAttr} class="deskCard ${className}" data-desk-type="${esc(type)}" data-docked="${esc(dock)}">
+  // 台内卡沿用旧标记 data-docked="node"（画布卡仍是 canvas），外部选择器与回归用例依赖它。
+  const docked = dock === "desk" ? "node" : "canvas";
+  return `<section${idAttr} class="deskCard ${className}" data-desk-type="${esc(type)}" data-docked="${esc(docked)}">
     ${deskCardHead(story, type, dock, cardId)}
     ${body}
   </section>`;
