@@ -7,21 +7,17 @@ import {
   beginScriptEdit,
   cancelScriptEdit,
   deskCardNodeOf,
-  deskCardPlacement,
   deskCardVisible,
   deskStarted,
   deskVisibleCards,
-  detachDeskCard,
-  detachScriptCard,
-  dockDeskCard,
-  dockScriptCard,
+  ensureDeskCardNode,
   isDeskStory,
   markDeskCard,
-  overlapRatio,
   saveScriptDraft,
   scriptNodeOf,
   scriptStoryOf,
   scriptText,
+  syncDeskCardNodes,
 } from "../../js/creation-desk.js";
 
 let seq = 0;
@@ -32,6 +28,7 @@ const story = (over = {}) => ({
   k: "story",
   x: 40,
   y: 60,
+  width: 560,
   links: [],
   p: {},
   deskSkeleton: true,
@@ -52,9 +49,9 @@ test("空创作台只识别骨架卡，素材接口覆盖图像/视频/音频/�
   assert.equal(deskStarted(story({ script: "正文" })), true);
 });
 
-test("初始态没有卡片，生成/手动创建后三张卡各自出现", () => {
+test("初始态没有生成物节点，生成/手动创建后各自落成普通节点", () => {
   const empty = story();
-  assert.deepEqual(deskVisibleCards(empty), [], "初始态不出现任何卡片");
+  assert.deepEqual(deskVisibleCards(empty), [], "初始态不出现生成物");
   assert.equal(deskCardVisible(empty, "script"), false);
   assert.equal(deskCardVisible(empty, "storyboard"), false);
   assert.equal(deskCardVisible(empty, "materials"), false);
@@ -67,30 +64,48 @@ test("初始态没有卡片，生成/手动创建后三张卡各自出现", () =
   markDeskCard(manual, "storyboard");
   markDeskCard(manual, "materials");
   assert.deepEqual(deskVisibleCards(manual), ["script", "storyboard", "materials"]);
-  assert.equal(deskCardPlacement(manual, "storyboard"), "desk");
 });
 
-test("素材卡与分镜卡拖到画布后复用同一张卡，收回删除画布节点", () => {
-  const n = story({ deskSent: true, md: "", assets: [] });
+test("生成物节点落在创作台右侧，类型宽度正确且自动接线", () => {
+  const n = story();
   const board = { nodes: [n] };
-  const card = detachDeskCard(board, n, "storyboard", 300, 220, uid);
-  assert.equal(card.k, "deskcard");
-  assert.equal(card.deskCard, "storyboard");
-  assert.equal(card.owner, n.id);
-  assert.equal(deskCardPlacement(n, "storyboard"), "canvas");
-  const again = detachDeskCard(board, n, "storyboard", 520, 320, uid);
-  assert.equal(again, card, "同一类卡片只有一张画布卡");
-  assert.equal(board.nodes.filter((node) => node.k === "deskcard").length, 1);
-  assert.equal(again.x, 520);
+  markDeskCard(n, "script");
+  const script = ensureDeskCardNode(board, n, "script", uid);
+  assert.equal(script.k, "script");
+  assert.equal(script.owner, n.id);
+  assert.equal(script.width, 460);
+  assert.ok(script.x > n.x + n.width, "剧本节点在创作台右侧");
+  assert.deepEqual(script.links, [n.id], "创作台 → 剧本");
 
-  const materials = detachDeskCard(board, n, "materials", 600, 360, uid);
+  markDeskCard(n, "storyboard");
+  const boardNode = ensureDeskCardNode(board, n, "storyboard", uid);
+  assert.equal(boardNode.k, "deskcard");
+  assert.equal(boardNode.deskCard, "storyboard");
+  assert.equal(boardNode.width, 720);
+  assert.deepEqual(boardNode.links, [script.id], "剧本 → 分镜");
+  assert.ok(boardNode.y >= script.y + 380, "分镜与剧本自动错开");
+
+  markDeskCard(n, "materials");
+  const materials = ensureDeskCardNode(board, n, "materials", uid);
   assert.equal(materials.deskCard, "materials");
-  assert.equal(deskCardNodeOf(board.nodes, n.id, "materials"), materials);
+  assert.equal(materials.width, 420);
+  assert.deepEqual(materials.links, [], "素材节点不强制连线");
 
-  dockDeskCard(board, n, "storyboard");
-  assert.equal(deskCardPlacement(n, "storyboard"), "desk");
+  const again = ensureDeskCardNode(board, n, "script", uid);
+  assert.equal(again, script, "同类生成物只有一个节点");
+  assert.equal(board.nodes.filter((node) => node.k === "script").length, 1);
+});
+
+test("syncDeskCardNodes 只补可见卡片，并给旧创作台补宽度", () => {
+  const n = story({ width: 0 });
+  const board = { nodes: [n] };
+  markDeskCard(n, "script");
+  const nodes = syncDeskCardNodes(board, n, uid);
+  assert.equal(n.width, 560, "旧创作台节点补默认宽度");
+  assert.equal(nodes.length, 1);
+  assert.equal(nodes[0], scriptNodeOf(board.nodes, n.id));
   assert.equal(deskCardNodeOf(board.nodes, n.id, "storyboard"), null);
-  assert.equal(deskCardNodeOf(board.nodes, n.id, "materials"), materials, "其他卡片不受影响");
+  assert.equal(scriptStoryOf(board.nodes, nodes[0]), n);
 });
 
 test("剧本阅读/编辑/保存复用 story.script，取消不覆盖正文", () => {
@@ -116,36 +131,4 @@ test("剧本阅读/编辑/保存复用 story.script，取消不覆盖正文", ()
   assert.equal("scriptDraft" in n, false);
   assert.equal("scriptDraftDoc" in n, false);
   assert.equal(scriptText(n), "新正文");
-});
-
-test("剧本卡拖到画布归属不变，重复拖出复用同一张卡，收回移除节点", () => {
-  const n = story({ script: "正文" });
-  const board = { nodes: [n] };
-  const first = detachScriptCard(board, n, 300, 220, uid);
-  assert.equal(first.k, "script");
-  assert.equal(first.owner, n.id, "归属仍是创作台");
-  assert.equal(first.createdBy, "desk");
-  assert.equal(first.width, 460, "画布剧本卡给足卡头宽度");
-  assert.equal(n.scriptPos, "canvas");
-  assert.equal(scriptNodeOf(board.nodes, n.id), first);
-  assert.equal(scriptStoryOf(board.nodes, first), n);
-
-  const again = detachScriptCard(board, n, 520, 320, uid);
-  assert.equal(again, first, "同一创作台只有一张剧本卡");
-  assert.equal(board.nodes.filter((node) => node.k === "script").length, 1);
-  assert.equal(again.x, 520);
-  assert.equal(again.y, 320);
-
-  dockScriptCard(board, n);
-  assert.equal(n.scriptPos, "desk");
-  assert.equal(board.nodes.filter((node) => node.k === "script").length, 0);
-  assert.equal(scriptNodeOf(board.nodes, n.id), null);
-});
-
-test("收回判定使用重叠面积比例", () => {
-  const card = { left: 100, top: 100, width: 200, height: 100 };
-  assert.equal(overlapRatio(card, { left: 100, top: 100, width: 200, height: 100 }), 1);
-  assert.equal(overlapRatio(card, { left: 300, top: 100, width: 200, height: 100 }), 0);
-  assert.ok(overlapRatio(card, { left: 120, top: 120, width: 200, height: 100 }) > 0.35);
-  assert.equal(overlapRatio(null, card), 0);
 });

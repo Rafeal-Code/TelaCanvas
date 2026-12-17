@@ -420,7 +420,7 @@ test("computeNativeSize guards against NaN from malformed size, scale, or second
   assert.match(out, /1920 × 1088/);
 });
 
-test("新建创作台只有隐藏宿主，不预置普通节点或卡片", () => {
+test("新建创作台只放一个可见创作台节点，不预置生成物", () => {
   const board = createStudioBoard(() => "n1");
   assert.equal(board.title, "未命名创作台");
   assert.equal(board.nodes.length, 1);
@@ -428,7 +428,7 @@ test("新建创作台只有隐藏宿主，不预置普通节点或卡片", () =>
   assert.equal(host.k, "story");
   assert.equal(host.deskSkeleton, true);
   assert.equal(host.deskSent, false);
-  assert.equal(host.scriptPos, "desk");
+  assert.equal(host.width, 560);
   assert.equal(board.storyStrict, true);
   assert.equal(createBoard("studio").nodes[0].deskSkeleton, true);
 });

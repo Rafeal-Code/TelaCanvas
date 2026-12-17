@@ -205,16 +205,16 @@ export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
   };
 }
 
-// A studio workspace starts with one hidden story host and no visible cards:
-// the desk overlay owns the initial composer, material dock and card shelf.
+// A studio workspace starts with one creation-desk node: its body holds the
+// composer and material dock, and generated artifacts become normal nodes.
 export function createStudioBoard(idGen = defaultUid) {
   const host = createNode("story", 40, 96, [], idGen);
   Object.assign(host, {
     deskSkeleton: true,
     deskInput: "",
     deskSent: false,
-    scriptPos: "desk",
-    note: "创作台宿主 · 台面卡片都写回这里",
+    width: 560,
+    note: "创作台 · 生成物落在右侧",
   });
   return {
     title: "未命名创作台",
