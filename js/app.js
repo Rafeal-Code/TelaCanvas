@@ -3602,9 +3602,26 @@ function deskCardHead(story, type, dock, cardId = "") {
       ? `<button class="deskPlaceBtn" data-action="desk-place" data-node="${esc(cardId)}" data-arg="desk" title="卡片仍由创作台管理，收回后内容与连线不变">${icon("arrow-left-to-line")}收回创作台</button>`
       : `<button class="deskPlaceBtn" data-action="desk-place" data-node="${esc(cardId)}" data-arg="canvas" title="移到画布后仍是同一个节点，可随时收回">${icon("arrow-right-to-line")}移到画布</button>`
     : "";
-  const linkedNote = dock === "desk" && card && (card.links || []).length
-    ? `<span class="deskLinkedNote" title="连线在创作台内部，画布不重复绘制这条线；移到画布后按普通节点连线显示">已连台内卡片</span>`
-    : "";
+  // 台内卡与画布卡各给一条与真实连线状态一致的说明：
+  // 两张都收在台内时不画线；只移出下游时上游仍在台内，也不画线；两张都在画布才画普通连线。
+  const links = card ? card.links || [] : [];
+  const linkInsideDesk = links.some((id) => {
+    if (card && id === card.owner) return true;
+    const up = get(id);
+    return Boolean(up && isDeskCardNode(up) && deskPlacementOf(up) === "desk");
+  });
+  const upstreamInDesk = dock === "canvas" && card
+    ? links.some((id) => {
+        const up = get(id);
+        return Boolean(up && isDeskCardNode(up) && deskPlacementOf(up) === "desk");
+      })
+    : false;
+  const linkedNote =
+    dock === "desk" && card && linkInsideDesk
+      ? `<span class="deskLinkedNote" title="连线在创作台内部，画布不重复绘制；本卡与上游都移到画布后按普通节点显示连线">已连台内卡片</span>`
+      : upstreamInDesk
+        ? `<span class="deskLinkedNote" title="上游卡还在创作台内，画布不绘制这段连线；把上游卡也移到画布后会恢复普通连线">上游在创作台内</span>`
+        : "";
   return `<div class="deskCardHead scriptCardHead">
     <span class="deskCardIcon">${icon(meta.icon)}</span><strong>${meta.label}</strong>
     <span class="deskSource">${esc(deskSourceOf(story, type))}</span>${linkedNote}
@@ -4370,12 +4387,8 @@ function clampDeskCardToView(card) {
       ? Math.min(Math.max(y, v.top), v.bottom - height)
       : (v.top + v.bottom) / 2 - height / 2;
 
-  let x = clampX(card.x);
-  let y = clampY(card.y);
-  let landing = "";
-
-  // P1-05：移出后不能压在 owner 创作台上。台面是普通 story 节点，
-  // 用它的世界坐标 + 真实渲染高宽做避让；右侧/左侧/下方/上方依次尝试。
+  // 占用区：owner 创作台 + 画布上其他节点（含已经移出的台内卡）。
+  // 连续移出多张卡时必须互不重叠，连线才不会被后放的卡盖住。
   const owner = deskNodeOf(card);
   const ownerEl = owner ? el(owner) : null;
   const desk = owner && ownerEl
@@ -4386,38 +4399,105 @@ function clampDeskCardToView(card) {
         h: ownerEl.offsetHeight || owner.height || 700,
       }
     : null;
-  const hitsDesk = (px, py) =>
-    Boolean(desk) &&
-    px < desk.x + desk.w && px + width > desk.x &&
-    py < desk.y + desk.h && py + height > desk.y;
+  const solid = store.current.nodes
+    .filter((node) => node.id !== card.id && node.id !== owner?.id)
+    .filter((node) => !(isDeskCardNode(node) && deskPlacementOf(node) === "desk"))
+    .map((node) => {
+      const box = el(node);
+      if (!box) return null;
+      return {
+        x: node.x,
+        y: node.y,
+        w: box.offsetWidth || node.width || 320,
+        h: box.offsetHeight || node.height || 200,
+      };
+    })
+    .filter(Boolean);
+  const hits = (rect, px, py) =>
+    px < rect.x + rect.w && px + width > rect.x && py < rect.y + rect.h && py + height > rect.y;
+  const clear = (px, py) =>
+    !(desk && hits(desk, px, py)) && !solid.some((rect) => hits(rect, px, py));
   const inView = (px, py) =>
     px >= v.left - 0.5 && px + width <= v.right + 0.5 &&
     py >= v.top - 0.5 && py + height <= v.bottom + 0.5;
 
-  if (desk && hitsDesk(x, y)) {
+  const keep = { key: "", x: clampX(card.x), y: clampY(card.y) };
+  let spot = null;
+  if (clear(keep.x, keep.y)) spot = keep;
+  if (!spot) {
     const gap = 24;
-    const spots = [
-      { key: "创作台右侧", x: desk.x + desk.w + gap, y },
-      { key: "创作台左侧", x: desk.x - width - gap, y },
-      { key: "创作台下方", x: clampX(desk.x), y: desk.y + desk.h + gap },
-      { key: "创作台上方", x: clampX(desk.x), y: desk.y - height - gap },
-    ];
-    const direct = spots.find((spot) => inView(spot.x, spot.y) && !hitsDesk(spot.x, spot.y));
-    const spot = direct || spots.find((item) => !hitsDesk(item.x, item.y)) || spots[0];
-    x = spot.x;
-    y = spot.y;
-    landing = direct ? spot.key : `${spot.key}（已平移画布，整卡与端口都在视口内）`;
-    if (!direct) {
-      // 视口内没有空位：把画布平移到落点，保证整卡完整可见且不盖台面。
-      if (x < v.left) board.x = side + sx - x * z;
-      else if (x + width > v.right) board.x = innerWidth - side + sx - (x + width) * z;
-      if (y < v.top) board.y = top + sy - y * z;
-      else if (y + height > v.bottom) board.y = innerHeight - bottom + sy - (y + height) * z;
-      v = viewBox();
-      x = clampX(x);
-      y = clampY(y);
+    const step = 24;
+    const spots = [];
+    if (desk) {
+      // 台面左右两列从上往下扫空槽；台面上下两行从左往右扫，先找整卡在视口内的。
+      const start = Math.max(v.top, desk.y);
+      const end = Math.max(start, v.bottom - height);
+      for (const column of [
+        { key: "创作台右侧", x: desk.x + desk.w + gap },
+        { key: "创作台左侧", x: desk.x - width - gap },
+      ]) {
+        for (let y = start; y <= end + 0.5; y += step) spots.push({ key: column.key, x: column.x, y });
+      }
+      for (let x = Math.max(v.left, desk.x); x + width <= v.right + 0.5; x += step) {
+        spots.push({ key: "创作台下方", x, y: desk.y + desk.h + gap });
+        spots.push({ key: "创作台上方", x, y: desk.y - height - gap });
+      }
     }
+    spot =
+      spots.find((item) => inView(item.x, item.y) && clear(item.x, item.y)) ||
+      spots.find((item) => clear(item.x, item.y)) ||
+      null;
   }
+  let landing = "";
+  if (!spot) {
+    // 台面周围没有空位：顺着台面右列/下方继续排，再用平移把新卡与已移出的卡一起带进视口。
+    const fallback = [
+      { key: "创作台右侧", x: desk ? desk.x + desk.w + 24 : v.left, y: Math.max(v.top, desk?.y ?? v.top) },
+      { key: "创作台下方", x: desk ? clampX(desk.x) : v.left, y: desk ? desk.y + desk.h + 24 : v.top },
+      { key: "", x: keep.x, y: keep.y },
+    ];
+    spot = fallback.find((item) => clear(item.x, item.y)) || { key: "", x: v.left, y: v.top };
+    landing = spot.key ? `${spot.key}（已平移画布）` : "已平移画布";
+  } else if (spot.key) {
+    landing = spot.key;
+  }
+
+  // 平移时把这张卡和已经移出的同台卡片一起框进视口，避免后放的卡把先放的卡挤出屏幕。
+  const moved = store.current.nodes
+    .filter((node) => node.id !== card.id && isDeskCardNode(node) && deskPlacementOf(node) === "canvas" && node.owner === card.owner)
+    .map((node) => {
+      const box = el(node);
+      return box
+        ? { x: node.x, y: node.y, w: box.offsetWidth || node.width || 320, h: box.offsetHeight || node.height || 200 }
+        : null;
+    })
+    .filter(Boolean);
+  const group = [...moved, { x: spot.x, y: spot.y, w: width, h: height }];
+  const groupBox = {
+    x: Math.min(...group.map((item) => item.x)),
+    y: Math.min(...group.map((item) => item.y)),
+    w: 0,
+    h: 0,
+  };
+  groupBox.w = Math.max(...group.map((item) => item.x + item.w)) - groupBox.x;
+  groupBox.h = Math.max(...group.map((item) => item.y + item.h)) - groupBox.y;
+  const fitBox = (box, lead) => {
+    if (lead.x + lead.w > v.right || lead.x < v.left || box.w > v.right - v.left) {
+      if (lead.x < v.left) board.x = side + sx - lead.x * z;
+      else if (lead.x + lead.w > v.right) board.x = innerWidth - side + sx - (lead.x + lead.w) * z;
+    }
+    if (lead.y + lead.h > v.bottom || lead.y < v.top || box.h > v.bottom - v.top) {
+      if (lead.y < v.top) board.y = top + sy - lead.y * z;
+      else if (lead.y + lead.h > v.bottom) board.y = innerHeight - bottom + sy - (lead.y + lead.h) * z;
+    }
+  };
+  const viewW = v.right - v.left;
+  const viewH = v.bottom - v.top;
+  const groupFits = groupBox.w <= viewW && groupBox.h <= viewH;
+  fitBox(groupBox, groupFits ? groupBox : { x: spot.x, y: spot.y, w: width, h: height });
+  v = viewBox();
+  const x = clampX(spot.x);
+  const y = clampY(spot.y);
   card.x = x;
   card.y = y;
   card.deskLast = { x: card.x, y: card.y };
@@ -4435,11 +4515,22 @@ function deskPortsHtml(n) {
   const outgoing = store.current.nodes.some(
     (item) => item.id !== n.id && (item.links || []).includes(n.id),
   );
-  const port = (side, linked) =>
-    `<div class="${deskPortClass({ side, linked })}" data-port-side="${side}" title="${
-      side === "in" ? "输入端口 · 接入上游" : "输出端口 · 拖到下游客片"
-    }${linked ? " · 已接入" : ""}"></div>`;
-  return `${port("in", (n.links || []).some((id) => known.has(id)))}${port("out", outgoing)}`;
+  const linkedIn = (n.links || []).some((id) => known.has(id));
+  // 上游还在台内时画布不画线，端口提示要说明原因，与卡头徽标保持一致。
+  const upstreamInDesk = (n.links || []).some((id) => {
+    const up = get(id);
+    return up && isDeskCardNode(up) && deskPlacementOf(up) === "desk";
+  });
+  const port = (side, linked) => {
+    const title =
+      side === "in"
+        ? upstreamInDesk
+          ? "输入端口 · 上游在创作台内，移出上游后显示连线"
+          : `输入端口 · ${linked ? "已接入" : "接入上游"}`
+        : `输出端口 · 拖到下游客片${linked ? " · 已接入" : ""}`;
+    return `<div class="${deskPortClass({ side, linked })}" data-port-side="${side}" title="${title}"></div>`;
+  };
+  return `${port("in", linkedIn)}${port("out", outgoing)}`;
 }
 
 function workCardHtml(n, band, grip) {
@@ -5918,20 +6009,11 @@ const recheckJob = (id) => jobs.recheckJob(id);
 const schemeMedia = matchMedia("(prefers-color-scheme: dark)");
 let lastPaint = null;
 
-// 外观页只有真的超出一屏时才给底部吸附栏留等高间距：默认字号整页放得下，
-// 不额外制造滚动；大字号/展开配色时滚到底，最后一行不会被吸附按钮盖住。
-function syncAppearancePad() {
-  const box = $("#appearance");
-  if (!(box instanceof HTMLElement)) return;
-  box.classList.remove("prefPad");
-  if (box.scrollHeight > box.clientHeight + 1) box.classList.add("prefPad");
-}
-
+// 外观页的内容在 .prefScroll 内独立滚动，底部操作是独立 footer 行，不覆盖任何控件。
 function fontSize(size) {
   writePref("telaSize", size);
   rootUI.style.setProperty("--size", size + "px");
   if ($("#fontNum")) $("#fontNum").textContent = size + " px";
-  syncAppearancePad();
   requestAnimationFrame(lines);
 }
 
@@ -6199,6 +6281,7 @@ function preferences() {
       .map((label, i) => `<button role="tab" id="settingsTab${i}" data-action="pref-tab" data-arg="${i}">${label}</button>`)
       .join("")}</div>
     <section id="appearance">
+    <div class="prefScroll">
     <div class="prefGroup" data-pref-group="theme" aria-labelledby="prefThemeHead">
       <div class="prefGroupHead" id="prefThemeHead"><b>主题与明暗</b><small>明暗模式与主题卡；苹果蔚蓝是默认强调色</small></div>
       <div class="prefOptions"><div><label for="scheme">明暗模式</label><select id="scheme" data-glass-field data-change="set-theme">${optionsHtml({ system: "跟随系统", light: "白天", dark: "黑夜" }, readPref("themeChoice") || "system")}</select></div></div>
@@ -6235,6 +6318,7 @@ function preferences() {
       </div>
       <details id="paintEditor"><summary>自定义配色与动效 <small id="paintLabel"></small></summary><div id="paintContent"></div></details>
     </div>
+    </div>
     <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
     <section hidden id="provider"></section>
     <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.5.0。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
@@ -6264,16 +6348,12 @@ function preferences() {
   $("#paintEditor")?.addEventListener("toggle", (e) => {
     if (e.target.open) {
       paintPanel();
-      syncAppearancePad();
       e.target.scrollIntoView({ block: "start" });
-    } else {
-      syncAppearancePad();
     }
   });
   prefTab(0);
   glass.enhancePreferences(preferencesDialog);
   renderPaint();
-  syncAppearancePad();
   syncStudioActions();
   studioHintUnsub?.();
   studioHintUnsub = statusStore.subscribe(syncStudioActions);

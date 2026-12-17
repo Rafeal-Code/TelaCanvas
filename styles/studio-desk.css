@@ -1988,6 +1988,33 @@ body.deskLinking #cards article.wireTargetOk {
 }
 
 /* ---------- 全局设置 · 外观三段式 ---------- */
+/* 外观页 = 独立滚动的内容区 + 独立 footer 行。footer 不吸附、不覆盖内容，
+   任意滚动位置下「液态玻璃」「自定义配色与动效」等控件都能点到。 */
+#preferences #appearance:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto auto auto;
+  align-content: stretch;
+  gap: var(--space-2) 0;
+  overflow: hidden;
+}
+#preferences #appearance > .prefScroll {
+  grid-column: 1 / -1;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  padding-bottom: var(--space-2);
+}
+#preferences #appearance > hr {
+  grid-column: 1 / -1;
+  margin: 0;
+}
+#preferences #appearance > button {
+  justify-self: start;
+  margin: 0;
+  white-space: nowrap;
+}
 #preferences .prefGroup {
   display: flex;
   flex-direction: column;
@@ -1999,9 +2026,20 @@ body.deskLinking #cards article.wireTargetOk {
 /* #appearance 在宽屏仍是两列网格：分组只做标题分行，组内的标签与控件
    沿用原来的左右节奏，避免三段式整段堆叠把快捷操作挤出首屏。 */
 @media (min-width: 680px) {
+  /* 宽屏：内容区两列网格、底部两枚操作并排；两段都不覆盖对方。 */
   #preferences #appearance:not([hidden]) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-rows: minmax(0, 1fr) auto auto;
+    gap: var(--space-2) 0;
+    align-content: stretch;
+    align-items: stretch;
+  }
+  #preferences #appearance > .prefScroll {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
     gap: 4px var(--space-3);
     align-content: start;
+    align-items: center;
   }
   /* 窄窗仍用 16px 行距，宽屏收紧到 6px 才能把快捷操作留在首屏。 */
   #preferences #appearance .swatches button {
@@ -2051,25 +2089,12 @@ body.deskLinking #cards article.wireTargetOk {
   }
   #preferences #appearance > hr {
     grid-column: 1 / -1;
-    margin: 0;
-  }
-  /* 快捷操作吸底。只有内容真的超出一屏时才在底部留出与吸附栏等高的间距：
-     默认字号仍能整页放下（不出现多余滚动），大字号滚到底时最后一行也能点。 */
-  #preferences #appearance {
-    --prefStickyH: 44px;
-  }
-  #preferences #appearance.prefPad {
-    padding-bottom: var(--prefStickyH);
+    margin: var(--space-3) 0 0;
   }
   #preferences #appearance > button {
-    position: sticky;
-    bottom: 0;
-    z-index: 4;
-    justify-self: start;
-    min-height: var(--prefStickyH);
-    margin: 0;
+    min-height: var(--space-8);
+    margin: 0 var(--space-2) var(--space-2) 0;
     background: var(--sheet);
-    box-shadow: 0 -8px 12px -10px #11182766;
   }
 }
 #preferences .prefGroup:last-of-type {
