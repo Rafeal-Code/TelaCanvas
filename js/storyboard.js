@@ -427,3 +427,46 @@ export function applyShotMaterial(shots = [], index, card = {}) {
   );
   return { shots: next, shot: next[at], changed: true, reason: "" };
 }
+
+/**
+ * 只改目标镜的「素材」一行，其余镜头的原文一个字节都不动。
+ * 整份 serializeStoryboard 会把重复素材补上 ｜1/｜2 后缀，确认一颗镜头时
+ * 不应因此改写其他镜头；这里按标题定位块，只在该块内追加素材。
+ */
+export function applyShotMaterialMarkdown(source = "", index = 0, card = {}) {
+  const md = String(source ?? "");
+  const at = Number(index);
+  const name = String(card?.name || "").trim();
+  if (!Number.isInteger(at) || !name) return { md, changed: false, reason: "empty" };
+  let parts = [...md.matchAll(SHOT_HEADING_MARKDOWN)];
+  if (!parts.length) parts = [...md.matchAll(SHOT_HEADING_BARE)];
+  const head = parts[at];
+  if (!head) return { md, changed: false, reason: "missing" };
+  const start = head.index + head[0].length;
+  const end = parts[at + 1]?.index ?? md.length;
+  let block = md.slice(start, end);
+  const line = /^[ \t]*[-*][ \t]*素材[ \t]*[:：][ \t]*(.*)$/m;
+  const found = block.match(line);
+  const items = found ? parseMaterials(found[1]).items : [];
+  if (items.some((item) => String(item.name || "").trim() === name)) {
+    return { md, changed: false, reason: "duplicate" };
+  }
+  items.push({
+    role: card.role || "道具",
+    name,
+    requirement: normalizeRequirement(card.requirement || "必需"),
+    usage: "参考",
+  });
+  const value = formatMaterials(items);
+  if (found) {
+    const valueStart = found.index + found[0].length - found[1].length;
+    block = block.slice(0, valueStart) + value + block.slice(found.index + found[0].length);
+  } else {
+    const splitAt = block.indexOf("\n\n");
+    block =
+      splitAt === -1
+        ? `${block.replace(/\s*$/, "")}\n- 素材：${value}\n`
+        : `${block.slice(0, splitAt)}\n- 素材：${value}${block.slice(splitAt)}`;
+  }
+  return { md: md.slice(0, start) + block + md.slice(end), changed: true, reason: "" };
+}

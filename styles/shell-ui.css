@@ -72,6 +72,18 @@
     width: max-content;
     height: auto;
   }
+  /* 悬浮工具栏只让按钮本身接收指针：工具栏置顶/置底时，拖动条从空隙按下仍能拖动。 */
+  & .canvasTools,
+  & .canvasTools :is(nav, footer) {
+    pointer-events: none;
+  }
+  & .canvasTools :is(nav, footer) > :is(button, a, input, select, label, summary) {
+    pointer-events: auto;
+  }
+  /* 工具栏内的弹出层是真实交互区域，不能被“拖动条优先”的穿透规则关掉。 */
+  & .canvasTools #positions {
+    pointer-events: auto;
+  }
   & .canvasTools nav {
     padding: var(--dock-pad);
     gap: var(--space-1);

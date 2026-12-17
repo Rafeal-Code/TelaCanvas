@@ -411,7 +411,9 @@ article textarea {
   resize: none;
 }
 ::placeholder {
-  color: #a2a2a2;
+  /* 空台唯一提示就是占位符：按对背景至少 4.5:1 取色，不再用 #a2a2a2。 */
+  color: light-dark(#666b73, #a8adb6);
+  opacity: 1;
 }
 article select {
   font-weight: 500;
@@ -2584,6 +2586,12 @@ body:has(> #batchStatus) #hint {
   --text-md: max(14px, calc(var(--size, 16px) - 2px));
   --text-lg: var(--size, 16px);
   --text-xl: calc(var(--size, 16px) + 4px);
+  /* 表格与次级控件：16px 时保持原密度，22px 时正文 19px、表头 16px、动作 14px。 */
+  --text-table: max(13px, calc(var(--size, 16px) - 3px));
+  --text-th: max(12px, calc(var(--size, 16px) - 6px));
+  --text-card-title: max(15px, calc(var(--size, 16px) - 3px));
+  --text-action: max(12px, calc(var(--size, 16px) - 8px));
+  --text-2xs: max(11px, calc(var(--size, 16px) - 9px));
   --duration-fast: 120ms;
   --duration-normal: 180ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);

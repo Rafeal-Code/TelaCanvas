@@ -190,6 +190,7 @@ import {
   SHOT_STATUS,
   appendShot,
   applyShotMaterial,
+  applyShotMaterialMarkdown,
   linkShotNodes,
   normalizeShotResolution,
   parseStoryboard,
@@ -3698,8 +3699,11 @@ function deskShotRowsHtml(story, shots = storyShots(story)) {
   const rows = shots
     .map((shot, index) => {
       const materials = parseMaterials(formatMaterials(shot.materials)).items;
-      const pills = materials.length
-        ? materials.map((item) => `<span class="deskMatPill">${esc(item.role)}·${esc(item.name)}</span>`).join("")
+      const first = materials[0];
+      const more = materials.length - 1;
+      const allNames = materials.map((item) => `${item.role}·${item.name}`).join("、");
+      const pills = first
+        ? `<span class="deskMatLine"><span class="deskMatPill" title="${esc(allNames)}">${esc(first.role)}·${esc(first.name)}</span>${more > 0 ? `<span class="deskMatMore" title="${esc(allNames)}" aria-label="另有 ${more} 项素材：${esc(allNames)}">+${more}</span>` : ""}</span>`
         : `<span class="deskMuted">—</span>`;
       const editingPrompt = shotPromptEditors.has(shotPromptKey(story.id, shot.key));
       const promptPlaceholder = "点击填写这一镜的提示词…";
@@ -4108,25 +4112,50 @@ function addAssetToStoryboard(story, index) {
   dialog.setAttribute("aria-label", "选择素材目标镜头");
 }
 
+function assetTargetError(message) {
+  const dialog = $("#assetTarget");
+  if (!dialog) return;
+  dialog.querySelector(".assetTargetList")?.remove();
+  dialog.querySelector(".assetTargetIntro")?.setAttribute("hidden", "");
+  if (!dialog.querySelector(".assetTargetError")) {
+    const note = document.createElement("p");
+    note.className = "assetTargetError";
+    note.setAttribute("role", "alert");
+    note.textContent = message;
+    dialog.querySelector(".assetTargetFoot")?.before(note);
+  } else {
+    dialog.querySelector(".assetTargetError").textContent = message;
+  }
+  const confirm = dialog.querySelector('[data-action="desk-asset-confirm"]');
+  if (confirm) {
+    confirm.disabled = true;
+    confirm.textContent = "无法写入";
+  }
+}
+
 function confirmAssetTarget(story, index) {
   const card = assetCardList(story)[Number(index)];
-  if (!card) return toast("素材卡已删除，原绑定保持不变");
+  if (!card) return assetTargetError("素材卡已删除，原绑定保持不变");
   const dialog = $("#assetTarget");
   const picked = dialog?.querySelector('input[name="assetTargetShot"]:checked');
-  if (!picked) return toast("请先选择一个目标镜头");
+  if (!picked) return assetTargetError("请先选择一个目标镜头");
+  const targetIndex = Number(picked.value);
   const shots = storyShots(story);
-  const result = applyShotMaterial(shots, Number(picked.value), card);
+  const result = applyShotMaterial(shots, targetIndex, card);
   if (!result.changed) {
-    dialog?.close();
-    return toast(
+    return assetTargetError(
       result.reason === "duplicate"
-        ? `镜头 ${result.shot?.number ?? ""} 已有这个素材，原绑定保持不变`
-        : "没有可写入的镜头，原绑定保持不变",
+        ? `镜头 ${result.shot?.number ?? ""} 已有这个素材，原素材绑定保持不变。`
+        : "没有可写入的镜头，原素材绑定保持不变。",
     );
   }
-  const md = serializeStoryboard(result.shots);
+  // 只改目标镜的素材行，其他镜头按原文保留，不因整份重排补上 ｜1/｜2 后缀。
+  const patched = applyShotMaterialMarkdown(story.md, targetIndex, card);
+  if (!patched.changed) {
+    return assetTargetError("分镜原文格式无法定位该镜头，未写入；原素材绑定保持不变。");
+  }
   snapshot();
-  story.md = md;
+  story.md = patched.md;
   markDeskCard(story, "storyboard");
   ensureDeskCardNode(store.current, story, "storyboard", uid);
   save();
@@ -4311,21 +4340,46 @@ function importDeskText(story) {
   input.click();
 }
 
+function clampDeskCardToView(card) {
+  const el = document.querySelector(`#cards [id="${card.id}"]`);
+  if (!el) return;
+  const board = store.current;
+  const z = Number(board.z) || 1;
+  const width = el.offsetWidth || card.width || 460;
+  const height = el.offsetHeight || card.height || 300;
+  const side = 16;
+  const top = 70;
+  const bottom = 70;
+  const scroller = $("#view");
+  const sx = scroller?.scrollLeft || 0;
+  const sy = scroller?.scrollTop || 0;
+  const left = (side + sx - board.x) / z;
+  const right = (innerWidth - side + sx - board.x) / z;
+  const topWorld = (top + sy - board.y) / z;
+  const bottomWorld = (innerHeight - bottom + sy - board.y) / z;
+  if (width <= right - left) card.x = Math.min(Math.max(card.x, left), right - width);
+  else card.x = left;
+  if (height <= bottomWorld - topWorld) card.y = Math.min(Math.max(card.y, topWorld), bottomWorld - height);
+  else card.y = (topWorld + bottomWorld) / 2 - height / 2;
+  card.deskLast = { x: card.x, y: card.y };
+}
+
 function deskPortsHtml(n) {
   if (!isDeskCardNode(n)) return "";
   // 只有剧本卡与分镜卡有圆形端口；素材卡通过 assetKey 引用，不参与连线。
   if (n.k === "deskcard" && n.deskCard !== "storyboard") return "";
   const owner = n.k === "script" ? scriptStoryOf(store.current.nodes, n) : get(n.owner);
   if (!owner || !isDeskStory(owner)) return "";
-  const onCanvas = new Set(canvasNodesOf(store.current).map((node) => node.id));
+  const known = new Set(store.current.nodes.map((node) => node.id));
+  // 端口状态以真实 links 为准：卡片收进台内也仍然算已接入，不能显示成断线。
   const outgoing = store.current.nodes.some(
-    (item) => onCanvas.has(item.id) && (item.links || []).includes(n.id),
+    (item) => item.id !== n.id && (item.links || []).includes(n.id),
   );
   const port = (side, linked) =>
     `<div class="${deskPortClass({ side, linked })}" data-port-side="${side}" title="${
       side === "in" ? "输入端口 · 接入上游" : "输出端口 · 拖到下游客片"
     }${linked ? " · 已接入" : ""}"></div>`;
-  return `${port("in", (n.links || []).some((id) => onCanvas.has(id)))}${port("out", outgoing)}`;
+  return `${port("in", (n.links || []).some((id) => known.has(id)))}${port("out", outgoing)}`;
 }
 
 function workCardHtml(n, band, grip) {
@@ -5249,6 +5303,48 @@ window.addEventListener("blur", stopGesture);
 view.addEventListener("dragstart", (e) => {
   if (!e.target.closest("textarea,input,[contenteditable=true]")) e.preventDefault();
 });
+
+// 悬浮工具栏置顶/置底时只挡视觉：如果指针下压着节点的拖动条，
+// 把这次按下转给拖动条，保证工具栏两种位置下节点都还能拖。
+document.addEventListener(
+  "pointerdown",
+  (e) => {
+    if (e.button !== 0) return;
+    const target = e.target instanceof Element ? e.target : null;
+    if (!target?.closest(".canvasTools")) return;
+    // 工具栏里的弹出层（如工具栏位置）保持正常点击，不参与拖动条转发。
+    if (target.closest("#positions")) return;
+    const band = document
+      .elementsFromPoint(e.clientX, e.clientY)
+      .find((item) => item.classList?.contains("dragBand"));
+    if (!band) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const swallow = (event) => {
+      if (event.target instanceof Element && event.target.closest(".canvasTools")) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      window.removeEventListener("click", swallow, true);
+    };
+    window.addEventListener("click", swallow, true);
+    setTimeout(() => window.removeEventListener("click", swallow, true), 400);
+    band.dispatchEvent(
+      new PointerEvent("pointerdown", {
+        bubbles: true,
+        cancelable: true,
+        pointerId: e.pointerId,
+        pointerType: e.pointerType,
+        isPrimary: true,
+        clientX: e.clientX,
+        clientY: e.clientY,
+        button: e.button,
+        buttons: e.buttons,
+      }),
+    );
+  },
+  true,
+);
 
 view.addEventListener("pointerdown", (e) => {
   if (zoomState.open) return;
@@ -8649,6 +8745,11 @@ document.addEventListener("click", (e) => {
         setDeskPlacement(card, "desk");
       }
       selected = card.id;
+      // 卡片移出后整卡夹到当前视口内；卡片高于视口时至少让左右端口所在的中线可见。
+      if (arg === "canvas") {
+        draw();
+        clampDeskCardToView(card);
+      }
       save();
       draw();
       toast(arg === "canvas" ? "卡片已移到画布 · 仍由创作台管理" : "卡片已收回创作台 · 内容与位置记录保留");

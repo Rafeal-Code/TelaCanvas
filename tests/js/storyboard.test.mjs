@@ -12,6 +12,7 @@ import {
   SHOT_MODES,
   appendShot,
   applyShotMaterial,
+  applyShotMaterialMarkdown,
   formatShotRefs,
   isStoryboardNode,
   linkShotNodes,
@@ -342,4 +343,34 @@ test("素材目标清单标出每镜已有素材数量与是否已含该素材",
     [[0, 1, true], [1, 0, false]],
   );
   assert.deepEqual(targets.map((target) => target.number), [1, 2]);
+});
+
+test("按原文写入素材时其他镜头字节不变，重复素材也不再补 ｜1/｜2", () => {
+  const md = [
+    "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 状态：待生成\n- 素材：角色·林默｜必需｜参考\n- 键：S1\n\n雨夜站台，林默拖着旧皮箱。",
+    "## 镜头 2\n- 时长：8 秒\n- 画幅：9:16\n- 分辨率：0.5\n- 状态：待生成\n- 素材：角色·林默｜必需｜参考\n- 键：S2\n\n林默在售票机前停下。",
+    "## 镜头 3\n- 时长：6 秒\n- 画幅：16:9\n- 分辨率：0.5\n- 状态：待生成\n- 键：S3\n\n列车进站，灯光扫过站台。",
+  ].join("\n\n");
+  const before1 = md.split("## 镜头 2")[0];
+  const before3 = `## 镜头 3${md.split("## 镜头 3")[1]}`;
+  const result = applyShotMaterialMarkdown(md, 1, { role: "道具", name: "红伞", requirement: "必需" });
+  assert.equal(result.changed, true);
+  assert.equal(result.md.split("## 镜头 2")[0], before1);
+  assert.equal(`## 镜头 3${result.md.split("## 镜头 3")[1]}`, before3);
+  assert.match(result.md, /## 镜头 2[\s\S]*素材：角色·林默｜必需｜参考｜1；道具·红伞｜必需｜参考｜1/);
+  assert.doesNotMatch(result.md, /林默｜1\/|红伞｜1\//);
+  // 目标镜已有同名素材时拒绝，原文完全不动。
+  const duplicate = applyShotMaterialMarkdown(md, 0, { role: "角色", name: "林默" });
+  assert.equal(duplicate.changed, false);
+  assert.equal(duplicate.md, md);
+  assert.equal(duplicate.reason, "duplicate");
+});
+
+test("按原文写入素材会给没有素材行的目标镜补一行，其他行不动", () => {
+  const md = "## 镜头 1\n- 时长：5 秒\n- 键：S1\n\n第一镜。\n\n## 镜头 2\n- 时长：6 秒\n- 键：S2\n\n第二镜。";
+  const result = applyShotMaterialMarkdown(md, 0, { role: "场景", name: "旧站台" });
+  assert.equal(result.changed, true);
+  assert.match(result.md, /## 镜头 1\n- 时长：5 秒\n- 键：S1\n- 素材：场景·旧站台｜必需｜参考｜1\n\n第一镜。/);
+  assert.ok(result.md.endsWith("## 镜头 2\n- 时长：6 秒\n- 键：S2\n\n第二镜。"));
+  assert.equal(applyShotMaterialMarkdown(md, 9, { name: "旧站台" }).changed, false);
 });
