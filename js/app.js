@@ -5352,12 +5352,23 @@ function syncWirePortTargets() {
     const [from, to] = temp.reverse ? [target, temp.n] : [temp.n, target];
     dot.classList.toggle("can-connect", connectionRule(B, from, to).ok);
   }
+  // 没有输入端口的目标卡（如分镜集合）用整卡描边提示可接入。
+  for (const article of document.querySelectorAll("#cards article")) {
+    const target = get(article.id);
+    if (!target) continue;
+    const [from, to] = temp.reverse ? [target, temp.n] : [temp.n, target];
+    const hasDot = Boolean(article.querySelector(`.port.${wanted}`));
+    article.classList.toggle("wireTargetOk", !hasDot && connectionRule(B, from, to).ok);
+  }
   document.body.classList.add("deskLinking");
 }
 
 function clearWirePortTargets() {
   document.body.classList.remove("deskLinking");
   for (const dot of document.querySelectorAll(".can-connect")) dot.classList.remove("can-connect");
+  for (const article of document.querySelectorAll("article.wireTargetOk")) {
+    article.classList.remove("wireTargetOk");
+  }
 }
 
 function moveCanvas(e) {

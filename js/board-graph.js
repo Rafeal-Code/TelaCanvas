@@ -318,7 +318,9 @@ export function isAllowedConnection(fromNode, targetKind) {
 
 export function canConnect(board, fromNode, toNode) {
   if (!fromNode || !toNode) return false;
-  if (!(isGen(toNode) || toNode.k === "cut" || toNode.k === "story")) return false;
+  const storyboardEdge =
+    fromNode.k === "deskcard" && fromNode.deskCard === "storyboard" && toNode.k === "shotset";
+  if (!(isGen(toNode) || toNode.k === "cut" || toNode.k === "story" || storyboardEdge)) return false;
   const byId = new Map(board.nodes.map((n) => [n.id, n]));
   const seen = new Set();
   const reaches = (node) => {
@@ -329,6 +331,7 @@ export function canConnect(board, fromNode, toNode) {
     return (node.links || []).some((id) => reaches(byId.get(id)));
   };
   if (reaches(fromNode)) return false;
+  if (storyboardEdge) return true;
   return (toNode.links || []).includes(fromNode.id) || isAllowedConnection(fromNode, toNode.k);
 }
 

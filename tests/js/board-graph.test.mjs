@@ -130,7 +130,9 @@ test("创作台分镜卡可把输出端口接到分镜集合，素材卡仍不�
   const materials = { id: "mat-1", k: "deskcard", deskCard: "materials", owner: story.id, links: [], p: {} };
   board.nodes.push(storyboard, materials);
   assert.equal(connectionRule(board, storyboard, set).ok, true);
+  assert.equal(canConnect(board, storyboard, set), true, "端口实际能连上分镜集合");
   assert.equal(connectionRule(board, materials, set).ok, false);
+  assert.equal(canConnect(board, materials, set), false);
 });
 
 test("computeLayout handles DAGs and tolerates malformed cycles without stack overflow", () => {

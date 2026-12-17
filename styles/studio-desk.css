@@ -1880,6 +1880,11 @@ body.deskDragging {
 body.deskLinking #cards article .port:not(.can-connect) {
   opacity: 0.55;
 }
+/* 无输入端口的目标卡：拖线经过时整卡描边，表示可接入。 */
+body.deskLinking #cards article.wireTargetOk {
+  outline: 2px solid light-dark(#16734a, #6ee7b7);
+  outline-offset: 2px;
+}
 
 /* 顶部拖动条改为流内独立条：不再压住标题按钮，也不跨卡抢点击 */
 #cards article > .dragBand {
