@@ -1,0 +1,648 @@
+{
+  "at": "2026-12-17T19:25:27.680Z",
+  "checks": [
+    {
+      "id": "P1-01a",
+      "name": "22px 正文≥16",
+      "pass": true,
+      "detail": {
+        "body": 19,
+        "header": 16,
+        "title": 19,
+        "footAction": 14,
+        "minTable": {
+          "tag": "SPAN",
+          "cls": "deskMatPill",
+          "px": 13
+        }
+      }
+    },
+    {
+      "id": "P1-01b",
+      "name": "22px 表头≥14",
+      "pass": true,
+      "detail": 16
+    },
+    {
+      "id": "P1-01c",
+      "name": "22px 卡标题≥18",
+      "pass": true,
+      "detail": 19
+    },
+    {
+      "id": "P1-01d",
+      "name": "22px 次级动作≥13",
+      "pass": true,
+      "detail": 14
+    },
+    {
+      "id": "P1-01e",
+      "name": "22px 85% 缩放后表格最小字号不在 9–11",
+      "pass": true,
+      "detail": {
+        "min": {
+          "tag": "SPAN",
+          "cls": "deskMatPill",
+          "px": 13
+        },
+        "z": 0.85,
+        "effective": 11.05
+      }
+    },
+    {
+      "id": "P1-01f",
+      "name": "16px 时正文仍为 13（不因 22px 放大而变松）",
+      "pass": true,
+      "detail": {
+        "body": 13,
+        "header": 12,
+        "title": 15,
+        "action": 12,
+        "rowHeights": [
+          37.4000244140625,
+          37.39996337890625,
+          37.4000244140625,
+          37.4000244140625
+        ],
+        "tableMinWidth": "660px",
+        "z16": 0.85
+      }
+    },
+    {
+      "id": "P1-01g",
+      "name": "22px 确实放大主界面（正文 13→19）",
+      "pass": true,
+      "detail": {
+        "at22": 19,
+        "at16": 13
+      }
+    },
+    {
+      "id": "P1-01h",
+      "name": "无未捕获错误",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "id": "P1-02a-1600",
+      "name": "1600 宽所有 th/td scrollWidth ≤ clientWidth",
+      "pass": true,
+      "detail": {
+        "cells": 35,
+        "overflow": []
+      }
+    },
+    {
+      "id": "P1-02b-1600",
+      "name": "1600 宽素材列第一颗 pill 完整",
+      "pass": true,
+      "detail": {
+        "pill": "场景·站台",
+        "width": 38.03753662109375,
+        "cell": {
+          "padL": "6px",
+          "padR": "6px",
+          "clientWidth": 79
+        },
+        "clipped": {
+          "scrollWidth": 79,
+          "clientWidth": 79
+        }
+      }
+    },
+    {
+      "id": "P1-02c-1600",
+      "name": "1600 宽第二项有 +N 与完整提示",
+      "pass": true,
+      "detail": {
+        "text": "+1",
+        "title": "场景·站台、道具·雨伞",
+        "aria": "另有 1 项素材：场景·站台、道具·雨伞"
+      }
+    },
+    {
+      "id": "P1-02a-1440",
+      "name": "1440 宽所有 th/td scrollWidth ≤ clientWidth",
+      "pass": true,
+      "detail": {
+        "cells": 35,
+        "overflow": []
+      }
+    },
+    {
+      "id": "P1-02b-1440",
+      "name": "1440 宽素材列第一颗 pill 完整",
+      "pass": true,
+      "detail": {
+        "pill": "场景·站台",
+        "width": 38.0374755859375,
+        "cell": {
+          "padL": "6px",
+          "padR": "6px",
+          "clientWidth": 79
+        },
+        "clipped": {
+          "scrollWidth": 79,
+          "clientWidth": 79
+        }
+      }
+    },
+    {
+      "id": "P1-02c-1440",
+      "name": "1440 宽第二项有 +N 与完整提示",
+      "pass": true,
+      "detail": {
+        "text": "+1",
+        "title": "场景·站台、道具·雨伞",
+        "aria": "另有 1 项素材：场景·站台、道具·雨伞"
+      }
+    },
+    {
+      "id": "P1-02a-1024",
+      "name": "1024 宽所有 th/td scrollWidth ≤ clientWidth",
+      "pass": true,
+      "detail": {
+        "cells": 35,
+        "overflow": []
+      }
+    },
+    {
+      "id": "P1-02b-1024",
+      "name": "1024 宽素材列第一颗 pill 完整",
+      "pass": true,
+      "detail": {
+        "pill": "场景·站台",
+        "width": 38.0374755859375,
+        "cell": {
+          "padL": "6px",
+          "padR": "6px",
+          "clientWidth": 79
+        },
+        "clipped": {
+          "scrollWidth": 79,
+          "clientWidth": 79
+        }
+      }
+    },
+    {
+      "id": "P1-02c-1024",
+      "name": "1024 宽第二项有 +N 与完整提示",
+      "pass": true,
+      "detail": {
+        "text": "+1",
+        "title": "场景·站台、道具·雨伞",
+        "aria": "另有 1 项素材：场景·站台、道具·雨伞"
+      }
+    },
+    {
+      "id": "P1-03a",
+      "name": "宽容器下素材卡不是整宽（按容器断行）",
+      "pass": true,
+      "detail": {
+        "mat": 516,
+        "shelf": 1046
+      }
+    },
+    {
+      "id": "P1-03b",
+      "name": "<760px 时素材卡整宽单列",
+      "pass": true,
+      "detail": {
+        "mat": {
+          "left": 57,
+          "width": 666
+        },
+        "shelf": {
+          "left": 57,
+          "width": 666
+        }
+      }
+    },
+    {
+      "id": "P1-03c",
+      "name": "<760px 卡头单行不换行",
+      "pass": true,
+      "detail": {
+        "height": 36,
+        "flexWrap": "nowrap",
+        "overflow": 0,
+        "lineCenters": [
+          1397.4,
+          1397.4,
+          1397.4,
+          1397.4,
+          1397.4,
+          1397.4,
+          1397.4
+        ],
+        "kids": 7
+      }
+    },
+    {
+      "id": "P1-03d",
+      "name": "删除 × 与内容同一行，不另起一行",
+      "pass": true,
+      "detail": {
+        "height": 65.796875,
+        "delCenterY": 1490.3,
+        "rowCenterY": 1490.3,
+        "infoCenterY": 1490.3,
+        "delRight": 714,
+        "rowRight": 723,
+        "sameLine": true
+      }
+    },
+    {
+      "id": "P1-03e",
+      "name": "窄容器无页面横向溢出",
+      "pass": true,
+      "detail": null
+    },
+    {
+      "id": "P1-04a",
+      "name": "22px 次级控件最小字号 ≥13",
+      "pass": true,
+      "detail": {
+        "sel": "#cards .deskMatPill",
+        "text": "场景·站台",
+        "px": 13
+      }
+    },
+    {
+      "id": "P1-04b",
+      "name": "85% 缩放后次级控件 ≥约 11px",
+      "pass": true,
+      "detail": {
+        "px": 13,
+        "z": 0.85,
+        "effective": 11.05
+      }
+    },
+    {
+      "id": "P1-04c",
+      "name": "台内最小字号（观察，含剧本块编辑）",
+      "pass": true,
+      "detail": {
+        "note": "低于 13 的元素",
+        "minAll": {
+          "cls": "deskAssetThumb",
+          "text": "场景",
+          "px": 11
+        }
+      }
+    },
+    {
+      "id": "P1-04d",
+      "name": "次级控件样本数",
+      "pass": true,
+      "detail": 35
+    },
+    {
+      "id": "P1-05a",
+      "name": "移出卡片整卡在视口内",
+      "pass": true,
+      "detail": {
+        "left": 804,
+        "top": 126,
+        "right": 1264,
+        "bottom": 337.46875
+      }
+    },
+    {
+      "id": "P1-05b",
+      "name": "至少一个端口完整可见且可命中",
+      "pass": true,
+      "detail": [
+        {
+          "cls": "port deskPort in is-linked",
+          "left": 796,
+          "top": 222.7,
+          "right": 814,
+          "bottom": 240.7,
+          "w": 18,
+          "h": 18,
+          "insideViewport": true,
+          "hit": true
+        },
+        {
+          "cls": "port deskPort out is-linked",
+          "left": 1254,
+          "top": 222.7,
+          "right": 1272,
+          "bottom": 240.7,
+          "w": 18,
+          "h": 18,
+          "insideViewport": true,
+          "hit": true
+        }
+      ]
+    },
+    {
+      "id": "P1-05c",
+      "name": "剧本卡 in 端口因 links 含创作台而为已接入",
+      "pass": true,
+      "detail": {
+        "links": [
+          "story"
+        ],
+        "ports": [
+          "port deskPort in is-linked",
+          "port deskPort out is-linked"
+        ]
+      }
+    },
+    {
+      "id": "P1-05d",
+      "name": "已接入状态随真实 links 变化（空 links 不显示已接入）",
+      "pass": true,
+      "detail": {
+        "links": [],
+        "inLinked": false,
+        "outLinked": true,
+        "inTitle": "输入端口 · 接入上游",
+        "outTitle": "输出端口 · 拖到下游客片 · 已接入"
+      }
+    },
+    {
+      "id": "P1-05e",
+      "name": "links 恢复后端口重新显示已接入",
+      "pass": true,
+      "detail": {
+        "links": [
+          "story"
+        ],
+        "inLinked": true,
+        "outLinked": true,
+        "inTitle": "输入端口 · 接入上游 · 已接入",
+        "outTitle": "输出端口 · 拖到下游客片 · 已接入"
+      }
+    },
+    {
+      "id": "P1-06",
+      "name": "素材 pill 对比度 ≥4.5",
+      "pass": true,
+      "detail": {
+        "color": "color(srgb 0.245333 0.608941 0.975529)",
+        "bg": "color(srgb 0.0392157 0.517647 1 / 0.1)",
+        "ratio": 5.52
+      }
+    },
+    {
+      "id": "P1-06b",
+      "name": "素材 +N 对比度 ≥4.5",
+      "pass": true,
+      "detail": {
+        "color": "rgb(161, 161, 166)",
+        "ratio": 6.9
+      }
+    },
+    {
+      "id": "P1-07",
+      "name": "空台占位符对比度 ≥4.5",
+      "pass": true,
+      "detail": {
+        "color": "rgb(168, 173, 182)",
+        "bg": "rgb(43, 43, 43)",
+        "ratio": 6.28
+      }
+    },
+    {
+      "id": "P1-07b",
+      "name": "空台「选择类型」入口对比度 ≥4.5",
+      "pass": true,
+      "detail": {
+        "text": "选择类型",
+        "ratio": 4.87
+      }
+    },
+    {
+      "id": "P1-08a",
+      "name": "失败时弹窗仍在且内联报错",
+      "pass": true,
+      "detail": "镜头 1 已有这个素材，原素材绑定保持不变。"
+    },
+    {
+      "id": "P1-08b",
+      "name": "失败后确认按钮禁用并改名",
+      "pass": true,
+      "detail": {
+        "disabled": true,
+        "text": "无法写入"
+      }
+    },
+    {
+      "id": "P1-08c",
+      "name": "失败后旧目标列表被移除（不保留可点旧列表）",
+      "pass": true,
+      "detail": {
+        "before": true,
+        "after": false
+      }
+    },
+    {
+      "id": "P1-08d",
+      "name": "失败不改写分镜原文",
+      "pass": true,
+      "detail": {
+        "same": true
+      }
+    },
+    {
+      "id": "P1-08e",
+      "name": "未选目标时同样内联报错并禁用确认",
+      "pass": true,
+      "detail": {
+        "error": "请先选择一个目标镜头",
+        "list": false,
+        "disabled": true
+      }
+    },
+    {
+      "id": "P1-09a",
+      "name": "三段有可见分隔（第 2/3 段标题上边线）",
+      "pass": true,
+      "detail": [
+        {
+          "text": "主题与明暗\n明暗模式与主",
+          "borderTop": "0px",
+          "borderColor": "rgb(229, 229, 229)",
+          "height": 29
+        },
+        {
+          "text": "阅读与画布\n字号会放大正",
+          "borderTop": "1px",
+          "borderColor": "color(srgb 0.183686 0.190588 0.207843)",
+          "height": 34
+        },
+        {
+          "text": "高级外观\n玻璃效果、画布",
+          "borderTop": "1px",
+          "borderColor": "color(srgb 0.183686 0.190588 0.207843)",
+          "height": 34
+        }
+      ]
+    },
+    {
+      "id": "P1-09b",
+      "name": "1024/22px 快捷入口在首屏可见（无需滚动）",
+      "pass": true,
+      "detail": [
+        {
+          "text": "管理素材库",
+          "top": 672,
+          "bottom": 715,
+          "inViewport": true,
+          "visible": true,
+          "position": "sticky"
+        },
+        {
+          "text": "新建 Ref 25 步 → SeedVR2",
+          "top": 672,
+          "bottom": 715,
+          "inViewport": true,
+          "visible": true,
+          "position": "sticky"
+        }
+      ]
+    },
+    {
+      "id": "P1-09c",
+      "name": "快捷入口吸底",
+      "pass": true,
+      "detail": [
+        "sticky",
+        "sticky"
+      ]
+    },
+    {
+      "id": "P1-09d",
+      "name": "外观页无横向溢出",
+      "pass": true,
+      "detail": {
+        "sh": 652,
+        "ch": 578
+      }
+    },
+    {
+      "id": "P1-11a-top",
+      "name": "top 工具栏时拖动条中心命中拖动条",
+      "pass": true,
+      "detail": {
+        "tag": "DIV",
+        "cls": "dragBand",
+        "band": true,
+        "bandId": "story"
+      }
+    },
+    {
+      "id": "P1-11b-top",
+      "name": "top 工具栏时实际可拖动（y 变化 ≈ 90）",
+      "pass": true,
+      "detail": {
+        "before": 96,
+        "after": 186
+      }
+    },
+    {
+      "id": "P1-11a-bottom",
+      "name": "bottom 工具栏时拖动条中心命中拖动条",
+      "pass": true,
+      "detail": {
+        "tag": "DIV",
+        "cls": "dragBand",
+        "band": true,
+        "bandId": "story"
+      }
+    },
+    {
+      "id": "P1-11b-bottom",
+      "name": "bottom 工具栏时实际可拖动（y 变化 ≈ 90）",
+      "pass": true,
+      "detail": {
+        "before": 96,
+        "after": 186
+      }
+    },
+    {
+      "id": "P1-10a",
+      "name": "确认后只改第 3 镜，其他镜头字节完全一致",
+      "pass": true,
+      "detail": {
+        "same": [
+          1,
+          2,
+          4
+        ],
+        "changed": [
+          3
+        ]
+      }
+    },
+    {
+      "id": "P1-10b",
+      "name": "第 3 镜写入车票",
+      "pass": true,
+      "detail": "## 镜头 3\n- 时长：6 秒\n- 画幅：16:9\n- 键：S3\n- 素材：道具·车票｜必需｜参考｜1\n\n雨落在旧车票上。\n\n"
+    },
+    {
+      "id": "P1-10c",
+      "name": "其他镜头素材行保持原文，未补 ｜1/｜2 或 #2 变体",
+      "pass": true,
+      "detail": {
+        "shot1": "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n- 键：S1\n- 素材：场景·站台｜必需｜参考；道具·雨伞｜可选｜参考\n\n空站台全景，冷白顶灯映在湿地面。\n\n",
+        "shot2": "## 镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n- 素材：角色·林默｜必需｜参考\n\n中近景，林默攥紧旧车票。\n\n"
+      }
+    },
+    {
+      "id": "P1-10d",
+      "name": "所有节点连线未变化",
+      "pass": true,
+      "detail": {
+        "before": [
+          {
+            "id": "story",
+            "links": []
+          },
+          {
+            "id": "e2bc0cf1-dde",
+            "links": [
+              "story"
+            ]
+          },
+          {
+            "id": "172b15bc-965",
+            "links": [
+              "e2bc0cf1-dde"
+            ]
+          },
+          {
+            "id": "07835eb2-da3",
+            "links": []
+          }
+        ],
+        "after": [
+          {
+            "id": "story",
+            "links": []
+          },
+          {
+            "id": "e2bc0cf1-dde",
+            "links": [
+              "story"
+            ]
+          },
+          {
+            "id": "172b15bc-965",
+            "links": [
+              "e2bc0cf1-dde"
+            ]
+          },
+          {
+            "id": "07835eb2-da3",
+            "links": []
+          }
+        ]
+      }
+    }
+  ]
+}

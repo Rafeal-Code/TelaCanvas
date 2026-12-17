@@ -1,0 +1,378 @@
+{
+  "at": "2026-12-17T19:34:18.431Z",
+  "checks": [
+    {
+      "id": "P0-1a",
+      "name": "创作台是 #cards 内的绝对定位节点",
+      "pass": true,
+      "detail": {
+        "position": "absolute",
+        "layer": 0,
+        "host": 0,
+        "node": {
+          "x": 40,
+          "y": 96
+        },
+        "rect": {
+          "x": 40,
+          "y": 152,
+          "w": 720,
+          "h": 1336.046875
+        },
+        "width": 720,
+        "height": 1336
+      }
+    },
+    {
+      "id": "P0-1b",
+      "name": "无 #deskLayer/#deskHost 叠层",
+      "pass": true,
+      "detail": {
+        "position": "absolute",
+        "layer": 0,
+        "host": 0,
+        "node": {
+          "x": 40,
+          "y": 96
+        },
+        "rect": {
+          "x": 40,
+          "y": 152,
+          "w": 720,
+          "h": 1336.046875
+        },
+        "width": 720,
+        "height": 1336
+      }
+    },
+    {
+      "id": "P0-1c",
+      "name": "可拖动并写回坐标",
+      "pass": true,
+      "detail": {
+        "before": {
+          "x": 40,
+          "y": 96
+        },
+        "after": {
+          "x": 160,
+          "y": 156
+        }
+      }
+    },
+    {
+      "id": "P0-1d",
+      "name": "随画布缩放（0.8 时屏幕宽 = 逻辑宽 × 0.8）",
+      "pass": true,
+      "detail": {
+        "screen": 576,
+        "logical": 720,
+        "z": 0.8
+      }
+    },
+    {
+      "id": "P0-1e",
+      "name": "刷新后位置保留",
+      "pass": true,
+      "detail": {
+        "moved": {
+          "x": 160,
+          "y": 156
+        },
+        "reloaded": {
+          "x": 160,
+          "y": 156
+        }
+      }
+    },
+    {
+      "id": "P0-1f",
+      "name": "无未捕获错误",
+      "pass": true,
+      "detail": []
+    },
+    {
+      "id": "P0-2a",
+      "name": "移出后成为画布 article，ID/归属/连线/内容不变",
+      "pass": true,
+      "detail": {
+        "links": [
+          "story"
+        ],
+        "owner": "story",
+        "articles": 1,
+        "docked": false
+      }
+    },
+    {
+      "id": "P0-2b",
+      "name": "收回后回到台内且数据不变",
+      "pass": true,
+      "detail": {
+        "links": [
+          "story"
+        ],
+        "owner": "story",
+        "articles": 0,
+        "docked": 1,
+        "ids": 1
+      }
+    },
+    {
+      "id": "P0-2c",
+      "name": "同 ID 元素始终唯一",
+      "pass": true,
+      "detail": 1
+    },
+    {
+      "id": "P0-3a",
+      "name": "画布剧本卡两个圆端口且可直接命中",
+      "pass": true,
+      "detail": [
+        {
+          "cls": "port deskPort in is-linked",
+          "w": 18,
+          "h": 18,
+          "hit": true,
+          "z": "4"
+        },
+        {
+          "cls": "port deskPort out is-linked",
+          "w": 18,
+          "h": 18,
+          "hit": true,
+          "z": "4"
+        }
+      ]
+    },
+    {
+      "id": "P0-3b",
+      "name": "端口可抓：拖动时进入连线态并出现建链菜单",
+      "pass": true,
+      "detail": {
+        "beforePaths": 2,
+        "dragging": {
+          "body": true,
+          "paths": 4
+        },
+        "menu": {
+          "visible": true,
+          "head": "添加并连接下游"
+        }
+      }
+    },
+    {
+      "id": "P0-3c",
+      "name": "重叠点命中前卡内容，后端卡拖动条不穿透",
+      "pass": true,
+      "detail": {
+        "overlapHitScript": true,
+        "topTag": "svg",
+        "topCls": {},
+        "portTop": true,
+        "storyBefore": {
+          "x": 40,
+          "y": 96
+        }
+      }
+    },
+    {
+      "id": "P0-3d",
+      "name": "端口不被另一张卡隐藏",
+      "pass": true,
+      "detail": {
+        "overlapHitScript": true,
+        "topTag": "svg",
+        "topCls": {},
+        "portTop": true,
+        "storyBefore": {
+          "x": 40,
+          "y": 96
+        }
+      }
+    },
+    {
+      "id": "P0-4a",
+      "name": "视频节点无提示词输入/上传/扩写入口",
+      "pass": true,
+      "detail": {
+        "id": "7e6dd2e9-d7a",
+        "textareas": 0,
+        "files": 0,
+        "uploads": 0,
+        "summary": "来自镜头 2 · 4 秒 · 16:9",
+        "ports": {
+          "in": 1,
+          "out": 1
+        },
+        "links": [
+          "2a4c46ae-cd1"
+        ]
+      }
+    },
+    {
+      "id": "P0-4b",
+      "name": "只读显示来自镜头 2",
+      "pass": true,
+      "detail": {
+        "summary": "来自镜头 2 · 4 秒 · 16:9",
+        "links": [
+          "2a4c46ae-cd1"
+        ]
+      }
+    },
+    {
+      "id": "P0-4c",
+      "name": "视频节点只有端口",
+      "pass": true,
+      "detail": {
+        "in": 1,
+        "out": 1
+      }
+    },
+    {
+      "id": "CHAIN-1",
+      "name": "素材确认只写第 2 镜",
+      "pass": true,
+      "detail": "镜头 2\n- 时长：4 秒\n- 画幅：16:9\n- 键：S2\n- 素材：角色·林默｜必需｜参考｜1；道具·车票｜必需｜参考｜1\n\n第2镜：林默回头看一眼，雨落在旧车票上。\n\n"
+    },
+    {
+      "id": "CHAIN-2",
+      "name": "拆第 2 镜得到提示词节点，并可插入视频节点",
+      "pass": true,
+      "detail": {
+        "text": {
+          "id": "ac0d5692-281",
+          "prompt": "第2镜：林默回头看一眼，雨落在旧车票上。",
+          "links": []
+        },
+        "paths": 0,
+        "video": {
+          "id": "cafc71f8-220",
+          "links": []
+        }
+      }
+    },
+    {
+      "id": "CHAIN-3",
+      "name": "视频节点连到提示词与素材节点",
+      "pass": true,
+      "detail": {
+        "links": [
+          "ac0d5692-281",
+          "f1"
+        ],
+        "paths": 4
+      }
+    },
+    {
+      "id": "CHAIN-4",
+      "name": "刷新后连线仍在",
+      "pass": true,
+      "detail": {
+        "links": [
+          "ac0d5692-281",
+          "f1"
+        ],
+        "paths": 6
+      }
+    },
+    {
+      "id": "CHAIN-5",
+      "name": "运行时命中 preview-cmd 与 generate/video",
+      "pass": true,
+      "detail": [
+        "preview",
+        "generate"
+      ]
+    },
+    {
+      "id": "CHAIN-6",
+      "name": "prompt 来自所连上游而不是节点内残留",
+      "pass": true,
+      "detail": {
+        "prev": "第2镜：林默回头看一眼，雨落在旧车票上。",
+        "gen": "第2镜：林默回头看一眼，雨落在旧车票上。",
+        "upstream": "第2镜：林默回头看一眼，雨落在旧车票上。"
+      }
+    },
+    {
+      "id": "CHAIN-7",
+      "name": "ref_image 来自所连素材节点",
+      "pass": true,
+      "detail": {
+        "prev": "C:/assets/manual-lin.png",
+        "gen": "C:/assets/manual-lin.png"
+      }
+    },
+    {
+      "id": "CHAIN-8",
+      "name": "preview 与 generate 同源一致",
+      "pass": true,
+      "detail": {
+        "prev": {
+          "p": "第2镜：林默回头看一眼，雨落在旧车票上。",
+          "r": "C:/assets/manual-lin.png"
+        },
+        "gen": {
+          "p": "第2镜：林默回头看一眼，雨落在旧车票上。",
+          "r": "C:/assets/manual-lin.png"
+        }
+      }
+    },
+    {
+      "id": "P0-6a",
+      "name": "旧台渲染并标注数据原样保留",
+      "pass": true,
+      "detail": "旧版大页签创作台 · 数据原样保留\n转入新版创作台"
+    },
+    {
+      "id": "P0-6b",
+      "name": "旧台不自动生成卡片、数据与连线保留",
+      "pass": true,
+      "detail": {
+        "script": "旧版剧本正文：雨夜站台。",
+        "md": "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n\n旧版分镜。",
+        "assets": "[{\"key\":\"loc.站台\",\"role\":\"场景\",\"name\":\"站台\",\"requirement\":\"必需\"}]",
+        "links": [
+          "lg-file"
+        ],
+        "cards": 0
+      }
+    },
+    {
+      "id": "P0-6c",
+      "name": "迁移后生成三卡且原数据/连线不变",
+      "pass": true,
+      "detail": {
+        "script": "旧版剧本正文：雨夜站台。",
+        "md": "## 镜头 1\n- 时长：5 秒\n- 画幅：16:9\n\n旧版分镜。",
+        "assets": "[{\"key\":\"loc.站台\",\"role\":\"场景\",\"name\":\"站台\",\"requirement\":\"必需\"}]",
+        "links": [
+          "lg-file"
+        ],
+        "cards": 3,
+        "types": [
+          "script",
+          "storyboard",
+          "materials"
+        ],
+        "places": [
+          "desk",
+          "desk",
+          "desk"
+        ]
+      }
+    },
+    {
+      "id": "P0-6d",
+      "name": "迁移台内卡 deskPlace=desk",
+      "pass": true,
+      "detail": [
+        "desk",
+        "desk",
+        "desk"
+      ]
+    }
+  ]
+}
