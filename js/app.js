@@ -4853,7 +4853,7 @@ function lines() {
 }
 
 function fit() {
-  fitNodes(canvasNodesOf(store.current).filter((node) => !isDeskStory(node)));
+  fitNodes(canvasNodesOf(store.current));
 }
 
 function fitNodes(nodes, readingAnchor = null) {
