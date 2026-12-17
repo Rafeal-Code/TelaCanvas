@@ -4419,27 +4419,32 @@ function clampDeskCardToView(card) {
       };
     })
     .filter(Boolean);
-  // 落位时为卡片之间留出间隙，避免两张卡贴边让连线完全被盖住。
-  const air = 16;
-  const hits = (rect, px, py) =>
-    px < rect.x + rect.w + air && px + width + air > rect.x &&
-    py < rect.y + rect.h + air && py + height + air > rect.y;
-  const clear = (px, py) =>
-    !(desk && hits(desk, px, py)) && !solid.some((rect) => hits(rect, px, py));
-  const inView = (px, py) =>
-    px >= v.left - 0.5 && px + width <= v.right + 0.5 &&
-    py >= v.top - 0.5 && py + height <= v.bottom + 0.5;
-
   // 已移出的同台卡片：落位与平移都以整组为准，不能只夹当前卡。
   const moved = store.current.nodes
     .filter((node) => node.id !== card.id && isDeskCardNode(node) && deskPlacementOf(node) === "canvas" && node.owner === card.owner)
     .map((node) => {
       const box = el(node);
       return box
-        ? { x: node.x, y: node.y, w: box.offsetWidth || node.width || 320, h: box.offsetHeight || node.height || 200 }
+        ? { id: node.id, x: node.x, y: node.y, w: box.offsetWidth || node.width || 320, h: box.offsetHeight || node.height || 200 }
         : null;
     })
     .filter(Boolean);
+  const movingIds = new Set([card.id, ...moved.map((item) => item.id)]);
+  // 落位时为卡片之间留出间隙（85% 下约 17px），避免两张卡贴边让连线完全被盖住。
+  const air = 20;
+  const boxHits = (rect, px, py, pw, ph) =>
+    px < rect.x + rect.w + air && px + pw + air > rect.x &&
+    py < rect.y + rect.h + air && py + ph + air > rect.y;
+  const hits = (rect, px, py) => boxHits(rect, px, py, width, height);
+  const clear = (px, py) =>
+    !(desk && hits(desk, px, py)) && ![...solid, ...moved].some((rect) => hits(rect, px, py));
+  // 竖排槽位用：只和其它节点比，不和自己这组比。
+  const rectClear = (px, py, pw, ph) =>
+    !(desk && boxHits(desk, px, py, pw, ph)) && !solid.some((rect) => boxHits(rect, px, py, pw, ph));
+  const inView = (px, py) =>
+    px >= v.left - 0.5 && px + width <= v.right + 0.5 &&
+    py >= v.top - 0.5 && py + height <= v.bottom + 0.5;
+
   const groupOf = (px, py) => {
     const rects = [...moved, { x: px, y: py, w: width, h: height }];
     const x0 = Math.min(...rects.map((r) => r.x));
@@ -4483,39 +4488,76 @@ function clampDeskCardToView(card) {
   const valid = spots
     .filter((item) => clear(item.x, item.y))
     .map((item) => ({ item, box: groupOf(item.x, item.y) }));
-  // 优先级：视口内且整组放得下 → 整组放得下（平移最少）→ 自动缩放后放得下。
-  const pick =
+  // 只平移、不缩放：优先视口内且整组放得下的槽位，其次整组放得下的槽位。
+  let pick =
     valid.find(({ item, box }) => inView(item.x, item.y) && groupFits(box)) ||
-    valid.find(({ box }) => groupFits(box)) ||
-    valid[0] ||
-    { item: keep, box: groupOf(keep.x, keep.y) };
-  let zoomed = false;
-  if (!groupFits(pick.box)) {
-    const zNext = Math.min(
-      z,
-      (innerWidth - side * 2) / pick.box.w,
-      (innerHeight - top - bottom) / pick.box.h,
-    );
-    if (zNext >= 0.12 && zNext < z - 0.001) {
-      board.z = zNext;
-      zoomed = true;
-      board.x = innerWidth / 2 + sx - (pick.box.x + pick.box.w / 2) * zNext;
-      board.y = top + (innerHeight - top - bottom) / 2 + sy - (pick.box.y + pick.box.h / 2) * zNext;
+    valid.find(({ box }) => groupFits(box));
+  let landingKey = pick?.item.key || "";
+  let restack = false;
+  if (!pick) {
+    // 当前缩放下视口被创作台占满、没有空槽：按竖排槽位重排整组，
+    // 只平移画布把两张卡带进视口，绝不自动降缩放。
+    const stack = [...moved, { id: card.id, x: card.x, y: card.y, w: width, h: height }]
+      .sort((a, b) => a.y - b.y || String(a.id).localeCompare(String(b.id)));
+    const gap = air;
+    const xPos = desk ? desk.x : card.x;
+    let y0 = desk ? desk.y + desk.h + gap : card.y;
+    const stackClear = (px, py) => {
+      let yy = py;
+      for (const item of stack) {
+        if (!rectClear(px, yy, item.w, item.h)) return false;
+        yy += item.h + gap;
+      }
+      return true;
+    };
+    for (let i = 0; i < 240 && !stackClear(xPos, y0); i += 1) y0 += 24;
+    let yy = y0;
+    for (const item of stack) {
+      item.x = xPos;
+      item.y = yy;
+      yy += item.h + gap;
     }
-  } else {
-    // 整组放得下时只做最小平移，把先移出的卡也一起留在视口里。
-    if (pick.box.x < v.left) board.x = side + sx - pick.box.x * z;
-    else if (pick.box.x + pick.box.w > v.right) board.x = innerWidth - side + sx - (pick.box.x + pick.box.w) * z;
-    if (pick.box.y < v.top) board.y = top + sy - pick.box.y * z;
-    else if (pick.box.y + pick.box.h > v.bottom) board.y = innerHeight - bottom + sy - (pick.box.y + pick.box.h) * z;
+    const me = stack.find((item) => item.id === card.id);
+    const stackW = Math.max(...stack.map((item) => item.w));
+    pick = {
+      item: { key: "创作台下方", x: me.x, y: me.y },
+      box: { x: xPos, y: y0, w: stackW, h: yy - gap - y0 },
+    };
+    landingKey = "创作台下方";
+    restack = true;
   }
+  const box = pick.box;
+  const fitsW = box.w * z <= innerWidth - side * 2 + 0.5;
+  const fitsH = box.h * z <= innerHeight - top - bottom + 0.5;
+  const needPan = restack || !inView(pick.item.x, pick.item.y);
+  const beforeX = board.x;
+  const beforeY = board.y;
+  if (needPan) {
+    // 整组包围盒居中进视口；某一维放不下时保持原缩放并提示，不自动缩小。
+    if (fitsW) board.x = (innerWidth - box.w * z) / 2 + sx - box.x * z;
+    if (fitsH) board.y = top + (innerHeight - top - bottom - box.h * z) / 2 + sy - box.y * z;
+  }
+  const panned = Math.abs(board.x - beforeX) > 0.5 || Math.abs(board.y - beforeY) > 0.5;
   v = viewBox();
   const x = width <= v.right - v.left ? pick.item.x : clampX(pick.item.x);
   const y = height <= v.bottom - v.top ? pick.item.y : clampY(pick.item.y);
   card.x = x;
   card.y = y;
   card.deskLast = { x: card.x, y: card.y };
-  const landing = pick.item.key ? `${pick.item.key}${zoomed ? "（已自动缩放适配）" : ""}` : zoomed ? "已自动缩放适配" : "";
+  if (restack) {
+    // 竖排后把同台其它卡的落位一起写回，保证两张卡间隙一致、互不重叠。
+    for (const item of moved) {
+      const node = get(item.id);
+      if (!node) continue;
+      node.x = item.x;
+      node.y = item.y;
+      node.deskLast = { x: item.x, y: item.y };
+    }
+  }
+  const notes = [];
+  if (panned) notes.push(`已平移画布，缩放保持 ${Math.round(z * 100)}%`);
+  if (!fitsW || !fitsH) notes.push("当前缩放放不下整组，请手动缩小画布");
+  const landing = landingKey ? `${landingKey}${notes.length ? "（" + notes.join("；") + "）" : ""}` : notes.join("；");
   return landing;
 }
 
