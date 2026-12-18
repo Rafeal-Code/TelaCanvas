@@ -116,7 +116,8 @@ export async function runShellUiSuite({ base, chromePath }) {
         saved.textContent = "保护模式 · 未写入";
         document.querySelector("#stats").textContent = "正在读取设备…";
         const header = document.querySelector("header");
-        const buttons = [...header.querySelectorAll("button")];
+        // 总览按钮只在当前画布有创作台时显示；隐藏的条件入口不算可操作入口。
+        const buttons = [...header.querySelectorAll("button")].filter(button => button.offsetWidth > 0);
         return header.scrollWidth <= header.clientWidth && saved.scrollHeight <= saved.clientHeight &&
           buttons.every(button => {
             const box = button.getBoundingClientRect();
