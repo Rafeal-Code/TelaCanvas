@@ -195,7 +195,6 @@ import {
   normalizeShotResolution,
   parseStoryboard,
   patchStoryboard,
-  serializeStoryboard,
   shotMaterialTargets,
 } from "./storyboard.js";
 import {
@@ -4361,7 +4360,7 @@ function importDeskText(story) {
 }
 
 function clampDeskCardToView(card) {
-  const cardEl = document.querySelector(`#cards [id="${card.id}"]`);
+  const cardEl = /** @type {HTMLElement | null} */ (document.querySelector(`#cards [id="${card.id}"]`));
   if (!cardEl) return "";
   const board = store.current;
   const z = Number(board.z) || 1;
