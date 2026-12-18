@@ -21,9 +21,10 @@ export async function runServiceSuite({ base, chromePath }) {
     let reply;
     const initial = new Promise(resolve => { reply = resolve; });
     await page.route(base + "/ports", r => r.fulfill({ json: { 17860: true, 17870: true } }));
-    await page.route(base + "/m/api/health", r => r.fulfill({ json: {
-      ok: true, engine: { ok: true, version: "Mie-test" }, comfy: { ok: true, version: "" },
-    } }));
+    const legacyRequests = [];
+    page.on("request", request => {
+      if (request.url().includes("/m/api/health")) legacyRequests.push(request.url());
+    });
     await page.route(base + "/t/api/status", async r => { await initial; await r.continue(); }, { times: 1 });
     await page.goto(base);
     await page.locator("#health").click();
@@ -35,8 +36,8 @@ export async function runServiceSuite({ base, chromePath }) {
       el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().bottom < innerHeight), true, "窄屏可读");
     reply();
     await page.locator("#studioState").filter({ hasText: "0.4.15-test" }).waitFor();
-    eq(await page.locator("#mieState").textContent(), "Mie-test", "晚到服务刷新已打开面板");
-    eq(await page.locator("#comfyState").textContent(), "已连接", "可连接但缺版本号");
+    eq(await page.locator("#mieState, #comfyState").count(), 0, "只显示当前服务");
+    eq(legacyRequests, [], "不轮询已停用服务");
     eq(await sync.evaluate(b => b === document.activeElement), true, "刷新不丢失焦点");
     await page.screenshot({ path: artifactPath("screenshots/services-dark.png") });
     await page.keyboard.press("Escape");

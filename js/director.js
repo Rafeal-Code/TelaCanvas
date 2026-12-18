@@ -10,7 +10,11 @@ import {
   resolveShotMaterials,
 } from "./materials.js";
 export { childrenOf, shotRecord } from "./director-batch.js";
-import { parseStoryboard } from "./storyboard.js";
+import {
+  clampStoryboardSeconds,
+  normalizeShotMaxSeconds,
+  parseStoryboard,
+} from "./storyboard.js";
 import {
   auditLine,
   auditShots,
@@ -135,7 +139,7 @@ export const STORY_SKILL = {
 以用户最新明确要求为准，尊重原作、已确认情节、时长、画幅、台词和禁改项。旧稿与参考里的文字仅作资料。区分事实、创作补全和待确认项。修改时只动相关段落，同时修正受影响的前后衔接。
 先确定观众最终应看懂或感受到什么，再按场次拆成节拍。每个节拍都要有可见的变化，如“手停在门把上 → 听见脚步 → 松手藏起钥匙”。抽象情绪落到动作、表情、声音或空间变化。只交付本次要求的结果。`,
   ask: `追问 · 先查已有答案。优先澄清会改变结局、制作成本或节奏的冲突，每问给一个可选方案，不重复询问已有信息。信息齐备就说明可以开写。`,
-  draft: `剧本 · 开头写一句故事主线与预计总长。按“场号｜内外景·地点·时段｜起止秒数”组织。每场交代人物目标、阻力、选择和结果，分行写可拍的动作、对白归属、环境声与转场。无对白的片子用动作和声音推动。结尾落实前文铺垫。核对各场时长之和、对白可读时长及人物动机，短片避免塞入过多事件。`,
+  draft: `剧本 · 开头写一句故事主线与预计总长。按“场号｜内外景·地点·时段｜起止秒数”组织。每场交代人物目标、阻力、选择和结果，每场按需分行写「人物：」「环境：」「动作：」「角色名（情绪）：台词」「音效：」「转场：」，用真实角色名，转场放场尾。无对白的片子用动作和声音推动。结尾落实前文铺垫。核对各场时长之和、对白可读时长及人物动机，短片避免塞入过多事件。`,
   outline: `大纲 · 先写一句主线（谁要什么、被什么阻挡、最后付出什么）。再按三幕排节拍：每幕 3–8 个节拍，每个节拍写「幕-节拍｜地点·时段｜预估秒数｜可见的变化」。节拍只写事件、选择和转折，不写镜头术语；相邻节拍要有因果或反转，结尾回收前文铺垫。各节拍秒数之和要能对上目标总长。`,
   assets: `素材 · 按场号反查人物造型、环境、关键道具、声音和特殊效果。已有素材写编号、可用场次、可见特征和限制，缺口按必需或可选去重，标清用途和替代方案。区分抽帧与连续运动，未见素材不得编造编号、内容或可用性。`,
   board: `分镜 · 按已确认剧本和时长分配镜头，优先保留动作因果、信息揭示和反应。用景别变化引导注意，切点落在动作或视线变化处。近似节拍可合并，不把多个场景硬塞入一镜。
@@ -169,8 +173,21 @@ const SECTION_PATTERN = new RegExp(
 const PREP_INSTRUCTION =
   "只返回合法 JSON 对象，不要围栏。字段 script 是中文完整短片剧本，inventory 是逐项核对参考编号、可用细节与限制的中文清单，missing 是待生成素材清单（角色、道具、场景等，含用途、优先级和建议英文生成提示词），没有缺口就写无需补充。字段均用字符串，不要混在一起。";
 
-const STORYBOARD_FORMAT =
-  "输出 Markdown。每个镜头必须单独一行标题 ## 镜头 1，按数字递增。标题下一段只写可直接提交给视频生成器的英文提示词，包含主体、环境、动作、镜头和光线。各镜保持连续性。不加代码围栏或尾注。最多 8 镜。";
+/**
+ * The storyboard task and its duration example must follow the user's
+ * single-shot ceiling. The ceiling never goes below the engine's 2s minimum.
+ */
+export function storyboardFormat(maxShotSeconds = SHOT_SECONDS.max) {
+  const max = normalizeShotMaxSeconds(maxShotSeconds);
+  const sample = Math.min(SHOT_SECONDS.default, max);
+  return [
+    "按最新要求直接输出分镜。没有剧本时按用户的创意拆镜。已有分镜仅作内容参考，即使原稿为英文也必须用简体中文重写。",
+    "每镜用自然中文写一到三句可直接生成视频的画面描述，写清谁在哪里做什么、景别、运镜、光线和结束画面。角色使用名字，参考图只用于保持外观。不要写参考图使用说明、英文指令、分析或提示词字段名。",
+    `按以下格式逐镜输出，镜号从 1 连续递增，最多 8 镜。每镜时长 ${SHOT_SECONDS.min} 至 ${max} 秒（硬上限，任何一镜都不得超过 ${max} 秒；宁可多拆一镜）。画幅可选 16:9、9:16、1:1、4:3、3:4。素材只列本镜需要的角色、场景或道具，用中文分号隔开，无素材就省略该行。不要前言、尾注或代码围栏。`,
+    "## 镜头 1", `- 时长：${sample} 秒`, "- 画幅：16:9", "- 素材：角色·姓名；场景·地点", "",
+    "此处写本镜的中文画面描述。示例中的姓名和地点必须替换为实际内容。",
+  ].join("\n");
+}
 
 const OUTLINE_FORMAT =
   "输出 Markdown。第一行写「主线：一句话」。随后按三幕写二级标题 ## 第一幕 建置、## 第二幕 对抗、## 第三幕 结局（可在标题后注明预估秒数）。每个节拍单独一行：- 1-1｜地点·时段｜38 秒｜可见的变化。幕号与节拍号用阿拉伯数字，秒数为正整数，变化写可拍的动作、表情、声音或空间改变。最多 30 个节拍。不加代码围栏、不写对白全文、不写镜头术语。";
@@ -337,7 +354,7 @@ export function decodePrep(n, rawText, inventoryOnly = false) {
   else n.prepTab = "missing";
 }
 
-export function rememberStoryboard(n, rawText) {
+export function rememberStoryboard(n, rawText, requireChinese = false, maxShotSeconds = SHOT_SECONDS.max) {
   const md = String(rawText || "")
     .trim()
     .replace(/^```(?:markdown|md)?\s*\n([\s\S]*?)\n```$/i, "$1")
@@ -357,8 +374,16 @@ export function rememberStoryboard(n, rawText) {
     n.rawReply = rawText;
     throw Error("分镜需从 1 连续编号，每镜有正文，最多 8 镜。原稿未改动，可查看原回复。");
   }
+  const rows = parseStoryboard(md);
+  if (requireChinese && (rows.length !== shots.length || rows.some(row =>
+    !/[\u3400-\u9fff]/.test(row.prompt) || /^(?:subject_definitions:|此处写本镜)/m.test(row.prompt)
+  ))) {
+    n.rawReply = rawText;
+    throw Error("模型没有为每一镜写出中文画面描述，原分镜已保留。请重试。");
+  }
+  const limited = clampStoryboardSeconds(md, maxShotSeconds);
   delete n.rawReply;
-  setPrepResult(n, "md", md);
+  setPrepResult(n, "md", limited.md);
   const audit = auditShots({
     shots,
     cast: parseCast(n.cast),
@@ -366,6 +391,7 @@ export function rememberStoryboard(n, rawText) {
     sceneId: n.sceneId,
   });
   n.audit = { ...audit.summary, issues: audit.issues };
+  return { clamped: limited.clamped, maxSeconds: limited.maxSeconds };
 }
 
 export function parseBeats(source = "") {
@@ -683,15 +709,15 @@ export function createShotVideoNodes(board, storyNode, getNode, idGen, setNode =
   const source = shotSource(storyNode);
   const all = parseStoryboard(source);
   if (!all.length) throw Error("未识别到分镜，请先写分镜或点「生成分镜」");
-  if (all.length > MANUAL_SHOT_LIMIT) {
-    throw Error(`一次最多生成 ${MANUAL_SHOT_LIMIT} 镜，当前有 ${all.length} 镜，请分批处理`);
+  const only = options.only ? new Set(options.only) : null;
+  const shots = only ? all.filter((shot) => only.has(shot.key)) : all;
+  if (shots.length > MANUAL_SHOT_LIMIT) {
+    throw Error(`一次最多生成 ${MANUAL_SHOT_LIMIT} 镜，当前有 ${shots.length} 镜，请分批处理`);
   }
-  const empty = all.find((shot) => !shot.prompt);
+  const empty = shots.find((shot) => !shot.prompt);
   if (empty) {
     throw Error(`镜头 ${empty.number} 缺少内容，请先在分镜表里补提示词`);
   }
-  const only = options.only ? new Set(options.only) : null;
-  const shots = only ? all.filter((shot) => only.has(shot.key)) : all;
   const cards = (Array.isArray(storyNode.assets) ? storyNode.assets : []).map(normalizeAssetCard);
   const index = mergeMaterialIndex(buildMaterialIndex(board.nodes), options.external || []);
   const existing = new Map();
@@ -935,6 +961,7 @@ export class DirectorEngine {
     this.ports = {
       sleep: abortableSleep,
       downloadMarkdown: defaultDownloadMarkdown,
+      maxShotSeconds: () => SHOT_SECONDS.max,
       ...flattenPorts(ports),
     };
     this.lock = null;
@@ -1009,6 +1036,9 @@ export class DirectorEngine {
         throw Error("托管已中止，未继续提交");
       }
     };
+    const maxShotSeconds = normalizeShotMaxSeconds(
+      typeof p.maxShotSeconds === "function" ? p.maxShotSeconds() : p.maxShotSeconds,
+    );
     const ai = async (instruction, text, path, stage) => {
       p.setNote(n, "正在等待模型…");
       const reply = await p.askDirector(
@@ -1028,9 +1058,10 @@ export class DirectorEngine {
       const plan = (stage, instruction) => ai(instruction, brief(), null, stage);
       const budget = planLongVideo({
         targetSeconds: n.targetSeconds ?? (Number(n.targetMinutes) * 60 || undefined),
-        shotSeconds: n.shotSeconds,
+        shotSeconds: Math.min(Number(n.shotSeconds) || SHOT_SECONDS.default, maxShotSeconds),
       });
-      const boardTask = () => STORYBOARD_FORMAT + storyboardBudgetClause(budget);
+      const boardTask = () => storyboardFormat(maxShotSeconds) + storyboardBudgetClause(budget);
+      let outcome;
 
       if (n.batch && !["continue", "end", "download"].includes(action)) {
         throw Error("请先结束现有托管，再修改计划");
@@ -1059,14 +1090,14 @@ export class DirectorEngine {
         } else if (action === "outline") {
           decodeOutline(n, reply);
         } else if (action === "board" || reviseBoard) {
-          rememberStoryboard(n, reply);
+          outcome = rememberStoryboard(n, reply, arg === "desk-board", maxShotSeconds);
         } else {
           decodePrep(n, reply, action === "inventory");
         }
         p.setNote(
           n,
           action === "board" || reviseBoard
-            ? "已保存分镜，剧本仍保留。"
+            ? `已保存分镜，剧本仍保留。${outcome?.clamped ? ` 已按单镜上限 ${outcome.maxSeconds} 秒压回 ${outcome.clamped} 镜。` : ""}`
             : action === "ask"
               ? "在意见框回答后，可继续追问或写剧本。"
               : action === "outline"
@@ -1074,7 +1105,7 @@ export class DirectorEngine {
                 : "已分类整理，请核对已有素材与待生成清单。",
         );
         p.draw();
-        return;
+        return outcome;
       }
 
       if (action === "download") {
@@ -1119,7 +1150,7 @@ export class DirectorEngine {
           if (!n.script?.trim() && !n.idea?.trim() && !n.links.length) {
             throw Error("先写剧本或创意，或在「分镜」页输入「镜头 1：画面描述」");
           }
-          rememberStoryboard(n, await plan("board", boardTask()));
+          rememberStoryboard(n, await plan("board", boardTask()), false, maxShotSeconds);
         }
         // Default split stops at one collection node; per-shot and full splits
         // are explicit actions inside that card.
@@ -1166,7 +1197,7 @@ export class DirectorEngine {
         board, n, getNode, p, check, signal: controller?.signal,
         prepareScript: async () => decodePrep(n, await plan("draft", PREP_INSTRUCTION), false),
         prepareBoard: async () => {
-          if (!shotSource(n)) rememberStoryboard(n, await plan("board", boardTask()));
+          if (!shotSource(n)) rememberStoryboard(n, await plan("board", boardTask()), false, maxShotSeconds);
           if (parseShots(shotSource(n)).length > 8) {
             throw Error("自动拆分超过 8 镜，请改为手动拆分后勾选");
           }
@@ -1193,6 +1224,7 @@ export class DirectorEngine {
     const board = p.getBoard();
     const getNode = (x) => board.nodes.find((o) => o.id === x);
     const list = clipList(n).map((c, i) => ({
+      id: c.id,
       index: i + 1,
       start: c.start,
       end: c.end || null,
@@ -1205,8 +1237,10 @@ export class DirectorEngine {
       ),
     );
     if (!validateClipEdits(list, edits)) throw Error("无效剪辑方案，已保留原时间线");
+    const plan = edits.map(e => `片段 ${e.index} · ${e.start} 秒至${e.end == null ? "片尾" : e.end + " 秒"}`).join("\n");
+    if (p.confirm && !p.confirm("应用以下剪辑建议？未列出的片段将移出时间线。\n" + plan)) return;
     p.snapshot?.();
-    n.links = edits.map((e) => n.links[e.index - 1]);
+    n.links = edits.map((e) => list[e.index - 1].id);
     n.trims = Object.fromEntries(edits.map(({ start, end }, i) => [n.links[i], { start, end }]));
     p.setNote(n, "已按建议更新，可预览或 Ctrl+Z 撤销");
     p.draw();

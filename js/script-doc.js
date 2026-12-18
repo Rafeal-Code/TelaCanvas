@@ -1,9 +1,11 @@
 // 剧本结构第一版：场 → 元素块。只处理剧本层，镜头仍留在分镜层。
 // 这里保持纯数据与纯函数，视图层负责渲染，story.script 仍作为兼容的纯文本出口。
 
-export const SCRIPT_BLOCK_TYPES = ["action", "dialogue", "sound", "transition", "text", "free"];
+export const SCRIPT_BLOCK_TYPES = ["character", "environment", "action", "dialogue", "sound", "transition", "text", "free"];
 
 export const SCRIPT_BLOCK_LABELS = {
+  character: "人物",
+  environment: "环境",
   action: "动作",
   dialogue: "对白",
   sound: "声音",
@@ -36,7 +38,7 @@ const TIME_WORD =
 
 const SCENE_META_LINE = /^(地点|场景|场地|时间|时段|内外景|景别|摘要|概要)\s*[:：]\s*(.+)$/;
 const DURATION_LINE = /^(?:时长|起止|片长|秒数)\s*[:：]/;
-const DURATION_TOKEN = /^\d+(?:\.\d+)?\s*(?:[-~—至]\s*\d+(?:\.\d+)?)?\s*秒?$/;
+const DURATION_TOKEN = /^\d+(?:\.\d+)?\s*(?:[-~–—至]\s*\d+(?:\.\d+)?)?\s*秒?$/;
 
 const TRANSITION_HEAD =
   /^(?:转场|切至|切到|淡出|淡入|叠化|硬切|黑场|闪白|划像|FADE(?:\s*(?:IN|OUT|TO))?|CUT(?:\s*TO)?|DISSOLVE|TRANSITION)/i;
@@ -83,6 +85,7 @@ export function normalizeScene(scene = {}, index = 0) {
     place: str(scene.place),
     time: str(scene.time),
     space: str(scene.space),
+    ...(scene.duration ? { duration: str(scene.duration) } : {}),
     summary: str(scene.summary),
     blocks: (Array.isArray(scene.blocks) ? scene.blocks : []).map(normalizeBlock),
   };
@@ -90,7 +93,7 @@ export function normalizeScene(scene = {}, index = 0) {
 
 export function normalizeScriptDoc(doc) {
   const scenes = Array.isArray(doc?.scenes) ? doc.scenes : [];
-  return { version: 1, scenes: scenes.map(normalizeScene) };
+  return { version: 1, scenes: scenes.map(normalizeScene), ...(doc?.logline ? { logline: str(doc.logline) } : {}) };
 }
 
 export function ensureScriptScene(doc) {
@@ -141,7 +144,7 @@ function assignSceneMeta(meta, key, value) {
 }
 
 function sceneFromMeta(rest, number) {
-  const meta = { no: str(number), place: "", time: "", space: "", summary: "" };
+  const meta = { no: str(number), place: "", time: "", space: "", summary: "", duration: "" };
   for (const chunk of str(rest).split(/[｜|]/)) {
     for (const token of chunk.split(/[·•]|\s+-\s+/)) {
       const value = token.trim();
@@ -151,7 +154,10 @@ function sceneFromMeta(rest, number) {
         assignSceneMeta(meta, label[1], label[2]);
         continue;
       }
-      if (DURATION_LINE.test(value) || DURATION_TOKEN.test(value)) continue;
+      if (DURATION_LINE.test(value) || DURATION_TOKEN.test(value)) {
+        meta.duration = value.replace(DURATION_LINE, "").trim();
+        continue;
+      }
       if (SPACE_WORD.test(value)) {
         meta.space ||= normalizeSpace(value);
         continue;
@@ -190,6 +196,14 @@ function makeBlock(type, content, extra = {}) {
 }
 
 function parseBlockLine(line, scene) {
+  const element = line.match(/^(人物|角色|出场人物|环境|氛围|环境描写|台词|对白)\s*[:：]\s*(.+)$/);
+  if (element) {
+    if (/^(对白|台词)$/.test(element[1])) {
+      const speech = element[2].match(DIALOGUE_LINE);
+      return speech ? makeBlock("dialogue", speech[3], {speaker:speech[1], emotion:speech[2]}) : makeBlock("dialogue", element[2]);
+    }
+    return makeBlock(/人物|角色/.test(element[1]) ? "character" : "environment", element[2]);
+  }
   const meta = line.match(SCENE_META_LINE);
   if (meta) {
     if (!scene.blocks.some((block) => block.type !== "free")) {
@@ -214,6 +228,8 @@ function parseBlockLine(line, scene) {
   const text = line.match(TEXT_LINE);
   if (text) return makeBlock("text", text[1]);
 
+  const action = line.match(ACTION_LINE) || line.match(ACTION_MARK);
+  if (action) return makeBlock("action", action[1]);
   const dialogue = line.match(DIALOGUE_LINE);
   if (dialogue) {
     const speaker = dialogue[1].trim();
@@ -225,8 +241,6 @@ function parseBlockLine(line, scene) {
     }
   }
 
-  const action = line.match(ACTION_LINE) || line.match(ACTION_MARK);
-  if (action) return makeBlock("action", action[1]);
 
   if (META_LINE_START.test(line)) return makeBlock("free", line);
   return makeBlock("action", line);
@@ -273,7 +287,7 @@ export function scriptDocToText(doc) {
   const next = normalizeScriptDoc(doc);
   const scenes = next.scenes
     .map((scene) => {
-      const meta = [scene.space, scene.place, scene.time].filter(Boolean).join("·");
+      const meta = [scene.space, scene.place, scene.time, scene.duration].filter(Boolean).join("·");
       const useHead = next.scenes.length > 1 || Boolean(meta || scene.summary);
       const lines = [];
       if (useHead) lines.push(meta ? `场 ${scene.no}｜${meta}` : `场 ${scene.no}`);
@@ -286,6 +300,8 @@ export function scriptDocToText(doc) {
             ? `${block.speaker}${block.emotion ? `（${block.emotion}）` : ""}：`
             : "字幕：";
           lines.push(`${who}${content}`);
+        } else if (["character","environment"].includes(block.type)) {
+          lines.push(`${SCRIPT_BLOCK_LABELS[block.type]}：${content}`);
         } else if (block.type === "sound") {
           lines.push(`音效：${content}`);
         } else if (block.type === "text") {
@@ -299,6 +315,7 @@ export function scriptDocToText(doc) {
       return lines.join("\n");
     })
     .filter(Boolean);
+  if (next.logline) scenes.unshift("主线：" + next.logline);
   return scenes.join("\n\n").trim();
 }
 

@@ -145,20 +145,15 @@ export async function runImportRetrySuite({ base, chromePath }) {
     eq(errors, [], "页面无异常");
     pass("从素材库拖入离线文件原位恢复");
     await page.locator('[data-action="close-vault"]').click();
-    await page.route(base + "/m/api/sessions", r => r.fulfill({ json: [{ id: "s1", title: "旧预览" }] }));
-    await page.route(base + "/m/api/sessions/s1", r => r.fulfill({ json: {
-      id: "s1", attempts: [{ id: "a1", video_url: "/media/s1/old.mp4", status: "done" }],
-    } }));
-    await page.route(base + "/prod/catalog", r => r.fulfill({ json: { items: [], trash: [] } }));
-    await page.route(base + "/m/api/health", r => r.fulfill({ json: { ok: true } }));
-    const refinements = [];
-    await page.route(base + "/m/api/sessions/*/refine", r => {
-      refinements.push([new URL(r.request().url()).pathname, r.request().postDataJSON().attempt_id]);
-      return r.fulfill({ json: { job: { id: "mock-hd", session_id: "s1", refine_id: "r1" } } });
+    await page.evaluate(() => {
+      const api = window.telaCanvas;
+      const old = api.createNode("file", 20, 90, []);
+      Object.assign(old, {path:"old.mp4", url:"/old.mp4", result:{session_id:"s1", attempt_id:"a1"}});
+      const hd = api.createNode("hd", 430, 90, [old.id]);
+      api.getBoard().nodes.push(old, hd);
+      api.draw();
+      api.fit();
     });
-    await page.locator('header [data-action="history-panel"]').click();
-    await page.getByRole("button", { name: "接重建" }).click();
-    await page.keyboard.press("Escape");
     const reference = () => page.evaluate(() => {
       const canvas = window.telaCanvas;
       const hd = canvas.getBoard().nodes.find(n => n.k === "hd");
@@ -174,15 +169,12 @@ export async function runImportRetrySuite({ base, chromePath }) {
     await retry.waitFor({ state: "hidden" });
     const after = await reference();
     eq([after.id, after.path, after.result], [before.id, "replacement.png", undefined], "替换成功时清除失效的会话");
-    await page.locator(".hd .run").click();
-    await page.locator(".validationHint", { hasText: "需要先生成或从历史导入 Mie 预览" }).waitFor();
-    eq(refinements, [], "替换后不会重建旧预览");
+    const archived = page.locator("article").filter({hasText:"此引擎已暂停"});
+    eq(await archived.count(), 1, "旧重建卡保留");
+    eq(await archived.locator(".run").count(), 0, "旧重建不可提交");
     await page.keyboard.press("Control+z");
     eq((await reference()).result, before.result, "撤销重新关联恢复原会话");
-    const submit = page.waitForResponse("**/m/api/sessions/*/refine");
-    await page.locator(".hd .run").click();
-    await submit;
-    eq(refinements, [["/m/api/sessions/s1/refine", "a1"]], "撤销后可重建原预览");
+    eq(await archived.locator(".run").count(), 0, "撤销后旧重建仍只读");
     eq(errors, [], "历史素材重试无脚本异常");
     pass("Mie 旧预览更换文件后不再误提交旧会话，撤销后恢复");
     await page.locator("#toast").waitFor({ state: "hidden" });

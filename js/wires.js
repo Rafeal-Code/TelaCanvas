@@ -48,7 +48,7 @@ export function createWireRenderer(svg) {
     if (pending && pending.x != null && element(pending.n)) {
       const {n,x,y} = pending;
       if (pending.reverse) {
-        curves.push({ d: wirePath(x, y, n.x, n.y + element(n).offsetHeight / 2, 70), live: false });
+        curves.push({ d: wirePath(x, y, n.x, n.y + dotOffset(element(n), element(n).querySelector(".deskPort.in")), 70), live: false });
       } else {
         curve(n, x, y, false, pending.port || "");
       }

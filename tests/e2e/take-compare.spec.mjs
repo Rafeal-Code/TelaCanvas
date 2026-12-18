@@ -119,8 +119,9 @@ export async function runTakeCompareSuite({ base, chromePath }) {
       await page.locator('#shot [data-action="details"]').click();
       // 属性栏的工作流下拉改用官方工作流令牌（group/workflow），不再按节点种类切换。
       const flow = page.locator('[data-change="workflow"]');
-      await flow.selectOption("video/standard");
-      eq(await opener.count(), 0, "切换工作流不混用版本");
+      eq(await flow.locator('option[value^="video/"]').count(), 0, "生图节点只显示图片工作流");
+      await flow.selectOption("image/inpaint");
+      eq(await opener.count(), 1, "同类工作流保留版本");
       await flow.selectOption("image/standard");
       eq((await node()).path, takes[1].path, "切回原工作流保留选片");
       eq(posts, 0, "选片与复用均不提交任务");
@@ -185,15 +186,7 @@ export async function runTakeCompareSuite({ base, chromePath }) {
       { session_id: "session-2", attempt_id: "a2" }, "新预览使用匹配会话");
     await versions("mieNode").click();
     await page.getByText("使用此版", { exact: true }).click();
-    await page.route("**/m/api/health", r => r.fulfill({ json: { ok: true } }));
-    await page.route("**/m/api/sessions/*/refine", r => r.fulfill({ json: {
-      job: { id: "mock-refine", session_id: "session-1", refine_id: "r3" },
-    } }));
-    const sent = page.waitForRequest("**/m/api/sessions/*/refine");
-    await page.locator("#hdNode .run").click();
-    const refine = await sent;
-    eq([new URL(refine.url()).pathname, refine.postDataJSON().attempt_id],
-      ["/m/api/sessions/session-1/refine", "a1"], "模拟高清重建提交使用选定的旧版会话和编号");
+    eq(await page.locator("#hdNode .run, #mieNode .run").count(), 0, "完成后保留版本，不能重新提交旧引擎");
     eq(errors, [], "四种任务完成无脚本异常");
     counts.cases++;
     console.log("PASS 四种任务参数快照与 Mie 会话切换");

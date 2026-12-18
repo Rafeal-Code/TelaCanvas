@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 from typing import Any
 
@@ -85,6 +86,15 @@ class MediaProduction:
         self.workspace = workspace
         self.cli = cli
         self.inspector = inspector or DefectInspector(cli)
+
+    def open_folder(self, payload: dict[str, Any]) -> dict[str, bool]:
+        source = self.workspace.resolve_generated_source(str(payload.get("path") or ""))
+        if not source.is_relative_to(self.workspace.outputs_dir):
+            raise ValueError("仅支持打开 Tela 输出文件夹")
+        if not hasattr(os, "startfile"):
+            raise ValueError("请在 Windows 上打开本地文件夹")
+        os.startfile(str(source.parent))
+        return {"ok": True}
 
     def frame(self, payload: dict[str, Any]) -> dict[str, str]:
         src = self.workspace.resolve_generated_source(str(payload.get("path") or ""), exists=True)

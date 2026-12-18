@@ -590,7 +590,6 @@ export function createInspectorController(ports) {
               .join("")}</details>` +
             (n.last ? `<details><summary>上次提交参数</summary><pre>${esc(JSON.stringify(n.last, null, 2))}</pre></details>` : "")
           : "") +
-        (isGen(n) ? actionBtn("toggle-gate", "切换托管审核点", "user", { node: id }) : "") +
         actionBtn("remove", "删除节点", "trash-2", { node: id }) +
         "</div>" +
         (isGen(n) ? "</details>" : ""),

@@ -815,6 +815,7 @@ test("createJobController pollNode completes parent and auto-chains single downs
       prefs.set(k, v);
       return true;
     },
+    allowAutoChain: true,
     locks: { request: async (_key, fn) => fn() },
     confirm: () => true,
     toast: (m) => toasts.push(m),

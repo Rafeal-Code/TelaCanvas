@@ -13,9 +13,11 @@ import {
   appendShot,
   applyShotMaterial,
   applyShotMaterialMarkdown,
+  clampStoryboardSeconds,
   formatShotRefs,
   isStoryboardNode,
   linkShotNodes,
+  normalizeShotMaxSeconds,
   normalizeShotMode,
   normalizeShotStatus,
   parseShotRefs,
@@ -165,6 +167,41 @@ test("模式与状态沿用工作流枚举，未知值落到默认", () => {
   assert.equal(SHOT_STATUS.rework, "需返工");
   assert.equal(shotSeconds("12 秒"), 10);
   assert.equal(shotSeconds(0), 5);
+});
+
+test("单镜时长上限：偏好归一化、单格修改、追加行与整稿压回保持一致", () => {
+  assert.equal(normalizeShotMaxSeconds(undefined), 10);
+  assert.equal(normalizeShotMaxSeconds("7 秒"), 7);
+  assert.equal(normalizeShotMaxSeconds(1), 2);
+  assert.equal(normalizeShotMaxSeconds(99), 10);
+  assert.equal(normalizeShotMaxSeconds("bad"), 10);
+  assert.equal(shotSeconds("9 秒", 5), 5);
+  assert.equal(shotSeconds("1 秒", 5), 2);
+  assert.equal(shotSeconds(0, 5), 5);
+
+  const patched = patchStoryboard(CONTRACT_MD, 0, { seconds: "8" }, 5);
+  assert.equal(patched.shots[0].seconds, 5);
+  assert.equal(parseStoryboard(patched.md)[0].seconds, 5);
+  assert.equal(patched.shots[1].seconds, 4);
+
+  const unchanged = clampStoryboardSeconds(CONTRACT_MD, 10);
+  assert.equal(unchanged.clamped, 0);
+  assert.equal(unchanged.md, CONTRACT_MD);
+
+  const [first, second] = parseStoryboard(CONTRACT_MD);
+  const oversize = serializeStoryboard([
+    { ...first, seconds: 9 },
+    { ...second, seconds: 4 },
+  ]);
+  const limited = clampStoryboardSeconds(oversize, 5);
+  assert.equal(limited.clamped, 1);
+  assert.equal(limited.maxSeconds, 5);
+  assert.deepEqual(limited.shots.map((shot) => shot.seconds), [5, 4]);
+  assert.deepEqual(parseStoryboard(limited.md).map((shot) => shot.seconds), [5, 4]);
+
+  assert.equal(appendShot("", {}, 3).shots[0].seconds, 3);
+  assert.equal(parseStoryboard(appendShot("", {}, 3).md)[0].seconds, 3);
+  assert.equal(appendShot("").shots[0].seconds, 5);
 });
 
 test("参考读写支持角色卡/场景卡/首帧/尾帧，未知项保留在 extra", () => {

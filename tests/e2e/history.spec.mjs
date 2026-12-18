@@ -60,12 +60,13 @@ export async function runHistorySuite({ base, chromePath }) {
     });
     await p.goto(base);
     await p.locator(btn).click();
-    eq(await p.locator(issue).innerText(), "Tela Studio 未连接 · Mie 未连接", "未用空结果覆盖离线");
+    eq(await p.locator(issue).innerText(), "Tela Studio 未连接", "未用空结果覆盖离线");
     eq(await p.locator("aside.historyView").evaluate(el => el.scrollWidth <= el.clientWidth), true, "窄屏无横向滚动");
     await shot(p, "offline");
     mode = "partial";
     await p.locator(reload).click();
-    eq(await p.locator(issue).innerText(), "Mie 有 1 个会话读取失败", "单会话错误");
+    await p.locator(".take small").waitFor();
+    eq(await p.locator(issue).innerText(), "已读取 1 条结果", "已停用的来源不会干扰历史");
     eq(await p.locator(".take small").getAttribute("title"), "雾中列车", "保留可读来源");
     eq(await p.locator(".historyUnavailable").innerText(), "无法预览，请检查素材和服务连接后刷新", "预览失败仍可读取内容");
     eq(await p.locator(".takeTools button").evaluateAll(buttons =>

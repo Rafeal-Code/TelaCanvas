@@ -75,7 +75,7 @@ test("canConnect enforces compatibility and rejects cycles", () => {
   assert.equal(toggleConnection(b, seed.id, vid.id), false);
 });
 
-test("新画布创作台只连分镜节点，旧画布保留既有素材连线", () => {
+test("新旧画布都允许素材接入创作台，创作台只向分镜输出", () => {
   const story = createNode("story", 0, 0);
   const file = createNode("file", 0, 0);
   const set = { id: "set-1", k: "shotset", links: [], p: {} };
@@ -87,9 +87,7 @@ test("新画布创作台只连分镜节点，旧画布保留既有素材连线",
   assert.equal(storyStrictOf(legacy), false);
   assert.equal(createBoard("video").storyStrict, true, "新建画布默认收敛");
 
-  const blocked = connectionRule(strict, file, story);
-  assert.equal(blocked.ok, false);
-  assert.match(blocked.reason, /创作台.*分镜节点/);
+  assert.equal(connectionRule(strict, file, story).ok, true);
   assert.equal(connectionRule(legacy, file, story).ok, true, "旧画布继续接受素材连线");
 
   assert.equal(connectionRule(strict, story, set).ok, true, "创作台到分镜节点是唯一结构边");
@@ -232,7 +230,7 @@ test("resolution and pixel derivation unify video_size_map, seedvr, native upsca
   const turboBoard = createNativeBoard("turbo", studio);
   assert.match(computeNativeSize(turboBoard.nodes[2], studio), /原生 3\+1 → .*1920 × 1088/);
   const refB = createRefBoard();
-  assert.equal(refB.nodes.at(-1).k, "seedvr");
+  assert.equal(refB.nodes.at(-1).k, "upscale");
 });
 
 test("reorderPicture, normalizePromptTags, buildSixPartDraft, clip/scene validation & UndoStack", () => {
@@ -310,7 +308,7 @@ test("undo and redo belong only to their own board, even for identical node IDs"
 });
 
 test("inactive imports branch only the destination board's history", () => {
-  const store = new BoardStore();
+  const store = new BoardStore({index:0, boards:[createBoard("video"), createBoard("image")]});
   const owner = store.current;
   store.selectBoard(1);
   store.snapshot();
@@ -336,7 +334,7 @@ test("inactive imports branch only the destination board's history", () => {
 });
 
 test("snapshot and direct edits both invalidate redo, including a new parameter value", () => {
-  const store = new BoardStore();
+  const store = new BoardStore({index:0, boards:[createBoard("video"), createBoard("image")]});
   store.snapshot();
   store.current.title = "first";
   assert.equal(store.undo(), true);
@@ -355,7 +353,7 @@ test("snapshot and direct edits both invalidate redo, including a new parameter 
 
 test("background task transitions cannot restore a live job or clear another board's history", () => {
   for (const key of ["job", "busy", "submissionId", "batch"]) {
-    const store = new BoardStore();
+    const store = new BoardStore({index:0, boards:[createBoard("video"), createBoard("image")]});
     store.snapshot();
     store.current.title = "prior";
     store.undo();
@@ -473,4 +471,18 @@ test("就近添加避开卡片，连接时保持下游方向，超高节点优�
   assert.deepEqual(insertionPoint(area, card, target, [source], 20, source),
     { x: 1000, y: 80, panX: -120, panY: 0 });
   assert.equal(insertionPoint(area, { ...card, height: 900 }, target, [], 20).y, 80);
+});
+
+test("初始工作空间以创作台为主，后处理只接一个剪辑台", () => {
+  const store = new BoardStore();
+  assert.equal(store.current.nodes[0].k, "story");
+  assert.ok(!store.db.boards.some(b => b.nodes.some(n => ["mie","hd"].includes(n.k))));
+  const cut = createNode("cut", 0, 0);
+  const other = createNode("cut", 0, 0);
+  const post = createNode("post", 0, 0);
+  const board = {nodes:[cut, other, post]};
+  assert.ok(canConnect(board,cut,post));
+  post.links.push(cut.id);
+  assert.ok(!canConnect(board,other,post));
+  assert.ok(!canConnect(board,post,cut));
 });

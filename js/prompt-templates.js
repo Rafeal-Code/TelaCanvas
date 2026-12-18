@@ -70,11 +70,11 @@ export const PROMPT_TEMPLATES = Object.freeze([
   },
   {
     id: "video.reference.six-sections",
-    name: "视频参考 · 六段结构",
+    name: "视频参考 · 整理描述",
     category: "视频结构",
     target: "video",
     targetMode: "video_multiref",
-    description: "H3 视频多参考提示词的本地六段骨架",
+    description: "结合多张参考图整理视频描述",
     builder: "sixPart",
   },
 ]);

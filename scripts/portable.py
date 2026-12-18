@@ -26,7 +26,7 @@ styles/style.css styles/skins.css styles/nodes.css styles/setup-ui.css styles/sh
 js/api.js js/app.js js/board-graph.js js/board-recovery-ui.js
 js/card-renderer.js js/collection.js js/consistency.js js/creation-desk.js js/director-batch.js js/director.js js/engines.js
 js/frame-assets.js js/history.js js/inspector.js js/job-lifecycle.js js/material-gaps.js js/materials.js js/media-import.js
-js/panel-controllers.js js/persistence.js js/post-production.js js/prompt-format.js js/prompt-templates.js
+js/panel-controllers.js js/persistence.js js/post-production.js js/prompt-format.js js/prompt-templates.js js/prompt-view.js
 js/prompts.js js/reference-meta.js js/review.js js/script-doc.js js/setup-view.js js/shot-row.js js/slop.js js/snapshots.js
 js/storyboard.js js/take-compare.js js/takes.js js/voice.js js/wires.js js/workflows.js js/writer-flow.js js/zoom-view.js
 mie-template/app/server.py

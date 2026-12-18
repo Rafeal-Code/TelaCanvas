@@ -36,7 +36,7 @@ def main(argv: list[str] | None = None) -> None:
 
     supervisor = ProcessSupervisor(HERE)
     if args:
-        supervisor.boot_backend(args[1] if len(args) == 2 else "all")
+        supervisor.boot_backend(args[1] if len(args) == 2 else "studio")
         return
 
     try:
@@ -47,7 +47,7 @@ def main(argv: list[str] | None = None) -> None:
     except (OSError, RuntimeError) as error:
         print(f"{error} 请检查 17888.log 以及 17888 / 17891 端口占用。", file=sys.stderr)
         raise SystemExit(1) from error
-    supervisor.boot_backend("all")
+    supervisor.boot_backend("studio")
     url = "http://127.0.0.1:17888"
     if not webbrowser.open(url):
         print(f"画布已启动，请在浏览器中打开 {url}")

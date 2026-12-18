@@ -333,6 +333,7 @@ export function jobFeedback(node) {
 
 /**
  * @typedef {Object} JobControllerPorts
+ * @property {boolean} [allowAutoChain] Explicit opt-in for hosts supporting automatic runs.
  * @property {() => any[]} getBoards
  * @property {() => any} getCurrentBoard
  * @property {(id: string) => any} getNode
@@ -608,7 +609,7 @@ export function createJobController(ports) {
       }
       notifyJobResult(n, true, jobId);
       const automatic =
-        n.managed || n.gate || ports.isInActiveBatch(board, n.id)
+        !ports.allowAutoChain || n.managed || n.gate || ports.isInActiveBatch(board, n.id)
           ? []
           : children.filter((x) => x.auto);
       delete n.managed;

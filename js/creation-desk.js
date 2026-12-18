@@ -11,9 +11,9 @@ import {
 } from "./script-doc.js";
 
 export const DESK_MANUAL = [
-  "说一句想法，或从素材接口加入参考；不想让 AI 写，就点「手动创建」。",
-  "剧本、分镜、素材各自独立：都能选「AI 生成」或「自己写」，不用按顺序来。",
-  "生成结果会落在创作台右侧，各自是普通节点，可拖动、缩放或删除。",
+  "拖入一张图或一段视频，或者直接写下想拍的故事。已有素材也能从左侧圆点接入。",
+  "点「AI 出分镜」可直接拆镜，也可以先用「AI 写剧本」或「手动创建」写好剧本，再生成分镜。",
+  "逐镜点「建视频节点」，确认后手动生成。将视频直接或经超分接到剪辑台，导出后可取帧做封面。",
 ];
 
 export const DESK_MATERIALS = [
@@ -270,9 +270,10 @@ export function syncDeskCardNodes(board, story, idGen) {
   if (!story.deskWidthOnce) {
     story.deskWidthOnce = true;
     if (!story.width || story.width === 560) {
-      // 窄窗口给画布留出边距：1024 宽时落在 720，与分镜表的最小宽度一致。
+      // 给左侧素材节点留出位置，窄窗口里的表格可横向滚动。
       const viewport = Number(globalThis.innerWidth) || 0;
-      story.width = Math.min(1080, viewport ? Math.max(720, viewport - 304) : 1080);
+      const margin = viewport >= 900 ? 304 : 96;
+      story.width = viewport ? Math.min(820, Math.max(480, viewport - margin)) : 820;
     }
   }
   return DESK_CARDS.filter((type) => deskCardVisible(story, type))

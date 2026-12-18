@@ -70,7 +70,7 @@ test("块类型覆盖动作、对白、声音、文字与转场，并识别中�
   assert.equal(subtitle.speaker, "", "字幕并入对白，不单独成块");
   assert.equal(parseScriptText("文字：屏幕标题").scenes[0].blocks[0].type, "text");
   assert.equal(transition.content, "切至站台外。");
-  assert.deepEqual(SCRIPT_BLOCK_TYPES, ["action", "dialogue", "sound", "transition", "text", "free"]);
+  assert.deepEqual(SCRIPT_BLOCK_TYPES, ["character", "environment", "action", "dialogue", "sound", "transition", "text", "free"]);
   assert.equal(SCRIPT_BLOCK_LABELS.free, "原文");
 });
 
@@ -216,4 +216,10 @@ test("story.scriptDoc 优先，缺失时按纯文本解析；语言检测覆盖�
   assert.equal(detectLanguage("Hold the ticket"), "en");
   assert.equal(detectLanguage("车票 ticket"), "mixed");
   assert.equal(detectLanguage("123"), "");
+});
+
+test("人物和环境块不会当作对白，转回文本再解析仍保留", () => {
+  const doc = parseScriptText("场 1｜内景·小店·夜\n人物：阿宁\n环境：灯光昏暗\n阿宁（轻声）：你好。");
+  const roundTrip = parseScriptText(scriptDocToText(doc));
+  assert.deepEqual(roundTrip.scenes[0].blocks.map(b => b.type), ["character","environment","dialogue"]);
 });

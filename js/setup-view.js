@@ -71,19 +71,9 @@ export function createSetupView({
     try {
       const d = await api("/setup/check");
       if (!current()) return;
-      const [s, m, c] = await Promise.all([
-        d.ports?.["17860"] !== false
-          ? api("/t/api/status").catch(() => null)
-          : Promise.resolve(null),
-        d.ports?.["17870"] !== false
-          ? api("/m/api/health").catch(() => null)
-          : Promise.resolve(null),
-        d.ports?.["8191"] !== false
-          ? api("/c/system_stats").catch(() => null)
-          : Promise.resolve(null),
-      ]);
+      const s = d.ports?.["17860"] !== false ? await api("/t/api/status").catch(() => null) : null;
       if (!current()) return;
-      statusStore.setStatuses({ studio: s || {}, health: m || {} });
+      statusStore.setStatuses({ studio: s || {}, health: {} });
       const env = s?.environment || {};
       const driver = env.driver || {};
       const gpus = env.gpus?.length ? env.gpus : d.gpu || [];
@@ -105,7 +95,7 @@ export function createSetupView({
         return `<div class="pkg"><b>${title}</b><small>${version}</small><p>${desc}</p><strong>${statusText}</strong>
           ${
             installable
-              ? `<button class="dark" data-install-kind="${k}" ${!supported || !d.writable || d.install?.running || (k === "mie" && !s) ? "disabled" : ""}>${st === "resume" ? "继续安装" : "下载并安装"}</button>`
+              ? `<button class="dark" data-install-kind="${k}" ${!supported || !d.writable || d.install?.running ? "disabled" : ""}>${st === "resume" ? "继续安装" : "下载并安装"}</button>`
               : ok
                 ? ""
                 : "<small>检查启动日志和端口后重新启动画布</small>"
@@ -121,35 +111,22 @@ export function createSetupView({
       const ramNote = d.ram < 32 ? " · 内存紧张时优先 INT4 并关闭其他生成任务" : "";
       const badPorts = [
         [17860, s],
-        [17870, m],
-        [8191, c],
       ]
         .filter(([p, v]) => d.ports?.[p] && !v)
         .map(([p]) => p);
       const missingHost = [17888, 17891].filter((p) => d.ports?.[p] === false);
-      const warns = [...(m?.warnings || [])];
-      if (c?.devices?.length && !c.devices.some((device) => device.type === "cuda")) {
-        warns.push("ComfyUI 未识别 CUDA 显卡");
-      }
-      if (s && !m && gpus.length && gpus.every((g) => parseInt(g.driver_version || g.driver) < 580)) {
-        warns.push("当前驱动可能不支持 CUDA 13，建议先升级 NVIDIA 驱动");
-      }
-      if (!m?.engine?.ok) warns.push("未确认 Mie 独立引擎");
-      if (!m?.comfy?.ok) warns.push("等待 ComfyUI 8191");
-
       panel.innerHTML = `<div class="setupTop"><b>本机环境</b><button data-setup-act="recheck">重新检测</button></div>
         ${row("系统", supported, `${d.os} · ${d.arch} · Python ${d.python}${supported ? "" : " · 安装器仅支持 Windows x64"}`)}
         ${row("显卡", gpus.length && driver.driver_ok !== false && gpus.every((g) => g.cc_supported !== false), (gpuText || "未读到 NVIDIA 显卡，请检查硬件和驱动。仍可编辑画布") + (driver.driver_warn || "") + (gpus.some((g) => g.cc_supported === false) ? " · 此 GPU 算力不受当前引擎支持" : ""))}
         ${row("内存", d.ram >= 32, `${d.freeRam} / ${d.ram} GB 可用${env.commit_avail_gb != null ? " · 可提交 " + env.commit_avail_gb + " GB" : ""}${ramNote}`)}
         ${row("安装盘", d.writable && d.free >= 12, `${d.root} · 剩余 ${d.free} GB${!d.writable ? " · 请选择可写目录" : d.free < 12 ? " · 请清理空间" : ""}`)}
         ${row("Tela", env.tela_exe_ok && env.cublas_ok, s ? `引擎 ${env.engine || "未识别"}${env.cublas_ok ? " · CUDA 运行库就绪" : " · 缺少 " + (env.cuda_missing_dlls?.join("、") || "CUDA 运行库")}` : "未连接 Studio 17860，安装或启动后复检")}
-        ${row("Mie", m?.ok && !warns.length, warns.join(" · ") || "工作台、ComfyUI 与引擎已连接")}
         ${row("视频工具", d.tools?.ffmpeg && d.tools?.ffprobe, d.tools?.ffmpeg && d.tools?.ffprobe ? "FFmpeg、FFprobe 已加入 PATH" : "请将 FFmpeg 和 FFprobe 加入 PATH，以支持读片和剪辑")}
         ${row("画布服务", !missingHost.length && !badPorts.length, [missingHost.length ? "未连接 " + missingHost.join("、") : "", badPorts.length ? "端口有响应但接口异常 " + badPorts.join("、") + "，请检查是否被占用" : ""].filter(Boolean).join(" · ") || "画布宿主与代理服务在线")}
         ${d.missing?.length ? row("本地缺项", false, d.missing.join("、") + "。外部服务已连接时可忽略相应目录。") : ""}
-        <small>可选组件 · Blender ${d.tools?.blender ? "已在 PATH" : "未在 PATH 检出"} · 独立 SeedVR2 ${d.ports?.[8192] ? "8192 已监听" : d.seed ? "未运行，按需启动" : "未配置（可改用 Studio 原生超分）"}</small>
+        <small>可选组件 · Blender ${d.tools?.blender ? "已在 PATH" : "未在 PATH 检出"}</small>
         <div class="setupTop"><b>安装生成后端</b><select aria-label="安装渠道" id="pkgSource">${optionsHtml({ mirror: "国内镜像", direct: "官方直连" }, localStorage.pkgSource || "mirror")}</select></div>
-        <div class="pkgGrid">${card("studio", "01　Tela Studio", "Studio 0.5.0 · Tela 0.5.21", !!s, "基础生成与模型管理。预留 4 GB，模型另计。")}${card("mie", "02　Mie 二阶段", "ComfyUI 0.43 · Mie 0.19", !!m, "可选。先连接 Studio，共用模型目录。预留 12 GB，需兼容 CUDA 13 的驱动。")}</div>
+        <div class="pkgGrid">${card("studio", "01　Tela Studio", "Studio 0.5.0 · Tela 0.5.21", !!s, "基础生成与模型管理。预留 4 GB，模型另计。")}</div>
         <div id="installProgress" role="status"></div>
         <small>直连使用 GitHub、PyPI 和 PyTorch。镜像使用 gh-proxy.com、阿里云 PyPI 和南京大学 PyTorch 镜像。安装包通过 SHA-256 校验，依赖装在独立环境中。</small>
         <div class="setupTop"><button data-setup-act="modelsTab">进入模型下载</button><a href="https://www.nvidia.com/drivers/" target="_blank" rel="noopener">显卡驱动 ↗</a><a href="https://ffmpeg.org/download.html" target="_blank" rel="noopener">FFmpeg ↗</a></div>`;
@@ -198,15 +175,12 @@ export function createSetupView({
   }
 
   async function installBackend(kind, current) {
-    if (!current()) return;
+    if (!current() || kind !== "studio") return;
     const pkgEl = document.querySelector("#pkgSource");
     const source = pkgEl instanceof HTMLSelectElement ? pkgEl.value : "mirror";
     if (
       !confirm(
-        "下载并安装 " +
-          (kind === "studio"
-            ? "Tela Studio 和 Tela 引擎"
-            : "Mie 工作台、引擎、ComfyUI 和 CUDA 版 PyTorch") +
+        "下载并安装 Tela Studio 和 Tela 引擎" +
           "？\n将在画布同级目录创建独立环境，安装第三方依赖并启动本地服务。不会下载模型权重。",
       )
     ) {
@@ -253,15 +227,6 @@ export function createSetupView({
       图片: [...common, "dit_image_int4"],
       "Turbo 3+1": [...common, ...fl, up],
       "Pika 4+2": [...common, ...ref, up],
-      "Mie 二阶段": [
-        "qwen3vl_int8",
-        "video_vae_int8",
-        "audio_vae_fp32",
-        "video_vae_fp16",
-        ...ref,
-        "dit_fl2va_int4",
-        up,
-      ],
       角色替换: [...common, "dit_viggle_remake_swap_int4"],
       "原生超分 ×2": ["relayvsr_x2_dit", "relayvsr_x2_vae"],
     };
@@ -332,10 +297,7 @@ export function createSetupView({
         hub.querySelector("#downloadProgress").textContent = absent.length
           ? "当前 Studio 目录缺少 " + absent.join("、")
           : selected.size
-            ? "已跳过已安装项。" +
-              (b.textContent.startsWith("Mie")
-                ? "适用于内置工作台，二采使用 INT8 文本编码器，需较大内存。"
-                : "")
+            ? "已跳过已安装项。"
             : "该组合的模型均已安装。";
         update();
       });

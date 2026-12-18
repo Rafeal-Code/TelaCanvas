@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 from aiohttp.test_utils import TestClient, TestServer
@@ -221,6 +222,21 @@ class AudioFakeCLI(MediaCLI):
 
 
 class MediaProductionTests(unittest.TestCase):
+    def test_open_folder_only_reveals_existing_tela_result_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch("os.startfile", create=True) as launch:
+            root = Path(tmp)
+            ws = MediaWorkspace(root / "Canvas", root, tela_dir=root / "Tela")
+            ws.exports_dir.mkdir(parents=True)
+            video = ws.exports_dir / "film.mp4"
+            video.touch()
+            production = MediaProduction(ws, AudioFakeCLI())
+            production.open_folder({"path": str(video)})
+            launch.assert_called_once_with(str(ws.exports_dir))
+            for path in (root / "other.mp4", ws.exports_dir / "missing.mp4"):
+                with self.assertRaises(ValueError):
+                    production.open_folder({"path": str(path)})
+            self.assertEqual(launch.call_count, 1)
+
     def test_failed_mix_cleans_partial_file_and_allows_retry_without_http(self) -> None:
         class FailingCLI(AudioFakeCLI):
             def run_ffmpeg(self, args, timeout=3600.0):

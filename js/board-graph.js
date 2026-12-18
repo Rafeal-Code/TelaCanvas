@@ -1,6 +1,6 @@
 // Zero-DOM Deep Board Graph, Resolution Math, Prompt Helpers & Theme Validation Module.
 
-const SPECIAL_KINDS = new Set(["story", "script", "deskcard", "cut", "scene", "shotset"]);
+const SPECIAL_KINDS = new Set(["story", "script", "deskcard", "cut", "post", "scene", "shotset"]);
 
 export const NODE_NAMES = {
   text: "提示词",
@@ -18,6 +18,7 @@ export const NODE_NAMES = {
   shotset: "分镜集合",
   scene: "场景搭建",
   cut: "剪辑台",
+  post: "后处理与输出",
 };
 
 export const NODE_GLYPHS = {
@@ -27,6 +28,7 @@ export const NODE_GLYPHS = {
   shotset: "gallery-vertical",
   scene: "box",
   cut: "scissors",
+  post: "package",
   text: "type",
   file: "image",
   video: "clapperboard",
@@ -187,9 +189,6 @@ export function createNode(k, x, y, links = [], idGen = defaultUid) {
 }
 
 export function createBoard(k, idGen = defaultUid, names = NODE_NAMES) {
-  // New boards converge on owner-only wiring: the creation desk connects to
-  // the storyboard node, never to files or generation nodes. Saved boards
-  // without this flag stay legacy and keep their existing wires.
   if (k === "studio") return createStudioBoard(idGen);
   if (k === "blank") return { title: "未命名项目", nodes: [], z: 1, x: 0, y: 0, storyStrict: true };
   const a = createNode("text", 0, 0, [], idGen);
@@ -214,7 +213,7 @@ export function createStudioBoard(idGen = defaultUid) {
     deskInput: "",
     deskSent: false,
     width: 560,
-    note: "创作台 · 生成物落在右侧",
+    note: "",
   });
   return {
     title: "未命名创作台",
@@ -269,8 +268,8 @@ export function createRefBoard(idGen = defaultUid) {
     sampler: "euler",
     video_submode: "multiref",
   });
-  b.title = "Ref 25 步 → SeedVR2";
-  b.nodes.push(createNode("seedvr", 935, 0, [a.id], idGen));
+  b.title = "Ref 25 步 → Tela 超分";
+  b.nodes.push(createNode("upscale", 935, 0, [a.id], idGen));
   return b;
 }
 
@@ -296,6 +295,7 @@ export function isAllowedConnection(fromNode, targetKind) {
   // Collection outputs can feed generation nodes that accept a prompt; they
   // are port-bound, so the port (not this generic rule) carries the payload.
   if (fromNode.k === "shotset") return ["video", "image", "mie", "swap"].includes(targetKind);
+  if (targetKind === "post") return fromNode.k === "cut";
   if (targetKind === "cut") {
     return ["video", "seedvr", "hd", "mie", "upscale", "swap", "file"].includes(fromNode.k);
   }
@@ -320,7 +320,8 @@ export function canConnect(board, fromNode, toNode) {
   if (!fromNode || !toNode) return false;
   const storyboardEdge =
     fromNode.k === "deskcard" && fromNode.deskCard === "storyboard" && toNode.k === "shotset";
-  if (!(isGen(toNode) || toNode.k === "cut" || toNode.k === "story" || storyboardEdge)) return false;
+  if (toNode.k === "post" && toNode.links?.length && !toNode.links.includes(fromNode.id)) return false;
+  if (!(isGen(toNode) || toNode.k === "post" || toNode.k === "cut" || toNode.k === "story" || storyboardEdge)) return false;
   const byId = new Map(board.nodes.map((n) => [n.id, n]));
   const seen = new Set();
   const reaches = (node) => {
@@ -348,12 +349,6 @@ export function connectionRule(board, fromNode, toNode) {
     return { ok: false, reason: "剧本卡是托管卡：归属创作台，不参与自由连线" };
   }
   const linked = (toNode.links || []).includes(fromNode.id);
-  if (!linked && toNode.k === "story" && storyStrictOf(board)) {
-    return {
-      ok: false,
-      reason: "新画布的创作台只连分镜节点：素材请写进素材卡用 assetKey 引用，不要再把素材连到创作台",
-    };
-  }
   if (!linked && fromNode.k === "story" && toNode.k !== "shotset") {
     return {
       ok: false,
@@ -792,10 +787,10 @@ export class BoardStore {
   constructor(initialDb = null) {
     this.db = initialDb || {
       index: 0,
-      boards: [createBoard("video"), createBoard("mie"), createBoard("image")],
+      boards: [createStudioBoard(), createBoard("video"), createBoard("image")],
     };
     if (!this.db.boards?.length) {
-      this.db = { index: 0, boards: [createBoard("video")] };
+      this.db = { index: 0, boards: [createStudioBoard()] };
     }
     this.db.index = Math.max(0, Math.min(this.db.index || 0, this.db.boards.length - 1));
     // Copies and imports can have identical titles and node IDs.

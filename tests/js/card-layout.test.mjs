@@ -34,14 +34,14 @@ test("卡片标题最多两行，不再用单行省略号截断", () => {
   assert.match(title, /overflow-wrap: anywhere/);
 });
 
-test("AI 创作卡把启动托管与搭建场景并进底部主操作行", () => {
+test("创作卡保留手动分镜和搭建场景，隐藏托管入口", () => {
   const app = sourceOf("js/app.js");
   const flow = app.match(/<div class="prepFlow workBtns">([\s\S]*?)<div class="sp"><\/div>/)?.[1] ?? "";
 
-  for (const label of ["生成分镜", "生成分镜节点", "一致性检查", "启动托管", "搭建场景"]) {
+  for (const label of ["生成分镜", "生成分镜节点", "一致性检查", "搭建场景"]) {
     assert.ok(flow.includes(label), label);
   }
-  assert.match(flow, /一致性检查[\s\S]*启动托管[\s\S]*搭建场景/, "托管与场景排在分镜操作之后");
+  assert.doesNotMatch(flow, /启动托管/);
 
   // 折叠区外只保留托管进行中的状态操作，不再重复一套启动/场景入口。
   assert.match(app, /<\/details>\$\{n\.batch \? `<div class="workBtns">\$\{b\("continue"/);

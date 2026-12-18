@@ -663,6 +663,10 @@ class CanvasHost:
                 async with self.work_gate.mix:
                     result = await asyncio.to_thread(self.production.mix, payload)
                 return web.json_response(result)
+            if sub == "/open-folder":
+                return web.json_response(
+                    await asyncio.to_thread(self.production.open_folder, payload)
+                )
             if sub == "/frame":
                 return web.json_response(await asyncio.to_thread(self.production.frame, payload))
             if sub == "/check":

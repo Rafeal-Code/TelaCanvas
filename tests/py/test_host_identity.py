@@ -104,7 +104,7 @@ class LaunchTests(unittest.TestCase):
                     launch.main(args)
                 self.assertEqual(raised.exception.code, 2)
             create.assert_not_called()
-            for args, target in ((["--backend"], "all"), (["--backend", "mie"], "mie")):
+            for args, target in ((["--backend"], "studio"), (["--backend", "mie"], "mie")):
                 launch.main(args)
                 create.return_value.boot_backend.assert_called_with(target)
             create.return_value.boot_canvas_host.assert_not_called()
@@ -124,5 +124,5 @@ class LaunchTests(unittest.TestCase):
             browser.assert_not_called()
             self.assertFalse(supervisor.mock_calls)
             launch.main([])
-            supervisor.boot_backend.assert_called_once_with("all")
+            supervisor.boot_backend.assert_called_once_with("studio")
             browser.assert_called_once_with("http://127.0.0.1:17888")

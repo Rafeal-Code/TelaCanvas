@@ -15,10 +15,10 @@ import {
   studioAdapter,
 } from "../../js/engines.js";
 
-test("serviceLight reports all, some and none of the three core local services", () => {
+test("serviceLight only requires Tela Studio", () => {
   const all = { 17860: true, 17870: true, 8191: true };
   assert.equal(serviceLight(all), "online");
-  assert.equal(serviceLight({ ...all, 8191: false }), "partial");
+  assert.equal(serviceLight({ ...all, 8191: false, 17870: false }), "online");
   // 8192 (SeedVR2) boots on demand and does not gate the lamp.
   assert.equal(serviceLight({ ...all, 8192: false }), "online");
   assert.equal(serviceLight({}), "offline");
@@ -156,8 +156,8 @@ test("EngineStatusStore caches unified status and skips offline ports", async ()
 
   assert.equal(emitted, 1);
   assert.equal(res.studio.version, undefined);
-  assert.equal(res.health.ok, true);
-  assert.equal(store.mieProjects, "S:/MieTela/projects/");
+  assert.deepEqual(res.health, {});
+  assert.deepEqual(calls, ["/ports"]);
   assert.ok(!calls.includes("/t/api/status")); // skipped because port 17860 is false!
 });
 

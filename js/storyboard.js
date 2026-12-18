@@ -131,10 +131,20 @@ export function normalizeShotResolution(value) {
   return DEFAULT_SHOT_RESOLUTION;
 }
 
-export function shotSeconds(value) {
-  const n = Number(String(value ?? "").match(/\d+(?:\.\d+)?/)?.[0] ?? value);
-  if (!Number.isFinite(n) || n <= 0) return SHOT_SECONDS.default;
+// The user's AI storyboard limit is a preference in the global 2–10 second
+// engine range. Keep one normalizer so prompt, generator and table edits agree.
+export function normalizeShotMaxSeconds(value, fallback = SHOT_SECONDS.max) {
+  const raw = String(value ?? "").match(/\d+(?:\.\d+)?/)?.[0] ?? value;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n <= 0) return fallback;
   return Math.min(SHOT_SECONDS.max, Math.max(SHOT_SECONDS.min, Math.round(n)));
+}
+
+export function shotSeconds(value, maxShotSeconds = SHOT_SECONDS.max) {
+  const max = normalizeShotMaxSeconds(maxShotSeconds);
+  const n = Number(String(value ?? "").match(/\d+(?:\.\d+)?/)?.[0] ?? value);
+  if (!Number.isFinite(n) || n <= 0) return Math.min(SHOT_SECONDS.default, max);
+  return Math.min(max, Math.max(SHOT_SECONDS.min, Math.round(n)));
 }
 
 export function emptyShotRefs() {
@@ -289,17 +299,35 @@ export function serializeStoryboard(shots = []) {
     .join("\n\n");
 }
 
+/**
+ * Clamp every over-limit shot in an existing Markdown draft. Unchanged drafts
+ * stay byte-for-byte untouched; only a real clamp rewrites to canonical MD.
+ */
+export function clampStoryboardSeconds(source = "", maxShotSeconds = SHOT_SECONDS.max) {
+  const md = String(source ?? "");
+  const max = normalizeShotMaxSeconds(maxShotSeconds);
+  const shots = parseStoryboard(md);
+  let clamped = 0;
+  const limited = shots.map((shot) => {
+    if (shot.seconds <= max) return shot;
+    clamped += 1;
+    return { ...shot, seconds: max };
+  });
+  return { md: clamped ? serializeStoryboard(limited) : md, shots: limited, clamped, maxSeconds: max };
+}
+
 // Append one empty shot while keeping every existing key and wire intact.
-export function appendShot(source = "", over = {}) {
+export function appendShot(source = "", over = {}, maxShotSeconds = SHOT_SECONDS.max) {
+  const max = normalizeShotMaxSeconds(maxShotSeconds);
   const shots = parseStoryboard(source);
   const used = new Set(shots.map((shot) => shot.key));
   let number = Math.max(0, ...shots.map((shot) => shot.number)) + 1;
   let key = `S${number}`;
   for (let n = 2; used.has(key); n++) key = `S${number}-${n}`;
-  shots.push({
+  const shot = {
     key,
     number,
-    seconds: SHOT_SECONDS.default,
+    seconds: Math.min(SHOT_SECONDS.default, max),
     aspect: DEFAULT_SHOT_ASPECT,
     resolution: DEFAULT_SHOT_RESOLUTION,
     mode: DEFAULT_SHOT_MODE,
@@ -311,12 +339,14 @@ export function appendShot(source = "", over = {}) {
     nodes: [],
     origin: "storyboard",
     ...over,
-  });
+  };
+  shot.seconds = shotSeconds(over.seconds ?? shot.seconds, max);
+  shots.push(shot);
   return { shots, md: serializeStoryboard(shots) };
 }
 
 // Apply one table edit and return the next Markdown plus shot records.
-export function patchStoryboard(source, index, patch = {}) {
+export function patchStoryboard(source, index, patch = {}, maxShotSeconds = SHOT_SECONDS.max) {
   const shots = parseStoryboard(source);
   const shot = shots[index];
   if (!shot) return null;
@@ -324,7 +354,7 @@ export function patchStoryboard(source, index, patch = {}) {
     if (key === "refs") {
       shot.refs = { ...shot.refs, ...value };
     } else if (key === "seconds") {
-      shot.seconds = shotSeconds(value);
+      shot.seconds = shotSeconds(value, maxShotSeconds);
     } else if (key === "aspect") {
       shot.aspect = normalizeShotAspect(value);
     } else if (key === "resolution") {

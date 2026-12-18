@@ -19,9 +19,11 @@ import {
   rememberStoryboard,
   shotNumber,
   storyInstruction,
+  storyboardFormat,
   storyboardBriefing,
   storyboardBudgetClause,
 } from "../../js/director.js";
+import { parseStoryboard } from "../../js/storyboard.js";
 
 test("storyInstruction builds all 5 director stages with core rules", () => {
   for (const stage of ["ask", "draft", "inventory", "revise", "board"]) {
@@ -106,6 +108,75 @@ test("rememberStoryboard and decodePrep validate strictly and preserve rawReply 
   // Invalid JSON keeps rawReply
   assert.throws(() => decodePrep(n, "not json"), /未按分类返回/);
   assert.equal(n.rawReply, "not json");
+});
+
+test("storyboardFormat follows the user's single-shot ceiling and adapts the duration example", () => {
+  const five = storyboardFormat(5);
+  assert.match(five, /每镜时长 2 至 5 秒/);
+  assert.match(five, /硬上限/);
+  assert.match(five, /- 时长：5 秒/);
+
+  const two = storyboardFormat(1);
+  assert.match(two, /每镜时长 2 至 2 秒/);
+  assert.match(two, /- 时长：2 秒/);
+
+  assert.match(storyboardFormat(), /每镜时长 2 至 10 秒/);
+});
+
+test("rememberStoryboard clamps AI shots to the ceiling and leaves in-range drafts untouched", () => {
+  const story = createNode("story", 0, 0);
+  const oversize = [
+    "## 镜头 1", "- 时长：9 秒", "- 画幅：16:9", "",
+    "雨夜站台，冷白顶灯映在湿地面。", "",
+    "## 镜头 2", "- 时长：4 秒", "- 画幅：16:9", "",
+    "中近景，林默攥紧旧车票。",
+  ].join("\n");
+  const outcome = rememberStoryboard(story, oversize, false, 5);
+  assert.deepEqual(outcome, { clamped: 1, maxSeconds: 5 });
+  assert.equal(story.rawReply, undefined);
+  assert.deepEqual(parseStoryboard(story.md).map((shot) => shot.seconds), [5, 4]);
+  assert.match(story.md, /雨夜站台，冷白顶灯映在湿地面。/);
+
+  const inRangeStory = createNode("story", 0, 0);
+  const inRange = "## 镜头 1\n- 时长：4 秒\n\n雨夜站台，冷白顶灯映在湿地面。";
+  const untouched = rememberStoryboard(inRangeStory, inRange, false, 5);
+  assert.equal(untouched.clamped, 0);
+  assert.equal(inRangeStory.md, inRange);
+});
+
+test("DirectorEngine sends the single-shot ceiling and notes when oversize AI shots were clamped", async () => {
+  const story = createNode("story", 0, 0);
+  story.idea = "雨夜站台";
+  const board = { nodes: [story] };
+  let instruction = "";
+  const engine = new DirectorEngine({
+    getBoard: () => board,
+    uid: () => "out1",
+    askDirector: async (text) => {
+      instruction = text;
+      return [
+        "## 镜头 1", "- 时长：9 秒", "- 画幅：16:9", "",
+        "雨夜站台，冷白顶灯映在湿地面。", "",
+        "## 镜头 2", "- 时长：3 秒", "- 画幅：16:9", "",
+        "中近景，林默攥紧旧车票。",
+      ].join("\n");
+    },
+    setNote: (n, text) => {
+      n.note = text;
+    },
+    draw: () => {},
+    save: () => {},
+    lines: () => {},
+    toast: () => {},
+    monitorBatch: () => {},
+    maxShotSeconds: () => 5,
+  });
+
+  const outcome = await engine.execute(story.id, "board", "desk-board");
+  assert.match(instruction, /每镜时长 2 至 5 秒/);
+  assert.deepEqual(parseStoryboard(story.md).map((shot) => shot.seconds), [5, 3]);
+  assert.deepEqual(outcome, { clamped: 1, maxSeconds: 5 });
+  assert.match(story.note, /已按单镜上限 5 秒压回 1 镜/);
 });
 
 test("prepRequest enforces readiness, 12-item and 12-frame limits; MD export/import roundtrips", () => {

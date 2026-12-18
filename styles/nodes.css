@@ -91,6 +91,16 @@
   font-size: 0.85em;
   color: var(--muted);
 }
+#cards article .longPlanRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.25em 1em;
+  margin-top: 0.35em;
+}
+#cards article .longPlanRow .longPlan {
+  margin: 0;
+}
 #cards article .longPlan input {
   width: var(--minutes-width, 7em);
 }

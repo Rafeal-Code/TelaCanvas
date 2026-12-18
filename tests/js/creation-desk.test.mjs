@@ -111,7 +111,7 @@ test("syncDeskCardNodes 只补可见卡片，并给旧创作台补宽度", () =>
   const board = { nodes: [n] };
   markDeskCard(n, "script");
   const nodes = syncDeskCardNodes(board, n, uid);
-  assert.equal(n.width, 1080, "创作台作为普通画布节点补默认宽度");
+  assert.equal(n.width, 820, "创作台作为普通画布节点补默认宽度");
   assert.equal(nodes.length, 1);
   assert.equal(nodes[0], scriptNodeOf(board.nodes, n.id));
   assert.equal(deskCardNodeOf(board.nodes, n.id, "storyboard"), null);

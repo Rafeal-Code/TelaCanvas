@@ -157,6 +157,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
   }, { theme: "light" });
 
   await caseRun("新画布留出节点间距，旧项目不移动", async page => {
+    await page.locator("#boards").click();
+    await page.locator('[data-action="create-board"][data-arg="video"]').click();
     await page.locator("#cards .gen .pressure summary").first().waitFor({ timeout: 5000 });
     const measure = () => page.evaluate(() => {
       const text = document.querySelector(".promptNode");
@@ -338,9 +340,8 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ok(typeOf("提示词")?.includes("PROMPT"), "提示词类型行");
     ok(typeOf("参考素材")?.includes("REFERENCE"), "参考素材类型行");
     ok(typeOf("Tela 视频")?.includes("GENERATE"), "Tela 视频类型行");
-    ok(typeOf("SeedVR2")?.includes("UPSCALE"), "SeedVR2 类型行");
-    ok(typeOf("Mie 预览抽卡")?.includes("GENERATE"), "Mie 预览类型行");
-    ok(typeOf("Mie 高清重建")?.includes("UPSCALE"), "Mie 高清类型行");
+    eq(await page.locator("#s1 .run, #m1 .run, #h1 .run").count(), 0, "旧引擎节点只读");
+    eq(await page.locator("#s1, #m1, #h1").count(), 3, "旧节点仍可定位");
   });
 
   await caseRun("选中节点只有一个亮蓝主操作", async (page) => {
@@ -488,7 +489,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(linked, true, "新节点连到视频节点");
   });
 
-  await caseRun("新画布拒绝素材连入创作台，旧画布保留连线", async (page) => {
+  await caseRun("新旧画布均可接入创作台素材", async (page) => {
     await page.evaluate(() => {
       window.telaCanvas.getBoard().storyStrict = true;
     });
@@ -502,8 +503,9 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       await page.waitForTimeout(250);
     };
     await drag();
-    eq(await page.evaluate(() => window.telaCanvas.getNode("story").links.length), 0, "新画布拒绝连线");
-    ok((await page.locator("#toast").innerText()).includes("创作台只连分镜节点"), "提示明确原因");
+    eq(await page.evaluate(() => window.telaCanvas.getNode("story").links.length), 1, "已接入素材");
+    ok(await page.locator("#story .deskPort.in.is-linked").isVisible(), "显示端口状态");
+    await drag();
     await page.evaluate(() => {
       window.telaCanvas.getBoard().storyStrict = false;
       window.telaCanvas.draw();
@@ -1491,21 +1493,12 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     ],
   });
 
-  await caseRun("启动托管入口默认隐藏，设置开关后显示", async (page) => {
+  await caseRun("创作操作由用户发起，设置页不再提供托管开关", async (page) => {
     await page.locator("#story").waitFor({ timeout: 5000 });
     eq(await page.locator('#story [data-work="auto"]').count(), 0, "默认不显示托管入口");
     await page.locator('header [data-action="preferences"]').click();
     const toggle = page.locator('#preferences [data-change="toggle-managed"]');
-    await toggle.waitFor({ timeout: 5000 });
-    eq(await toggle.isChecked(), false, "设置开关默认关闭");
-    await toggle.check();
-    await page.locator("#preferences [data-action='close-dialog']").click();
-    await page.waitForTimeout(250);
-    eq(await page.locator('#story [data-work="auto"]').count(), 1, "打开后显示托管入口");
-    ok(
-      (await page.locator('#story [data-work="auto"]').innerText()).includes("启动托管"),
-      "入口仍使用原有托管逻辑",
-    );
+    eq(await toggle.count(), 0, "不显示旧开关");
   }, {
     nodes: [{ id: "story", k: "story", x: 40, y: 96, links: [], p: {}, md: "", assets: [] }],
   });
@@ -1518,7 +1511,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.locator("#cards .materialGaps").count(), 0, "空态不显示素材缺口");
     ok((await page.locator("#cards .deskManualBar").innerText()).includes("操作手册"), "顶部有操作手册");
     await page.locator("#cards .deskManualBar").click();
-    ok((await page.locator("#cards .deskManualPanel").innerText()).includes("右侧"), "手册展开为静态说明");
+    ok((await page.locator("#cards .deskManualPanel").innerText()).includes("建视频节点"), "手册说明逐镜制作");
     eq(await page.locator('#cards [data-input="desk-chat"]').count(), 1, "有唯一主输入框");
     // 空台入口收成一个「选择类型」菜单，五类素材仍完整可用。
     const chips = page.locator("#cards .deskMatChip");
@@ -1586,7 +1579,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
 
   await caseRun("剧本卡阅读/编辑/保存，放到画布后收回", async (page) => {
     await page.locator("#cards .scriptCard").waitFor({ timeout: 5000 });
-    eq(await page.locator("#cards .scriptBody").innerText(), "第一版正文", "阅读只显示正文");
+    ok((await page.locator("#cards .scriptBody").innerText()).includes("第一版正文"), "阅读模式展示分块正文");
     eq(await page.locator("#cards .scriptCard textarea").count(), 0, "阅读模式没有编辑框");
     await page.locator('#cards [data-action="script-next"][data-arg="self"]').click();
     await page.locator("#cards .scriptDocEdit").waitFor({ timeout: 3000 });
@@ -1993,6 +1986,7 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     await page.waitForTimeout(400);
     const table = page.locator("#cards .deskShotTable");
     const row = table.locator("tbody tr").first();
+    await page.locator(".deskSections button").filter({hasText:"分镜"}).click();
 
     // 1) 点击可达：控件中心的最上层就是控件本身（不是被节点备注或卡片 footer 盖住）
     const reach = await row.evaluate((tr) =>
@@ -2949,26 +2943,23 @@ export async function runCanvasUiSuite({ base, chromePath }) {
     eq(await page.evaluate(() => window.telaCanvas.getBoard().nodes.length), before, "撤销恢复节点");
   });
 
-  await caseRun("服务灯按四项本地服务显示三态", async (page) => {
+  await caseRun("服务灯显示 Tela 连接状态", async (page) => {
     await page.locator("#health .dot").waitFor({ timeout: 5000 });
     eq(
-      await page.evaluate(() => document.querySelector("#health .dot").classList.contains("partial")),
+      await page.evaluate(() => document.querySelector("#health .dot").classList.contains("online")),
       true,
-      "只连上一部分服务时为部分在线",
+      "Tela 已连接时为在线",
     );
     ok((await page.locator("#health").innerText()).includes("0.4.15-test"), "顶栏显示 Studio 版本");
     await page.locator("#health").click();
     await page.locator(".serviceCheck .svcDot").first().waitFor({ timeout: 5000 });
-    eq(await page.locator(".serviceCheck .svcDot").count(), 3, "每个本地服务一条状态灯");
-    eq(
-      await page.evaluate(() => document.querySelector("#mieState").closest("div").classList.contains("svc-offline")),
-      true,
-      "未连接的 Mie 标为离线",
-    );
+    eq(await page.locator(".serviceCheck .svcDot").count(), 1, "仅显示 Tela 状态灯");
+    eq(await page.locator("#mieState,#comfyState").count(), 0, "无旧引擎状态");
   });
 
   await caseRun("图片 / Mie / 角色替换卡都不再带提示词与导入参考，只走端口", async (page) => {
-    for (const id of ["pic", "mie1", "swap1"]) {
+    eq(await page.locator("#mie1 .run").count(), 0, "旧预览节点不能提交");
+    for (const id of ["pic", "swap1"]) {
       const card = page.locator("#" + id);
       await card.waitFor({ timeout: 5000 });
       eq(await card.locator("textarea, .inlinePrompt").count(), 0, `${id} 没有卡内提示词输入框`);
@@ -3050,15 +3041,15 @@ export async function runCanvasUiSuite({ base, chromePath }) {
         gates: card.querySelectorAll('details [data-change="node-bool"][data-prop="shotGate"]').length,
       };
     });
-    ok(row.labels.includes("启动托管") && row.labels.includes("搭建场景"), "托管与场景在底部主操作行");
+    ok(!row.labels.includes("启动托管") && row.labels.includes("搭建场景"), "只保留手动操作");
     eq(row.labels[0], "生成分镜", "分镜操作仍在最前");
     eq(row.labels[1], "生成分镜节点", "第二个仍是分镜节点");
     ok(row.labels[2].startsWith("一致性检查"), "第三个仍是一致性检查");
     eq(row.sameRow, true, "五个按钮排在同一行");
     ok(!row.labels.includes("批准并继续"), "未托管时不显示托管状态操作");
-    eq(row.auto, 1, "启动托管只有一个入口");
+    eq(row.auto, 0, "隐藏托管入口");
     eq(row.scene, 1, "搭建场景只有一个入口");
-    eq(row.wholeCardAuto, 1, "卡内没有重复的启动托管");
+    eq(row.wholeCardAuto, 0, "卡内没有重复的启动托管");
     eq(row.wholeCardScene, 1, "卡内没有重复的搭建场景");
     eq(row.audit, true, "托管与审核折叠区保留");
     eq(row.gates, 1, "审核开关仍在折叠区里");
@@ -3574,6 +3565,51 @@ export async function runCanvasUiSuite({ base, chromePath }) {
       close(after - before, 80 / z, 4, "实际拖动位移接近屏幕 80px");
     }, { prefs: { telaDock: side }, nodes: denseNodes() });
   }
+
+  await caseRun("分镜单镜上限：设置 5 秒后 AI 请求带硬上限并压回超长镜头", async (page) => {
+    const control = page.locator('#s .deskComposerFoot select[data-change="shot-max-seconds"]');
+    await control.waitFor({ timeout: 5000 });
+    eq(await control.inputValue(), "10", "默认上限 10 秒");
+    await control.selectOption("5");
+    eq(await page.evaluate(() => localStorage.shotMaxSeconds), "5", "上限写入偏好");
+    eq(await page.locator('#s .deskComposerFoot select[data-change="shot-max-seconds"]').inputValue(), "5", "重绘后保留 5 秒");
+
+    await page.route("**/tools/config", (route) =>
+      route.fulfill({ json: { base: "http://127.0.0.1:11434", model: "local-test" } }),
+    );
+    const requests = [];
+    await page.route("**/prod/ai", (route) => {
+      requests.push(route.request().postDataJSON());
+      return route.fulfill({
+        json: {
+          text: [
+            "## 镜头 1", "- 时长：8 秒", "- 画幅：16:9", "",
+            "雨夜的站台被冷白顶灯照亮，林默拖着旧皮箱向前走。", "",
+            "## 镜头 2", "- 时长：4 秒", "- 画幅：16:9", "",
+            "林默攥紧旧车票，抬头望向列车进站的方向。",
+          ].join("\n"),
+        },
+      });
+    });
+    await page.locator('#s [data-input="desk-chat"]').fill("雨中等车");
+    await page.locator('#s [data-action="desk-board"]').click();
+    await page.locator("#cards .deskShotTable .shotPromptPreview").first().waitFor({ timeout: 15000 });
+    const instruction = requests[0]?.instruction || "";
+    ok(instruction.includes("每镜时长 2 至 5 秒") && instruction.includes("硬上限"), "请求写明 5 秒硬上限");
+    const seconds = await page.evaluate(async () => {
+      const { parseStoryboard } = await import("/js/storyboard.js");
+      return parseStoryboard(window.telaCanvas.getNode("s").md).map((shot) => shot.seconds);
+    });
+    eq(JSON.stringify(seconds), JSON.stringify([5, 4]), "超限 8 秒压回 5 秒，4 秒保留");
+    eq(await page.locator('#cards [data-desk-type="storyboard"] [data-shot-limit]').innerText(), "单镜 ≤ 5 秒", "分镜卡显示当前上限");
+    const values = await page.locator("#cards .deskShotTable .c-seconds input").evaluateAll((els) => els.map((el) => el.value));
+    eq(JSON.stringify(values), JSON.stringify(["5", "4"]), "表格时长同步为压回后的值");
+    ok((await page.locator("#toast").innerText()).includes("其中 1 镜已按单镜上限 5 秒压回"), "提示已压回的数量");
+  }, {
+    width: 1440,
+    height: 900,
+    nodes: [{ id: "s", k: "story", deskSkeleton: true, x: 40, y: 90, links: [], p: {} }],
+  });
 
   await browser.close();
   return counts;

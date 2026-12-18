@@ -1,10 +1,10 @@
+import { readablePrompt, editPrompt } from "./prompt-view.js";
 // TelaCanvas ESM View & Wiring Layer.
 // Zero inline event handlers, zero global window function leaks.
 // All pure graph math, engine adapters, and director batch logic live in deep modules.
 
 import * as glass from "../vendor/liquid.js";
 import {
-  MIE_ORIGIN,
   modelIssue,
   NATIVE_ORIGIN,
   STUDIO_ORIGIN,
@@ -178,6 +178,8 @@ import {
   detectLanguage,
   ensureScriptScene,
   moveScriptBlock,
+  normalizeBlock,
+  normalizeScene,
   parseScriptText,
   removeScriptBlock,
   scriptDocOf,
@@ -192,6 +194,7 @@ import {
   applyShotMaterial,
   applyShotMaterialMarkdown,
   linkShotNodes,
+  normalizeShotMaxSeconds,
   normalizeShotResolution,
   parseStoryboard,
   patchStoryboard,
@@ -236,7 +239,6 @@ import {
   currentTakeIndex,
   pushTake,
   resolveTake,
-  switchTakeStack,
   takeCount,
   takeList,
   takeRefOf,
@@ -291,6 +293,8 @@ const positions = $("#positions");
 const rootUI = document.documentElement;
 
 const names = { ...NODE_NAMES };
+const paletteKinds = ["file", "text", "story", "image", "video", "swap", "upscale", "cut", "post", "scene"];
+const archivedKind = (kind) => ["mie", "hd", "seedvr"].includes(kind);
 const glyph = { ...NODE_GLYPHS };
 
 const esc = (v) =>
@@ -380,6 +384,23 @@ function writePref(key, value) {
   } catch {
     return false;
   }
+}
+
+const SHOT_MAX_PREF = "shotMaxSeconds";
+
+function shotMaxSecondsPref() {
+  return normalizeShotMaxSeconds(readPref(SHOT_MAX_PREF, SHOT_SECONDS.max));
+}
+
+function shotMaxControlHtml() {
+  const current = shotMaxSecondsPref();
+  const options = [];
+  for (let seconds = SHOT_SECONDS.min; seconds <= SHOT_SECONDS.max; seconds += 1) {
+    options.push(
+      `<option value="${seconds}" ${seconds === current ? "selected" : ""}>≤ ${seconds} 秒</option>`,
+    );
+  }
+  return `<label class="shotMaxControl" title="AI 生成或修改分镜时，每个镜头最长 ${current} 秒；可在 2–10 秒之间调整"><span class="shotMaxLabel">单镜最长</span><select data-change="shot-max-seconds" aria-label="分镜单镜最高时长上限">${options.join("")}</select></label>`;
 }
 
 const boardStorage = safeStorage || createBlockedStorage();
@@ -832,7 +853,7 @@ function showPressure(n, report) {
 async function checkAllPressure(cache) {
   for (const n of store.current.nodes.filter(isGen)) {
     if (document.hidden || cache !== pressureCache) return;
-    if (get(n.id) !== n || !el(n) || n.job || n.submissionId || n.busy) continue;
+    if (archivedKind(n.k) || get(n.id) !== n || !el(n) || n.job || n.submissionId || n.busy) continue;
     const adapter = getAdapter(n.k);
     const payload = adapter.buildInput(n, get);
     const key = JSON.stringify(payload);
@@ -1052,7 +1073,7 @@ function pickerEntries() {
     for (const workflow of group.workflows) covered.add(workflow.kind);
   }
   const entries = [];
-  for (const kind of Object.keys(names)) {
+  for (const kind of paletteKinds) {
     const group = anchors.get(kind);
     if (group) entries.push({ group: group.id });
     else if (!covered.has(kind) && kind !== COLLECTION_KIND) entries.push({ kind });
@@ -1169,7 +1190,6 @@ function renderBoardsPanel() {
       actionBtn("create-board", "新建空白项目", "plus", { arg: "blank" }) +
       actionBtn("create-board", "新建创作台", "notebook-pen", { arg: "studio" }) +
       actionBtn("create-board", "视频", "film", { arg: "video" }) +
-      actionBtn("create-board", "二阶段", "workflow", { arg: "mie" }) +
       actionBtn("create-board", "图片", "image", { arg: "image" }) +
       `</div>
     <div class="wsGrid" aria-label="工作空间列表">${cards}</div>
@@ -1180,7 +1200,7 @@ function renderBoardsPanel() {
     <h3>工作流模板</h3>` +
       actionBtn("native-board", "Turbo 3+1 · 1080p 级", "zap", { arg: "turbo" }) +
       actionBtn("native-board", "Pika 4+2 · 多参考图", "images", { arg: "pika" }) +
-      actionBtn("ref-board", "Ref 25 步 → SeedVR2", "workflow") +
+      actionBtn("ref-board", "Ref 25 步 → Tela 超分", "workflow") +
       `<h3>备份与迁移</h3>` +
       actionBtn("snapshots", "本机备份与恢复", "history") +
       actionBtn("export-backup", "导出画布 JSON（不含媒体）", "download") +
@@ -1546,7 +1566,7 @@ function overviewHtml(story) {
   const sceneCount = scriptDocOf(story).scenes.filter(
     (scene) =>
       scene.blocks.some((block) => block.content.trim()) ||
-      [scene.space, scene.place, scene.time, scene.summary].some(Boolean),
+      [scene.space, scene.place, scene.time, scene.duration, scene.summary].some(Boolean),
   ).length;
   const scriptCard = scriptNodeOf(store.current.nodes, story.id);
   const scriptPreview = String(story.script || "")
@@ -1571,7 +1591,7 @@ function overviewHtml(story) {
           (badge) => `<span class="ovPill ov-${badge.tone}" title="${esc(badge.title || "")}">${esc(badge.text)}</span>`,
         ),
       ].join("");
-      const prompt = String(shot.prompt || "").replace(/\s+/g, " ").trim();
+      const prompt = readablePrompt(shot.prompt).replace(/\s+/g, " ").trim();
       return `<button type="button" class="ovShotRow" data-action="overview-locate-shot" data-node="${esc(story.id)}" data-key="${esc(shot.key)}" title="${rowNode ? "定位已拆出的镜头节点" : "定位分镜表中这一镜"}">
         <span class="ovShotNo">${esc(shot.number)}</span>
         <span class="ovShotMain">
@@ -1999,17 +2019,18 @@ function placeNearControl(n, pointer, source) {
 }
 
 function addNode(k, pointer, workflow = "") {
+  if (!paletteKinds.includes(k)) return;
   if (k === "file") return pick();
   const B = store.current;
   snapshot();
   const a = get(selected);
   const linkable =
     a &&
-    (isGen({ k }) || k === "cut" || k === "story") &&
+    (isGen({ k }) || k === "post" || k === "cut" || k === "story") &&
     connectionRule(B, a, { k, links: [] }).ok;
   const n = createNode(
     k,
-    a ? a.x + 470 : 100 - B.x / B.z,
+    a ? a.x + Math.max(470, (el(a)?.offsetWidth || 0) + 100) : 100 - B.x / B.z,
     a ? a.y : 115 - B.y / B.z,
     linkable ? [a.id] : [],
     uid,
@@ -2018,9 +2039,7 @@ function addNode(k, pointer, workflow = "") {
   const picked = group?.workflows.find((item) => item.id === String(workflow).slice(group.id.length + 1));
   if (group?.param && picked) n.p[group.param] = picked.value;
   if (k === "story") n.deskSkeleton = true;
-  while (B.nodes.some((m) => Math.abs(m.x - n.x) < 340 && Math.abs(m.y - n.y) < 215)) {
-    n.y += 260;
-  }
+  Object.assign(n, freeSpot(n.x, n.y, k === "story" ? 820 : 380, k === "story" ? 440 : 300));
   B.nodes.push(n);
   selected = n.id;
   store.notify("add");
@@ -2030,14 +2049,17 @@ function addNode(k, pointer, workflow = "") {
 }
 
 function removeNodes(ids) {
-  const targets = [...new Set(ids)].map(get).filter(Boolean);
-  if (!targets.length) return;
+  const targets = [...new Set(ids)].map(get).filter(n => n && !isDeskCardNode(n));
+  if (!targets.length) return toast("剧本、分镜与素材由创作台管理，可将卡片收回台内");
   targets.forEach((n) => clearValidation(n.id));
   if (targets.some((n) => n.batch)) return toast("请先结束托管");
   if (targets.some((n) => n.submissionId)) return toast("请先核对任务提交结果");
   if (targets.some((n) => n.job || n.busy)) return toast("请先取消任务");
   snapshot();
   const gone = new Set(targets.map((n) => n.id));
+  for (const card of store.current.nodes) {
+    if (isDeskCardNode(card) && gone.has(card.owner)) gone.add(card.id);
+  }
   store.current.nodes = store.current.nodes.filter((n) => !gone.has(n.id));
   store.current.nodes.forEach((n) => {
     n.links = n.links.filter((x) => !gone.has(x));
@@ -2060,7 +2082,7 @@ function removeNode(id) {
 function duplicateNode(id) {
   dismissChoices();
   const orig = get(id);
-  if (!orig) return;
+  if (!orig || isDeskCardNode(orig) || archivedKind(orig.k)) return;
   snapshot();
   const n = structuredClone(orig);
   n.id = uid();
@@ -2082,30 +2104,6 @@ function duplicateNode(id) {
   selected = n.id;
   store.notify("duplicate-node");
   draw();
-}
-
-function switchKind(id, k) {
-  const updating =
-    !panel.hidden && panel.classList.contains("editor") && panel.dataset.node === id;
-  const n = get(id);
-  if (n && n.k !== k && !n.job && !n.submissionId && !n.busy && !director.isBusy) {
-    snapshot();
-    switchTakeStack(n, k, store.current.nodes);
-    Object.assign(n, createNode(k, n.x, n.y, n.links, uid), {
-      id,
-      msg: null,
-      last: null,
-      auto: false,
-      review: false,
-    });
-    store.notify("switch-kind");
-  }
-  draw();
-  if (updating) {
-    details(id);
-    const workflow = panel.querySelector(".workflow select");
-    if (workflow instanceof HTMLSelectElement) workflow.focus({ preventScroll: true });
-  }
 }
 
 function setVal(id, k, v) {
@@ -2512,16 +2510,14 @@ function pictureStripHtml(n, pics) {
 
 function chainHtml(n) {
   if (!isGen(n)) return "";
-  if (["seedvr", "hd", "upscale"].includes(n.k)) {
-    return `<label>上游完成后</label><select data-change="node-auto" data-node="${n.id}">${optionsHtml({ review: "等待审核 · 手动启动", auto: "自动启动此节点" }, n.auto ? "auto" : "review")}</select>`;
-  }
+  if (n.k === "upscale") return "<small>接入视频，确认后手动开始超分</small>";
   return n.k === "video"
     ? `<small class="nativeSize">${esc(computeNativeSize(n, statusStore.studio))}</small>`
     : "";
 }
 
 function writerButtonsHtml(n) {
-  return `<div class="writeButtons">${actionBtn("prompt-template", "模板", "layout-template", { node: n.id })}${actionBtn("write-prompt", "AI 扩写", "sparkles", { node: n.id, method: "write" })}${actionBtn("write-prompt", "六段结构", "list-tree", { node: n.id, method: "structure" })}</div>`;
+  return `<div class="writeButtons">${actionBtn("prompt-template", "模板", "layout-template", { node: n.id })}${actionBtn("write-prompt", "AI 扩写", "sparkles", { node: n.id, method: "write" })}${actionBtn("write-prompt", "整理描述", "list-tree", { node: n.id, method: "structure" })}</div>`;
 }
 
 function referencePanelHtml(n) {
@@ -2549,11 +2545,12 @@ function referencePanelHtml(n) {
 }
 
 function longPlanHtml(n, id) {
+  const maxShotSeconds = shotMaxSecondsPref();
   const plan = planLongVideo({
     targetSeconds: Number(n.targetMinutes) * 60,
-    shotSeconds: n.shotSeconds,
+    shotSeconds: Math.min(Number(n.shotSeconds) || SHOT_SECONDS.default, maxShotSeconds),
   });
-  return `<label class="longPlan">长篇目标 / 分钟<input type="number" min="1" max="240" step="1" value="${esc(n.targetMinutes ?? "")}" placeholder="如 10" data-input="node-prop" data-node="${id}" data-prop="targetMinutes"></label>${plan ? `<small class="longPlanNote">${esc(storyboardBriefing(plan))}</small>` : ""}`;
+  return `<div class="longPlanRow"><label class="longPlan">长篇目标 / 分钟<input type="number" min="1" max="240" step="1" value="${esc(n.targetMinutes ?? "")}" placeholder="如 10" data-input="node-prop" data-node="${id}" data-prop="targetMinutes"></label>${shotMaxControlHtml()}</div>${plan ? `<small class="longPlanNote">${esc(storyboardBriefing(plan))}</small>` : ""}`;
 }
 
 function storyAudit(n) {
@@ -2661,7 +2658,7 @@ function storyShots(n) {
 // card: the raw MD field and every other table showing this shot are synced in
 // place instead.
 function patchShot(n, index, patch) {
-  const result = patchStoryboard(shotSource(n) || "", Number(index), patch);
+  const result = patchStoryboard(shotSource(n) || "", Number(index), patch, shotMaxSecondsPref());
   if (!result) return null;
   n.md = result.md;
   const shot = result.shots[Number(index)];
@@ -2744,10 +2741,10 @@ function setShotPromptEditorDom(story, shot, open, focusPreview = false) {
       preview.hidden = open;
       editor.hidden = !open;
       if (open) {
-        if (editor.value !== shot.prompt) editor.value = shot.prompt;
+        editor.value = readablePrompt(shot.prompt);
       } else {
-        preview.textContent = shot.prompt || "点击填写这一镜的提示词…";
-        preview.classList.toggle("empty", !shot.prompt);
+        preview.textContent = readablePrompt(shot.prompt) || "点这里描述这一镜的画面…";
+        preview.classList.toggle("empty", !readablePrompt(shot.prompt));
         if (focusPreview) preview.focus({ preventScroll: true });
       }
     }
@@ -2810,7 +2807,7 @@ function syncShotUi(story, index, shot) {
       const prop = control.dataset.prop;
       let value;
       if (prop && Object.hasOwn(shot, prop)) {
-        value = prop === "resolution" ? normalizeShotResolution(shot.resolution) : shot[prop];
+        value = prop === "resolution" ? normalizeShotResolution(shot.resolution) : prop === "prompt" ? readablePrompt(shot.prompt) : shot[prop];
       } else if (control.dataset.change === "shot-material") {
         value = formatMaterials(shot.materials);
       } else if (control.dataset.kind) {
@@ -2825,9 +2822,9 @@ function syncShotUi(story, index, shot) {
       if (!(preview instanceof HTMLButtonElement) || preview.dataset.node !== story.id || Number(preview.dataset.idx) !== at) {
         continue;
       }
-      const value = shot.prompt || "点击填写这一镜的提示词…";
+      const value = readablePrompt(shot.prompt) || "点这里描述这一镜的画面…";
       if (preview.textContent !== value) preview.textContent = value;
-      preview.classList.toggle("empty", !shot.prompt);
+      preview.classList.toggle("empty", !readablePrompt(shot.prompt));
     }
   }
 }
@@ -2854,9 +2851,12 @@ function refreshStoryboardTables(story) {
 function updateDeskStoryboardMeta(story, shots = storyShots(story)) {
   const total = shots.reduce((sum, shot) => sum + Number(shot.seconds || 0), 0);
   const text = `${shots.length} 镜 · 总时长 ${total} 秒`;
+  const limitText = `单镜 ≤ ${shotMaxSecondsPref()} 秒`;
   for (const box of storyboardSurfaces(story.id)) {
     const meta = box.querySelector("[data-desk-meta]");
     if (meta && meta.textContent !== text) meta.textContent = text;
+    const limit = box.querySelector("[data-shot-limit]");
+    if (limit && limit.textContent !== limitText) limit.textContent = limitText;
   }
 }
 
@@ -2982,11 +2982,11 @@ function shotRowsHtml(n) {
         : "";
       return `<tr data-key="${esc(shot.key)}">
       <th scope="row"><input type="number" min="1" max="99" value="${shot.number}" aria-label="${label}镜号" data-input="shot-field" data-change="shot-field" data-node="${id}" data-idx="${index}" data-prop="number"></th>
-      <td><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-change="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
+      <td><input type="number" min="${SHOT_SECONDS.min}" max="${shotMaxSecondsPref()}" step="1" value="${shot.seconds}" aria-label="${label}时长（秒）" data-input="shot-field" data-change="shot-field" data-node="${id}" data-idx="${index}" data-prop="seconds"></td>
       <td><select aria-label="${label}画幅" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
       <td><select aria-label="${label}分辨率" title="按视频工作流的像素档位" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="resolution">${optionsHtml(shotResolutionOptions(shot), normalizeShotResolution(shot.resolution))}</select></td>
       <td><select aria-label="${label}生成模式" data-change="shot-mode" data-node="${id}" data-idx="${index}" data-prop="mode">${optionsHtml(SHOT_MODE_OPTIONS, shot.mode)}</select></td>
-      <td><textarea rows="1" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(shot.prompt)}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
+      <td><textarea rows="1" aria-label="${label}提示词" data-input="shot-field" data-node="${id}" data-idx="${index}" data-prop="prompt">${esc(readablePrompt(shot.prompt))}</textarea>${shot.output ? `<small class="shotOut" title="${esc(shot.output)}">产物 · ${esc(shot.output)}</small>` : ""}</td>
       <td><input class="shotMaterials" value="${esc(formatMaterials(shot.materials))}" placeholder="角色·林默｜必需｜参考" title="用「；」分隔多个素材：类型·名称｜必需性｜用途｜顺序" aria-label="${label}素材" data-change="shot-material" data-node="${id}" data-idx="${index}">${missNote}</td>
       <td>${shotRefsCell(n, index, shot)}</td>
       <td><select aria-label="${label}状态" data-change="shot-status" data-node="${id}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
@@ -3343,7 +3343,7 @@ function collectionCardHtml(set) {
         : "";
       return `<div class="setShotRow">
       <input type="checkbox" ${picks.has(shot.key) ? "checked" : ""} aria-label="选择镜头 ${shot.number}" data-change="set-pick" data-node="${set.id}" data-key="${esc(shot.key)}">
-      <div class="setShotBody"><b>镜头 ${shot.number}</b>${shot.nodes.length ? '<span class="setBadge">已拆出</span>' : ""}<small>${shot.seconds} 秒 · ${esc(shot.aspect)} · ${esc(media)} · ${esc(SHOT_STATUS[shot.status])} · ${esc(SHOT_MODE_OPTIONS[shot.mode] || "")}</small><p>${esc(shot.prompt.slice(0, 120))}${shot.prompt.length > 120 ? "…" : ""}</p>${missNote}</div>
+      <div class="setShotBody"><b>镜头 ${shot.number}</b>${shot.nodes.length ? '<span class="setBadge">已拆出</span>' : ""}<small>${shot.seconds} 秒 · ${esc(shot.aspect)} · ${esc(media)} · ${esc(SHOT_STATUS[shot.status])} · ${esc(SHOT_MODE_OPTIONS[shot.mode] || "")}</small><p>${esc(readablePrompt(shot.prompt).slice(0, 120))}${readablePrompt(shot.prompt).length > 120 ? "…" : ""}</p>${missNote}</div>
       <button data-action="set-split" data-node="${set.id}" data-key="${esc(shot.key)}">拆出</button>
     </div>`;
     })
@@ -3393,7 +3393,7 @@ function prepWorkspaceHtml(n, b, area) {
     missing: "缺少的角色、场景、道具和建议生成提示词。",
     questions: "点击追问，AI 会结合参考素材向你提问。",
   };
-  return `<div class="port in"></div><div class="port out" style="pointer-events:none"></div><div class="prepGrid">
+  return `<div class="port out" style="pointer-events:none"></div><div class="prepGrid">
     <div><strong>创作方向</strong>${area("idea", "描述故事、风格与时长…", 3)}${castPanelHtml(n, id)}${voicePanelHtml(n, id)}${longPlanHtml(n, id)}${referencePanelHtml(n)}</div>
     <div class="prepManuscript"><div class="prepTabs" role="group" aria-label="创作内容">${Object.entries(PREP_TABS)
       .map(
@@ -3417,7 +3417,7 @@ function prepWorkspaceHtml(n, b, area) {
     <div class="modelHint"><span role="status"></span>${actionBtn("open-provider-tab", "模型设置", "settings")}</div>
     <div class="workBtns">${b("ask", "追问", "messages-square")}${b("outline", "分幕大纲", "list-tree")}${b("draft", "写剧本", "pen-line")}${b("inventory", "盘点素材", "list-checks")}${b("revise", "按意见修改", "pencil")}</div>
     </div></div>
-    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${readPref("managedEntry", "off") === "on" ? b("auto", "启动托管", "play") : ""}${b("scene", "搭建场景", "box")}<div class="sp"></div>
+    <div class="prepFlow workBtns">${b("board", "生成分镜", "film")}${b("split", "生成分镜节点", "gallery-vertical")}${actionBtn("story-audit", `一致性检查 · ${audit.issues.length}`, "list-checks", { node: id })}${b("scene", "搭建场景", "box")}<div class="sp"></div>
     ${n.versions?.length ? `<select aria-label="草稿版本" data-change="story-version" data-node="${id}"><option value="">草稿 · ${n.versions.length} 版</option>${n.versions.map((v, i) => `<option value="${i}">${i + 1} · ${esc(v.slice(0, 24))}</option>`).join("")}</select>` : ""}
     <label class="loadMD">读入 MD<input aria-label="读入 MD" type="file" accept=".md,.txt" data-change="load-md" data-node="${id}"></label>${b("download", "保存 MD", "download")}</div>
     ${openAudits.has(id) ? auditPanelHtml(n, audit) : ""}`;
@@ -3466,8 +3466,8 @@ function clipRowHtml(cut, clip, i) {
 // chat turn is sent the script card appears and can dock inside or on canvas.
 
 function scriptSceneTitle(scene) {
-  const meta = [scene.space, scene.place, scene.time].filter(Boolean).join(" · ");
-  return meta ? `<div class="scriptSceneTitle">场 ${esc(scene.no)} · ${esc(meta)}</div>` : "";
+  const meta = [scene.space, scene.place, scene.time, scene.duration].filter(Boolean).join(" · ");
+  return `<div class="scriptSceneTitle">第 ${esc(scene.no)} 场${meta ? " · " + esc(meta) : ""}</div>`;
 }
 
 function scriptBlockReadHtml(block) {
@@ -3478,33 +3478,42 @@ function scriptBlockReadHtml(block) {
           block.emotion ? `<em>（${esc(block.emotion)}）</em>` : ""
         }</span>`
       : "";
-    return `<p class="scriptDialogue">${speaker}<span class="scriptLine">${content}</span></p>`;
+    return `<p class="scriptDialogue" data-type="dialogue">${speaker}<span class="scriptLine">${content}</span></p>`;
   }
   const className =
     {
+      character: "scriptCharacter",
+      environment: "scriptEnvironment",
       sound: "scriptSound",
       transition: "scriptTransition",
       text: "scriptText",
       free: "scriptFree",
     }[block.type] || "scriptAction";
-  return `<p class="${className}">${content}</p>`;
+  return `<p class="${className}" data-type="${block.type}"><b class="scriptTag">${SCRIPT_BLOCK_LABELS[block.type]}</b>${content}</p>`;
 }
 
 /** 阅读模式：按场排成自然段落，不显示字段名与类型标记。 */
+function scriptLead(doc) {
+  const first = doc.scenes[0]?.blocks[0]?.content || "";
+  const match = first.match(/^(?:故事)?主线[：:]\s*(.*)$/);
+  return { text: doc.logline || match?.[1] || "", fromBlock: Boolean(!doc.logline && match) };
+}
+
 function scriptReadHtml(story) {
   const doc = scriptDocOf(story);
   const scenes = doc.scenes.filter(
     (scene) =>
       scene.blocks.some((block) => block.content.trim()) ||
-      [scene.space, scene.place, scene.time, scene.summary].some(Boolean),
+      [scene.space, scene.place, scene.time, scene.duration, scene.summary].some(Boolean),
   );
-  if (!scenes.length) {
+  const lead = scriptLead(doc);
+  if (!scenes.length && !lead.text) {
     return `<div class="scriptBody" aria-label="剧本正文"><span class="scriptEmpty">还没有正文。可以点「我自己写」直接写，或重试生成。</span></div>`;
   }
-  return `<div class="scriptBody" aria-label="剧本正文">${scenes
+  return `<div class="scriptBody" aria-label="剧本正文">${lead.text ? `<strong class="scriptLead">${esc(lead.text)}</strong>` : ""}${scenes
     .map((scene) => {
       const summary = scene.summary ? `<p class="scriptSummary">${esc(scene.summary)}</p>` : "";
-      const blocks = scene.blocks
+      const blocks = scene.blocks.slice(lead.fromBlock && scene === doc.scenes[0] ? 1 : 0)
         .filter((block) => block.content.trim())
         .map(scriptBlockReadHtml)
         .join("");
@@ -3515,7 +3524,13 @@ function scriptReadHtml(story) {
 
 function scriptDraftDocOf(story) {
   if (!story.scriptDraftDoc?.scenes?.length) story.scriptDraftDoc = ensureScriptScene(scriptDocOf(story));
-  return story.scriptDraftDoc;
+  const doc = story.scriptDraftDoc;
+  const lead = scriptLead(doc);
+  if (lead.fromBlock) {
+    doc.logline = lead.text;
+    doc.scenes[0].blocks.shift();
+  }
+  return doc;
 }
 
 function scriptBlockEditHtml(block, sceneIndex, blockIndex, bindId, total) {
@@ -3548,29 +3563,35 @@ function scriptBlockEditHtml(block, sceneIndex, blockIndex, bindId, total) {
         </div>
       </div></details>
     </div>
-    <textarea rows="1" data-input="script-block" data-prop="content" ${attrs} aria-label="${SCRIPT_BLOCK_LABELS[block.type]}内容" placeholder="写这一块的内容">${esc(block.content)}</textarea>
+    <textarea rows="1" data-input="script-block" data-prop="content" ${attrs} aria-label="${SCRIPT_BLOCK_LABELS[block.type]}内容" placeholder="写${SCRIPT_BLOCK_LABELS[block.type]}…">${esc(block.content)}</textarea>
   </div>`;
 }
 
 function scriptSceneEditHtml(scene, sceneIndex, bindId) {
-  const meta = [scene.space, scene.place, scene.time].filter(Boolean).join(" · ") || "未标地点";
+  const field = (prop, label, hint) => `<input data-input="script-scene" data-node="${bindId}" data-scene="${sceneIndex}" data-prop="${prop}" aria-label="${label}" placeholder="${hint}" value="${esc(scene[prop] || "")}">`;
   const summary = scene.summary ? `<small>${esc(scene.summary)}</small>` : "";
   const blocks = scene.blocks
     .map((block, blockIndex) => scriptBlockEditHtml(block, sceneIndex, blockIndex, bindId, scene.blocks.length))
     .join("");
   const add = (type, label) =>
-    `<button data-action="script-add-block" data-arg="${type}" data-node="${bindId}" data-scene="${sceneIndex}">+ ${label}</button>`;
+    `<button data-type="${type}" data-action="script-add-block" data-arg="${type}" data-node="${bindId}" data-scene="${sceneIndex}">+ ${label}</button>`;
   return `<section class="scriptSceneEdit">
-    <div class="scriptSceneHead"><strong>场 ${esc(scene.no)}</strong><span>${esc(meta)}</span>${summary}</div>
+    <div class="scriptSceneHead"><strong>第 ${esc(scene.no)} 场</strong>
+      ${field("space","内外景","内景 / 外景")}${field("place","地点","地点，如车站")}${field("time","时间","时间，如黄昏")}${field("duration","时段","0–12 秒")}${summary}
+      <button data-action="script-remove-scene" data-node="${bindId}" data-scene="${sceneIndex}" title="删除这一场" aria-label="删除这一场">${icon("trash-2")}</button>
+    </div>
     ${blocks || '<div class="scriptBlockEmpty">这一场还没有块，从下面添加。</div>'}
-    <div class="scriptBlockAdd">${add("dialogue", "对白")}${add("action", "动作")}${add("transition", "转场")}</div>
+    <div class="scriptBlockAdd">${["character","environment","action","dialogue","sound","transition"].map(type => add(type, SCRIPT_BLOCK_LABELS[type])).join("")}</div>
   </section>`;
 }
 
 function scriptEditHtml(story, bindId) {
   const doc = ensureScriptScene(scriptDraftDocOf(story));
+  const lead = scriptLead(doc);
   return `<div class="scriptDocEdit">
+    <label class="scriptLead">故事主线<input data-input="script-lead" data-node="${bindId}" placeholder="用一句话说说，谁遇到了什么事？" value="${esc(lead.text)}"></label>
     ${doc.scenes.map((scene, index) => scriptSceneEditHtml(scene, index, bindId)).join("")}
+    <button class="addScene" data-action="script-add-scene" data-node="${bindId}">＋ 添加下一场</button>
     <details class="scriptPaste"><summary>整段文本导入</summary>
       <textarea rows="4" data-input="script-paste" data-node="${bindId}" placeholder="粘贴已有剧本或 AI 回复；认不出的段落会保留为原文块" aria-label="整段剧本文本">${esc(story.scriptPaste || "")}</textarea>
       <div class="scriptPasteFoot"><small>没写场头的整段会存成原文块</small><div class="sp"></div><button data-action="script-parse-paste" data-node="${bindId}">解析成场</button></div>
@@ -3642,8 +3663,8 @@ function deskScriptCardHtml(story, dock, cardId = "") {
   const editing = story.scriptMode === "edit";
   const body = editing ? scriptEditHtml(story, story.id) : scriptReadHtml(story);
   const foot = editing
-    ? `<div class="deskCardFoot"><span class="deskMuted">编辑中 · 不显示格式标记</span><div class="sp"></div><button data-action="script-cancel" data-node="${esc(story.id)}">取消</button></div>`
-    : `<div class="deskCardFoot"><span class="deskMuted">${deskStarted(story) ? "阅读模式" : "还没有正文"}</span><div class="sp"></div><button data-action="script-next" data-arg="self" data-node="${esc(story.id)}">我自己写</button><button data-action="script-next" data-arg="board" data-node="${esc(story.id)}">只写分镜</button></div>`;
+    ? `<div class="deskCardFoot"><span class="deskMuted">Enter 拆段 · Shift+Enter 换行 · 行首退格合并同类段落</span><div class="sp"></div><button data-action="script-cancel" data-node="${esc(story.id)}">取消</button></div>`
+    : `<div class="deskCardFoot"><span class="deskMuted">${deskStarted(story) ? "阅读模式" : "还没有正文"}</span><div class="sp"></div><button data-action="script-next" data-arg="self" data-node="${esc(story.id)}">我自己写</button><button data-action="script-next" data-arg="board" data-node="${esc(story.id)}">${story.script ? "根据剧本生成分镜" : "AI 出分镜"}</button></div>`;
   return deskCardSection(
     story,
     "script",
@@ -3719,31 +3740,30 @@ function deskShotRowsHtml(story, shots = storyShots(story)) {
     .map((shot, index) => {
       const materials = parseMaterials(formatMaterials(shot.materials)).items;
       const first = materials[0];
-      const more = materials.length - 1;
+      const more = materials.length - 2;
       const allNames = materials.map((item) => `${item.role}·${item.name}`).join("、");
       const pills = first
-        ? `<span class="deskMatLine"><span class="deskMatPill" title="${esc(allNames)}">${esc(first.role)}·${esc(first.name)}</span>${more > 0 ? `<button type="button" class="deskMatMore" data-action="desk-shot-materials" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" aria-haspopup="menu" aria-expanded="false" title="本镜全部素材：${esc(allNames)}" aria-label="查看本镜全部 ${materials.length} 项素材：${esc(allNames)}">+${more}</button>` : ""}</span>`
+        ? `<span class="deskMatLine">${materials.slice(0, 2).map(item => `<span class="deskMatPill" data-role="${esc(item.role)}" title="${esc(allNames)}">${esc(item.role)}·${esc(item.name)}</span>`).join("")}${more > 0 ? `<button type="button" class="deskMatMore" data-action="desk-shot-materials" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" aria-haspopup="menu" aria-expanded="false" title="本镜全部素材：${esc(allNames)}" aria-label="查看本镜全部 ${materials.length} 项素材：${esc(allNames)}">+${more}</button>` : ""}</span>`
         : `<span class="deskMuted">—</span>`;
       const editingPrompt = shotPromptEditors.has(shotPromptKey(story.id, shot.key));
-      const promptPlaceholder = "点击填写这一镜的提示词…";
+      const promptPlaceholder = "点这里描述这一镜的画面…";
       const rowNode = findRowShotNode(store.current, story.id, shot.key);
       return `<tr data-key="${esc(shot.key)}">
         <td class="c-no"><input type="number" min="1" max="99" value="${shot.number}" aria-label="镜头 ${shot.number} 镜号" data-input="shot-field" data-change="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="number"></td>
-        <td class="c-seconds"><input type="number" min="${SHOT_SECONDS.min}" max="${SHOT_SECONDS.max}" value="${shot.seconds}" aria-label="镜头 ${shot.number} 时长" data-input="shot-field" data-change="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="seconds"></td>
+        <td class="c-seconds"><input type="number" min="${SHOT_SECONDS.min}" max="${shotMaxSecondsPref()}" value="${shot.seconds}" aria-label="镜头 ${shot.number} 时长" data-input="shot-field" data-change="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-prop="seconds">秒</td>
         <td class="c-aspect"><select aria-label="镜头 ${shot.number} 画幅" data-change="shot-mode" data-node="${esc(story.id)}" data-idx="${index}" data-prop="aspect">${optionsHtml(Object.fromEntries(SHOT_ASPECTS.map((a) => [a, a])), shot.aspect)}</select></td>
         <td class="c-prompt"><div class="shotPromptCell">
-          <button type="button" class="shotPromptPreview${shot.prompt ? "" : " empty"}" data-action="open-shot-prompt" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" title="点击展开完整提示词编辑；Ctrl+Enter 或 Esc 收起" aria-label="镜头 ${shot.number} 提示词，点击展开编辑" ${editingPrompt ? "hidden" : ""}>${esc(shot.prompt || promptPlaceholder)}</button>
-          <textarea class="shotPromptEditor" rows="1" aria-label="镜头 ${shot.number} 提示词" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" data-prop="prompt" placeholder="写这一镜的完整提示词…" ${editingPrompt ? "" : "hidden"}>${esc(shot.prompt)}</textarea>
+          <button type="button" class="shotPromptPreview${shot.prompt ? "" : " empty"}" data-action="open-shot-prompt" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" title="点击展开完整提示词编辑；Ctrl+Enter 或 Esc 收起" aria-label="镜头 ${shot.number} 提示词，点击展开编辑" ${editingPrompt ? "hidden" : ""}>${esc(readablePrompt(shot.prompt) || promptPlaceholder)}</button>
+          <textarea class="shotPromptEditor" rows="1" aria-label="镜头 ${shot.number} 提示词" data-input="shot-field" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" data-prop="prompt" placeholder="写这一镜的完整提示词…" ${editingPrompt ? "" : "hidden"}>${esc(readablePrompt(shot.prompt))}</textarea>
         </div></td>
         <td class="c-materials deskMatCell">${pills}</td>
-        <td class="c-action">${rowNode
-          ? `<button class="shotLocateBtn" data-action="desk-locate-shot" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" title="已拆出，定位镜头 ${shot.number} 的现有独立节点">定位镜头节点</button>`
-          : `<button class="shotSplitBtn" data-action="desk-split-shot" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" title="只把镜头 ${shot.number} 拆成独立画布节点">拆出本镜</button>`}</td>
-        <td class="c-status status-${esc(shot.status)}"><select aria-label="镜头 ${shot.number} 状态" data-change="shot-status" data-node="${esc(story.id)}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select></td>
+        <td class="c-status status-${esc(shot.status)}"><select aria-label="镜头 ${shot.number} 状态" data-change="shot-status" data-node="${esc(story.id)}" data-idx="${index}" data-prop="status">${optionsHtml(SHOT_STATUS, shot.status)}</select><div class="shotLinks"><button class="shotSplitBtn" data-action="desk-video" data-node="${esc(story.id)}" data-key="${esc(shot.key)}" title="创建或定位本镜的 Tela 视频节点，不自动运行">${shotVideo(story, shot.key) ? "定位视频" : "创建视频"}</button>${rowNode
+          ? `<button class="shotLocateBtn" data-action="desk-locate-shot" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" title="已拆出，定位镜头 ${shot.number} 的现有独立节点">定位</button>`
+          : `<button class="shotSplitBtn" data-action="desk-split-shot" data-node="${esc(story.id)}" data-idx="${index}" data-key="${esc(shot.key)}" title="只把镜头 ${shot.number} 拆成独立画布节点">拆出</button>`}</div></td>
       </tr>`;
     })
     .join("");
-  return rows || `<tr><td colspan="7" class="shotEmpty">还没有分镜。点「镜头」加一行，或在下方「MD 原文」按「## 镜头 1」书写。</td></tr>`;
+  return rows || `<tr><td colspan="6" class="shotEmpty">还没有分镜。点「镜头」添加第一行。</td></tr>`;
 }
 
 function deskStoryboardCardHtml(story, dock, cardId = "") {
@@ -3762,7 +3782,7 @@ function deskStoryboardCardHtml(story, dock, cardId = "") {
     ? `<span class="deskBadge warn">${icon("alert-triangle")}缺 ${required} 项必需${optional ? ` · ${optional} 项可选` : ""}</span>`
     : `<span class="deskBadge ok">${icon("check")}素材齐</span>`;
   const total = shots.reduce((sum, shot) => sum + Number(shot.seconds || 0), 0);
-  const body = `<div class="deskTableWrap"><table class="deskShotTable" aria-label="分镜表格"><colgroup><col class="c-no"><col class="c-seconds"><col class="c-aspect"><col class="c-prompt"><col class="c-materials"><col class="c-action"><col class="c-status"></colgroup><thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th class="c-prompt">提示词</th><th>素材</th><th>拆出</th><th>状态</th></tr></thead><tbody>${deskShotRowsHtml(story, shots)}</tbody></table></div><small class="deskTableHint" hidden>↔ 横向滚动查看全部列（含素材、拆出与状态）</small>`;
+  const body = `<div class="deskTableWrap"><table class="deskShotTable" aria-label="分镜表格"><colgroup><col class="c-no"><col class="c-seconds"><col class="c-aspect"><col class="c-prompt"><col class="c-materials"><col class="c-status"></colgroup><thead><tr><th>镜号</th><th>时长</th><th>画幅</th><th class="c-prompt">提示词</th><th>素材</th><th>状态</th></tr></thead><tbody>${deskShotRowsHtml(story, shots)}</tbody></table></div><small class="deskTableHint" hidden>↔ 横向滚动查看全部列（含素材、拆出与状态）</small>`;
   const more = `<details class="deskMore"><summary>分镜详情与节点</summary>${shotTableHtml(story, { includeMd: false })}</details>`;
   const gapBranch = gaps.length ? deskGapBranchHtml(story, gaps) : "";
   const expanded = Boolean(story.deskExpanded?.storyboard);
@@ -3772,9 +3792,9 @@ function deskStoryboardCardHtml(story, dock, cardId = "") {
     dock,
     cardId,
     `deskStoryboard${expanded ? " expanded" : ""}${story.deskGapOpen ? " gap-open" : ""}`,
-    `<div class="deskCardMeta">${badge}<span class="deskMuted" data-desk-meta>${shots.length} 镜 · 总时长 ${total} 秒</span></div>
-    <div class="deskCardScroll">${body}${gapBranch}${more}${shotMdHtml(story)}</div>
-    <div class="deskCardFoot"><span class="deskMuted">改动即写回分镜</span><div class="sp"></div><button data-action="open-shot-md" data-node="${esc(story.id)}" title="高级编辑：查看或修改分镜 Markdown 原文">${icon("file-text")}MD 原文</button><button data-action="desk-card-expand" data-arg="storyboard" data-node="${esc(story.id)}">${expanded ? "收起卡片" : "展开卡片"}</button><button class="deskMoreActions" data-action="desk-more-actions" data-node="${esc(story.id)}" aria-haspopup="menu" aria-expanded="false" title="批量操作：生成分镜集合">更多 ${icon("chevron-down")}</button></div>`,
+    `<div class="deskCardMeta">${badge}<span class="deskMuted" data-desk-meta>${shots.length} 镜 · 总时长 ${total} 秒</span><span class="deskMuted deskShotLimitNote" data-shot-limit title="AI 生成分镜时的单镜最高时长">单镜 ≤ ${shotMaxSecondsPref()} 秒</span></div>
+    <div class="deskCardScroll">${body}${gapBranch}${more}</div>
+    <div class="deskCardFoot"><span class="deskMuted">改动即写回分镜</span><div class="sp"></div><button data-action="desk-card-expand" data-arg="storyboard" data-node="${esc(story.id)}">${expanded ? "收起卡片" : "展开卡片"}</button><button class="deskMoreActions" data-action="desk-more-actions" data-node="${esc(story.id)}" aria-haspopup="menu" aria-expanded="false" title="批量操作：生成分镜集合">更多 ${icon("chevron-down")}</button></div>`,
   );
 }
 
@@ -4117,7 +4137,7 @@ function addAssetToStoryboard(story, index) {
         <input type="radio" name="assetTargetShot" value="${target.index}" ${target.index === usable[0].index ? "checked" : ""} ${target.has ? "disabled" : ""}>
         <span class="assetTargetNo">镜头 ${target.number}</span>
         <span class="assetTargetMeta">${target.count ? `已有 ${target.count} 项素材` : "还没有素材"}${target.has ? " · 已含此素材" : ""}</span>
-        <span class="assetTargetPrompt">${esc(shots[target.index].prompt || "（未写提示词）")}</span>
+        <span class="assetTargetPrompt">${esc(readablePrompt(shots[target.index].prompt) || "（未写提示词）")}</span>
       </label>`,
     )
     .join("");
@@ -4204,31 +4224,36 @@ function deskShelfRowHtml(story, item) {
 }
 
 function deskNodeBodyHtml(story) {
-  const started = deskStarted(story);
+  const started = deskStarted(story) || Boolean(story.md);
   const manualOpen = Boolean(story.deskManualOpen);
   const manualPanel = manualOpen
-    ? `<div class="deskManualPanel" id="deskManualPanel">${DESK_MANUAL.map((line, i) => `<div class="deskManualStep"><i>${i + 1}</i><span>${esc(line)}</span></div>`).join("")}<p>分镜里缺素材会开一个分支：生成或接入后补进素材卡，再回到分镜；不补也能继续改。</p></div>`
+    ? `<div class="deskManualPanel" id="deskManualPanel-${story.id}">${DESK_MANUAL.map((line, i) => `<div class="deskManualStep"><i>${i + 1}</i><span>${esc(line)}</span></div>`).join("")}<p>分镜里缺素材会开一个分支：生成或接入后补进素材卡，再回到分镜；不补也能继续改。</p></div>`
     : "";
   const error = story.deskError
     ? `<div class="deskError" role="alert"><span>${esc(story.deskError)}</span><button data-action="desk-retry" data-node="${story.id}">重试</button>${
         story.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(story.rawReply)}</pre></details>` : ""
       }</div>`
     : "";
+  const inputs = referenceList(story, get).filter(ref => get(ref.id));
+  const references = inputs.map(ref =>
+    `<button data-action="jump" data-node="${esc(ref.id)}" title="定位素材 · ${esc(materialName(ref))}">${esc(ref.kind)} · ${esc(get(ref.id)?.assetName || materialName(ref))}</button>`
+  ).join("");
   const shelf = deskShelf(store.current.nodes, story.id);
-  const shelfBox = shelf.length
+  const shelfBox = shelf.some(item => item.placement === "canvas")
     ? `<div class="deskShelf" aria-label="此创作台管理的卡片"><span class="deskShelfTitle">${icon("layout-grid")}<b>此创作台管理的卡片</b><span>${shelf.length} 张 · ${shelf.filter((item) => item.placement === "canvas").length} 张在画布上</span></span>${shelf.map((item) => deskShelfRowHtml(story, item)).join("")}</div>`
     : "";
   const docked = dockedDeskCards(store.current.nodes, story.id)
     .map((node) => deskCardHtml(story, deskCardTypeOf(node), "desk", node.id))
     .join("");
   return `<div class="deskPanel deskNodeBody" data-desk-host aria-label="创作台">
-    <button class="deskManualBar" data-action="desk-manual-toggle" data-node="${story.id}" aria-expanded="${manualOpen}" aria-controls="deskManualPanel">
+    <div class="deskInputs"><b>${inputs.length ? "已接入 " + inputs.length : "素材输入"}</b>${references || "<span>从左侧圆点接入图片、视频、音频或提示词，也可直接拖入文件</span>"}</div>
+    <button class="deskManualBar" data-action="desk-manual-toggle" data-node="${story.id}" aria-expanded="${manualOpen}" aria-controls="deskManualPanel-${story.id}">
       ${icon("book-open")}<b>操作手册</b><span class="deskSub">${started ? "三张卡片各管一件事，不分先后" : "第一次来？三步了解怎么开始"}</span><span class="sp"></span><span class="deskToggle">${manualOpen ? "收起" : "展开"}${icon("chevron-down")}</span>
     </button>
     ${manualPanel}
     <div class="deskComposer${started ? " compact" : ""}">
-      <textarea rows="${started ? 1 : 3}" aria-label="创作输入框" placeholder="${started ? "继续描述或修改，例如：把第 2 镜改成中近景……" : "描述你想拍的故事、画面或镜头……"}" data-input="desk-chat" data-node="${story.id}">${esc(story.deskInput || "")}</textarea>
-      <div class="deskComposerFoot"><span class="deskHint">Enter 发送 · Shift+Enter 换行</span><div class="sp"></div><button class="deskSend" data-action="desk-send" data-node="${story.id}" ${story.deskBusy ? "disabled" : ""}>${icon("send")}${story.deskBusy ? "生成中" : "发送"}</button></div>
+      <textarea rows="${started ? 1 : 3}" aria-label="创作输入框" placeholder="${started ? "输入要求，例如把第 2 镜改成中近景，再点「AI 出分镜」" : "描述你想拍的故事、画面或镜头……"}" data-input="desk-chat" data-node="${story.id}">${esc(story.deskInput || "")}</textarea>
+      <div class="deskComposerFoot"><span class="deskHint">可直接出分镜，每次最多 8 镜</span>${shotMaxControlHtml()}<div class="sp"></div><button class="deskSend" data-action="desk-send" data-node="${story.id}" ${story.deskBusy ? "disabled" : ""}>${icon("send")}${story.deskBusy && !story.deskRetryBoard ? "写作中…" : "AI 写剧本"}</button><button class="deskSend" data-action="desk-board" data-node="${story.id}" ${story.deskBusy ? "disabled" : ""}>${story.deskBusy && story.deskRetryBoard ? "分镜生成中…" : "AI 出分镜"}</button></div>
     </div>
     <div class="deskDock${started ? "" : " deskDockEmpty"}" role="group" aria-label="素材接口" data-desk-empty="${started ? "0" : "1"}">
       <span class="deskDockLabel">添加素材</span>
@@ -4237,7 +4262,7 @@ function deskNodeBodyHtml(story) {
         : `<button class="deskMatChip deskMatMenu" data-action="desk-add-menu" data-node="${story.id}" aria-haspopup="menu" title="选择图像、视频、音频、文本或 3D 素材">${icon("image-plus")}选择类型${icon("chevron-down")}</button>`}
       <button class="deskManualCreate" data-action="desk-create-menu" data-node="${story.id}" aria-haspopup="menu">手动创建${icon("chevron-down")}</button>
     </div>
-    <div class="deskNote"><span>素材会先进入素材卡，不会自动开始生成</span><span>·</span><span>内容只保存在本机</span></div>
+    <div class="deskNote"><span>先写剧本，再生成分镜。补齐素材后，可逐镜创建视频节点</span></div>
     ${shelfBox}
     ${docked ? `<div class="deskShelfCards" aria-label="台内卡片">${docked}</div>` : ""}
     ${error}
@@ -4259,13 +4284,55 @@ function scriptCardEl(story) {
   return node ? el(node) : null;
 }
 
-async function deskSend(storyId) {
+async function deskSend(storyId, board = false) {
   const story = get(storyId);
   if (!story || !isDeskStory(story)) return;
   if (story.deskBusy) return toast("正在生成，请稍候");
   if (director.isBusy) return toast("已有创作任务，请等待或结束托管");
   const text = String(story.deskInput || "").trim();
+  if (board) {
+    if (story.scriptMode === "edit") return toast("请先完成剧本编辑");
+    if (!text && !story.script?.trim() && !story.idea?.trim() && !story.md?.trim()) return toast("先写一句想拍的内容");
+    if (story.md?.trim() && !confirm("按当前剧本和输入要求重新生成中文分镜？成功后会替换原分镜，已有视频不会重新生成。")) return;
+    snapshot();
+    story.deskBusy = true;
+    story.deskError = "";
+    story.deskRetryBoard = true;
+    const feedback = story.feedback;
+    story.feedback = text;
+    draw();
+    try {
+      const result = await director.execute(storyId, "board", "desk-board");
+      if (get(storyId) !== story) return;
+      if (!story.md?.trim() || story.note?.startsWith("已暂停")) {
+        story.feedback = feedback;
+        story.deskError = story.note?.replace(/^已暂停 · /, "") || "未生成分镜，请重试";
+        return;
+      }
+      story.storyboardSource = "ai";
+      if (story.deskInput?.trim() === text) story.deskInput = "";
+      delete story.deskRetryBoard;
+      markDeskCard(story, "storyboard");
+      syncDeskCardNodes(store.current, story, uid);
+      const clamped = result?.clamped
+        ? `，其中 ${result.clamped} 镜已按单镜上限 ${result.maxSeconds} 秒压回`
+        : "";
+      toast(`已生成 ${storyShots(story).length} 镜${clamped}，请核对画面和素材`);
+    } finally {
+      story.deskBusy = false;
+      save();
+      draw();
+      if (!story.deskError && get(storyId) === story) {
+        const section = el(story)?.querySelector('.deskSections [data-section="storyboard"]');
+        if (section instanceof HTMLButtonElement) section.click();
+      }
+    }
+    return;
+  }
+  delete story.deskRetryBoard;
   if (!text) return toast("先写一句想拍的内容");
+  if (story.scriptMode === "edit") return toast("请先完成或取消剧本编辑，再请 AI 起草");
+  if (story.script?.trim() && !confirm("按这次输入重新起草剧本？当前剧本会被替换，分镜仍需你手动更新。")) return;
   snapshot();
   story.deskSent = true;
   story.deskError = "";
@@ -4280,7 +4347,7 @@ async function deskSend(storyId) {
   const after = get(storyId);
   if (after !== story) return;
   story.deskBusy = false;
-  if (String(story.script || "").trim()) {
+  if (String(story.script || "").trim() && !String(story.note || "").startsWith("已暂停")) {
     story.scriptDoc = parseScriptText(story.script);
     story.scriptSource = "ai";
     delete story.scriptDraftDoc;
@@ -4304,16 +4371,18 @@ function deskAssetRole(kind) {
   return "道具";
 }
 
-function addDeskAssetCards(story, files, kind) {
+function registerDeskAsset(owner, story, node, file) {
+  const name = file.name.replace(/\.[^.]+$/, "") || "未命名素材";
+  const kind = /\.blend$/i.test(file.name) ? "model3d" : file.type.split("/")[0];
+  const role = deskAssetRole(kind);
   const cards = assetCardList(story);
-  for (const file of files) {
-    const name = String(file.name || "").replace(/\.[^.]+$/, "") || "未命名素材";
-    if (cards.some((card) => card.name === name && card.role === deskAssetRole(kind))) continue;
-    cards.push(normalizeAssetCard({ role: deskAssetRole(kind), name }));
-  }
+  const match = cards.find(card => card.name === name && card.role === role);
+  const card = match || normalizeAssetCard({ role, name });
+  if (!match) cards.push(card);
+  Object.assign(node, {assetKey:card.key, assetName:name, assetRole:role});
   story.assets = cards;
   markDeskCard(story, "materials");
-  ensureDeskCardNode(store.current, story, "materials", uid);
+  ensureDeskCardNode(owner, story, "materials", uid);
 }
 
 function pickDeskMaterial(story, kind) {
@@ -4328,11 +4397,8 @@ function pickDeskMaterial(story, kind) {
     picker.value = "";
     picker.accept = "image/*,video/*,audio/*";
     if (!files.length) return;
-    snapshot();
-    addDeskAssetCards(story, files, kind);
-    save();
-    draw();
-    return importFiles(null, files);
+    if (get(story.id) !== story) return;
+    return importFiles(story, files);
   };
   picker.click();
 }
@@ -4629,6 +4695,10 @@ function clampDeskCardToView(card) {
 }
 
 function deskPortsHtml(n) {
+  if (n.k === "story") {
+    const linked = n.links.some(id => get(id));
+    return `<div class="${deskPortClass({side: "in", linked})}" data-port-side="in" title="素材输入 · 拖入图片、视频、音频或提示词"></div>`;
+  }
   if (!isDeskCardNode(n)) return "";
   // 只有剧本卡与分镜卡有圆形端口；素材卡通过 assetKey 引用，不参与连线。
   if (n.k === "deskcard" && n.deskCard !== "storyboard") return "";
@@ -4657,6 +4727,66 @@ function deskPortsHtml(n) {
   return `${port("in", linkedIn)}${port("out", outgoing)}`;
 }
 
+function outputCardHtml(node) {
+  const cut = get(node.links[0]);
+  const ready = cut?.k === "cut" && cut.path && cut.url?.startsWith("/prod/movie/");
+  const id = node.id;
+  return `<div class="port in" title="接入剪辑台"></div>
+    ${ready ? mediaHtml(cut.url) : `<small>${cut ? "请先在剪辑台导出 MP4" : "将剪辑台右侧圆点连到这里"}</small>`}
+    <small>暂停在想用的画面，提取一帧作为封面参考。到生图节点选择比例、修改提示词后再生成。</small>
+    <div class="workBtns">
+      ${ready ? actionBtn("post-frame", "取帧制作封面", "image", {node:id}) + actionBtn("open-folder", "打开成片文件夹", "folder-open", {node:cut.id}) : ""}
+    </div>`;
+}
+
+async function extractCover(node) {
+  const cut = get(node.links[0]);
+  const video = el(node)?.querySelector("video");
+  if (!cut?.path || !video?.duration || !Number.isFinite(video.duration)) return toast("请等待视频加载后选帧");
+  const path = cut.path;
+  const at = Math.min(0.999, Math.max(0, video.currentTime / video.duration));
+  video.pause();
+  try {
+    const result = await prod("frame", {path, at});
+    if (get(node.id) !== node || get(node.links[0]) !== cut || cut.path !== path) return;
+    snapshot();
+    const point = freeSpot(node.x + el(node).offsetWidth + 100, node.y, 350, 550);
+    const frame = Object.assign(createNode("file", point.x, point.y, [], uid), result);
+    store.current.nodes.push(frame);
+    const spot = freeSpot(point.x + 440, point.y, 400, 520);
+    const cover = createNode("image", spot.x, spot.y, [frame.id], uid);
+    store.current.nodes.push(cover);
+    prepareCover(cover, point.x, point.y + 320);
+  } catch (error) {
+    toast("封面提取失败：" + error.message);
+  }
+}
+
+function prepareCover(image, x = image.x - 420, y = image.y) {
+  image.cover = true;
+  image.p.image_submode = "standard";
+  if (!image.links.some(id => get(id)?.k === "text")) {
+    const point = freeSpot(x, y, 340, 260);
+    const prompt = createNode("text", point.x, point.y, [], uid);
+    prompt.text = image.p.prompt || "视频封面，主体清晰，突出情绪和故事冲突，背景简洁，画面上方留出标题空间。";
+    store.current.nodes.push(prompt);
+    image.links.unshift(prompt.id);
+  }
+  store.notify("prepare-cover");
+  draw();
+  fitNodes([image, ...image.links.map(get).filter(Boolean)]);
+  save();
+  toast("修改左侧提示词，选好封面比例后点击生成");
+}
+
+async function openResultFolder(node) {
+  try {
+    await prod("open-folder", { path: node.path });
+  } catch (error) {
+    toast("无法打开文件夹：" + error.message);
+  }
+}
+
 function workCardHtml(n, band, grip) {
   const id = n.id;
   const b = (fn, t, i = "chevron-right", arg) =>
@@ -4671,23 +4801,13 @@ function workCardHtml(n, band, grip) {
     body = deskNodeBodyHtml(n);
   } else if (n.k === "story") {
     const shots = childrenOf(n, get);
-    // Legacy boards keep their素材 wires; new boards start without them.
-    const legacyLinks = storyStrictOf(store.current)
-      ? []
-      : (n.links || []).filter((id) => {
-          const a = get(id);
-          return a && !isSpecial(a.k);
-        });
     body =
       `<div class="deskMigrate" role="note"><span>旧版大页签创作台 · 数据原样保留</span><button data-action="desk-migrate" data-node="${id}">${icon("arrow-right-to-line")}转入新版创作台</button></div>` +
       prepWorkspaceHtml(n, b, area) +
-      (legacyLinks.length
-        ? `<div class="legacyNote" role="note">旧版素材连线 · ${legacyLinks.length} 条：本画布保留可用，但新画布不再允许把素材连进创作台；改用素材卡的 assetKey 引用即可。</div>`
-        : "") +
       `<details class="skillInfo"><summary>导演技能 · 剧本拆解　已启用</summary><pre>${esc(Object.values(STORY_SKILL).join("\n\n"))}</pre></details>` +
       `${n.rawReply ? `<details><summary>查看原回复</summary><pre>${esc(n.rawReply)}</pre></details>` : ""}
       <details ${shots.length || n.batch ? "open" : ""}><summary>托管与审核 · ${shots.length} 镜</summary>
-      <div class="workBtns">${check("scriptGate", "剧本确认", true)}${check("shotGate", "逐镜确认", true)}${check("reviewAI", "AI 抽帧审片")}${check("hd", "SeedVR2 超分")}${check("cutGate", "导出前确认", true)}</div>
+      <div class="workBtns">${check("scriptGate", "剧本确认", true)}${check("shotGate", "逐镜确认", true)}${check("reviewAI", "AI 抽帧审片")}${check("cutGate", "导出前确认", true)}</div>
       <div class="chainMode">${check("chainMode", "接镜模式")}<small>会锁死镜头运动，且与角色表多参考互斥</small></div>
       ${shots
         .map(
@@ -4708,15 +4828,23 @@ function workCardHtml(n, band, grip) {
       : `<div class="deskEmpty">原创作台已删除，这张卡片只保留位置。</div>`;
   } else if (n.k === COLLECTION_KIND) {
     body = collectionCardHtml(n);
+  } else if (n.k === "post") {
+    body = outputCardHtml(n);
   } else if (n.k === "scene") {
     body =
       area("idea", "场景描述，例如一条街道两侧是高低不同的楼房", 3) +
       `<canvas width="400" height="232"></canvas><input aria-label="旋转视角" type="range" min="0" max="360" value="${n.angle ?? 35}" data-input="scene-angle" data-node="${id}"><div class="workBtns">${b("layout", "AI 布景", "box")}${b("blend", "保存 .blend", "download")}</div>`;
   } else {
     const clips = clipList(n);
-    body = `<div class="port in"></div>${mediaHtml(n.url) || (clips.length ? `<small>已连接 ${clips.length} 段 · 点击编号预览</small>` : "<small>将已生成的视频连入左侧端口</small>")}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${actionBtn("check-export", "导出检查", "list-checks", { node: id })}${b("render", "导出 MP4", "download")}</div><small class="exportCheck" role="status"></small>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${reviewPanelHtml(n, id)}${subtitlePanelHtml(n, id)}`;
+    body = `<div class="port in"></div><div class="port out" title="连接后处理与输出"></div>${mediaHtml(n.url) || (clips.length ? `<small>已连接 ${clips.length} 段 · 点击编号预览</small>` : "<small>将已生成的视频连入左侧端口</small>")}<div class="timeline">${clips.map((_, i) => `<button data-action="preview-clip" data-node="${id}" data-idx="${i}">${i + 1}</button>`).join("")}</div><div class="clipList">${clips.map((clip, i) => clipRowHtml(n, clip, i)).join("")}</div><small>入点 / 出点（秒） · 留空至片尾</small>${area("feedback", "例如将第 2 镜提前，去掉前 0.5 秒", 2)}<div class="workBtns">${b("suggest", "AI 调整", "sparkles")}${actionBtn("check-export", "导出检查", "list-checks", { node: id })}${b("render", "导出 MP4", "download")}${n.path ? actionBtn("open-folder", "打开成片文件夹", "folder-open", {node:id}) : ""}${actionBtn("post-open", "后处理", "package", {node:id})}</div><small class="exportCheck" role="status"></small>${n.path ? `<small>上次导出 · ${esc(n.path)}</small>` : ""}${reviewPanelHtml(n, id)}${subtitlePanelHtml(n, id)}`;
   }
-  const titleExtra = n.k === COLLECTION_KIND
+  const sections = isDeskStory(n) ? deskShelf(store.current.nodes, n.id) : [];
+  const titleExtra = sections.length
+    ? `<div class="deskSections" role="group" aria-label="创作台导航">
+        <button data-action="desk-section" data-node="${esc(id)}">创意</button>
+        ${sections.map(({type,node,placement}) => `<button data-action="desk-section" data-section="${esc(type)}" data-node="${esc(id)}" data-arg="${esc(node.id)}">${DESK_CARD_META[type].label}${placement === "canvas" ? " ↗" : ""}</button>`).join("")}
+      </div>`
+    : n.k === COLLECTION_KIND
     ? `<span class="nodeRefs">${collectionShots(n).length} 镜 · ${n.ports?.length || n.portCount || 0} 口</span>`
     : (n.k === "script" || n.k === "deskcard") && scriptStoryOf(store.current.nodes, n)
       ? '<span class="nodeRefs">归属创作台</span>'
@@ -4743,32 +4871,16 @@ function nodeWorkflowToken(n) {
   return `${group.id}/${workflow.id}`;
 }
 
-// One dropdown covers every official workflow plus the remaining node kinds, so
-// switching 文生 / 首尾帧 / 多参合拍 never requires deleting the card.
+// Each generator only offers modes supported by its own engine.
 function workflowSelectHtml(n) {
   const current = nodeWorkflowToken(n);
-  const covered = new Set();
-  for (const group of WORKFLOW_GROUPS) {
-    for (const workflow of group.workflows) covered.add(workflow.kind);
-  }
-  const groups = WORKFLOW_GROUPS.map((group) => {
-    const options = group.workflows
-      .map((workflow) => {
-        const value = `${group.id}/${workflow.id}`;
-        return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(workflow.title)}</option>`;
-      })
-      .join("");
-    return `<optgroup label="${esc(group.label)}">${options}</optgroup>`;
+  const group = workflowForKind(n.k);
+  const modes = group?.workflows.filter(workflow => workflow.kind === n.k && (!n.cover || workflow.id === "standard")) || [];
+  if (!modes.length) return `<option value="${esc(current)}">${esc(names[n.k])}</option>`;
+  return modes.map(workflow => {
+    const value = `${group.id}/${workflow.id}`;
+    return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(workflow.title)}</option>`;
   }).join("");
-  const leaves = Object.entries(names)
-    .slice(2)
-    .filter(([kind]) => !isSpecial(kind) && !covered.has(kind))
-    .map(([kind, label]) => {
-      const value = `node/${kind}`;
-      return `<option value="${esc(value)}" ${value === current ? "selected" : ""}>${esc(label)}</option>`;
-    })
-    .join("");
-  return `${groups}${leaves ? `<optgroup label="其他节点">${leaves}</optgroup>` : ""}`;
 }
 
 function switchWorkflow(id, token) {
@@ -4777,26 +4889,15 @@ function switchWorkflow(id, token) {
   if (slash < 0) return;
   const scope = raw.slice(0, slash);
   const rest = raw.slice(slash + 1);
-  if (scope === "node") return switchKind(id, rest);
+  if (scope === "node") return;
   const group = workflowGroup(scope);
   const workflow = group?.workflows.find((item) => item.id === rest);
   if (!group || !workflow) return;
   const kind = workflow.kind || group.kind;
   const current = get(id);
-  if (!current) return;
+  if (!current || current.k !== kind || archivedKind(kind)) return;
+  if (current.cover && workflow.id !== "standard") return;
   clearValidation(id);
-  if (current.k !== kind) {
-    switchKind(id, kind);
-    const next = get(id);
-    if (!next) return;
-    if (group.param) {
-      next.p[group.param] = workflow.value;
-      store.notify("switch-kind");
-      draw();
-    }
-    if (panel.dataset.node === id) inspector.details(id);
-    return;
-  }
   if (group.param && current.p[group.param] !== workflow.value) {
     snapshot();
     current.p[group.param] = workflow.value;
@@ -4898,6 +4999,13 @@ function cardHtml(n, band, pictures) {
   const k = n.k;
   const id = n.id;
   const f = (...a) => fieldHtml(n, ...a);
+  if (archivedKind(k) && !n.job && !n.submissionId) {
+    const count = takeCount(n);
+    return `<article id="${id}" class="workNode archivedResult">${band}${nodeTitle("历史结果", names[k], id, "file", k)}
+      ${count ? actionBtn("compare-takes", "查看历史版本 · " + count, "layers", {node:id}) : ""}
+      ${mediaHtml(n.url) || "<small>此引擎已暂停，原有参数已保留</small>"}
+      <div class="port out"></div>${grip}</article>`;
+  }
   const g = isGen(n);
   const videoMpKeys = [
     ...(Object.keys(statusStore.studio.video_size_map || {}).length
@@ -4921,17 +5029,19 @@ function cardHtml(n, band, pictures) {
       }${k === "video" && n.path
         ? `<button class="branch" data-action="tail-frame" data-node="${esc(id)}" title="抽取该视频 98% 处的画面并新建参考素材节点" aria-label="抽尾帧为素材">${icon("image-plus")}抽尾帧为素材</button>`
         : ""}${["video", "mie", "swap"].includes(k)
-        ? `<button class="branch" data-action="branch-seedvr" data-node="${esc(id)}" title="接 SeedVR2 超分" aria-label="接 SeedVR2 超分">${icon("git-branch")}超分</button>`
-        : ""}${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"><span></span></button></div>`
+        ? `<button class="branch" data-action="branch-upscale" data-node="${esc(id)}" title="接 Tela 超分" aria-label="接 Tela 超分">${icon("git-branch")}超分</button>`
+        : ""}${["video","upscale","swap"].includes(k) && n.path
+          ? `<button class="branch" data-action="send-cut" data-node="${esc(id)}" title="加入剪辑台或定位已接入的剪辑台">${icon("scissors")}剪辑</button>`
+          : ""}${versions ? actionBtn("compare-takes", "版本 " + (currentTakeIndex(n) + 1) + "/" + versions, "layers", { node: id }) : ""}<button class="run" data-action="run" data-node="${id}"><span></span></button></div>`
     : "";
   const body =
     k === "text"
       ? `<textarea placeholder="描述主体、动作、场景和镜头…" data-input="node-prop" data-node="${id}" data-prop="text"></textarea>${writerButtonsHtml(n)}`
       : k === "file"
         ? fileMediaHtml(n)
-        : `${sourceSummary}${mediaHtml(n.url) || emptyMedia}<div class="row">${
+        : `${k === "image" ? `<div class="coverTools">${!n.cover && n.p.image_submode === "inpaint" ? "" : actionBtn("cover-mode", n.cover ? "返回普通生图" : "制作封面", "image", {node:id})}${n.path ? actionBtn("open-folder", "打开图片文件夹", "folder-open", {node:id}) : ""}</div>` : ""}${sourceSummary}${mediaHtml(n.url) || emptyMedia}<div class="row">${
             ["image", "video", "mie"].includes(k)
-              ? f("aspect", "画幅", ["16:9", "9:16", "1:1", "4:3", "3:4"]) +
+              ? f("aspect", n.cover ? "封面比例" : "画幅", ["16:9", "9:16", "1:1", "4:3", "3:4"]) +
                 (k === "image"
                   ? f("megapixels", "分辨率", IMAGE_RESOLUTIONS)
                   : f("mp", "像素", k === "video" ? videoMpKeys : [0.38, 0.5, 0.98, 1.5, 2]) +
@@ -4948,7 +5058,7 @@ function cardHtml(n, band, pictures) {
               : "",
           )}${pictureStripHtml(n, pictures.inputs.get(n))}<div class="pressure"></div></div>${k === "video" ? materialLineHtml(n) : ""}${chainHtml(n)}${foot}`;
 
-  const titleText = n.shot || workflowTitle(n) || names[k];
+  const titleText = n.cover ? "Tela 图片 · 视频封面" : n.shot || workflowTitle(n) || names[k];
   return `<article id="${id}" class="${g ? "gen " : k === "text" ? "promptNode " : "fileNode "}${k}${issue ? " invalid" : ""}">${band}${nodeTitle(titleText, kindLabel(n), id, g ? "gen" : k, k, workflowHint(n))}${body}${
     k === "file" ? fileNumberHtml(n, pictures) : ""
   }${
@@ -5041,7 +5151,7 @@ function status(n, deferIcons = false) {
           ? "高清重建"
           : n.k === "mie"
             ? "生成预览"
-            : "开始生成";
+            : n.cover ? "生成封面" : n.k === "upscale" ? "开始超分" : "开始生成";
   const caption = runBtn.lastElementChild;
   if (caption.textContent !== label) caption.textContent = label;
   runBtn.classList.toggle("tracking", Boolean(n.busy || n.job));
@@ -5054,18 +5164,18 @@ function status(n, deferIcons = false) {
       : "开始前会先做生成前检查";
 }
 
-// The desk is a board-level overlay: the host story node and the cards docked in
-// it are not canvas articles, but they keep their node ids so every existing
-// DOM lookup (status, overview, script editor) still resolves the same element.
 function deskCardTypeOf(node) {
   return node?.k === "script" ? "script" : node?.deskCard || "script";
 }
 
 // 台内卡片嵌在创作台节点里，其余节点都在画布上；卡片刻度与位置由宿主节点负责。
 function canvasNodesOf(B) {
-  const story = B.nodes.find(isDeskStory);
-  const docked = story ? new Set(dockedDeskCards(B.nodes, story.id).map((node) => node.id)) : new Set();
-  return B.nodes.filter((node) => !docked.has(node.id));
+  const owners = new Map(B.nodes.filter(n => n.k === "story").map(n => [n.id, n]));
+  return B.nodes.filter(n => {
+    if (n.k !== "script" && n.k !== "deskcard") return true;
+    const owner = owners.get(n.owner);
+    return owner && isDeskCardNode(n) && (!isDeskStory(owner) || deskPlacementOf(n) === "canvas");
+  });
 }
 
 // Pure view projection — decoupled from save() & queuePressure()!
@@ -5073,7 +5183,7 @@ function draw() {
   closeDeskMenu();
   const B = store.current;
   const deskStory = B.nodes.find(isDeskStory);
-  if (deskStory) syncDeskCardNodes(B, deskStory, uid);
+  for (const story of B.nodes.filter(isDeskStory)) syncDeskCardNodes(B, story, uid);
   const canvasNodes = canvasNodesOf(B);
   syncOverviewButton(deskStory);
   $("#boards").innerHTML = "<span>" + esc(B.title) + "</span>" + icon("chevron-down");
@@ -5102,7 +5212,7 @@ function draw() {
       // 正在编辑或有未保存草稿时不回填：重绘不能覆盖用户手里的正文与光标。
       if (field === document.activeElement) continue;
       if (field.dataset.prop === "md" && mdDraftOf(owner)) continue;
-      const value = owner[field.dataset.prop] ?? "";
+      const value = field.dataset.prop === "text" ? readablePrompt(owner.text) : owner[field.dataset.prop] ?? "";
       if (field.value !== value) field.value = value;
     }
     for (const tab of card.querySelectorAll("button[data-tab]")) {
@@ -5376,6 +5486,8 @@ view.addEventListener("wheel", (e) => {
     e.preventDefault();
     return;
   }
+  const body = e.target.closest(".story .workBody");
+  if (body && body.scrollHeight > body.clientHeight && !e.ctrlKey) return;
   if (e.target.closest("textarea,select,.workNode details,.clipList,.timeline,.prepRefs,.is-sized .workBody")) return;
   e.preventDefault();
   const { x, y } = viewPoint(e);
@@ -5396,7 +5508,7 @@ function nodeMenu(e, source = null, reverse = false, port = "") {
     const [from, to] = reverse ? [candidate, source] : [source, candidate];
     return connectionRule(store.current, from, to).ok;
   };
-  const keys = Object.keys(names).filter((k) => k !== COLLECTION_KIND && allowed(k));
+  const keys = paletteKinds.filter(allowed);
   pendingMenu = { ...boardPoint(viewPoint(e)), source, reverse, port };
   const head = `<small>${!source ? "添加节点" : reverse ? "添加并连接上游" : "添加并连接下游"}</small>`;
   choices.innerHTML = keys.length
@@ -5409,7 +5521,7 @@ function nodeMenu(e, source = null, reverse = false, port = "") {
 }
 
 function placeNode(k) {
-  if (!pendingMenu) return;
+  if (!pendingMenu || !paletteKinds.includes(k)) return;
   const B = store.current;
   const { x, y, source, reverse, port } = pendingMenu;
   dismissChoices();
@@ -5903,6 +6015,7 @@ function pick(id) {
   const picker = $("#picker");
   const owner = store.current;
   const anchor = get(id);
+  picker.accept = "image/*,video/*,audio/*";
   picker.value = "";
   picker.onchange = () => {
     const files = [...picker.files];
@@ -6000,6 +6113,10 @@ function commitFiles(batch, { board: owner, target }, results) {
       gapAssigned = true;
     }
     owner.nodes.push(n);
+    if (isDeskStory(target) && !pendingGap) {
+      const file = batch.items.find(item => item.i === i)?.file;
+      if (file) registerDeskAsset(owner, target, n, file);
+    }
     y += 288;
     for (const t of targets) linkImportedFile(t, batch.siblings, i, n.id);
     batch.siblings[i] = n.id;
@@ -6097,6 +6214,7 @@ const jobs = createJobController({
   statusStore,
   readPref,
   writePref,
+  allowAutoChain: false,
   locks: navigator.locks,
   confirm: (message) => confirm(message),
   toast,
@@ -6438,12 +6556,12 @@ function preferences() {
       <div class="prefOptions">
       <div><label for="prefGlass">液态玻璃</label><select id="prefGlass" data-glass-field data-change="liquid-glass">${optionsHtml({ off: "关闭（默认）", on: "开启" }, isLiquidGlassEnabled() ? "on" : "off")}</select></div>
       <div class="prefSwitch"><label class="artSetting"><input type="checkbox" ${rootUI.dataset.art === "on" ? "checked" : ""} data-change="toggle-art"> 显示画布装饰</label></div>
-      <div class="prefSwitch"><label class="prefCheck"><input type="checkbox" ${readPref("managedEntry", "off") === "on" ? "checked" : ""} data-change="toggle-managed"> 显示「启动托管」入口</label></div>
+
       </div>
       <details id="paintEditor"><summary>自定义配色与动效 <small id="paintLabel"></small></summary><div id="paintContent"></div></details>
     </div>
     </div>
-    <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → SeedVR2", "workflow")}</section>
+    <hr>${actionBtn("prefs-open-lib", "管理素材库", "folder-open")}${actionBtn("prefs-ref-board", "新建 Ref 25 步 → Tela 超分", "workflow")}</section>
     <section hidden id="provider"></section>
     <section hidden><div id="modelCheck"></div><div id="studioOfflineHint" class="studioHint" hidden><span>未检测到 Tela Studio。安装入口在「环境安装」页签，内置 Studio 0.5.0。</span><button data-action="open-setup-tab">去「环境安装」</button></div><div class="studioActions">${actionBtn("prefs-studio-settings", "完整原生设置", "settings")}${actionBtn("prefs-studio-models", "模型下载与管理", "download")}${actionBtn("prefs-memory", "释放内存与显存", "cpu")}${actionBtn("prefs-services", "服务与同步", "server")}</div><p>设置和下载直接使用本机的 Tela Studio，保存后与画布共用。下载完成后自动刷新工作流模型列表。</p></section><section hidden id="setupPanel"></section>`,
   );
@@ -6528,7 +6646,7 @@ function memoryPanel() {
   modalStart(
     "memory",
     "释放内存与显存",
-    '<p>仅请求空闲的 Mie、SeedVR2 和本地写词服务卸载模型、清理缓存。不关闭其他软件，下一次使用模型时会重新加载。</p><p id="freed"></p><button class="dark" data-action="release-memory">立即释放</button>',
+    '<p>请求空闲的本地服务卸载模型、清理缓存。不关闭其他软件，下一次使用模型时会重新加载。</p><p id="freed"></p><button class="dark" data-action="release-memory">立即释放</button>',
   );
 }
 
@@ -6567,9 +6685,8 @@ function nodeActions(anchorEl, id) {
     (isGen(n) && n.path && /\.mp4$/i.test(n.path)
       ? actionBtn("review-one", "AI 抽帧审片", "eye", { node: id })
       : "") +
-    (isGen(n)
-      ? actionBtn("details-from-menu", "工作流细节", "sliders-horizontal", { node: id }) +
-        actionBtn("toggle-gate", n.gate ? "取消人工审核" : "托管时需人工审核", "user", { node: id })
+    (isGen(n) && !archivedKind(n.k)
+      ? actionBtn("details-from-menu", "工作流细节", "sliders-horizontal", { node: id })
       : "") +
     (n.k === "file" ? actionBtn("pick-from-menu", "更换素材", "upload", { node: id }) : "") +
     (isDeskCardNode(n)
@@ -6581,8 +6698,8 @@ function nodeActions(anchorEl, id) {
         )
       : "") +
     originalLink(n) +
-    actionBtn("duplicate-node", "复制节点", "copy", { node: id }) +
-    actionBtn("remove-from-menu", "删除节点", "trash-2", { node: id });
+    (isDeskCardNode(n) || archivedKind(n.k) ? "" : actionBtn("duplicate-node", "复制节点", "copy", { node: id })) +
+    (isDeskCardNode(n) ? "" : actionBtn("remove-from-menu", "删除节点", "trash-2", { node: id }));
   icons();
   choices.hidden = false;
   choices.style.left =
@@ -6606,14 +6723,14 @@ function writePrompt(id, method = "write") {
   let flow = initialWriterFlow({ step: method === "structure" ? "structure" : "expand" });
   const d = modalStart(
     "writer",
-    "提示词 · 扩写与结构化",
+    "提示词 · 扩写与整理描述",
     `<div class="row"><select id="writingTarget" data-glass-field>${targets.length ? optionsHtml(Object.fromEntries(targets.map((x, i) => [x.id, `${i + 1} · ${names[x.k]} · ${pictures.inputs.get(x).length} 张图`])), targets[0].id) : '<option value="">默认视频</option>'}</select>
     <button data-action="writer-model-settings">模型设置</button></div>
     <label id="writerInfo"></label>
-    <div class="prepTabs" id="writerTabs" role="group" aria-label="提示词步骤"><button data-step="expand" aria-pressed="true">扩写</button><button data-step="structure" aria-pressed="false">结构化</button></div>
+    <div class="prepTabs" id="writerTabs" role="group" aria-label="提示词步骤"><button data-step="expand" aria-pressed="true">扩写</button><button data-step="structure" aria-pressed="false">整理描述</button></div>
     <textarea id="draft" rows="11"></textarea>
     <small id="writeState"></small>
-    <div class="row"><button id="aiGo">开始扩写</button><button id="writerLocal" hidden>用本地模板</button><button id="writerChain" hidden>接着结构化 →</button><button id="applyDraft" class="dark">应用到节点</button></div>
+    <div class="row"><button id="aiGo">开始扩写</button><button id="writerLocal" hidden>用本地模板</button><button id="writerChain" hidden>接着整理描述 →</button><button id="applyDraft" class="dark">应用到节点</button></div>
     <small id="writerLint" role="status"></small>`,
   );
   const draft = $("#draft");
@@ -6636,10 +6753,10 @@ function writePrompt(id, method = "write") {
 
   function issuesFor(text) {
     if (!text.trim()) return [];
-    const list = lintSlop(text);
+    const list = lintSlop(readablePrompt(text));
     if (flow.step === "structure") {
-      const result = checkSixPart(text, { images: pics().length, entities: promptEntities(n.text || "") });
-      list.unshift(...result.issues.map((issue) => ({ ...issue, level: "error" })));
+      const result = checkSixPart(text, { images: pics().length, entities: promptEntities(readablePrompt(n.text)) });
+      list.unshift(...result.issues.map((issue) => ({ ...issue, message: "请检查画面描述和参考图是否匹配，或重新整理描述。", level: "error" })));
     }
     return list;
   }
@@ -6655,21 +6772,21 @@ function writePrompt(id, method = "write") {
     lintBox.dataset.level = blocked ? "error" : warnings ? "warn" : "";
   }
 
-  function paint() {
+  function paint(editing = false) {
     for (const button of tabs.querySelectorAll("button")) {
       button.setAttribute("aria-pressed", String(button.dataset.step === flow.step));
     }
-    go.textContent = flow.step === "expand" ? "开始扩写" : "AI 细化六段";
+    go.textContent = flow.step === "expand" ? "开始扩写" : "AI 细化画面";
     local.hidden = flow.step !== "structure";
     chain.hidden = !writerCanChain(flow);
-    apply.disabled = !writerCanApply(flow);
+    apply.disabled = !writerCanApply(flow) || !readablePrompt(flow.draft).trim();
     apply.textContent = flow.applied && !writerDirty(flow) ? "已应用" : "应用到节点";
-    if (draft.value !== flow.draft) draft.value = flow.draft;
+    if (!editing) draft.value = readablePrompt(flow.step === "expand" ? parseExpand(flow.draft).prompt : flow.draft);
     state.textContent =
       flow.notice ||
       (flow.step === "expand"
-        ? "扩写只补可见信息：主体、动作、陈设、光、运动。先扩写再结构化，草稿会保留。"
-        : "六段键名与枚举保持英文，内容用中文。草稿为空时可用本地模板兜底。");
+        ? "扩写只补可见信息：主体、动作、陈设、光、运动。先扩写再整理描述，草稿会保留。"
+        : "直接描述画面、动作和声音。用“图1”“图2”指代参考图。");
     paintLint();
   }
 
@@ -6677,7 +6794,7 @@ function writePrompt(id, method = "write") {
     if (step === flow.step) return;
     if (writerDirty(flow) && flow.draft.trim() && !confirm("当前草稿未应用，仍要切换吗？")) return;
     flow = writerEvent(flow, { type: "tab", step });
-    if (step === "structure" && !flow.draft.trim()) flow = { ...flow, draft: localTemplate() };
+    if (step === "structure") flow = { ...flow, draft: localTemplate(parseExpand(flow.draft).prompt || n.text || "") };
     paint();
   }
 
@@ -6694,18 +6811,20 @@ function writePrompt(id, method = "write") {
   });
 
   draft.addEventListener("input", () => {
-    flow = writerEvent(flow, { type: "edit", draft: draft.value });
-    paint();
+    const source = flow.step === "structure" && !flow.draft ? localTemplate("") : flow.draft;
+    flow = writerEvent(flow, { type: "edit", draft: editPrompt(source, draft.value) });
+    paint(true);
   });
 
   chain.addEventListener("click", () => {
     flow = writerEvent(flow, { type: "chain" });
+    flow = { ...flow, draft: localTemplate(parseExpand(flow.draft).prompt) };
     paint();
   });
 
   local.addEventListener("click", () => {
-    flow = writerEvent(flow, { type: "structure-done", draft: localTemplate(flow.draft || n.text || "") });
-    flow = { ...flow, notice: "已用本地模板打包，六段可继续手改或再让模型细化。" };
+    flow = writerEvent(flow, { type: "structure-done", draft: localTemplate(readablePrompt(flow.draft || n.text || "")) });
+    flow = { ...flow, notice: "已整理，可继续修改或让 AI 细化画面。" };
     paint();
   });
 
@@ -6724,6 +6843,7 @@ function writePrompt(id, method = "write") {
     }
     const parsed = flow.step === "expand" ? parseExpand(text) : null;
     const value = parsed?.prompt || text;
+    if (!readablePrompt(value).trim()) return toast("请先写下画面描述");
     snapshot();
     n.text = value;
     store.notify("apply-prompt");
@@ -6736,7 +6856,7 @@ function writePrompt(id, method = "write") {
   go.addEventListener("click", async () => {
     const t = targetNode();
     const refs = t ? imagesForNode(store.current, t) : [];
-    const raw = normalizePromptTags(flow.draft.trim());
+    const raw = normalizePromptTags(readablePrompt(flow.draft).trim());
     if (!raw && !refs.length) {
       state.textContent = "请先输入描述或接入参考图";
       return;
@@ -6797,14 +6917,14 @@ function writePrompt(id, method = "write") {
         flow = writerEvent(flow, {
           type: "expand-done",
           draft: reply,
-          notice: gate.issues.find((issue) => issue.level === "warn")?.message || "已扩写，可继续修改或接着结构化。",
+          notice: gate.issues.find((issue) => issue.level === "warn")?.message || "已扩写，可继续修改或接着整理描述。",
         });
       } else {
-        const result = checkSixPart(reply, { images: refs.length, entities: promptEntities(n.text || "") });
+        const result = checkSixPart(reply, { images: refs.length, entities: promptEntities(readablePrompt(n.text)) });
         flow = writerEvent(flow, {
           type: "structure-done",
           draft: reply,
-          notice: result.ok ? "六段校验通过，可应用到节点。" : `六段校验：${result.issues[0].message}`,
+          notice: result.ok ? "画面已整理，可应用到节点。" : `请检查素材引用，或重新整理描述。`,
         });
       }
     } catch (e) {
@@ -6906,6 +7026,7 @@ function promptTemplate(id) {
     storeState.textContent = storeMessage || (storeReady ? "模板保存在本机；内置模板可随时恢复。" : "正在读取模板库…");
     updateManage();
   };
+  let templateSource = "";
   const refreshPreview = () => {
     const template = list.find((item) => item.id === pick.value);
     if (!template) {
@@ -6916,7 +7037,8 @@ function promptTemplate(id) {
       updateManage();
       return;
     }
-    preview.value = templateText(template, { text: n.text || "", pics: currentPics().length });
+    templateSource = templateText(template, { text: n.text || "", pics: currentPics().length });
+    preview.value = readablePrompt(templateSource);
     const t = currentTarget();
     const applies = !t || templatesForTarget(t, currentPics().length, catalog).some((item) => item.id === template.id);
     const details = [
@@ -6966,10 +7088,10 @@ function promptTemplate(id) {
     refreshPreview();
   };
   const apply = (append) => {
-    const value = preview.value.trim();
+    const value = editPrompt(templateSource, preview.value.trim());
     if (!value) return;
     snapshot();
-    n.text = append && n.text?.trim() ? `${n.text.trimEnd()}\n\n${value}` : value;
+    n.text = append && n.text?.trim() ? editPrompt(n.text, readablePrompt(n.text).trimEnd() + "\n\n" + readablePrompt(value)) : value;
     save();
     draw();
     d.close();
@@ -6992,8 +7114,8 @@ function promptTemplate(id) {
         <label for="templateEditDescription">说明（可选）</label>
         <input id="templateEditDescription" maxlength="300" value="${esc(existing?.description || "")}" placeholder="这个模板适合什么场景">
         <label for="templateEditText">模板正文</label>
-        <textarea id="templateEditText" rows="12" maxlength="20000" ${builder ? 'disabled placeholder="六段结构由当前提示词动态生成，不需要手动填写正文。"' : ""}>${esc(existing?.text || "")}</textarea>
-        <small id="templateEditHelp">${builder ? "六段结构由当前提示词动态生成，只能修改名称、分类和说明。" : "正文会保存到本机模板库；模板只是文本，不调用模型，也不改动已有提示词。"}</small>
+        <textarea id="templateEditText" rows="12" maxlength="20000" ${builder ? 'disabled placeholder="整理描述由当前提示词动态生成，不需要手动填写正文。"' : ""}>${esc(existing?.text || "")}</textarea>
+        <small id="templateEditHelp">${builder ? "整理描述由当前提示词动态生成，只能修改名称、分类和说明。" : "正文会保存到本机模板库；模板只是文本，不调用模型，也不改动已有提示词。"}</small>
         <small id="templateEditState" role="status"></small>
         <div class="row"><button type="button" data-action="close-dialog">取消</button><button type="submit" id="templateEditSave" class="dark">保存模板</button></div>
       </form>
@@ -7476,7 +7598,7 @@ async function historyPanel(limit = 24, recycle = false) {
   const { signal } = request;
   try {
     const data = await loadHistory(url => api(url, undefined, "GET", fetch, signal),
-      statusStore.mieProjects, signal);
+      null, signal);
     if (signal.aborted || panel.hidden || !panel.classList.contains("historyView")) return;
     historyRequest = null;
     records = data.records;
@@ -8020,7 +8142,7 @@ async function moveHistoryAsset(payload) {
 }
 
 const refreshAll = visiblePoll(async () => {
-  const { studio, health } = await statusStore.refreshAll();
+  const { studio } = await statusStore.refreshAll();
   provider.refreshOnReconnect(Boolean($(".modelHint")));
   store.current.nodes.forEach(syncPixels);
   const source = JSON.stringify([studio.version, studio.models, statusStore.schema]);
@@ -8058,7 +8180,7 @@ function openSetup() {
 
 function paintServices() {
   if (panel.hidden || !panel.querySelector(".serviceCheck")) return;
-  const { studio, health } = statusStore;
+  const { studio } = statusStore;
   const describe = info => info?.ok === false ? "未连接" :
     info?.version || (info?.ok ? "已连接" : "未连接");
   // One lamp per service: green when connected, red when the probe says offline.
@@ -8069,18 +8191,8 @@ function paintServices() {
     row.classList.toggle("svc-offline", ok === false);
   };
   $("#studioState").textContent = describe(studio);
-  $("#mieState").textContent = describe(health.engine);
-  $("#comfyState").textContent = describe(health.comfy);
   mark("studioState", studio?.ok === true || !!studio?.version);
-  mark("mieState", health.engine?.ok === true);
-  mark("comfyState", health.comfy?.ok === true);
-  const warnings = $("#serviceWarnings");
-  const missingModels = health.warnings || [];
-  const connected = health.comfy?.ok && health.engine?.ok;
-  warnings.textContent = missingModels.length
-    ? `${connected ? "服务已连接 · 模型缺失（影响 Mie 高清重建）：" : "Mie 未就绪："}\n${missingModels.join("\n")}`
-    : "";
-  warnings.hidden = !warnings.textContent;
+
 }
 
 statusStore.subscribe(paintServices);
@@ -8095,11 +8207,8 @@ function servicesPanel() {
       <small role="status" id="hostCheck">正在核对本机版本…</small>
       <dl>
         ${service("Tela Studio", "studioState", STUDIO_ORIGIN)}
-        ${service("Mie 二阶段", "mieState", MIE_ORIGIN)}
-        ${service("ComfyUI", "comfyState", "http://127.0.0.1:8191")}
         <div><dt>导演与剪辑</dt><dd id="directorState">检查中</dd></div>
       </dl>
-      <p id="serviceWarnings" hidden></p>
       ${actionBtn("sync-services", "重新检查并同步模型", "refresh-cw")}
       ${actionBtn("guide-setup", "环境安装与诊断", "settings")}
     </section>`,
@@ -8299,7 +8408,7 @@ function placeRowShotNode(story, index) {
     draw();
     jump(node);
     save();
-    toast(`已拆出镜头 ${shot.number}：把它的输出端口连到 Tela 或 Mie 视频节点`);
+    toast(`已拆出镜头 ${shot.number}：把它的输出端口连到 Tela 视频节点`);
     return node;
   }
   return locateRowShotNode(story, index);
@@ -8433,10 +8542,16 @@ function splitShotsOnCanvas(n, options = {}) {
 }
 
 // 分镜节点一键生成：一镜一个视频节点，不建提示词节点；重复执行只更新自己建的那批。
-function batchShotVideos(set, story) {
+function shotVideo(story, key) {
+  return store.current.nodes.find(n => n.k === "video" && n.owner === story.id &&
+    n.sbKey === key && n.sbFrom === "batch" && n.createdBy === "storyboard");
+}
+
+function batchShotVideos(set, story, key = "") {
   snapshot();
   const refNodes = [];
-  const { created, summary } = createShotVideoNodes(store.current, story, get, uid, set, {
+  const { created, summary } = createShotVideoNodes(store.current, story, get, uid, set === story ? null : set, {
+    only: key ? [key] : undefined,
     external: externalMaterial.entries,
     ensureRef: (ref) => {
       const node = ensureReferenceNode(store.current, ref, uid);
@@ -8463,7 +8578,7 @@ function batchShotVideos(set, story) {
       x = spot.x + 340;
     }
   }
-  syncCollection(set, storyShots(story));
+  if (set !== story) syncCollection(set, storyShots(story));
   store.notify("set-video-batch");
   draw();
   save();
@@ -8572,6 +8687,7 @@ const director = new DirectorEngine({
     renderCut,
     exportScene: (n) => prod("scene", { boxes: n.boxes || BASE_SCENE_BOXES }),
   },
+  maxShotSeconds: () => shotMaxSecondsPref(),
 });
 
 function newWork(k) {
@@ -8587,10 +8703,13 @@ function newWork(k) {
 }
 
 function directorHome() {
-  const list = store.current.nodes.filter((n) => isSpecial(n.k) && n.k !== "script");
+  const list = canvasNodesOf(store.current).filter(n => isSpecial(n.k) && !isDeskCardNode(n));
   show(
     "导演台",
-    `<div class="workBtns">${actionBtn("new-work", "新建创作", "plus", { arg: "story" })}${actionBtn("existing-videos", "接管已有视频", "workflow")}${actionBtn("new-work", "剪辑台", "scissors", { arg: "cut" })}${actionBtn("new-work", "场景", "box", { arg: "scene" })}</div><p>创作 → 分镜 → 生成 → 审片 → 剪辑</p>${list.map((n) => actionBtn("jump", `${names[n.k]} · ${(n.note || n.idea || n.id).slice(0, 26)}`, glyph[n.k], { node: n.id })).join("")}${actionBtn("open-provider-tab", "共用提示词模型", "settings")}${actionBtn("read-book", "托管工作手册", "book-open")}<p>托管只运行本次勾选的镜头。右键生成节点顶部可单独设审核点。运行期间保持当前画布打开。</p>`,
+    `<div class="workBtns">${actionBtn("new-work", "新建创作台", "plus", { arg: "story" })}${actionBtn("new-work", "剪辑台", "scissors", { arg: "cut" })}${actionBtn("new-work", "场景", "box", { arg: "scene" })}</div>
+    <p>接入素材 → 写剧本 → 拆分镜 → 逐镜生成 → 剪辑 → 制作封面</p>
+    ${list.map((n) => actionBtn("jump", `${names[n.k]} · ${(n.note || n.idea || n.id).slice(0, 26)}`, glyph[n.k], { node: n.id })).join("")}
+    ${actionBtn("open-provider-tab", "设置辅助写作模型", "settings")}`,
   );
 }
 
@@ -8892,7 +9011,26 @@ document.addEventListener("click", (e) => {
     case "write-prompt": return writePrompt(nodeId, method);
     case "writer-model-settings": btn.closest("dialog")?.close(); preferences(); prefTab(1); return;
     case "tail-frame": return takeTailFrame(nodeId);
-    case "branch-seedvr": selected = nodeId; return addNode("seedvr");
+    case "send-cut": {
+      const source = get(nodeId);
+      const cuts = store.current.nodes.filter(n => n.k === "cut");
+      const linked = cuts.find(n => n.links.includes(nodeId));
+      if (linked) return jump(linked);
+      if (cuts.length > 1) return toast("有多个剪辑台，请从右侧端口拖线到目标剪辑台");
+      if (!cuts.length) {
+        selected = nodeId;
+        return addNode("cut");
+      }
+      const cut = cuts[0];
+      if (!connectionRule(store.current, source, cut).ok) return toast("无法接入该剪辑台");
+      snapshot();
+      cut.links.push(nodeId);
+      store.notify("connect");
+      draw();
+      jump(cut);
+      return;
+    }
+    case "branch-upscale": selected = nodeId; return addNode("upscale");
     case "inspect": return inspectNode(nodeId);
     case "unlink": {
       snapshot();
@@ -8982,8 +9120,23 @@ document.addEventListener("click", (e) => {
       save();
       return draw();
     }
-    case "desk-send":
-    case "desk-retry": return deskSend(nodeId);
+    case "desk-board": return deskSend(nodeId, true);
+    case "desk-send": return deskSend(nodeId);
+    case "desk-retry": return deskSend(nodeId, Boolean(get(nodeId)?.deskRetryBoard));
+    case "desk-section": {
+      const host = el(get(nodeId))?.querySelector(".workBody");
+      if (!host) return;
+      if (!arg) {
+        host.scrollTop = 0;
+        return;
+      }
+      const card = get(arg);
+      if (!card || card.owner !== nodeId) return;
+      if (deskPlacementOf(card) === "canvas") return jump(card);
+      const box = el(card);
+      if (box) host.scrollTop += (box.getBoundingClientRect().top - host.getBoundingClientRect().top) / store.current.z;
+      return;
+    }
     case "desk-manual-toggle": {
       const story = get(nodeId);
       if (!story) return;
@@ -9068,14 +9221,14 @@ document.addEventListener("click", (e) => {
       save();
       draw();
       if (node) el(node)?.scrollIntoView({ block: "nearest", inline: "nearest" });
-      toast(`已创建${DESK_CARD_META[arg].label}节点`);
+      toast(`已打开${DESK_CARD_META[arg].label}卡`);
       return;
     }
     case "desk-add-shot": {
       const story = get(nodeId);
       if (!story) return;
       snapshot();
-      const next = appendShot(shotSource(story) || "");
+      const next = appendShot(shotSource(story) || "", {}, shotMaxSecondsPref());
       story.md = next.md;
       markDeskCard(story, "storyboard");
       const node = ensureDeskCardNode(store.current, story, "storyboard", uid);
@@ -9224,6 +9377,21 @@ document.addEventListener("click", (e) => {
         : [{ action: "desk-material-info", label: "本镜还没有素材", icon: "image", disabled: true }]);
       return;
     }
+    case "desk-video": {
+      const story = get(nodeId);
+      const key = btn.dataset.key;
+      if (!story || !key) return;
+      const existing = shotVideo(story, key);
+      if (existing) return jump(existing);
+      try {
+        const summary = batchShotVideos(findCollection(store.current, story.id) || story, story, key);
+        jump(shotVideo(story, key));
+        toast(summary.missingCount ? "本镜仍缺素材，请补齐后再生成" : "已建视频节点，请确认参数后开始生成");
+      } catch (error) {
+        toast(error.message);
+      }
+      return;
+    }
     case "desk-split-shot": {
       const story = get(nodeId);
       if (story) placeRowShotNode(story, Number(btn.dataset.idx));
@@ -9249,13 +9417,7 @@ document.addEventListener("click", (e) => {
         if (field instanceof HTMLElement) field.focus();
         return;
       }
-      return director.execute(story.id, "board").then(() => {
-        const live = get(story.id);
-        if (!live) return;
-        draw();
-        save();
-        if (live.md) toast(`分镜已写好 · ${parseShots(live.md).length} 镜`);
-      });
+      return deskSend(story.id, true);
     }
     case "script-cancel": {
       const story = scriptStoryOf(store.current.nodes, get(nodeId));
@@ -9277,14 +9439,42 @@ document.addEventListener("click", (e) => {
       toast("剧本已保存");
       return;
     }
+    case "script-remove-scene": {
+      const doc = scriptDraftDocOf(get(nodeId));
+      const index = Number(btn.dataset.scene);
+      const scene = doc.scenes[index];
+      if (!scene || !confirm(`删除第 ${scene.no} 场和本场的全部内容？`)) return;
+      snapshot();
+      doc.scenes.splice(index, 1);
+      if (!doc.scenes.length) doc.scenes.push(normalizeScene());
+      doc.scenes.forEach((item, i) => { item.no = String(i + 1); });
+      save();
+      draw();
+      return;
+    }
+    case "script-add-scene": {
+      const story = get(nodeId);
+      const doc = scriptDraftDocOf(story);
+      snapshot();
+      doc.scenes.push(normalizeScene({}, doc.scenes.length));
+      save();
+      draw();
+      const first = scriptCardEl(story)?.querySelector(`[data-input="script-scene"][data-scene="${doc.scenes.length-1}"]`);
+      if (first instanceof HTMLInputElement) first.focus();
+      return;
+    }
     case "script-add-block": {
       const story = scriptStoryOf(store.current.nodes, get(nodeId));
       if (!story) return;
       const doc = scriptDraftDocOf(story);
-      const block = addScriptBlock(doc, Number(btn.dataset.scene), arg || "action");
+      const index = Number(btn.dataset.scene);
+      const block = addScriptBlock(doc, index, arg || "action");
       if (!block) return;
       save();
       draw();
+      const at = doc.scenes[index].blocks.indexOf(block);
+      const field = scriptCardEl(story)?.querySelector(`textarea[data-scene="${index}"][data-block="${at}"]`);
+      if (field instanceof HTMLTextAreaElement) field.focus();
       return;
     }
     case "script-block-remove": {
@@ -9347,6 +9537,24 @@ document.addEventListener("click", (e) => {
     case "check-export": return checkExport(get(nodeId), btn);
     case "review-run": return runReview(nodeId);
     case "review-locate": return locateReview(nodeId, Number(arg));
+    case "post-open": {
+      const existing = store.current.nodes.find(n => n.k === "post" && n.links.includes(nodeId));
+      if (existing) return jump(existing);
+      selected = nodeId;
+      return addNode("post");
+    }
+    case "post-frame": return extractCover(get(nodeId));
+    case "open-folder": return openResultFolder(get(nodeId));
+    case "cover-mode": {
+      const image = get(nodeId);
+      if (image?.k !== "image" || image.busy || image.job || image.submissionId) return;
+      snapshot();
+      if (!image.cover) return prepareCover(image);
+      delete image.cover;
+      draw();
+      save();
+      return;
+    }
     case "work": return director.execute(nodeId, workAct, arg);
     case "voice-measure": {
       const n = get(nodeId);
@@ -9604,6 +9812,13 @@ document.addEventListener("change", async (e) => {
   const { change, node: nodeId, fieldKey, from, prop, idx, ref, shot, scene, block: blockIndex } = target.dataset;
 
   switch (change) {
+    case "shot-max-seconds": {
+      const seconds = normalizeShotMaxSeconds(target.value);
+      writePref(SHOT_MAX_PREF, String(seconds));
+      draw();
+      toast(`AI 分镜单镜上限已设为 ${seconds} 秒`);
+      return;
+    }
     case "script-block-type": {
       const story = scriptStoryOf(store.current.nodes, get(nodeId));
       if (!story) return;
@@ -9701,7 +9916,6 @@ document.addEventListener("change", async (e) => {
       draw();
       return;
     }
-    case "switch-kind": return switchKind(nodeId, target.value);
     case "workflow": return switchWorkflow(nodeId, target.value);
     case "order-pic": {
       snapshot();
@@ -9712,12 +9926,6 @@ document.addEventListener("change", async (e) => {
       } else {
         store.discardSnapshot();
       }
-      return;
-    }
-    case "node-auto": {
-      const n = get(nodeId);
-      if (n) n.auto = target.value === "auto";
-      save();
       return;
     }
     case "node-bool": {
@@ -9930,6 +10138,44 @@ document.addEventListener(
   true,
 );
 
+document.addEventListener("keydown", (event) => {
+  const field = event.target;
+  if (!(field instanceof HTMLTextAreaElement) || field.dataset.input !== "script-block" || field.dataset.prop !== "content") return;
+  if (event.isComposing || shotComposing || event.shiftKey || event.ctrlKey || event.metaKey || event.altKey) return;
+  const split = event.key === "Enter";
+  if (!split && (event.key !== "Backspace" || field.selectionEnd !== 0)) return;
+  const story = get(field.dataset.node);
+  const scene = Number(field.dataset.scene);
+  const index = Number(field.dataset.block);
+  const blocks = story?.scriptDraftDoc?.scenes[scene]?.blocks;
+  const current = blocks?.[index];
+  if (!current) return;
+  let cursor = 0;
+  if (split) {
+    const tail = field.value.slice(field.selectionEnd);
+    current.content = field.value.slice(0, field.selectionStart);
+    current.lang = detectLanguage(current.content);
+    const next = normalizeBlock({ ...current, content: tail, lang: detectLanguage(tail), note: "" });
+    blocks.splice(index + 1, 0, next);
+  } else {
+    const prev = blocks[index - 1];
+    if (!prev || current.note || prev.type !== current.type || prev.speaker !== current.speaker || prev.emotion !== current.emotion) return;
+    cursor = prev.content.length;
+    prev.content += field.value;
+    prev.lang = detectLanguage(prev.content);
+    blocks.splice(index, 1);
+  }
+  event.preventDefault();
+  event.stopPropagation();
+  save();
+  draw();
+  const target = scriptCardEl(story)?.querySelector('textarea[data-scene="' + scene + '"][data-block="' + (index + (split ? 1 : -1)) + '"]');
+  if (target instanceof HTMLTextAreaElement) {
+    target.focus();
+    target.setSelectionRange(cursor, cursor);
+  }
+}, true);
+
 // 主表提示词「展开编辑」：Esc / Ctrl+Enter 收起并把焦点还给预览；点击别处也收起。
 document.addEventListener(
   "keydown",
@@ -9987,6 +10233,18 @@ document.addEventListener("input", (e) => {
       }
       return;
     }
+    case "script-lead": {
+      const doc = scriptDraftDocOf(get(nodeId));
+      doc.logline = target.value;
+      save();
+      return;
+    }
+    case "script-scene": {
+      const scene = scriptDraftDocOf(get(nodeId)).scenes[Number(target.dataset.scene)];
+      if (scene && ["space","place","time","duration"].includes(prop)) scene[prop] = target.value;
+      save();
+      return;
+    }
     case "script-block": {
       const story = scriptStoryOf(store.current.nodes, get(nodeId));
       const block = story?.scriptDraftDoc?.scenes?.[Number(scene)]?.blocks?.[Number(blockIndex)];
@@ -10031,13 +10289,16 @@ document.addEventListener("input", (e) => {
         save();
         return;
       }
-      n[prop] = target.value;
+      n[prop] = prop === "text" ? editPrompt(n.text, target.value) : target.value;
       save();
       return;
     }
     case "shot-field": {
       const n = get(nodeId);
-      if (n) patchShot(n, target.dataset.idx, { [prop]: target.value });
+      if (n) {
+        const value = prop === "prompt" ? editPrompt(storyShots(n)[Number(target.dataset.idx)]?.prompt, target.value) : target.value;
+        patchShot(n, target.dataset.idx, { [prop]: value });
+      }
       return;
     }
     case "shot-ref": {

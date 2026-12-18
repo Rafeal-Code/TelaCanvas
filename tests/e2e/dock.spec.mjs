@@ -111,11 +111,11 @@ export async function runDockSuite({ base, chromePath }) {
             Math.max(b.left - box.right, box.left - b.right,
               b.top - box.bottom, box.top - b.bottom) <= 32;
         }), true, label + " 添加菜单紧邻入口且不溢出");
-        // 视频/图片/Mie 收进工作流分组；创作台、剧本卡与创作台卡片也在同一入口里。
-        eq(await picker.locator("button").count(), 13, label + " 全部节点可用");
+        eq(await picker.locator("button").evaluateAll(buttons => buttons.map(b => b.dataset.arg)),
+          ["file","text","story","image","video","swap","upscale","cut","post","scene"], label + " 仅显示独立节点");
         if (width === 320 || width === 1280) await shot(label + "-picker");
         await page.keyboard.press("ArrowDown");
-        eq(await page.evaluate(() => document.activeElement.dataset.arg), "video", label + " 按列导航");
+        eq(await page.evaluate(() => document.activeElement.dataset.arg), "story", label + " 按列导航");
         await page.keyboard.press("Escape");
         await picker.waitFor({ state: "hidden" });
         eq(await open.evaluate(el => el === document.activeElement), true, label + " 关闭后焦点回到添加按钮");

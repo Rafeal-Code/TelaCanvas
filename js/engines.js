@@ -1,7 +1,7 @@
 // Zero-DOM Symmetric Generation Engine Adapters (Studio, Mie, SeedVR2) + Unified Status Store.
 
 import { MIE_ORIGIN, STUDIO_ORIGIN } from "./api.js";
-import { isGen, normalizePromptTags, normalizeVideoMpKey } from "./board-graph.js";
+import { buildSixPartDraft, isGen, normalizePromptTags, normalizeVideoMpKey } from "./board-graph.js";
 import {
   applyWorkflowRefs,
   payloadWorkflowForNode,
@@ -394,7 +394,7 @@ export const studioAdapter = {
 
   buildInput(node, getNode) {
     const up = linkedNodes(node, getNode);
-    const prompt = normalizePromptTags(up.map((m) => m.text).filter(Boolean).join("\n"));
+    const prompt = up.map((m) => m.text).filter(Boolean).join("\n");
     const refs = up.map((m) => m.path).filter(Boolean);
     const images = refs.filter((x) => IMAGE_EXT_RE.test(x));
     const videos = refs.filter((x) => VIDEO_EXT_RE.test(x));
@@ -404,7 +404,13 @@ export const studioAdapter = {
       if (Number(p.mp) === 2) p.mp = normalizeVideoMpKey(p.mp);
       if (p.mp === "custom" && !p.size) p.size = "960x544";
     }
-    if (prompt) p[node.k === "swap" ? "custom_prompt" : "prompt"] = prompt;
+    if (prompt) p[node.k === "swap" ? "custom_prompt" : "prompt"] = node.k === "swap" ? normalizePromptTags(prompt) : prompt;
+    if (p.prompt && (node.k === "video" || node.k === "image")) {
+      p.prompt = normalizePromptTags(p.prompt);
+      if (node.k === "video" && p.video_submode === "multiref" && images.length) {
+        p.prompt = buildSixPartDraft(p.prompt, images.length);
+      }
+    }
     if (refs.length) {
       switch (node.k) {
         case "video":
@@ -574,15 +580,11 @@ export function validateUpstreamReady(node, getNode) {
 
 // ---------- Unified Engine Status Store (Single Source of Truth) ----------
 
-// The core external services the canvas connects to. 8192 (SeedVR2) is
-// boot-on-demand during rendering, so it is monitored but not required here.
-export const SERVICE_PORTS = Object.freeze(["17860", "17870", "8191"]);
+// Only Tela Studio is required for new projects.
+export const SERVICE_PORTS = Object.freeze(["17860"]);
 
-// Three-state lamp: all core services connected / some connected / none connected.
 export function serviceLight(ports = {}) {
-  const online = SERVICE_PORTS.filter((port) => ports?.[port] === true).length;
-  if (online === SERVICE_PORTS.length) return "online";
-  return online ? "partial" : "offline";
+  return ports?.[SERVICE_PORTS[0]] === true ? "online" : "offline";
 }
 
 export class EngineStatusStore {
@@ -631,7 +633,6 @@ export class EngineStatusStore {
   }
 
   async refreshAll() {
-    this.mieProjects = (await this._api("/paths").catch(() => ({}))).projects || "";
     const ports = await this._api("/ports").catch(() => ({}));
     this.ports = ports || {};
 
@@ -652,10 +653,7 @@ export class EngineStatusStore {
       this.studio = {};
     }
 
-    this.health =
-      this.ports["17870"] !== false
-        ? await this._api("/m/api/health").catch(() => ({}))
-        : {};
+    this.health = {};
     this._emit();
     return { ports: this.ports, studio: this.studio, health: this.health };
   }

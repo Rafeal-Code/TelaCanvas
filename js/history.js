@@ -76,7 +76,7 @@ function catalogRecords(data) {
 export async function loadHistory(request, projects = "", signal = undefined) {
   const [studio, mie, catalog] = await Promise.allSettled([
     request("/t/api/history?limit=500").then(studioRecords),
-    mieRecords(request, projects, signal),
+    projects === null ? { records: [], missing: 0 } : mieRecords(request, projects, signal),
     request("/prod/catalog").then(catalogRecords),
   ]);
   signal?.throwIfAborted();
