@@ -1,6 +1,7 @@
 // Read-only queries over a project: ordering, numbering, durations, casts, totals.
 // No mutation happens here — everything that changes a project goes through ops.ts.
 import type { Block, BlockTypeDef, Episode, Project, Scene, Shot } from './types';
+import { firstLine } from './text';
 
 /**
  * The one rounding for durations and estimates (one decimal). Totals that reach the panel, the agent
@@ -96,6 +97,19 @@ export function locationName(project: Project, scene: Scene): string {
 }
 
 /** Resolve a reference id to a display name: asset label / asset file name / character name / location name. */
+/** One line that stands in for a scene when its card is zoomed out: the synopsis, else the first written block. */
+export function sceneSummary(project: Project, scene: Scene): string {
+  const synopsis = firstLine(scene.synopsis);
+  if (synopsis) return synopsis;
+  for (const block of scene.blocks) {
+    const text = firstLine(block.text);
+    if (!text) continue;
+    const speaker = block.speaker ? project.characters[block.speaker]?.name : block.speakerLabel;
+    return speaker ? `${speaker}：${text}` : text;
+  }
+  return scene.shots.length ? `${scene.shots.length} 个镜头，还没写积木` : '还没有内容';
+}
+
 export function refName(project: Project, id: string, fallback = ''): string {
   return project.assets[id]?.label || project.assets[id]?.name || project.characters[id]?.name || project.locations[id]?.name || fallback;
 }

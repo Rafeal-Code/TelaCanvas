@@ -44,6 +44,8 @@ export function AssetNode({ id, box }: { id: string; box: NodeBox }) {
   if (!asset) return null;
   const usage = assetUsage(project)[asset.id] ?? [];
   const live = (patch: { label?: string; tags?: string[] }) => commitLive(`asset:${key}:${Object.keys(patch)[0]}`, [{ op: 'update_asset', id: key, patch }]);
+  // the picture itself stands in for the icon when the card is zoomed out
+  const { url } = useThumb(asset.kind === 'image' ? asset : undefined);
 
   const remove = async () => {
     const ok = await confirmDialog({
@@ -64,6 +66,8 @@ export function AssetNode({ id, box }: { id: string; box: NodeBox }) {
       box={box}
       icon={KIND_ICON[asset.kind]}
       hasIn={false}
+      tile={url ? <img class="node-tile-img" src={url} alt="" /> : undefined}
+      summary={`${[ASSET_KIND_LABEL[asset.kind], meta].filter(Boolean).join(' · ')}${usage.length ? ` · 用于 ${usage.length} 处` : ''}`}
       title={
         <input
           class="node-title-input"

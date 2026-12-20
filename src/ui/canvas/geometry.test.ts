@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createCharacter, createProject, createScene } from '../../core/defaults';
 import { sceneNode } from '../../core/layout';
-import { computeWires, nodesInRect } from './geometry';
+import { bezier, computeWires, nodesInRect } from './geometry';
 import type { WireView } from './geometry';
 
 /** A project with two scenes side by side (60,40 and 600,40), default 400px card width. */
@@ -42,7 +42,7 @@ test('wire endpoints follow a card while it is dragged (live offsets)', () => {
   assert.equal(order.key, `o${s2.id}`);
 });
 
-test('cast / location / asset wires are ref wires with their own tone colours', () => {
+test('cast / location / asset wires are ref wires from the card to the scene', () => {
   const { p, ep, s1 } = twoScenes();
   const scene = p.scenes[s1];
   p.characters['c1'] = createCharacter(); // castOf only lists characters that exist
@@ -58,12 +58,30 @@ test('cast / location / asset wires are ref wires with their own tone colours', 
   const asset = wires.find((w) => w.key === `a${s1}a1`);
   assert.ok(cast && loc && asset);
   assert.equal(cast.cls, 'is-ref');
-  assert.equal(cast.color, 'var(--tone-character)');
-  assert.equal(loc.color, 'var(--tone-location)');
-  assert.equal(asset.color, 'var(--tone-asset)');
   // the wire starts at the character card's out port and ends at the scene's in port
   assert.ok(cast.d.startsWith('M 360 526 C'));
   assert.ok(cast.d.endsWith(', 60 66'));
+  assert.equal(cast.from, 'character:c1');
+  assert.equal(cast.to, sceneNode(s1));
+});
+
+test('a wire climbing far up from a card below sweeps in one curve: its handles reach beyond the horizontal gap', () => {
+  assert.equal(bezier(360, 1026, 540, 66), 'M 360 1026 C 600 1026, 300 66, 540 66');
+  assert.equal(bezier(460, 66, 600, 66), 'M 460 66 C 530 66, 530 66, 600 66');
+});
+
+test('the wires joined to a selected card are lit, whichever end it is on', () => {
+  const { p, ep, s1, s2 } = twoScenes();
+  ep.layout.nodes[`board:${s1}`] = { x: 60, y: 600, w: 780 };
+  assert.ok(computeWires(p, ep, NO_VIEW).every((w) => !w.lit));
+  const wires = computeWires(p, ep, { ...NO_VIEW, focus: [sceneNode(s1)] });
+  // the order wire (the scene is its sending end) and the board's child wire (its receiving end)
+  assert.deepEqual(
+    wires.filter((w) => w.lit).map((w) => w.key).sort(),
+    [`o${s2.id}`, `b${s1}`].sort(),
+  );
+  assert.equal(wires.find((w) => w.key === `b${s1}`)?.from, sceneNode(s1));
+  assert.equal(wires.find((w) => w.key === `b${s1}`)?.to, `board:${s1}`);
 });
 
 test('a board card gets a child wire from the scene bottom centre', () => {

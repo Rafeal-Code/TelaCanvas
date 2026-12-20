@@ -40,23 +40,23 @@ async function visit(opts = {}, fn) {
     view: async (name) => (await page.screenshot({ path: path(name) }), path(name)),
     /** one element, enlarged by the context scale */
     close: async (name, selector) => (await page.locator(selector).first().screenshot({ path: path(name) }), path(name)),
-    /** a box around the first match of each selector, with padding */
+    /** a box around every match of the selectors (Playwright locators, so `>> nth=` works), with padding */
     around: async (name, selectors, pad = 16) => {
-      const box = await page.evaluate(
-        ([sels, p]) => {
-          let r = null;
-          for (const s of sels)
-            for (const el of document.querySelectorAll(s)) {
-              const b = el.getBoundingClientRect();
-              if (b.width < 1 || b.height < 1) continue;
-              r = r ? { x: Math.min(r.x, b.x), y: Math.min(r.y, b.y), right: Math.max(r.right, b.right), bottom: Math.max(r.bottom, b.bottom) } : { x: b.x, y: b.y, right: b.right, bottom: b.bottom };
-            }
-          return r && { x: Math.max(0, r.x - p), y: Math.max(0, r.y - p), width: r.right - r.x + 2 * p, height: r.bottom - r.y + 2 * p };
-        },
-        [selectors, pad],
-      );
-      if (!box) return null;
-      await page.screenshot({ path: path(name), clip: box });
+      const boxes = [];
+      for (const s of selectors) {
+        const loc = page.locator(s);
+        const n = Math.min(await loc.count(), 40);
+        for (let i = 0; i < n; i++) {
+          const b = await loc.nth(i).boundingBox();
+          if (b && b.width > 1 && b.height > 1) boxes.push(b);
+        }
+      }
+      if (!boxes.length) return null;
+      const x = Math.max(0, Math.min(...boxes.map((b) => b.x)) - pad);
+      const y = Math.max(0, Math.min(...boxes.map((b) => b.y)) - pad);
+      const right = Math.min(page.viewportSize().width, Math.max(...boxes.map((b) => b.x + b.width)) + pad);
+      const bottom = Math.min(page.viewportSize().height, Math.max(...boxes.map((b) => b.y + b.height)) + pad);
+      await page.screenshot({ path: path(name), clip: { x, y, width: right - x, height: bottom - y } });
       return path(name);
     },
   };
@@ -207,6 +207,305 @@ const steps = {
       await fit(page);
       console.log(await close('scene-card-dark', '.node[data-kind="scene"]'));
     });
+  },
+
+  /** 画布: wires, ports, the selected card's wiring, long text, semantic zoom, the tip bar, the bars */
+  async canvas() {
+    const scene = (i) => `.node[data-kind="scene"] >> nth=${i}`;
+    // after 适配 in 1800×1400 the sample sits at 70%; 回到 100% then shows world x ≈ 390–2190,
+    // y ≈ −40–1360: two whole scenes, their boards and the 设定库 row — every kind of wire
+    const at100 = async (page) => {
+      await fit(page);
+      await page.click('.zoom-value');
+      await page.waitForTimeout(300);
+    };
+    /** pan by dragging a stretch of empty canvas (below the 地点 card at 100%) */
+    const pan = async (page, dy) => {
+      await page.mouse.move(1500, 1300);
+      await page.mouse.down();
+      await page.mouse.move(1500, 1300 + dy, { steps: 8 });
+      await page.mouse.up();
+      await page.waitForTimeout(250);
+    };
+    const LONG = '雨下了整整七天，南港的船都不敢出海。小满把信纸贴在胸口，沿着湿滑的跳板往灯塔走，越走越觉得那封信在发烫。她想起外婆说过，灯亮着就有人回家，可她从没问过，要是灯灭了呢？海风把雨衣掀得猎猎作响，远处的汽笛又响了一声。';
+
+    await visit(async ({ page, view }) => {
+      if (!want('cv-full')) return;
+      await fit(page);
+      console.log(await view('cv-full'));
+    });
+    await visit({ w: 1800, h: 1400 }, async ({ page, view }) => {
+      if (!want('cv-sel')) return;
+      await at100(page);
+      await page.locator('.node[data-kind="scene"] .node-head >> nth=2').click({ position: { x: 200, y: 30 } });
+      await page.waitForTimeout(300);
+      console.log(await view('cv-sel'));
+    });
+    await visit({ w: 1800, h: 1400, scale: 2 }, async ({ page, around, close }) => {
+      await at100(page);
+      if (want('cv-port')) {
+        await page.locator('.node[data-kind="scene"] .port.out >> nth=1').hover();
+        await page.waitForTimeout(250);
+        console.log(await around('cv-port', ['.node[data-kind="scene"] .node-head >> nth=1'], 22));
+        await page.mouse.move(1500, 1300);
+      }
+      if (want('cv-wire')) console.log(await around('cv-wire', [scene(1), '.node[data-kind="character"] >> nth=1'], 60));
+      if (want('cv-hover')) {
+        await page.locator('.node[data-kind="scene"] .node-head >> nth=1').hover({ position: { x: 160, y: 30 } });
+        await page.waitForTimeout(300);
+        console.log(await around('cv-hover', [scene(1)], 14));
+        await page.mouse.move(1500, 1300);
+        await page.waitForTimeout(300);
+        console.log(await around('cv-hover-off', [scene(1)], 14));
+      }
+      if (want('cv-bar-top')) {
+        await pan(page, -250);
+        console.log(await around('cv-bar-top', ['.topbar'], 44));
+      }
+      if (want('cv-bar-dock')) {
+        if (!want('cv-bar-top')) await pan(page, -250);
+        await pan(page, 440);
+        console.log(await around('cv-bar-dock', ['.dock'], 56));
+      }
+      if (want('cv-clamp')) {
+        const text = page.locator(`${scene(1)} >> textarea.block-text >> nth=0`);
+        await text.fill(LONG);
+        await text.hover();
+        await page.waitForTimeout(200);
+        console.log(await close('cv-clamp-open', scene(1)));
+        await page.evaluate(() => document.activeElement?.blur());
+        await page.mouse.move(1500, 1300);
+        await page.waitForTimeout(300);
+        console.log(await close('cv-clamp', scene(1)));
+      }
+    });
+    for (const [name, w, h] of [['cv-420', 420, 800], ['cv-560', 560, 800]]) {
+      await visit({ w, h }, async ({ page, view }) => {
+        if (!want(name)) return;
+        await fit(page);
+        console.log(await view(name));
+      });
+    }
+    await visit({ scale: 2 }, async ({ page, around }) => {
+      if (!want('cv-far-close') && !want('cv-far-sel')) return;
+      await fit(page);
+      await page.click('.zoom .icon-btn[title="缩小 (-)"]'); // 61% → 51%
+      await page.waitForTimeout(300);
+      if (want('cv-far-close')) console.log(await around('cv-far-close', ['.node[data-kind="scene"]'], 12));
+      if (want('cv-far-sel')) {
+        await page.locator('.node[data-kind="scene"] .node-head >> nth=1').hover({ position: { x: 200, y: 26 } });
+        await page.waitForTimeout(250);
+        console.log(await around('cv-far-sel', ['.node[data-kind="scene"] >> nth=1'], 12));
+      }
+    });
+    await visit({ w: 1800, h: 1400, scale: 2 }, async ({ page, close }) => {
+      if (!want('cv-scroll')) return;
+      await at100(page);
+      // shrink the second board card by its corner handle: its table now scrolls inside, without a scrollbar
+      const handle = page.locator('.node[data-kind="board"] >> nth=1 >> .resize');
+      const hb = await handle.boundingBox();
+      await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2 - 110, { steps: 6 });
+      await page.mouse.up();
+      await page.waitForTimeout(300);
+      await page.mouse.move(1250, 900);
+      await page.mouse.wheel(0, 200);
+      await page.waitForTimeout(300);
+      console.log(await close('cv-scroll', '.node[data-kind="board"] >> nth=1'));
+    });
+    // the cards the sample lacks — a note and an image asset — zoomed out past the semantic-zoom line
+    await visit({ w: 1800, h: 1400, scale: 2 }, async ({ page, around }) => {
+      if (!want('cv-far-other')) return;
+      await at100(page);
+      await page.mouse.dblclick(1500, 1100);
+      await page.waitForSelector('.add-menu');
+      await page.click('.add-menu .menu-item:has-text("便签")');
+      await page.waitForSelector('.node[data-kind="note"]');
+      await page.locator('.node[data-kind="note"] .note-text').fill('灯塔的灯每夜都要有人点。\n第二行：外婆的接班人。');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.mouse.dblclick(1500, 900);
+      await page.waitForSelector('.add-menu');
+      await page.click('.add-menu .menu-item:has-text("素材")');
+      const [chooser] = await Promise.all([page.waitForEvent('filechooser'), page.click('.add-menu .menu-item:has-text("导入素材")')]);
+      await chooser.setFiles(join(outDir, 'b4-cv-port.png'));
+      await page.waitForSelector('.node[data-kind="asset"] .asset-preview img');
+      await page.waitForTimeout(500);
+      for (let i = 0; i < 4 && parseFloat(await page.locator('.zoom-value').innerText()) >= 65; i++) await page.click('.zoom .icon-btn[title="缩小 (-)"]');
+      await page.waitForTimeout(400);
+      console.log(await around('cv-far-other', ['.node[data-kind="note"]', '.node[data-kind="asset"]'], 20));
+    });
+    await visit(async ({ page, around }) => {
+      if (!want('cv-script-bar')) return;
+      await dock(page, '剧本页');
+      await page.mouse.move(800, 500);
+      await page.mouse.wheel(0, 160);
+      await page.waitForTimeout(300);
+      console.log(await around('cv-script-bar', ['.topbar'], 36));
+    });
+    await visit(async ({ page, around }) => {
+      if (!want('cv-settings-bar')) return;
+      await page.click('.topbar button[title="设置与自定义"]');
+      await page.waitForSelector('.settings-body');
+      await page.mouse.move(800, 500);
+      await page.mouse.wheel(0, 420);
+      await page.waitForTimeout(300);
+      console.log(await around('cv-settings-bar', ['.topbar'], 36));
+    });
+    await visit({ dark: true }, async ({ page, view }) => {
+      if (!want('cv-dark')) return;
+      await at100(page);
+      console.log(await view('cv-dark'));
+    });
+  },
+
+  /** 画布, by the numbers: what the wires, ports, zoom levels, tip bar and bars actually compute to */
+  async canvasFlow() {
+    const read = (page) =>
+      page.evaluate(() => {
+        const box = (sel) => {
+          const el = document.querySelector(sel);
+          return el ? el.getBoundingClientRect().width : null;
+        };
+        const wires = [...document.querySelectorAll('path.wire')];
+        const style = (sel, prop) => {
+          const el = document.querySelector(sel);
+          return el ? getComputedStyle(el)[prop] : null;
+        };
+        const scene = '.node[data-kind="scene"]';
+        const out = {
+          zoom: document.querySelector('.zoom-value')?.textContent,
+          far: document.querySelector('.canvas')?.classList.contains('is-far'),
+          wires: wires.length,
+          wireWidths: [...new Set(wires.map((w) => getComputedStyle(w).strokeWidth))],
+          lit: wires.filter((w) => w.classList.contains('is-lit')).length,
+          dim: wires.filter((w) => w.classList.contains('is-dim')).length,
+          port: box(`${scene} .port.out`),
+          bodyDisplay: style(`${scene} .node-body`, 'display'),
+          summaryDisplay: style(`${scene} .node-summary`, 'display'),
+          scrollbar: style(`${scene} .node-body`, 'scrollbarWidth'),
+          topbarBg: style('.topbar', 'backgroundColor'),
+          topbarBlur: style('.topbar', 'backdropFilter'),
+          dockBg: style('.dock', 'backgroundColor'),
+          tip: !!document.querySelector('.canvas-hint'),
+        };
+        const first = document.querySelector(scene);
+        out.transform = first ? getComputedStyle(first).transform : null;
+        return out;
+      });
+
+    // 1. the fitted sample (61% in 1600×900) is below the semantic-zoom line: compact cards, thin wires
+    let fitted;
+    await visit(async ({ page }) => {
+      await fit(page);
+      fitted = await read(page);
+    });
+    // at 100% in 1800×1400 the whole first row is on screen: ports, selection, hover
+    await visit({ w: 1800, h: 1400 }, async ({ page }) => {
+      await fit(page);
+      await page.click('.zoom-value');
+      await page.waitForTimeout(300);
+      const full = await read(page);
+      // ports grow on hover
+      const port = page.locator('.node[data-kind="scene"] .port.out >> nth=1');
+      await port.hover();
+      await page.waitForTimeout(250);
+      const portHover = (await port.boundingBox()).width;
+      // a selected card lights its own wires and dims the rest
+      await page.locator('.node[data-kind="scene"] .node-head >> nth=2').click({ position: { x: 200, y: 30 } });
+      await page.waitForTimeout(300);
+      const selected = await read(page);
+      // hover lift (the second scene: the first one is partly off-screen here)
+      await page.mouse.move(1500, 1300);
+      const card = page.locator('.node[data-kind="scene"] >> nth=1');
+      await card.hover({ position: { x: 120, y: 400 } });
+      await page.waitForTimeout(300);
+      const hovered = await read(page);
+      const hoveredTransform = await card.evaluate((el) => getComputedStyle(el).transform);
+      console.log(JSON.stringify({ step: 'zoom, wires, ports, hover', fitted, full, portHover, selected, hoveredTransform, hoveredBody: hovered.bodyDisplay }));
+    });
+
+    // 2. long text: three lines at rest, the whole text while focused
+    await visit({ w: 1800, h: 1400 }, async ({ page }) => {
+      await fit(page);
+      await page.click('.zoom-value');
+      await page.waitForTimeout(300);
+      const text = page.locator('.node[data-kind="scene"] >> nth=1 >> textarea.block-text >> nth=0');
+      const sizes = async () => {
+        const el = await text.elementHandle();
+        return el.evaluate((t) => ({ client: t.clientHeight, scroll: t.scrollHeight, more: t.classList.contains('is-clamped'), lineHeight: parseFloat(getComputedStyle(t).lineHeight) }));
+      };
+      const short = await sizes();
+      await text.fill('雨下了整整七天，南港的船都不敢出海。小满把信纸贴在胸口，沿着湿滑的跳板往灯塔走，越走越觉得那封信在发烫。她想起外婆说过，灯亮着就有人回家，可她从没问过，要是灯灭了呢？');
+      const focused = await sizes();
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.waitForTimeout(200);
+      const blurred = await sizes();
+      await text.click();
+      await page.keyboard.type('补充一句。');
+      await page.evaluate(() => document.activeElement?.blur());
+      await page.waitForTimeout(200);
+      const retyped = await sizes();
+      console.log(JSON.stringify({ step: 'clamp', short, focused, blurred, retyped }));
+    });
+
+    // 4. a wire dragged from a card's port onto a scene card still links them
+    await visit({ w: 1800, h: 1400 }, async ({ page }) => {
+      await fit(page);
+      await page.click('.zoom-value');
+      await page.waitForTimeout(300);
+      const count = (cls) => page.locator(`path.wire${cls}`).count();
+      const before = { ref: await count('.is-ref'), all: await count('') };
+      const port = await page.locator('.node[data-kind="character"] .port.out >> nth=1').boundingBox();
+      // the first scene is half off-screen here: the visible right end of its header is the landing
+      const head = await page.locator('.node[data-kind="scene"] .node-head >> nth=0').boundingBox();
+      const land = { x: head.x + head.width - 30, y: head.y + 26 };
+      await page.mouse.move(port.x + port.width / 2, port.y + port.height / 2);
+      await page.mouse.down();
+      await page.mouse.move(land.x, land.y, { steps: 12 });
+      await page.waitForTimeout(100);
+      const during = await page.evaluate(() => ({ temp: document.querySelectorAll('path.wire.is-temp').length, targets: document.querySelectorAll('.node.is-link-target').length, hot: document.querySelectorAll('.port.is-hot').length }));
+      await page.mouse.up();
+      await page.waitForTimeout(400);
+      const after = { ref: await count('.is-ref'), all: await count(''), temp: await count('.is-temp') };
+      console.log(JSON.stringify({ step: 'link', before, during, after }));
+    });
+
+    // 3. the tip bar: 懂了 keeps it away; left alone it steps aside after three appearances
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    const page = await ctx.newPage();
+    page.setDefaultTimeout(5000);
+    await page.goto(`${base}/?mock=1`, { waitUntil: 'load' });
+    await page.waitForSelector('.topbar', { timeout: 20000 });
+    const shows = async () => (await page.locator('.canvas-hint').count()) > 0;
+    const dockBtn = (title) => page.click(`.dock-btn[title="${title}"]`).then(() => page.waitForTimeout(250));
+    const appearances = [await shows()];
+    for (let i = 0; i < 4; i++) {
+      await dockBtn('设定');
+      await dockBtn('画布');
+      appearances.push(await shows());
+    }
+    const stored = await page.evaluate(() => ({ ...localStorage }));
+    await page.reload({ waitUntil: 'load' });
+    await page.waitForSelector('.topbar', { timeout: 20000 });
+    const afterReload = await shows();
+    // 懂了 in a fresh profile
+    const ctx2 = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    const p2 = await ctx2.newPage();
+    await p2.goto(`${base}/?mock=1`, { waitUntil: 'load' });
+    await p2.waitForSelector('.canvas-hint', { timeout: 20000 });
+    const geometry = await p2.evaluate(() => {
+      const tip = document.querySelector('.canvas-hint').getBoundingClientRect();
+      const dock = document.querySelector('.dock').getBoundingClientRect();
+      const blur = getComputedStyle(document.querySelector('.canvas-hint')).backdropFilter;
+      return { gap: Math.round(dock.top - tip.bottom), centreOffset: Math.round(tip.left + tip.width / 2 - innerWidth / 2), blur };
+    });
+    await p2.click('.canvas-hint .btn');
+    await p2.waitForTimeout(150);
+    const gone = (await p2.locator('.canvas-hint').count()) === 0;
+    await ctx.close();
+    await ctx2.close();
+    console.log(JSON.stringify({ step: 'tip bar', appearances, stored, afterReload, geometry, goneAfterGotIt: gone }));
   },
 
   /** every view as it opens — the dock and the page-level actions of each (only: canvas, script, structure, board, assets, bible) */

@@ -80,10 +80,19 @@
   --danger: light-dark(#a11d30, #ff93a1);
   --info: light-dark(#0b7fa8, #5ac8fa);
 
-  /* canvas */
-  --wire: light-dark(#7c8a9c, #5ac8fa);
-  --port: light-dark(#6f7d90, #7c8493);
+  /* canvas: wires rest as grey hairlines and turn primary for the selected card (the rest step back
+     to --wire-dim); ports are small dots of the same grey */
+  --wire: light-dark(rgba(60, 60, 67, 0.22), rgba(245, 245, 247, 0.26));
+  --wire-dim: 0.12;
+  --port: light-dark(rgba(60, 60, 67, 0.42), rgba(245, 245, 247, 0.48));
   --focus: var(--key);
+
+  /* bars: the top bar and the dock are frosted glass over whatever scrolls under them */
+  --bar-glass: light-dark(rgba(255, 255, 255, 0.72), rgba(22, 24, 29, 0.72));
+  --bar-blur: blur(24px) saturate(1.5);
+  --shadow-bar: 0 1px 2px light-dark(rgba(16, 24, 40, 0.06), rgba(0, 0, 0, 0.4)), 0 8px 24px -12px light-dark(rgba(16, 24, 40, 0.16), rgba(0, 0, 0, 0.5));
+  --shadow-lift: 0 1px 2px light-dark(rgba(16, 24, 40, 0.06), rgba(0, 0, 0, 0.4)), 0 6px 14px -6px light-dark(rgba(16, 24, 40, 0.14), rgba(0, 0, 0, 0.5)),
+    0 16px 32px -16px light-dark(rgba(16, 24, 40, 0.16), rgba(0, 0, 0, 0.5));
 
   /* what a thing is — Apple's system palette, one colour one meaning:
      picture = places and what the camera sees · people = characters and words on screen ·

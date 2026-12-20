@@ -79,36 +79,74 @@ interface TextLikeProps {
   onBlur?: (e: FocusEvent) => void;
 }
 
-/** Textarea that grows with its content (Tela's `field-sizing: content` behaviour, done manually for control). */
+/** Textarea that grows with its content (Tela's `field-sizing: content` behaviour, done manually for control).
+ *  With `clamp` it stands at most that many lines while nobody is editing it; the cut is faded, and
+ *  focusing the field (clicking into it, or tabbing) unfolds the whole text until it loses the focus. */
 export function AutoGrow({
   value,
   onInput,
   minHeight,
+  clamp,
   class: cls,
   onKeyDown,
+  onBlur,
   ...rest
 }: {
   value: string;
   onInput: (value: string) => void;
   minHeight?: number;
+  /** how many lines the field may stand on while it is not being edited */
+  clamp?: number;
   class?: string;
   onKeyDown?: (e: JSX.TargetedKeyboardEvent<HTMLTextAreaElement>) => void;
   onBlur?: (e: FocusEvent) => void;
 } & TextLikeProps) {
   const ref = useRef<HTMLTextAreaElement>(null);
-  useLayoutEffect(() => {
+  /** the field has the keyboard focus: a clamped field shows all of its text then */
+  const [held, setHeld] = useState(false);
+  /** the text is longer than the clamp */
+  const [more, setMore] = useState(false);
+  const fit = () => {
     const el = ref.current;
-    if (!el) return;
+    // not laid out right now (its card is zoomed out to a summary): keep the last height — the
+    // observer calls again the moment it returns, so it never flashes back at the minimum height
+    if (!el || !el.offsetParent) return;
     el.style.height = 'auto';
-    el.style.height = `${Math.max(minHeight ?? 0, el.scrollHeight)}px`;
-  }, [value, minHeight]);
+    const full = Math.max(minHeight ?? 0, el.scrollHeight);
+    el.style.height = `${full}px`;
+    if (!clamp) return;
+    const cs = getComputedStyle(el);
+    const lineHeight = parseFloat(cs.lineHeight) || parseFloat(cs.fontSize) * 1.5;
+    const cap = clamp * lineHeight + parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+    el.style.setProperty('--clamp-h', `${cap}px`);
+    setMore(full > cap + 1);
+  };
+  useLayoutEffect(fit, [value, minHeight, clamp, held]);
+  const latest = useRef(fit);
+  latest.current = fit;
+  // the card was resized and the text wraps differently: the height and the clamp follow (next frame:
+  // sizing inside the observer's own delivery would start a resize-observer loop)
+  useEffect(() => {
+    const el = ref.current;
+    if (!clamp || !el) return;
+    const ro = new ResizeObserver(() => requestAnimationFrame(() => latest.current()));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [clamp]);
+  // the clamp itself is a class, so it is already in place the frame a hidden field comes back
+  const clamped = more && !held;
   return (
     <textarea
       ref={ref}
-      class={`textarea${cls ? ` ${cls}` : ''}`}
+      class={`textarea${cls ? ` ${cls}` : ''}${clamped ? ' is-clamped' : ''}`}
       value={value}
       onInput={(e) => onInput((e.currentTarget as HTMLTextAreaElement).value)}
       onKeyDown={onKeyDown}
+      onFocus={() => clamp && setHeld(true)}
+      onBlur={(e) => {
+        if (clamp) setHeld(false);
+        onBlur?.(e);
+      }}
       rows={1}
       {...rest}
     />

@@ -11,6 +11,15 @@
   border: 1px solid var(--border);
   border-radius: var(--radius-xl);
   box-shadow: var(--surface-shadow), var(--surface-inset);
+  transition:
+    transform var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+/* pointed at, a card lifts 1px on screen (whatever the zoom) and casts a deeper shadow */
+.node:hover:not(.is-dragging) {
+  transform: translateY(calc(-1px / var(--zoom, 1)));
+  box-shadow: var(--shadow-lift), var(--surface-inset);
 }
 
 .node[data-kind="scene"] {
@@ -48,14 +57,24 @@
   box-shadow: 0 0 0 3px var(--accent-soft), var(--surface-shadow);
 }
 
+.node.is-selected:hover:not(.is-dragging) {
+  box-shadow: 0 0 0 3px var(--accent-soft), var(--shadow-lift);
+}
+
+/* a card follows the pointer exactly while dragged: no lift, no easing */
 .node.is-dragging {
   z-index: var(--z-node-drag);
+  transform: none;
+  transition: none;
   box-shadow: 0 24px 50px -22px rgba(16, 24, 40, 0.4);
 }
 
-.node.is-link-target {
+/* a card a dragged wire may land on: its ring is the message, so it does not lift */
+.node.is-link-target,
+.node.is-link-target:hover:not(.is-dragging) {
+  transform: none;
   border-color: var(--key);
-  box-shadow: 0 0 0 5px color-mix(in srgb, var(--key) 22%, transparent), var(--surface-shadow);
+  box-shadow: 0 0 0 5px color-mix(in srgb, var(--key) 22%, transparent), var(--shadow-lift);
 }
 
 .node-head {
@@ -110,42 +129,121 @@
   opacity: 1;
 }
 
+/* ports: 10px dots straddling the card's edge; pointed at — or dragged from — 14px and primary.
+   --zoom keeps them one size on screen; a transparent ::before widens the hit area around the dot */
 .port {
+  --size: calc(10px / var(--zoom, 1));
+  --ring: calc(1.5px / var(--zoom, 1));
   position: absolute;
-  top: calc(var(--port-y) - 7px);
-  width: 14px;
-  height: 14px;
+  top: calc(var(--port-y) - var(--size) / 2);
+  width: var(--size);
+  height: var(--size);
   border-radius: 50%;
   background: var(--sheet);
-  border: 3px solid var(--port);
+  box-shadow: 0 0 0 var(--ring) var(--port);
   cursor: crosshair;
   z-index: 3;
   transition:
-    border-color var(--duration-fast) var(--ease-standard),
     transform var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard),
     background var(--duration-fast) var(--ease-standard);
 }
 
+.port::before {
+  content: "";
+  position: absolute;
+  inset: calc(-6px / var(--zoom, 1));
+  border-radius: 50%;
+}
+
 .port.in {
-  left: -8px;
+  left: calc(var(--size) / -2);
 }
 
 .port.out {
-  right: -8px;
+  right: calc(var(--size) / -2);
 }
 
 .port:hover,
 .port.is-hot {
-  border-color: var(--key);
-  transform: scale(1.25);
+  transform: scale(1.4);
+  background: var(--key);
+  box-shadow:
+    0 0 0 var(--ring) var(--sheet),
+    0 0 0 calc(7px / var(--zoom, 1)) var(--accent-soft);
 }
 
-.port.out:hover::after {
-  content: "";
-  position: absolute;
-  inset: -9px;
-  border-radius: 50%;
-  border: 2px solid var(--accent-soft);
+/* inside a card things still scroll, just without a scrollbar eating the edge */
+.node .node-body,
+.node .shots-wrap,
+.node .console-out,
+.node textarea {
+  scrollbar-width: none;
+}
+
+.node .node-body::-webkit-scrollbar,
+.node .shots-wrap::-webkit-scrollbar,
+.node .console-out::-webkit-scrollbar,
+.node textarea::-webkit-scrollbar {
+  display: none;
+}
+
+/* long text (AutoGrow with clamp) stands a few lines tall while it is not being edited — the cut is
+   faded to say there is more; clicking into the field unfolds all of it (AutoGrow sets --clamp-h) */
+.textarea.is-clamped {
+  max-height: var(--clamp-h, 9999px);
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 1.6em), transparent);
+}
+
+/* ---------- semantic zoom: far out (CanvasView sets .is-far below 65 %) a card is its icon, title
+   and one line of summary — the stage is for looking, not editing ---------- */
+
+.node-summary {
+  display: none;
+  padding: 0 14px 10px;
+  font-size: var(--text-sm);
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* (the ⋯ menu stays: it only shows on hover or selection anyway, and a selected card's menu must
+   stay reachable without zooming in first) */
+.canvas.is-far .node-body,
+.canvas.is-far .port,
+.canvas.is-far .resize,
+.canvas.is-far .node-foot > :not(.meta) {
+  display: none;
+}
+
+.canvas.is-far .node-summary {
+  display: block;
+}
+
+/* a card's own picture (an asset, a character's cover) takes the tile icon's place when zoomed out */
+.node-tile-img {
+  display: none;
+}
+
+.canvas.is-far .node-tile:has(.node-tile-img) .icon {
+  display: none;
+}
+
+.canvas.is-far .node-tile-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  object-fit: cover;
+}
+
+/* a click on a far card's title drags the card, it does not drop a caret into an 8px text field */
+.canvas.is-far .node-title-input {
+  pointer-events: none;
 }
 
 .node-body {

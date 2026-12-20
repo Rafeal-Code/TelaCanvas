@@ -155,7 +155,7 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
 
 export function ConsoleNode({ id, box }: { id: string; box: NodeBox }) {
   return (
-    <NodeFrame id={id} box={box} icon="sparkle" title="创作台" hasIn={false}>
+    <NodeFrame id={id} box={box} icon="sparkle" title="创作台" hasIn={false} summary="选技能、选对象：AI 的草稿先预览，再应用">
       <ConsolePanel />
     </NodeFrame>
   );

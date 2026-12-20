@@ -12,12 +12,28 @@ import {
   orderedScenes,
   sceneHeading,
   sceneNumber,
+  sceneSummary,
   shotsOf,
   spokenChars,
   totals,
 } from './selectors';
 import { DEFAULT_BLOCK_TYPES } from './defaults';
 import type { Project } from './types';
+
+test('sceneSummary: the synopsis first, else the first written block (with who says it), else a note', () => {
+  const p = createProject('摘要');
+  const s = createScene();
+  assert.equal(sceneSummary(p, s), '还没有内容');
+  s.synopsis = ' \n 雨夜，小满来到码头。 second line';
+  assert.equal(sceneSummary(p, s), '雨夜，小满来到码头。 second line');
+  s.synopsis = '';
+  s.blocks = [createBlock('action', '  \n '), createBlock('dialogue', '就是这里。', { speaker: 'c9' })];
+  p.characters.c9 = createCharacter({ name: '小满' });
+  assert.equal(sceneSummary(p, s), '小满：就是这里。');
+  s.blocks = [];
+  s.shots.push('shot1');
+  assert.equal(sceneSummary(p, s), '1 个镜头，还没写积木');
+});
 
 const BT = DEFAULT_BLOCK_TYPES;
 const DIALOGUE = '十二字的台词来一个测试'; // 11 CJK chars → 11/4 + 0.5 = 3.25 s

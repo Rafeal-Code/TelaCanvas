@@ -360,6 +360,8 @@ export function BlockEditor({ sceneId, page }: { sceneId: string; page?: boolean
               value={block.text}
               placeholder={dialogue ? '台词…' : def?.hint ?? ''}
               minHeight={22}
+              // on a card a long block stands three lines tall; the full-page editor shows it whole
+              clamp={page ? undefined : 3}
               onKeyDown={(e) => onKeyDown(e, block, index)}
               onInput={(text) => patchBlock(block, { text }, true)}
               onBlur={() => flushLive()}

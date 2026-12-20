@@ -40,36 +40,35 @@
   z-index: var(--z-wires);
 }
 
+/* wires: grey hairlines, one on-screen width at any zoom; the selected card's wires turn primary */
 .wire {
   fill: none;
+  stroke: var(--wire);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
   stroke-linecap: round;
   stroke-linejoin: round;
+  transition:
+    stroke var(--duration-fast) var(--ease-standard),
+    stroke-width var(--duration-fast) var(--ease-standard),
+    opacity var(--duration-fast) var(--ease-standard);
 }
 
-.wire.is-order {
+.wire.is-lit {
   stroke: var(--key);
   stroke-width: 2;
-  opacity: 0.5;
 }
 
-.wire.is-ref {
-  stroke-width: 2;
-  stroke-dasharray: 5 6;
-  opacity: 0.72;
+/* with a card selected, every wire that is not its own steps back */
+.wire.is-dim {
+  opacity: var(--wire-dim);
 }
 
-.wire.is-child {
-  stroke: var(--tone-board);
-  stroke-width: 1.6;
-  stroke-dasharray: 2 6;
-  opacity: 0.6;
-}
-
+/* the wire being dragged out of a port */
 .wire.is-temp {
   stroke: var(--key);
-  stroke-width: 2.2;
-  stroke-dasharray: 7 6;
-  opacity: 0.95;
+  stroke-width: 2;
+  stroke-dasharray: 6 7;
 }
 
 .marquee {
@@ -81,20 +80,25 @@
   pointer-events: none;
 }
 
+/* the gesture tip: a frosted pill centred 16px over the dock (it leaves for good after 懂了, or
+   after three showings — see chrome.tsx) */
 .canvas-hint {
   position: absolute;
-  left: var(--space-4);
-  bottom: calc(var(--dock-h) + var(--space-6));
+  left: 50%;
+  bottom: calc(var(--dock-h) + var(--space-4) * 2);
+  transform: translateX(-50%);
   z-index: 6;
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: calc(100% - var(--space-8));
+  max-width: calc(100% - var(--space-12));
   padding: 5px 6px 5px 14px;
   border-radius: var(--radius-full);
-  background: var(--sheet);
-  border: 1px solid var(--line);
-  box-shadow: var(--shadow);
+  background: var(--bar-glass);
+  -webkit-backdrop-filter: var(--bar-blur);
+  backdrop-filter: var(--bar-blur);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-bar);
   font-size: var(--text-xs);
   color: var(--muted);
   white-space: nowrap;
@@ -104,9 +108,12 @@
   flex: none;
 }
 
-/* narrow panels: wrap instead of running under the compact zoom pill (see chrome.css) */
+/* narrow panels: the zoom pill sits stacked over the two-row dock (see chrome.css), so the tip
+   keeps to the left of it and wraps instead of running under it */
 @media (max-width: 760px) {
   .canvas-hint {
+    left: var(--space-4);
+    transform: none;
     max-width: calc(100% - 176px);
     white-space: normal;
   }

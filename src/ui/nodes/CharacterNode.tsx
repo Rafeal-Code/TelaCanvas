@@ -1,7 +1,7 @@
 // Character and location cards (the 设定库 on the canvas).
 import type { Character, Location, NodeBox } from '../../core/types';
 import { nodeKey } from '../../core/layout';
-import { splitList } from '../../core/text';
+import { firstLine, splitList } from '../../core/text';
 import { AutoGrow } from '../chrome/fields';
 import { Popover, confirmDialog } from '../chrome/Modal';
 import { toneStyle } from '../lib/ink';
@@ -79,7 +79,7 @@ function EntityNode({ id, box, kind }: { id: string; box: NodeBox; kind: 'charac
   const cover = project.assets[refs[0]];
   const { url } = useThumb(cover?.kind === 'image' ? cover : undefined);
   const field = (keyName: 'look' | 'wardrobe' | 'personality' | 'voice' | 'mood', placeholder: string) => (
-    <AutoGrow class="textarea" value={((c ?? l) as unknown as Record<string, string>)[keyName] ?? ''} placeholder={placeholder} minHeight={28} onInput={(v) => live({ [keyName]: v })} onBlur={() => flushLive()} />
+    <AutoGrow class="textarea" clamp={3} value={((c ?? l) as unknown as Record<string, string>)[keyName] ?? ''} placeholder={placeholder} minHeight={28} onInput={(v) => live({ [keyName]: v })} onBlur={() => flushLive()} />
   );
   const labelStyle = toneStyle(isChar ? 'character' : 'location');
 
@@ -99,6 +99,8 @@ function EntityNode({ id, box, kind }: { id: string; box: NodeBox; kind: 'charac
       box={box}
       icon={isChar ? 'user' : 'map-pin'}
       hasIn={false}
+      tile={url ? <img class="node-tile-img" src={url} alt="" /> : undefined}
+      summary={isChar ? firstLine(c!.look) || firstLine(c!.personality) || '还没写外形' : firstLine(l!.look) || firstLine(l!.mood) || '还没写场景'}
       title={
         <input
           class="node-title-input"

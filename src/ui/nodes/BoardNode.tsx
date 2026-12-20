@@ -33,6 +33,7 @@ export function BoardNode({ id, box }: { id: string; box: NodeBox }) {
       id={id}
       box={box}
       icon="table"
+      summary={scene ? `${t.shots} 镜 · ${fmtSeconds(t.seconds)} 秒${t.overLimit ? ` · ${t.overLimit} 镜超时` : ''}` : `${scenes.length} 场 · ${t.shots} 镜 · ${fmtSeconds(t.seconds)} 秒`}
       title={scene ? `分镜 · 第 ${sceneNo(project, scene.id)} 场${scene.title ? ` · ${scene.title}` : ''}` : '分镜 · 整集'}
       menu={
         <Popover

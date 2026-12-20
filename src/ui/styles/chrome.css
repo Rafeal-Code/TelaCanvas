@@ -1,6 +1,18 @@
 /* App chrome: top bar, dock, buttons, inputs, chips, popovers, modals, toasts. */
 
 /* ---------- top bar (floating pill, Tela style) ---------- */
+
+/* the bars are frosted glass: the canvas scrolls under them and shows through, blurred */
+.topbar,
+.dock,
+.zoom {
+  background: var(--bar-glass);
+  -webkit-backdrop-filter: var(--bar-blur);
+  backdrop-filter: var(--bar-blur);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-bar);
+}
+
 .topbar {
   position: absolute;
   top: var(--topbar-margin);
@@ -12,10 +24,7 @@
   align-items: center;
   gap: var(--space-1);
   padding: 0 var(--space-2) 0 var(--space-3);
-  background: var(--sheet);
-  border: 1px solid var(--line);
   border-radius: var(--radius-xl);
-  box-shadow: var(--surface-shadow), var(--surface-inset);
   white-space: nowrap;
 }
 
@@ -157,10 +166,7 @@
   gap: 4px;
   min-height: var(--dock-h);
   padding: 4px;
-  background: var(--sheet);
-  border: 1px solid var(--line);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow), var(--surface-inset);
   max-width: calc(100% - var(--space-6));
 }
 
@@ -247,10 +253,7 @@
   gap: 2px;
   height: var(--dock-h);
   padding: 4px;
-  background: var(--sheet);
-  border: 1px solid var(--line);
   border-radius: var(--radius-xl);
-  box-shadow: var(--shadow), var(--surface-inset);
 }
 
 .zoom .icon-btn {

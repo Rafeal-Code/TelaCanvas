@@ -22,8 +22,23 @@ import { Popover } from '../chrome/Modal';
 import { commit, episode, S, uploadFiles } from '../state/store';
 import { addSceneAt, addSimple, dragLive, freeBox, gesture, measured, revealOnCanvas, resizeLive } from './viewport';
 
+// the gesture tip above the dock: gone for good once 懂了 was clicked — or after it has shown three times
 export const HINT_KEY = 'storydesk:canvas-hint-v2';
-export const hintHidden = signal(localStorage.getItem(HINT_KEY) === '1');
+const HINT_SEEN_KEY = 'storydesk:canvas-hint-seen';
+const HINT_SHOWS = 3;
+const hintSeen = () => Number(localStorage.getItem(HINT_SEEN_KEY) || 0);
+export const hintHidden = signal(localStorage.getItem(HINT_KEY) === '1' || hintSeen() >= HINT_SHOWS);
+
+/** Called each time a canvas with cards opens: counts one appearance of the tip and says whether it shows now. */
+export function tipAppears(): boolean {
+  const seen = hintSeen();
+  if (!hintHidden.value && seen < HINT_SHOWS) {
+    localStorage.setItem(HINT_SEEN_KEY, String(seen + 1));
+    return true;
+  }
+  hintHidden.value = true;
+  return false;
+}
 
 export interface CanvasApi {
   startDrag(e: JSX.TargetedPointerEvent<HTMLElement>, id: string): void;
@@ -40,6 +55,8 @@ export function NodeFrame({
   icon,
   title,
   hasIn = true,
+  summary,
+  tile,
   children,
   foot,
   menu,
@@ -49,6 +66,10 @@ export function NodeFrame({
   icon: IconName;
   title: ComponentChildren;
   hasIn?: boolean;
+  /** one line under the title that stands in for the whole card when the canvas is zoomed out (semantic zoom) */
+  summary?: ComponentChildren;
+  /** a picture that takes the header icon's place when the card is zoomed out (an asset, a character's cover) */
+  tile?: ComponentChildren;
   children: ComponentChildren;
   foot?: ComponentChildren;
   /** extra items for the ⋯ menu; "remove from canvas" is appended automatically */
@@ -97,6 +118,7 @@ export function NodeFrame({
       >
         {hasIn && <span class="port in" title="连线入口" />}
         <span class="node-tile">
+          {tile}
           <Icon name={icon} size={16} />
         </span>
         <div class="node-title">{title}</div>
@@ -130,6 +152,7 @@ export function NodeFrame({
           onPointerDown={(e) => api?.startLink(e, id)}
         />
       </header>
+      {summary != null && <div class="node-summary">{summary}</div>}
       <div class="node-body">{children}</div>
       {foot && <div class="node-foot">{foot}</div>}
       <span

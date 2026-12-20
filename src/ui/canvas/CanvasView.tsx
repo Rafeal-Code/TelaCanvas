@@ -18,9 +18,9 @@ import { LocationNode } from '../nodes/LocationNode';
 import { NoteNode } from '../nodes/NoteNode';
 import { SceneNode } from '../nodes/SceneNode';
 import { commit, episode, loadSample, S } from '../state/store';
-import { AddMenu, CanvasCtx, hintHidden, HINT_KEY, MenuItem, NodeFrame } from './chrome';
+import { AddMenu, CanvasCtx, hintHidden, HINT_KEY, MenuItem, NodeFrame, tipAppears } from './chrome';
 import type { CanvasApi } from './chrome';
-import { entityFor, nodesInRect, nw, PORT_Y } from './geometry';
+import { entityFor, FAR_ZOOM, nodesInRect, nw, PORT_Y } from './geometry';
 import { WireLayer } from './WireLayer';
 import {
   addMenu,
@@ -140,10 +140,12 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
     [ep],
   );
 
-  // viewport follows the episode; first open → fit everything
+  // viewport follows the episode; first open → fit everything. Opening a canvas that has cards
+  // counts as one appearance of the gesture tip.
   useEffect(() => {
     if (ep.layout.viewport) vp.value = ep.layout.viewport;
     else requestAnimationFrame(() => fitView(root.current, ep.layout));
+    if (Object.keys(ep.layout.nodes).length) tipAppears();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -329,12 +331,14 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
   }, [ep]);
 
   const menu = addMenu.value;
+  // semantic zoom: far out a card is its icon, title and one line (see nodes.css)
+  const far = vp.value.zoom < FAR_ZOOM;
 
   return (
     <CanvasCtx.Provider value={api}>
       <div
         ref={root}
-        class={`canvas${drag?.type === 'pan' ? ' is-panning' : drag?.type === 'drag' ? ' is-dragging' : ''}`}
+        class={`canvas${far ? ' is-far' : ''}${drag?.type === 'pan' ? ' is-panning' : drag?.type === 'drag' ? ' is-dragging' : ''}`}
         tabIndex={0}
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
@@ -348,7 +352,8 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
           if (!(e.target as Element).closest('[data-node]')) api.openAdd(e);
         }}
       >
-        <div class="world" style={{ transform: `translate(${vp.value.x}px, ${vp.value.y}px) scale(${vp.value.zoom})` }}>
+        {/* --zoom: things that keep one on-screen size inside the scaled world (ports, the hover lift) read it */}
+        <div class="world" style={{ '--zoom': String(vp.value.zoom), transform: `translate(${vp.value.x}px, ${vp.value.y}px) scale(${vp.value.zoom})` } as JSX.CSSProperties}>
           <WireLayer project={project} ep={ep} />
           {nodes.map(([id, box]) => (
             <NodeCard key={id} id={id} box={box} />
