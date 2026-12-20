@@ -228,6 +228,147 @@ const steps = {
     }
   },
 
+  /** 设置页: every section at page width, the AI group close up (open row, dirty state, hover), narrow panels, dark
+   *  (only: set-ai, set-duration, … set-about, set-ai-close, set-ai-open, set-ai-dirty, set-nav-hover, set-ai-560, set-ai-420, set-ai-dark) */
+  async settings() {
+    const open = async (page) => {
+      await page.click('.topbar button[title="设置与自定义"]');
+      await page.waitForSelector('.settings-nav');
+      await page.waitForTimeout(300);
+    };
+    const go = async (page, label) => {
+      await page.click(`.settings-nav button:has-text("${label}")`);
+      await page.waitForTimeout(300);
+    };
+    const SECTIONS = [
+      ['ai', 'AI 服务'],
+      ['duration', '本项目的时长'],
+      ['presets', '时长预设'],
+      ['columns', '分镜列'],
+      ['blocks', '积木类型'],
+      ['vocab', '词表'],
+      ['prompts', '提示词模板'],
+      ['frameworks', '结构模板'],
+      ['storage', '存储'],
+      ['snapshots', '快照'],
+      ['about', '关于'],
+    ];
+    await visit({ w: 1280, h: 900 }, async ({ page, view }) => {
+      await open(page);
+      for (const [id, label] of SECTIONS) {
+        if (!want(`set-${id}`)) continue;
+        await go(page, label);
+        console.log(await view(`set-${id}`));
+      }
+    });
+    await visit({ w: 820, h: 760, scale: 2 }, async ({ page, around }) => {
+      await open(page);
+      if (want('set-ai-close')) console.log(await around('set-ai-close', ['.settings-layout'], 10));
+      if (want('set-nav-hover')) {
+        // the pointer over the second nav item: one selection, one faint hover
+        await page.locator('.settings-nav button').nth(1).hover();
+        await page.waitForTimeout(200);
+        console.log(await around('set-nav-hover', ['.settings-nav'], 10));
+      }
+      if (want('set-ai-open')) {
+        // the second provider opened, the first one closes: one open at a time
+        await page.locator('.prov-row').nth(1).click().catch(() => {});
+        await page.waitForTimeout(250);
+        console.log(await around('set-ai-open', ['.settings-layout'], 10));
+      }
+      if (want('set-ai-dirty')) {
+        // typing in the open row turns 保存 into the one primary button
+        await page.locator('.prov-body input.input').first().fill('智谱 GLM 4').catch(() => {});
+        await page.waitForTimeout(200);
+        console.log(await around('set-ai-dirty', ['.settings-layout'], 10));
+      }
+    });
+    // a long section in a short window: the nav sticks below the top bar
+    if (want('set-sticky'))
+      await visit({ w: 900, h: 520 }, async ({ page, view }) => {
+        await open(page);
+        await go(page, '分镜列');
+        await page.evaluate(() => document.querySelector('.view')?.scrollTo(0, 420));
+        await page.waitForTimeout(200);
+        console.log(await view('set-sticky'));
+      });
+    for (const w of [560, 420]) {
+      if (!want(`set-ai-${w}`)) continue;
+      await visit({ w, h: 900 }, async ({ page, view }) => {
+        await open(page);
+        console.log(await view(`set-ai-${w}`));
+      });
+    }
+    // one narrow panel per section at 420 (only: n-duration-420, n-blocks-420, …)
+    if (SECTIONS.some(([id]) => want(`n-${id}-420`))) {
+      await visit({ w: 420, h: 900 }, async ({ page, view }) => {
+        await open(page);
+        for (const [id, label] of SECTIONS) {
+          if (!want(`n-${id}-420`)) continue;
+          await go(page, label);
+          console.log(await view(`n-${id}-420`));
+        }
+      });
+    }
+    if (want('set-ai-dark'))
+      await visit({ w: 820, h: 760, scale: 2, dark: true }, async ({ page, around }) => {
+        await open(page);
+        console.log(await around('set-ai-dark', ['.settings-layout'], 10));
+      });
+  },
+
+  /** 设置页 AI 服务 against the mock: dirty → save → clean, one open at a time, switch, add + remove, test */
+  async settingsFlow() {
+    await visit({ w: 820, h: 760 }, async ({ page }) => {
+      await page.click('.topbar button[title="设置与自定义"]');
+      await page.waitForSelector('.prov-row');
+      const save = page.locator('.prov-body .btn:has-text("保存")');
+      const saveState = () => save.evaluate((b) => ({ disabled: b.disabled, primary: b.classList.contains('btn-primary') }));
+      const toasts = () => page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent.trim()).join('|'));
+      const key = page.locator('.prov-body input[type="password"]');
+      const out = {};
+      out.openAtStart = await page.locator('.prov.is-open .prov-name').innerText();
+      out.saveIdle = await saveState();
+      // a key typed into the open (active) row
+      await key.fill('sk-test');
+      out.saveDirty = await saveState();
+      out.markDirty = await page.locator('.prov.is-open .prov-state').innerText();
+      out.primaryOnScreen = await page.locator('.btn-primary:not(:disabled)').count();
+      await save.click();
+      await page.waitForTimeout(500);
+      out.saveAfter = await saveState();
+      out.keyAfterSave = await key.inputValue();
+      out.keyPlaceholder = await key.getAttribute('placeholder');
+      out.toastSave = await toasts();
+      // opening the second row closes the first
+      await page.locator('.prov-row').nth(1).click();
+      await page.waitForTimeout(150);
+      out.openCount = await page.locator('.prov.is-open').count();
+      out.openNow = await page.locator('.prov.is-open .prov-name').innerText();
+      // …and putting it in use
+      await page.locator('.prov-body .btn:has-text("使用这个")').click();
+      await page.waitForTimeout(500);
+      out.activeNow = await page.locator('.prov-state:has(.prov-dot)').innerText();
+      out.useBtnGone = (await page.locator('.prov-body .btn:has-text("使用这个")').count()) === 0;
+      // a new provider opens as unsaved; deleting it asks first
+      await page.locator('.set-head .btn:has-text("添加自定义接口")').click();
+      await page.waitForTimeout(150);
+      out.addedMark = await page.locator('.prov.is-open .prov-state').innerText();
+      out.rowsAfterAdd = await page.locator('.prov').count();
+      await page.locator('.prov-body .icon-btn[title="删除这个接口"]').click();
+      await page.waitForSelector('.modal');
+      await page.click('.modal button:has-text("删除")');
+      await page.waitForTimeout(400);
+      out.rowsAfterDelete = await page.locator('.prov').count();
+      // the probe toasts
+      await page.locator('.prov-row').first().click();
+      await page.locator('.prov-body .btn:has-text("测试连接")').click();
+      await page.waitForTimeout(900);
+      out.toastTest = await toasts();
+      console.log(JSON.stringify(out));
+    });
+  },
+
   /** 创作台 dropdown by keyboard, and Escape inside the modal */
   async consoleKeys() {
     await visit({ w: 560, h: 900 }, async ({ page }) => {

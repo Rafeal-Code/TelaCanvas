@@ -111,6 +111,12 @@ const PATHS = {
     <path d="M7 3v4a1 1 0 0 0 1 1h7" />,
   ],
   blocks: [<rect x="3" y="12" width="7" height="9" rx="1" />, <rect x="14" y="12" width="7" height="9" rx="1" />, <rect x="8.5" y="3" width="7" height="7" rx="1" />],
+  lock: [<rect x="3" y="11" width="18" height="11" rx="2" ry="2" />, <path d="M7 11V7a5 5 0 0 1 10 0v4" />],
+  timer: [<path d="M10 2h4" />, <path d="m12 14 3-3" />, <circle cx="12" cy="14" r="8" />],
+  columns: [<rect x="3" y="3" width="18" height="18" rx="2" />, <path d="M12 3v18" />, <path d="M8 3v18" />, <path d="M16 3v18" />],
+  book: [<path d="M12 7v14" />, <path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z" />],
+  structure: [<path d="M21 12h-8" />, <path d="M21 6H8" />, <path d="M21 18h-8" />, <path d="M3 6v4c0 1.1.9 2 2 2h3" />, <path d="M3 10v6c0 1.1.9 2 2 2h3" />],
+  storage: [<ellipse cx="12" cy="5" rx="9" ry="3" />, <path d="M3 5v14a9 3 0 0 0 18 0V5" />, <path d="M3 12a9 3 0 0 0 18 0" />],
 } satisfies Record<string, VNode[]>;
 
 export type IconName = keyof typeof PATHS;

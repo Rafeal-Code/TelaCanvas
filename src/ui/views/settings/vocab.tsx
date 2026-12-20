@@ -3,7 +3,7 @@
 import { useState } from 'preact/hooks';
 import { splitList } from '../../../core/text';
 import { S } from '../../state/store';
-import { editCustom } from './shared';
+import { editCustom, Group, Row, Section } from './shared';
 
 const VOCAB_FIELDS: { key: 'sizes' | 'angles' | 'movements' | 'transitions' | 'times'; label: string }[] = [
   { key: 'sizes', label: '景别' },
@@ -16,8 +16,7 @@ const VOCAB_FIELDS: { key: 'sizes' | 'angles' | 'movements' | 'transitions' | 't
 function VocabField({ field, label, value }: { field: 'sizes' | 'angles' | 'movements' | 'transitions' | 'times'; label: string; value: string[] }) {
   const [text, setText] = useState(value.join('，'));
   return (
-    <div class="field">
-      <span class="field-label">{label}（逗号分隔）</span>
+    <Row label={label} class="is-grow">
       <input
         class="input"
         value={text}
@@ -27,25 +26,19 @@ function VocabField({ field, label, value }: { field: 'sizes' | 'angles' | 'move
           if (list.join('，') !== value.join('，')) editCustom((c) => ({ ...c, vocab: { ...c.vocab, [field]: list } }));
         }}
       />
-    </div>
+    </Row>
   );
 }
 
 export function VocabSection() {
   const vocab = S.custom.value.vocab;
   return (
-    <div class="card">
-      <div class="card-head">
-        <h3>词表</h3>
-      </div>
-      <div class="card-body">
-        <div class="settings-grid">
-          {VOCAB_FIELDS.map((f) => (
-            <VocabField key={f.key} field={f.key} label={f.label} value={vocab[f.key]} />
-          ))}
-        </div>
-        <span class="settings-hint">输入框失焦后保存；这些词会出现在分镜表的下拉建议里。</span>
-      </div>
-    </div>
+    <Section title="词表" note="每行用逗号分隔，输入框失焦后保存；这些词会出现在分镜表的下拉建议里。">
+      <Group>
+        {VOCAB_FIELDS.map((f) => (
+          <VocabField key={f.key} field={f.key} label={f.label} value={vocab[f.key]} />
+        ))}
+      </Group>
+    </Section>
   );
 }

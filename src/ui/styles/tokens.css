@@ -105,6 +105,12 @@
   /* a block rests on plain paper; the whole row washes this much when hovered or focused */
   --hover-block: light-dark(rgba(0, 0, 0, 0.03), rgba(245, 245, 247, 0.05));
 
+  /* 自定义中心: inset grouped lists — white groups on a soft grey page (iOS systemGroupedBackground),
+     split by hairlines only (--success is the green of text; this one is the dot's) */
+  --settings-bg: light-dark(#f5f5f7, #0b0c0f);
+  --group-sep: light-dark(#e5e5ea, rgba(245, 245, 247, 0.1));
+  --green: light-dark(#34c759, #30d158);
+
   /* card tone colours (header tile, reference wires): the kind colour of each card type */
   --tone-scene: var(--kind-neutral);
   --tone-scene-ink: var(--kind-neutral-ink);

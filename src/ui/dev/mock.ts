@@ -23,9 +23,29 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
   const blobs = new Map<string, string>();
   const uploads = new Map<string, { name: string; chunks: string[] }>();
   let snapshots: { id: string; note: string; savedAt: string; project: Project }[] = [];
+  // the same four seeds the server starts from (src/server/config.ts), so the 「AI 服务」 list looks real
+  let providers: { id: string; label: string; baseUrl: string; model: string; apiKey: string; kind: 'openai-compatible' }[] = [
+    { id: 'glm', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6', apiKey: opts.noAi ? '' : 'mock-key', kind: 'openai-compatible' },
+    { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', apiKey: '', kind: 'openai-compatible' },
+    { id: 'ollama', label: 'Ollama（本机）', baseUrl: 'http://127.0.0.1:11434/v1', model: 'qwen3', apiKey: '', kind: 'openai-compatible' },
+    { id: 'custom', label: '自定义', baseUrl: '', model: '', apiKey: '', kind: 'openai-compatible' },
+  ];
+  let activeProviderId: string | null = opts.noAi ? null : 'glm';
+  let projectsRoot = 'E:\\small model\\storydesk';
   const projects = (): ProjectListItem[] => [
     { name: 'sample', path, title: project.title, updatedAt: project.updatedAt, revision: project.revision, episodes: project.episodes.length, scenes: Object.keys(project.scenes).length },
   ];
+  /** the config the panel may see: no keys, only hasKey flags */
+  const config = () => ({
+    dataDir: 'C:\\Users\\LEGION\\.zcode\\storydesk',
+    projectsRoot,
+    workspace: 'E:\\small model',
+    ai: {
+      providers: providers.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey })),
+      activeProviderId,
+    },
+    lastProject: path,
+  });
   const touch = () => {
     project.updatedAt = new Date().toISOString();
     project.revision++;
@@ -34,26 +54,7 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
   const handle = async (method: string, p: Record<string, any> = {}): Promise<Envelope> => {
     switch (method) {
       case 'bootstrap':
-        return ok({
-          config: {
-            dataDir: 'C:\\Users\\LEGION\\.zcode\\storydesk',
-            projectsRoot: 'E:\\small model\\storydesk',
-            workspace: 'E:\\small model',
-            ai: {
-              providers: [
-                { id: 'glm', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6', hasKey: !opts.noAi, kind: 'openai-compatible' },
-                { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', hasKey: false, kind: 'openai-compatible' },
-              ],
-              activeProviderId: opts.noAi ? null : 'glm',
-            },
-            lastProject: path,
-          } satisfies Bootstrap['config'],
-          custom,
-          projects: projects(),
-          active: { path },
-          webUrl: null,
-          version: 'mock',
-        } satisfies Bootstrap);
+        return ok({ config: config(), custom, projects: projects(), active: { path }, webUrl: null, version: 'mock' } satisfies Bootstrap);
       case 'projects.list':
         return ok({ projects: projects() });
       case 'projects.create':
@@ -116,8 +117,31 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
       case 'custom.save':
         custom = p.custom;
         return ok({ custom });
-      case 'config.save':
-        return ok({});
+      case 'config.save': {
+        // mirrors the server: an empty key keeps the stored one, null clears it, a null entry deletes
+        // the provider (refused while it is the one in use)
+        const patch = (p.patch ?? {}) as { ai?: { activeProviderId?: string | null; providers?: Record<string, Record<string, unknown> | null> | Record<string, unknown>[] }; projectsRoot?: string };
+        const ai = patch.ai ?? {};
+        const entries = Object.entries(ai.providers ?? {});
+        const updates = Array.isArray(ai.providers) ? ai.providers.map((v, i) => [String(v.id ?? `p${i}`), v] as [string, Record<string, unknown>]) : (entries as [string, Record<string, unknown> | null][]);
+        for (const [id, value] of updates) {
+          if (value === null) {
+            if (id === activeProviderId) return bad('invalid', `供应商「${id}」正在使用中——先把可用供应商切换到别的再删除`);
+            providers = providers.filter((x) => x.id !== id);
+            continue;
+          }
+          const at = providers.findIndex((x) => x.id === id);
+          const next: Record<string, unknown> = { ...(at >= 0 ? providers[at] : { id, label: id, baseUrl: '', model: '', apiKey: '', kind: 'openai-compatible' }) };
+          for (const k of ['label', 'baseUrl', 'model'] as const) if (typeof value[k] === 'string') next[k] = value[k];
+          if (value.apiKey === null) next.apiKey = '';
+          else if (typeof value.apiKey === 'string' && value.apiKey !== '') next.apiKey = value.apiKey;
+          if (at >= 0) providers[at] = next as (typeof providers)[number];
+          else providers.push(next as (typeof providers)[number]);
+        }
+        if (ai.activeProviderId != null) activeProviderId = ai.activeProviderId;
+        if (typeof patch.projectsRoot === 'string' && patch.projectsRoot.trim()) projectsRoot = patch.projectsRoot;
+        return ok({ config: config() });
+      }
       case 'ai.test':
         await delay(300);
         return ok({ ok: true, message: '模拟连接成功', latencyMs: 180, model: 'glm-4.6' });

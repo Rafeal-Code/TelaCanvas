@@ -139,7 +139,7 @@ function App() {
             </main>
           )}
           {view === 'settings' && (
-            <main class="view">
+            <main class="view view-settings">
               <SettingsView />
             </main>
           )}

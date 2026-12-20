@@ -1,197 +1,206 @@
-// 「AI 服务」section of the 自定义中心: provider list with per-provider drafts (the API key only
-// lives in the panel until the first save), activate / test / delete, persisted through saveConfig.
-import { useEffect, useState } from 'preact/hooks';
+// 「AI 服务」section of the 自定义中心: the providers as one inset grouped list. A row shows name,
+// model and status; clicking it opens its fields, one row at a time. The API key only lives in the
+// panel until it is saved; activate / test / delete persist through saveConfig.
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { ProviderCfg } from '../../lib/types';
+import { draftIsDirty, syncDrafts, type ProviderDraft } from '../../lib/providerDraft';
+import { Icon } from '../../chrome/icons';
 import { Btn, IconBtn } from '../../chrome/fields';
 import { confirmDialog } from '../../chrome/Modal';
 import { errorMessage, toast } from '../../chrome/Toast';
 import { call, RpcError } from '../../lib/transport';
 import { saveConfig, S } from '../../state/store';
+import { Group, SaveBtn, Section } from './shared';
 import { rand } from './shared';
 
 /** 服务端默认自带的接口（见 src/server/config.ts），不允许删除 */
 const BUILT_IN_PROVIDERS = new Set(['glm', 'deepseek', 'ollama']);
 const EMPTY_PROVIDERS: ProviderCfg[] = [];
 
-interface ProviderDraft {
-  label: string;
-  baseUrl: string;
-  model: string;
-  apiKey: string;
-  /** only lives in this panel until the first save */
-  isNew?: boolean;
-}
+const without = (drafts: Record<string, ProviderDraft>, id: string) => {
+  const next = { ...drafts };
+  delete next[id];
+  return next;
+};
 
 export function AiSection() {
   const boot = S.boot.value;
   const providers = boot?.config.ai.providers ?? EMPTY_PROVIDERS;
   const activeId = boot?.config.ai.activeProviderId ?? null;
-  const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>(() =>
-    Object.fromEntries(providers.map((p) => [p.id, { label: p.label, baseUrl: p.baseUrl, model: p.model, apiKey: '' }])),
-  );
+  const [drafts, setDrafts] = useState<Record<string, ProviderDraft>>(() => syncDrafts({}, providers));
+  // the provider in use opens first: pasting its key is what most people come here for
+  const [openId, setOpenId] = useState<string | null>(activeId);
+  const [busy, setBusy] = useState(false);
+  const lastSaved = useRef(providers);
+
   useEffect(() => {
-    // new providers that appeared on the server (e.g. after a save) get an empty draft; typed drafts win
-    setDrafts((prev) => {
-      let changed = false;
-      const next = { ...prev };
-      for (const p of providers) {
-        if (!next[p.id]) {
-          next[p.id] = { label: p.label, baseUrl: p.baseUrl, model: p.model, apiKey: '' };
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
+    // the server's copy moved (another panel, the agent, our own save): untouched rows follow it
+    setDrafts((d) => syncDrafts(d, providers, lastSaved.current));
+    lastSaved.current = providers;
   }, [boot]);
 
   const patch = (id: string, part: Partial<ProviderDraft>) => setDrafts((d) => ({ ...d, [id]: { ...d[id], ...part } }));
-  const extraIds = Object.keys(drafts).filter((id) => !providers.some((p) => p.id === id));
-  const shown: { id: string; draft: ProviderDraft; isNew: boolean }[] = [
-    ...providers.filter((p) => drafts[p.id]).map((p) => ({ id: p.id, draft: drafts[p.id], isNew: false })),
-    ...extraIds.map((id) => ({ id, draft: drafts[id], isNew: true })),
-  ];
 
-  const saveAll = async (quiet?: boolean) => {
+  /** the saved providers that have a draft, then the ones typed in here but not on the server yet */
+  const shown: { id: string; draft: ProviderDraft; saved?: ProviderCfg }[] = [
+    ...providers.filter((p) => drafts[p.id]).map((p) => ({ id: p.id, draft: drafts[p.id], saved: p })),
+    ...Object.keys(drafts)
+      .filter((id) => !providers.some((p) => p.id === id))
+      .map((id) => ({ id, draft: drafts[id] })),
+  ];
+  const anyDirty = shown.some((s) => draftIsDirty(s.draft, s.saved));
+
+  /** persist every changed row; the server's copy then replaces them and the keys leave the panel */
+  const persist = async (quiet: boolean) => {
+    const sent = Object.fromEntries(shown.filter((s) => draftIsDirty(s.draft, s.saved)).map((s) => [s.id, s.draft]));
+    if (!Object.keys(sent).length) return;
+    const config = await saveConfig({ ai: { providers: sent } });
+    setDrafts((d) => syncDrafts(d, config.ai.providers, lastSaved.current, sent));
+    if (!quiet) toast('已保存接口设置（密钥留空则保留原值）');
+  };
+
+  /** run one request with the buttons held back and a failure toasted */
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
     try {
-      const providersPatch: Record<string, { label: string; baseUrl: string; model: string; apiKey: string }> = {};
-      for (const p of providers) {
-        const d = drafts[p.id];
-        if (d) providersPatch[p.id] = { label: d.label, baseUrl: d.baseUrl, model: d.model, apiKey: d.apiKey };
-      }
-      for (const id of extraIds) {
-        const d = drafts[id];
-        if (d) providersPatch[id] = { label: d.label, baseUrl: d.baseUrl, model: d.model, apiKey: d.apiKey };
-      }
-      await saveConfig({ ai: { providers: providersPatch } });
-      if (!quiet) toast('已保存接口设置（密钥留空则保留原值）');
+      await fn();
     } catch (e) {
       toast(errorMessage(e), 'err');
+    } finally {
+      setBusy(false);
     }
   };
 
-  const activate = async (id: string) => {
-    try {
+  /** put a provider in use; what was typed in any row is saved first, so it goes live as it reads on screen */
+  const activate = (id: string) =>
+    run(async () => {
+      await persist(true);
       await saveConfig({ ai: { activeProviderId: id } });
       toast(`已启用「${drafts[id]?.label || id}」`);
-    } catch (e) {
-      toast(errorMessage(e), 'err');
-    }
-  };
+    });
 
-  const test = async (id: string) => {
-    await saveAll(true);
-    try {
-      const r = await call<{ message: string; latencyMs: number; model: string }>('ai.test', { providerId: id });
-      toast(`${r.message}（${r.latencyMs} ms，${r.model}）`);
-    } catch (e) {
-      const detail = e instanceof RpcError ? (e.detail as { message?: string; latencyMs?: number; model?: string } | undefined) : undefined;
-      if (detail?.message) toast(`${detail.message}（${detail.latencyMs} ms，${detail.model}）`, 'err');
-      else toast(errorMessage(e), 'err');
-    }
-  };
+  const test = (id: string) =>
+    run(async () => {
+      // the probe reads the saved config, so typed changes travel first
+      await persist(true);
+      try {
+        const r = await call<{ message: string; latencyMs: number; model: string }>('ai.test', { providerId: id });
+        toast(`${r.message}（${r.latencyMs} ms，${r.model}）`);
+      } catch (e) {
+        // a failed probe answers with what it did reach: show that, not a bare code
+        const detail = e instanceof RpcError ? (e.detail as { message?: string; latencyMs?: number; model?: string } | undefined) : undefined;
+        if (!detail?.message) throw e;
+        toast(`${detail.message}（${detail.latencyMs} ms，${detail.model}）`, 'err');
+      }
+    });
 
   const addProvider = () => {
     const id = `custom_${rand()}`;
-    setDrafts((d) => ({ ...d, [id]: { label: '自定义接口', baseUrl: '', model: '', apiKey: '', isNew: true } }));
+    setDrafts((d) => ({ ...d, [id]: { label: '自定义接口', baseUrl: '', model: '', apiKey: '' } }));
+    setOpenId(id);
   };
 
   const removeProvider = async (id: string) => {
     const name = drafts[id]?.label || id;
     const ok = await confirmDialog({ title: `删除接口「${name}」？`, body: '只影响接口配置，不碰项目内容。', okLabel: '删除', danger: true });
     if (!ok) return;
-    if (shown.find((s) => s.id === id)?.isNew) {
-      setDrafts((d) => {
-        const n = { ...d };
-        delete n[id];
-        return n;
-      });
+    if (!providers.some((p) => p.id === id)) {
+      setDrafts((d) => without(d, id));
       return;
     }
-    try {
+    await run(async () => {
       // a null entry deletes the provider; the server refuses while it is the one in use (message says so)
       await saveConfig({ ai: { providers: { [id]: null } } });
-      setDrafts((d) => {
-        const n = { ...d };
-        delete n[id];
-        return n;
-      });
+      setDrafts((d) => without(d, id));
       toast(`已删除接口「${name}」`);
-    } catch (e) {
-      toast(errorMessage(e), 'err');
-    }
+    });
   };
 
   return (
-    <>
-      <div class="card">
-        <div class="card-head">
-          <h3>AI 服务</h3>
-          <Btn sm icon="plus" onClick={addProvider}>
-            添加自定义接口
-          </Btn>
-        </div>
-        <div class="card-body">
-          <div class="provider-list">
-            {shown.map(({ id, draft, isNew }) => {
-              const builtIn = BUILT_IN_PROVIDERS.has(id);
-              const isActive = activeId === id;
-              return (
-                <div key={id} class={`provider${isActive ? ' is-active' : ''}`}>
-                  <div class="provider-head">
-                    <strong class="ellipsis">{draft.label || id}</strong>
-                    {isActive && <span class="badge ok">使用中</span>}
-                    {builtIn && <span class="badge">内置</span>}
-                    {isNew && <span class="badge warn">未保存</span>}
-                    <span class="spacer" />
-                    {!isActive && (
-                      <Btn sm icon="check" onClick={() => void activate(id)}>
-                        使用这个
-                      </Btn>
+    <Section title="AI 服务" actions={<Btn sm icon="plus" onClick={addProvider}>添加自定义接口</Btn>} note="「测试连接」和「使用这个」都会先保存你改过的内容。">
+      <Group>
+        {shown.map(({ id, draft, saved }) => {
+          const isActive = activeId === id;
+          const dirty = draftIsDirty(draft, saved);
+          const builtIn = !!saved && BUILT_IN_PROVIDERS.has(id);
+          const open = openId === id;
+          return (
+            <div key={id} class={`prov${open ? ' is-open' : ''}`}>
+              <button type="button" class="prov-row" aria-expanded={open} onClick={() => setOpenId(open ? null : id)}>
+                <span class="prov-main">
+                  <span class="prov-name">{draft.label || id}</span>
+                  {draft.model && <span class="prov-model">{draft.model}</span>}
+                </span>
+                {/* in use (green dot + grey text), unsaved, built-in — each only when it holds */}
+                {(isActive || dirty || builtIn) && (
+                  <span class="prov-state">
+                    {isActive && (
+                      <span class="prov-on">
+                        <i class="prov-dot" />
+                        使用中
+                      </span>
                     )}
-                    {!builtIn && (
-                      <IconBtn icon="trash" danger title="删除这个接口" onClick={() => void removeProvider(id)} />
-                    )}
-                  </div>
-                  <div class="provider-grid">
-                    <div class="field">
+                    {dirty ? <span class="prov-mark is-dirty">未保存</span> : !isActive && builtIn ? <span class="prov-mark">内置</span> : null}
+                  </span>
+                )}
+                <Icon name="chevron-down" size={14} stroke={1.5} class="prov-chev" />
+              </button>
+              {open && (
+                <div class="prov-body">
+                  <div class="prov-grid">
+                    <label class="field">
                       <span class="field-label">名称</span>
                       <input class="input" value={draft.label} onInput={(e) => patch(id, { label: (e.currentTarget as HTMLInputElement).value })} />
-                    </div>
-                    <div class="field">
-                      <span class="field-label">接口地址</span>
-                      <input class="input" placeholder="https://…" value={draft.baseUrl} onInput={(e) => patch(id, { baseUrl: (e.currentTarget as HTMLInputElement).value })} />
-                    </div>
-                    <div class="field">
+                    </label>
+                    <label class="field">
                       <span class="field-label">模型</span>
                       <input class="input" placeholder="模型名" value={draft.model} onInput={(e) => patch(id, { model: (e.currentTarget as HTMLInputElement).value })} />
-                    </div>
-                    <div class="field">
+                    </label>
+                    <label class="field prov-wide">
+                      <span class="field-label">接口地址</span>
+                      <input class="input" placeholder="https://…" spellcheck={false} value={draft.baseUrl} onInput={(e) => patch(id, { baseUrl: (e.currentTarget as HTMLInputElement).value })} />
+                    </label>
+                    <label class="field prov-wide">
                       <span class="field-label">API Key</span>
                       <input
                         type="password"
                         class="input"
-                        placeholder={providers.find((p) => p.id === id)?.hasKey ? '已保存（留空则不修改）' : '粘贴密钥'}
+                        autocomplete="off"
+                        spellcheck={false}
+                        placeholder={saved?.hasKey ? '已保存（留空则不修改）' : '粘贴密钥'}
                         value={draft.apiKey}
                         onInput={(e) => patch(id, { apiKey: (e.currentTarget as HTMLInputElement).value })}
                       />
-                    </div>
+                      <span class="field-note">
+                        <Icon name="lock" size={12} stroke={1.8} />
+                        密钥只保存在本机配置文件，不进项目。
+                      </span>
+                    </label>
                   </div>
-                  <div class="row">
-                    <Btn sm kind="primary" icon="save" onClick={() => void saveAll()}>
-                      保存
-                    </Btn>
-                    <Btn sm icon="activity" onClick={() => void test(id)}>
+                  <div class="prov-actions">
+                    <Btn sm kind="soft" icon="activity" disabled={busy} onClick={() => void test(id)}>
                       测试连接
                     </Btn>
+                    <SaveBtn dirty={anyDirty} disabled={busy} onClick={() => void run(() => persist(false))} />
+                    <span class="spacer" />
+                    {!isActive && (
+                      <Btn sm icon="check" disabled={busy} onClick={() => void activate(id)}>
+                        使用这个
+                      </Btn>
+                    )}
+                    {!builtIn && <IconBtn icon="trash" danger small title="删除这个接口" disabled={busy} onClick={() => void removeProvider(id)} />}
                   </div>
                 </div>
-              );
-            })}
-            {!shown.length && <div class="empty">还没有接口配置，点右上角「添加自定义接口」。</div>}
+              )}
+            </div>
+          );
+        })}
+        {!shown.length && (
+          <div class="set-row">
+            <span class="set-label muted">还没有接口，点右上角「添加自定义接口」。</span>
           </div>
-          <div class="callout">密钥只保存在本机配置文件，不进项目。</div>
-        </div>
-      </div>
-    </>
+        )}
+      </Group>
+    </Section>
   );
 }

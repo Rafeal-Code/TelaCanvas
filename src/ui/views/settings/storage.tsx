@@ -2,11 +2,16 @@
 // link) and 「快照」 (list, create, restore through the snapshot RPCs).
 import { useEffect, useState } from 'preact/hooks';
 import { Btn, IconBtn } from '../../chrome/fields';
+import { Icon } from '../../chrome/icons';
 import { confirmDialog } from '../../chrome/Modal';
 import { errorMessage, toast } from '../../chrome/Toast';
 import { call } from '../../lib/transport';
 import type { SnapshotItem } from '../../lib/types';
 import { createSnapshot, listSnapshots, restoreSnapshot, saveConfig, S } from '../../state/store';
+import { Group, Row, Section } from './shared';
+
+/** a read-only path: one click selects all of it, ready to copy */
+const selectAll = (e: FocusEvent) => (e.currentTarget as HTMLInputElement).select();
 
 export function StorageSection() {
   const cfg = S.boot.value?.config;
@@ -43,17 +48,12 @@ export function StorageSection() {
     }
   };
   return (
-    <div class="card">
-      <div class="card-head">
-        <h3>存储</h3>
-      </div>
-      <div class="card-body">
-        <div class="field">
-          <span class="field-label">数据目录（配置、快照所在处，只读）</span>
-          <input class="input" value={cfg?.dataDir ?? ''} readOnly />
-        </div>
-        <div class="field">
-          <span class="field-label">项目根目录（失焦或回车保存）</span>
+    <Section title="存储" note="数据目录放配置与快照，只读；项目根目录在失焦或回车后保存，新项目会建在它下面。">
+      <Group>
+        <Row label="数据目录" class="is-grow">
+          <input class="input" title={cfg?.dataDir ?? ''} value={cfg?.dataDir ?? ''} readOnly onFocus={selectAll} />
+        </Row>
+        <Row label="项目根目录" class="is-grow">
           <input
             class="input"
             value={root}
@@ -62,23 +62,19 @@ export function StorageSection() {
             onBlur={() => void saveRoot()}
             onKeyDown={(e) => e.key === 'Enter' && void saveRoot()}
           />
-        </div>
-        <div class="field">
-          <span class="field-label">当前项目路径</span>
-          <div class="row">
-            <input class="input" value={S.projectPath.value ?? '（没有打开项目）'} readOnly />
-            <Btn sm icon="copy" disabled={!S.projectPath.value} onClick={() => void copyPath()}>
-              复制
-            </Btn>
-          </div>
-        </div>
-        <div class="row">
-          <Btn sm icon="external-link" onClick={() => void openWeb()}>
-            在浏览器中整页打开
+        </Row>
+        <Row label="当前项目路径" class="is-grow">
+          <input class="input" title={S.projectPath.value ?? ''} value={S.projectPath.value ?? '（没有打开项目）'} readOnly onFocus={selectAll} />
+          <Btn sm icon="copy" disabled={!S.projectPath.value} onClick={() => void copyPath()}>
+            复制
           </Btn>
-        </div>
-      </div>
-    </div>
+        </Row>
+        <button type="button" class="set-row is-btn" onClick={() => void openWeb()}>
+          <Icon name="external-link" size={15} />
+          在浏览器中整页打开
+        </button>
+      </Group>
+    </Section>
   );
 }
 
@@ -127,29 +123,31 @@ export function SnapshotsSection() {
     }
   };
   return (
-    <div class="card">
-      <div class="card-head">
-        <h3>快照</h3>
-        <IconBtn icon="refresh" title="刷新列表" onClick={() => void refresh()} />
-      </div>
-      <div class="card-body">
-        <div class="row">
-          <input class="input snap-note" placeholder="备注（可留空）" value={note} onInput={(e) => setNote((e.currentTarget as HTMLInputElement).value)} />
+    <Section
+      title="快照"
+      actions={<IconBtn icon="refresh" title="刷新列表" onClick={() => void refresh()} />}
+      note="改动不满意时，可以回到这里存档的任何一刻。"
+    >
+      <Group>
+        <Row label="备注" class="is-grow">
+          <input class="input snap-note" placeholder="新建快照的备注（可留空）" value={note} onInput={(e) => setNote((e.currentTarget as HTMLInputElement).value)} />
           <Btn sm kind="primary" icon="plus" onClick={() => void create()}>
             新建快照
           </Btn>
-        </div>
+        </Row>
         {loading ? (
-          <span class="settings-hint">正在读取快照…</span>
+          <div class="set-row">
+            <span class="set-label muted">正在读取快照…</span>
+          </div>
         ) : items.length === 0 ? (
-          <div class="empty">还没有快照。改动不满意时，可以回到这里存档的任何一刻。</div>
+          <div class="set-row">
+            <span class="set-label muted">还没有快照。</span>
+          </div>
         ) : (
           items.map((s) => (
-            <div key={s.id} class="list-row">
-              <span class="small muted" style={{ whiteSpace: 'nowrap' }}>
-                {new Date(s.savedAt).toLocaleString()}
-              </span>
-              <span class="small ellipsis" style={{ flex: 1 }} title={s.note}>
+            <div key={s.id} class="set-row">
+              <span class="num set-when">{new Date(s.savedAt).toLocaleString()}</span>
+              <span class="set-desc ellipsis" title={s.note}>
                 {s.note || '（无备注）'}
               </span>
               <Btn sm icon="history" onClick={() => void restore(s)}>
@@ -158,7 +156,7 @@ export function SnapshotsSection() {
             </div>
           ))
         )}
-      </div>
-    </div>
+      </Group>
+    </Section>
   );
 }

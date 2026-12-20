@@ -6,7 +6,9 @@ import { IconBtn } from '../../chrome/fields';
 import { confirmDialog } from '../../chrome/Modal';
 import { toast } from '../../chrome/Toast';
 import { S } from '../../state/store';
-import { editCustom, NumInput } from './shared';
+import { editCustom, Group, NumInput, Section } from './shared';
+
+const COLUMNS = '110px minmax(80px, 1fr) 80px 60px';
 
 export function ColumnsSection() {
   const columns = S.custom.value.columns;
@@ -19,9 +21,9 @@ export function ColumnsSection() {
       return { ...c, columns: cols };
     });
   return (
-    <div class="card">
-      <div class="card-head">
-        <h3>分镜列</h3>
+    <Section
+      title="分镜列"
+      actions={
         <IconBtn
           icon="undo"
           title="恢复默认"
@@ -31,19 +33,20 @@ export function ColumnsSection() {
             })
           }
         />
-      </div>
-      <div class="card-body">
-        <div class="edit-row" style={{ gridTemplateColumns: '110px minmax(80px, 1fr) 80px 60px' }}>
-          <span class="settings-hint">显示</span>
-          <span class="settings-hint">列名</span>
-          <span class="settings-hint">宽度</span>
-          <span class="settings-hint">排序</span>
+      }
+    >
+      <Group>
+        <div class="set-th" style={{ gridTemplateColumns: COLUMNS }}>
+          <span>显示</span>
+          <span>列名</span>
+          <span>宽度</span>
+          <span>排序</span>
         </div>
         {columns.map((col, i) => (
           <ColumnRow key={col.id} id={col.id} on={col.on} label={col.label} width={col.width} index={i} last={i === columns.length - 1} onPatch={patchColumn} onMove={move} />
         ))}
-      </div>
-    </div>
+      </Group>
+    </Section>
   );
 }
 
@@ -72,11 +75,8 @@ function ColumnRow({
 }) {
   const [name, setName] = useState(label);
   return (
-    <div class="edit-row" style={{ gridTemplateColumns: '110px minmax(80px, 1fr) 80px 60px' }}>
-      <label class="checkbox">
-        <input type="checkbox" checked={on} onChange={(e) => onPatch(id, { on: (e.currentTarget as HTMLInputElement).checked })} />
-        显示
-      </label>
+    <div class="edit-row" style={{ gridTemplateColumns: COLUMNS }}>
+      <input type="checkbox" class="set-check" title="显示这一列" aria-label="显示这一列" checked={on} onChange={(e) => onPatch(id, { on: (e.currentTarget as HTMLInputElement).checked })} />
       <input class="input" value={name} onInput={(e) => setName((e.currentTarget as HTMLInputElement).value)} onBlur={() => name !== label && onPatch(id, { label: name })} />
       <NumInput value={width} step={10} min={40} max={600} onCommit={(n) => onPatch(id, { width: n })} />
       <span class="row" style={{ gap: 2 }}>

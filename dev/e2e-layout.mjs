@@ -479,11 +479,13 @@ await page.click('.settings-nav button:has-text("快照")');
 await page.waitForTimeout(400);
 await page.fill('.snap-note', '体检前存档');
 await page.click('button:has-text("新建快照")');
-await page.waitForSelector('.list-row', { timeout: 6000 });
+// a saved snapshot is a row with its date on it (the note input above is a row too)
+const snapRow = '.settings-body .set-row:has(.set-when)';
+await page.waitForSelector(snapRow, { timeout: 6000 });
 await page.waitForTimeout(400);
-const snapText = await page.evaluate(() => [...document.querySelectorAll('.list-row')].map((r) => r.textContent.trim()).join('|'));
+const snapText = await page.evaluate((sel) => [...document.querySelectorAll(sel)].map((r) => r.textContent.trim()).join('|'), snapRow);
 check('snapshot list shows a real date (no Invalid Date)', snapText.includes('体检前存档') && !snapText.includes('Invalid Date') && /\d{4}\/\d{2}\/\d{2}/.test(snapText), { snapText: snapText.slice(0, 120) });
-await page.click('.list-row button:has-text("恢复")');
+await page.click(`${snapRow} button:has-text("恢复")`);
 const restoreText = await page.waitForSelector('.modal').then(() => page.evaluate(() => document.querySelector('.modal')?.textContent ?? '')).catch(() => '');
 check('restore confirm shows the snapshot timestamp (no Invalid Date)', !!restoreText && !restoreText.includes('Invalid Date') && /\d{4}\/\d{2}\/\d{2}/.test(restoreText), { text: restoreText.slice(0, 140) });
 await page.screenshot({ path: join(shotsDir, 'layout-snapshot-restore-confirm.png') }).catch(() => {});

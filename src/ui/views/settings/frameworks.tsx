@@ -7,7 +7,7 @@ import { confirmDialog } from '../../chrome/Modal';
 import { toast } from '../../chrome/Toast';
 import { defaultCustom } from '../../../core/defaults';
 import { S } from '../../state/store';
-import { editCustom, rand } from './shared';
+import { editCustom, Group, rand, Row, Section } from './shared';
 
 export function FrameworksSection() {
   const frameworks = S.custom.value.frameworks;
@@ -36,58 +36,53 @@ export function FrameworksSection() {
     });
   };
   return (
-    <div class="card">
-      <div class="card-head">
-        <h3>结构模板</h3>
-        <IconBtn
-          icon="undo"
-          title="恢复默认"
-          onClick={() =>
-            void confirmDialog({ title: '恢复默认结构模板？', body: '自建的结构模板会被清掉。', okLabel: '恢复' }).then((ok) => {
-              if (ok) editCustom((c) => ({ ...c, frameworks: defaultCustom().frameworks }), () => toast('已恢复默认结构模板'));
-            })
-          }
-        />
-      </div>
-      <div class="card-body">
-        {frameworks.map((f) => (
-          <div key={f.id} class="list-row">
-            <span class="row" style={{ minWidth: 0 }}>
-              <strong class="ellipsis">{f.label}</strong>
-              <span class="badge">{f.beats.length} 节拍</span>
-            </span>
-            <span class="small muted ellipsis" style={{ flex: 1 }} title={f.description}>
-              {f.description || f.beats.map((b) => b.name).join(' · ')}
-            </span>
-            <IconBtn
-              icon="trash"
-              danger
-              small
-              title="删除模板"
-              onClick={() => editCustom((c) => ({ ...c, frameworks: c.frameworks.filter((x) => x.id !== f.id) }))}
-            />
-          </div>
-        ))}
-        <div class="col" style={{ borderTop: '1px solid var(--line)', paddingTop: 'var(--space-3)' }}>
-          <div class="settings-grid">
-            <div class="field">
-              <span class="field-label">新模板名称</span>
-              <input class="input" placeholder="例如：五拍短剧" value={label} onInput={(e) => setLabel((e.currentTarget as HTMLInputElement).value)} />
+    <>
+      <Section
+        title="结构模板"
+        actions={
+          <IconBtn
+            icon="undo"
+            title="恢复默认"
+            onClick={() =>
+              void confirmDialog({ title: '恢复默认结构模板？', body: '自建的结构模板会被清掉。', okLabel: '恢复' }).then((ok) => {
+                if (ok) editCustom((c) => ({ ...c, frameworks: defaultCustom().frameworks }), () => toast('已恢复默认结构模板'));
+              })
+            }
+          />
+        }
+      >
+        <Group>
+          {frameworks.map((f) => (
+            <div key={f.id} class="set-row">
+              <span class="set-main">
+                <strong class="ellipsis">{f.label}</strong>
+                <span class="badge neutral">{f.beats.length} 节拍</span>
+                <span class="set-desc ellipsis" title={f.description}>
+                  {f.description || f.beats.map((b) => b.name).join(' · ')}
+                </span>
+              </span>
+              <IconBtn icon="trash" danger small title="删除模板" onClick={() => editCustom((c) => ({ ...c, frameworks: c.frameworks.filter((x) => x.id !== f.id) }))} />
             </div>
-            <div class="field">
-              <span class="field-label">节拍（每行：名称:百分比:提示）</span>
-              <AutoGrow value={text} minHeight={64} onInput={(v) => setText(v)} />
-              <span class="settings-hint">例如：开场钩子:10:三秒抓住人</span>
-            </div>
+          ))}
+        </Group>
+      </Section>
+      <Section title="新建模板">
+        <Group>
+          <Row label="名称">
+            <input class="input" placeholder="例如：五拍短剧" value={label} onInput={(e) => setLabel((e.currentTarget as HTMLInputElement).value)} />
+          </Row>
+          <div class="set-block">
+            <span class="field-label">节拍</span>
+            <AutoGrow value={text} minHeight={64} onInput={(v) => setText(v)} placeholder={'每行一个：名称:百分比:提示\n例如：开场钩子:10:三秒抓住人'} />
+            <span class="field-note">节拍按百分比分享目标时长。</span>
           </div>
-          <div class="row">
-            <Btn sm kind="primary" icon="plus" onClick={add}>
-              新建模板
-            </Btn>
-            <span class="settings-hint">节拍按百分比分享目标时长。</span>
-          </div>
+        </Group>
+        <div class="set-foot-actions">
+          <Btn sm kind="primary" icon="plus" onClick={add}>
+            新建模板
+          </Btn>
         </div>
-      </div>
-    </div>
+      </Section>
+    </>
   );
 }
