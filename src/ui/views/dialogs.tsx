@@ -3,7 +3,7 @@ import { useEffect, useState } from 'preact/hooks';
 import { fountainOps, parseFountain } from '../../core/fountain';
 import { applyOps } from '../../core/ops';
 import { Icon } from '../chrome/icons';
-import { AutoGrow, Btn, Spinner } from '../chrome/fields';
+import { AutoGrow, Btn, Select, Spinner } from '../chrome/fields';
 import { confirmDialog, pushModal } from '../chrome/Modal';
 import { errorMessage, toast } from '../chrome/Toast';
 import { fmtTime } from '../lib/format';
@@ -28,6 +28,8 @@ import {
 // project info
 // ---------------------------------------------------------------------------
 
+const PROJECT_FORMATS = ['短剧', '短片', 'MV', 'PV / 预告', '动画', '纪录片', '其它'];
+
 function ProjectInfoForm() {
   const p = S.project.value!;
   const live = (patch: Record<string, string>) => commitLive(`proj:${Object.keys(patch)[0]}`, [{ op: 'set_project', patch }]);
@@ -48,13 +50,7 @@ function ProjectInfoForm() {
         </label>
         <label class="field" style={{ flex: 1 }}>
           <span>形式</span>
-          <select class="select" value={p.format} onChange={(e) => commit([{ op: 'set_project', patch: { format: (e.currentTarget as HTMLSelectElement).value } }])}>
-            {['短剧', '短片', 'MV', 'PV / 预告', '动画', '纪录片', '其它'].map((f) => (
-              <option key={f} value={f}>
-                {f}
-              </option>
-            ))}
-          </select>
+          <Select aria-label="形式" value={p.format} options={PROJECT_FORMATS.map((f) => ({ value: f, label: f }))} onChange={(format) => commit([{ op: 'set_project', patch: { format } }])} />
         </label>
       </div>
     </div>

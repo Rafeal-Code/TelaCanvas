@@ -93,8 +93,7 @@
   flex-wrap: wrap;
 }
 
-.toolbar .input,
-.toolbar .select {
+.toolbar .input {
   width: auto;
   min-width: 160px;
 }

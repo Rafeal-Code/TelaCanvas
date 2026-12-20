@@ -20,6 +20,8 @@ body {
   background: var(--canvas);
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
+  /* no single-word last lines ("块）。" on its own) */
+  text-wrap: pretty;
   overflow: hidden;
 }
 

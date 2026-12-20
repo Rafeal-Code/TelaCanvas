@@ -7,8 +7,7 @@
   gap: var(--space-3);
 }
 
-.settings-grid .input,
-.settings-grid .select {
+.settings-grid .input {
   width: 100%;
 }
 
@@ -33,8 +32,7 @@
   margin-top: 6px;
 }
 
-.edit-row .input,
-.edit-row .select {
+.edit-row .input {
   min-width: 0;
   width: 100%;
 }

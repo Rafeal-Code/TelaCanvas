@@ -1023,6 +1023,11 @@ textarea.cell {
   gap: 8px;
 }
 
+/* the skill description is one or two lines: keep them even instead of leaving a short last line */
+.console > .small {
+  text-wrap: balance;
+}
+
 .console textarea {
   min-height: 84px;
 }
@@ -1048,9 +1053,15 @@ textarea.cell {
 
 .console-scope {
   display: flex;
-  gap: 4px;
+  gap: 6px;
   flex-wrap: wrap;
   align-items: center;
+}
+
+/* the skill and the target scene share the row; they only stack in a very narrow card */
+.console-skill,
+.console-target {
+  flex: 1 1 140px;
 }
 
 /* the main action keeps its full label at any panel width; the hint gives way instead */

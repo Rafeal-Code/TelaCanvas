@@ -4,9 +4,9 @@ import type { NodeBox } from '../../core/types';
 import { SKILLS } from '../../core/skills';
 import type { SkillDef, SkillScope } from '../../core/skills';
 import { applyOps } from '../../core/ops';
-import { AutoGrow, Btn, Spinner } from '../chrome/fields';
+import { AutoGrow, Btn, Select, Spinner } from '../chrome/fields';
 import { pushModal } from '../chrome/Modal';
-import { errorMessage, toast } from '../chrome/Toast';
+import { errorMessage } from '../chrome/Toast';
 import { NodeFrame } from '../canvas/CanvasView';
 import { Lite } from '../components/Lite';
 import { S, applyDraft, blockTypes, episode, hasAi, runSkill } from '../state/store';
@@ -72,41 +72,38 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
   return (
     <div class="console">
       <div class="console-scope">
-        <select class="select" style={{ flex: 1, minWidth: 0 }} value={skillId} onChange={(e) => (setSkillId((e.currentTarget as HTMLSelectElement).value), setResult(null), setError(null))} aria-label="技能">
-          {SCOPE_ORDER.filter((s) => SKILLS.some((k) => k.scope === s)).map((scope) => (
-            <optgroup key={scope} label={SCOPE_LABEL[scope]}>
-              {SKILLS.filter((k) => k.scope === scope).map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.label}
-                </option>
-              ))}
-            </optgroup>
-          ))}
-        </select>
+        <Select
+          class="console-skill"
+          value={skillId}
+          aria-label="技能"
+          groups={SCOPE_ORDER.filter((s) => SKILLS.some((k) => k.scope === s)).map((scope) => ({
+            label: SCOPE_LABEL[scope],
+            options: SKILLS.filter((k) => k.scope === scope).map((k) => ({ value: k.id, label: k.label, hint: k.description })),
+          }))}
+          onChange={(v) => (setSkillId(v), setResult(null), setError(null))}
+        />
         {skill.scope === 'scene' && (
-          <select class="select" style={{ flex: 1, minWidth: 0 }} value={target} onChange={(e) => setTarget((e.currentTarget as HTMLSelectElement).value)} aria-label="目标场次">
-            {ep.scenes.map((id, i) => (
-              <option key={id} value={id}>
-                第 {i + 1} 场{project.scenes[id]?.title ? ` · ${project.scenes[id].title}` : ''}
-              </option>
-            ))}
-          </select>
+          <Select
+            class="console-target"
+            value={target}
+            aria-label="目标场次"
+            options={ep.scenes.map((id, i) => ({ value: id, label: `第 ${i + 1} 场${project.scenes[id]?.title ? ` · ${project.scenes[id].title}` : ''}` }))}
+            onChange={setTarget}
+          />
         )}
       </div>
       <div class="small muted">{skill.description}</div>
       <AutoGrow value={instruction} minHeight={84} placeholder={PLACEHOLDER[skill.id] ?? '写下你的要求…'} onInput={(v) => setInstruction(v)} />
       <div class="row wrap">
-        <Btn kind="primary" icon="sparkle" disabled={busy || !ready || (skill.scope === 'scene' && !target)} onClick={() => void run()}>
-          {busy ? <Spinner size={14} /> : null}
-          {busy ? 'AI 正在写…' : skill.output === 'report' ? '生成报告' : '生成草稿'}
-        </Btn>
-        {!ready && (
-          <span class="small">
-            还没配置 AI 接口 →{' '}
-            <button class="link" onClick={() => (S.view.value = 'settings')}>
-              去设置
-            </button>
-          </span>
+        {ready ? (
+          <Btn kind="primary" icon="sparkle" disabled={busy || (skill.scope === 'scene' && !target)} onClick={() => void run()}>
+            {busy ? <Spinner size={14} /> : null}
+            {busy ? 'AI 正在写…' : skill.output === 'report' ? '生成报告' : '生成草稿'}
+          </Btn>
+        ) : (
+          <Btn kind="primary" icon="settings" onClick={() => (S.view.value = 'settings')}>
+            去配置 AI 接口
+          </Btn>
         )}
       </div>
       {error && <div class="callout danger">{error}</div>}
@@ -165,6 +162,7 @@ export function ConsoleNode({ id, box }: { id: string; box: NodeBox }) {
 }
 
 export function openConsoleModal(opts: { skill?: string; sceneId?: string; instruction?: string } = {}) {
+  // without an AI key the console's own primary button says so and leads to the settings
   pushModal({
     title: (
       <span class="row">
@@ -174,5 +172,4 @@ export function openConsoleModal(opts: { skill?: string; sceneId?: string; instr
     size: 'lg',
     render: () => ({ body: <ConsolePanel {...opts} /> }),
   });
-  if (!hasAi.value) toast('还没有配置 AI 接口，生成前请先到「设置」里填写', 'err');
 }

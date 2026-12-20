@@ -21,6 +21,7 @@
   --radius-md: 8px;
   --radius-lg: 12px;
   --radius-xl: 16px;
+  --radius-pop: 14px;
   --radius-panel: 20px;
   --radius-ctrl: 10px;
   --radius-full: 999px;
@@ -38,7 +39,7 @@
   --lh-script: 1.8;
 
   /* motion */
-  --duration-fast: 120ms;
+  --duration-fast: 140ms;
   --duration-normal: 180ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
@@ -47,7 +48,7 @@
   --sheet: light-dark(#ffffff, #16181d);
   --sheet-2: light-dark(#fafbfc, #1a1c22);
   --input: light-dark(#f5f6f8, #1c1f25);
-  --hover: light-dark(rgba(29, 29, 31, 0.06), rgba(245, 245, 247, 0.07));
+  --hover: light-dark(rgba(0, 0, 0, 0.04), rgba(245, 245, 247, 0.07));
   --ink: light-dark(#1d1d1f, #f5f5f7);
   --muted: light-dark(#5a5a5f, #a1a1a6);
   --faint: light-dark(#6e6e73, #8e8e94);
@@ -56,6 +57,12 @@
   --line-strong: light-dark(rgba(29, 29, 31, 0.22), rgba(245, 245, 247, 0.24));
   --dot: light-dark(rgba(29, 29, 31, 0.16), rgba(245, 245, 247, 0.13));
   --backdrop: light-dark(rgba(35, 35, 35, 0.32), rgba(0, 0, 0, 0.55));
+
+  /* glass: a translucent sheet over blurred content (popovers, bars) */
+  --glass: light-dark(rgba(255, 255, 255, 0.8), rgba(34, 36, 42, 0.88));
+  --hairline: light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.1));
+  --glass-blur: blur(20px) saturate(1.5);
+  --shadow-glass: 0 8px 24px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.45));
 
   /* action */
   --action: light-dark(#0071e3, #0a84ff);

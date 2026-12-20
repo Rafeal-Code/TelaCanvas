@@ -177,7 +177,8 @@ export async function createTransport(version: string): Promise<Transport> {
   if (mode === 'surface') return createSurfaceTransport(version);
   if (mode === 'mock') {
     const { createMockTransport } = await import('../dev/mock');
-    return createMockTransport();
+    // ?mock=1&noai=1 → the "no AI key yet" state, for screenshots of that path
+    return createMockTransport({ noAi: new URLSearchParams(location.search).get('noai') === '1' });
   }
   return createHttpTransport();
 }

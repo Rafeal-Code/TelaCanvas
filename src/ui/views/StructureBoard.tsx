@@ -4,7 +4,7 @@ import type { JSX } from 'preact';
 import { castOf, estimateSceneSeconds, locationName, orderedScenes, shotsOf } from '../../core/selectors';
 import type { FrameworkDef, Scene } from '../../core/types';
 import { Icon } from '../chrome/icons';
-import { Btn } from '../chrome/fields';
+import { Btn, Select } from '../chrome/fields';
 import { confirmDialog } from '../chrome/Modal';
 import { fmtSeconds } from '../lib/format';
 import { S, addEpisode, blockTypes, commit, episode, sceneNo } from '../state/store';
@@ -102,13 +102,7 @@ export function StructureBoard() {
       <div class="card">
         <div class="card-body row wrap" style={{ gap: 10 }}>
           <span class="small muted">结构模板</span>
-          <select class="select" style={{ width: 'auto', minWidth: 180 }} value={fw?.id ?? ''} onChange={(e) => setFwId((e.currentTarget as HTMLSelectElement).value)}>
-            {frameworks.map((f) => (
-              <option key={f.id} value={f.id}>
-                {f.label}
-              </option>
-            ))}
-          </select>
+          <Select aria-label="结构模板" style={{ width: 'auto', minWidth: 180 }} value={fw?.id ?? ''} options={frameworks.map((f) => ({ value: f.id, label: f.label }))} onChange={setFwId} />
           <span class="small muted grow ellipsis">{fw?.description}</span>
           <Btn kind="soft" icon="grid" onClick={() => void applyFramework()} disabled={!fw}>
             套用到本集

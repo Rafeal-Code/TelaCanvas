@@ -410,8 +410,7 @@
 
 /* ---------- inputs ---------- */
 .input,
-.textarea,
-.select {
+.textarea {
   width: 100%;
   min-height: var(--control-h);
   padding: 6px var(--space-3);
@@ -426,14 +425,12 @@
 }
 
 .input:hover,
-.textarea:hover,
-.select:hover {
+.textarea:hover {
   border-color: var(--line);
 }
 
 .input:focus,
-.textarea:focus,
-.select:focus {
+.textarea:focus {
   outline: none;
   border-color: var(--key);
   background: var(--sheet);
@@ -451,17 +448,61 @@
   min-height: 60px;
 }
 
-.select {
-  appearance: none;
-  padding-right: 28px;
-  background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%),
-    linear-gradient(135deg, var(--muted) 50%, transparent 50%);
-  background-position:
-    calc(100% - 15px) calc(50% - 2px),
-    calc(100% - 10px) calc(50% - 2px);
-  background-size: 5px 5px, 5px 5px;
-  background-repeat: no-repeat;
-  cursor: pointer;
+/* ---------- dropdown (Select in fields.tsx: a button that opens a popover) ---------- */
+.sel-anchor {
+  display: flex;
+  min-width: 0;
+}
+
+.sel {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  min-height: var(--control-h);
+  padding: 6px 10px 6px var(--space-3);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: var(--input);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  text-align: left;
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background var(--duration-fast) var(--ease-standard);
+}
+
+.sel:hover:not(:disabled) {
+  border-color: var(--line);
+}
+
+/* open and keyboard-focused look like a focused input */
+.sel:focus-visible,
+.sel[aria-expanded='true'] {
+  outline: none;
+  border-color: var(--key);
+  background: var(--sheet);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.sel:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.sel-label {
+  flex: 1;
+}
+
+.sel .icon {
+  flex: none;
+  color: var(--muted);
+  transition: transform var(--duration-fast) var(--ease-standard);
+}
+
+.sel[aria-expanded='true'] .icon {
+  transform: rotate(180deg);
 }
 
 .field {
@@ -652,10 +693,12 @@ button.chip:hover {
   max-height: min(420px, 60vh);
   overflow: auto;
   padding: 6px;
-  background: var(--sheet);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-pop), var(--surface-inset);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-pop);
+  box-shadow: var(--shadow-glass);
   animation: pop-in var(--duration-fast) var(--ease-standard);
 }
 
@@ -664,6 +707,71 @@ button.chip:hover {
     opacity: 0;
     transform: translateY(-4px) scale(0.98);
   }
+}
+
+/* opened from inside a dialog: it has to clear the dialog's backdrop */
+.pop.is-over-modal {
+  z-index: calc(var(--z-modal) + 1);
+}
+
+/* the dropdown's list: grouped options with a second line each */
+.pop.sel-pop {
+  min-width: 280px;
+  max-width: min(560px, calc(100vw - 16px));
+  /* the room to the viewport edge is sorted out in JS, between whole rows */
+  max-height: calc(100vh - 24px);
+  padding: 4px;
+}
+
+.sel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.sel-group {
+  padding: 6px 8px 4px;
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  color: var(--faint);
+}
+
+.sel-opt {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: 36px;
+  padding: 4px 8px 4px 10px;
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-size: var(--text-sm);
+  line-height: 1.35;
+  text-align: left;
+}
+
+.sel-opt.is-cursor {
+  background: var(--hover);
+}
+
+.sel-opt-text {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-width: 0;
+}
+
+.sel-opt-hint {
+  font-size: var(--text-xs);
+  color: var(--faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sel-check {
+  flex: none;
+  color: var(--key);
 }
 
 .pop-anchor {

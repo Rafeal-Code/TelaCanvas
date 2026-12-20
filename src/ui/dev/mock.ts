@@ -16,7 +16,7 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ok = (data: Record<string, unknown> = {}): Envelope => ({ ok: true, ...data });
 const bad = (code: string, message: string): Envelope => ({ ok: false, error: { code, message } });
 
-export function createMockTransport(): Transport {
+export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
   let project: Project = createSampleProject();
   let path = 'E:\\small model\\storydesk\\sample';
   let custom: Custom = defaultCustom();
@@ -41,10 +41,10 @@ export function createMockTransport(): Transport {
             workspace: 'E:\\small model',
             ai: {
               providers: [
-                { id: 'glm', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6', hasKey: true, kind: 'openai-compatible' },
+                { id: 'glm', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6', hasKey: !opts.noAi, kind: 'openai-compatible' },
                 { id: 'deepseek', label: 'DeepSeek', baseUrl: 'https://api.deepseek.com', model: 'deepseek-chat', hasKey: false, kind: 'openai-compatible' },
               ],
-              activeProviderId: 'glm',
+              activeProviderId: opts.noAi ? null : 'glm',
             },
             lastProject: path,
           } satisfies Bootstrap['config'],
