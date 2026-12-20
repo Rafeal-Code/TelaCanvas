@@ -8,6 +8,9 @@ dist/
 dev/shots/
 *.log
 
+# source fonts downloaded by tools/build-fonts.py (the subsets in src/ui/fonts/ are committed)
+tools/fonts-src/
+
 # os noise
 Thumbs.db
 .DS_Store

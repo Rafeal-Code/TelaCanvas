@@ -217,7 +217,7 @@ function ExportForm() {
               setFormats(on ? [...formats, f.id] : formats.filter((x) => x !== f.id));
             }} style={{ accentColor: 'var(--key)', width: 16, height: 16 }} />
             <span class="grow">
-              <b style={{ fontSize: 'var(--text-sm)' }}>{f.label}</b>
+              <b style={{ fontSize: 'var(--text-body)' }}>{f.label}</b>
               <div class="small muted">{f.desc}</div>
             </span>
           </label>

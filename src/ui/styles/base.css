@@ -14,7 +14,7 @@ body {
 
 body {
   font-family: var(--font-ui);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
   line-height: var(--lh-body);
   color: var(--ink);
   background: var(--canvas);
@@ -30,11 +30,14 @@ body {
   position: relative;
 }
 
+/* titles and emphasis stop at 600 — never the browser's 700 */
 h1,
 h2,
 h3,
 h4,
-p {
+p,
+b,
+strong {
   margin: 0;
   font-weight: 600;
 }
@@ -45,6 +48,12 @@ select,
 textarea {
   font: inherit;
   color: inherit;
+}
+
+input::placeholder,
+textarea::placeholder {
+  color: var(--placeholder);
+  opacity: 1;
 }
 
 button {
@@ -100,7 +109,7 @@ ol {
   display: grid;
   place-items: center;
   color: var(--muted);
-  font-size: var(--text-md);
+  font-size: var(--text-body);
 }
 
 .boot-error {
@@ -114,7 +123,8 @@ ol {
 }
 
 .boot-error h2 {
-  font-size: var(--text-lg);
+  font-size: var(--text-head);
+  line-height: var(--lh-head);
   margin-bottom: var(--space-2);
 }
 

@@ -38,7 +38,7 @@ export function TopBar() {
           <Popover
             trigger={(open) => (
               <button class="tb-btn" onClick={open} title={`切换 / 新建项目：${project.title || '未命名项目'}`}>
-                <span class="ellipsis" style={{ maxWidth: 150, fontWeight: 600 }}>
+                <span class="ellipsis tb-project" style={{ maxWidth: 150 }}>
                   {project.title || '未命名项目'}
                 </span>
                 <Icon name="chevron-down" size={13} />

@@ -169,7 +169,7 @@ export function StructureBoard() {
                         {shots.length === 0 && <span class="badge warn">未拆分镜</span>}
                         <span class="spacer" />
                         {cast.slice(0, 3).map((id) => (
-                          <span key={id} class="avatar" style={toneStyle('character', { width: 20, height: 20, fontSize: 11 })} title={project.characters[id]?.name}>
+                          <span key={id} class="avatar" style={toneStyle('character', { width: 20, height: 20, fontSize: 12 })} title={project.characters[id]?.name}>
                             {project.characters[id]?.name.slice(0, 1)}
                           </span>
                         ))}

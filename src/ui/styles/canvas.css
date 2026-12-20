@@ -99,7 +99,8 @@
   backdrop-filter: var(--bar-blur);
   border: 1px solid var(--hairline);
   box-shadow: var(--shadow-bar);
-  font-size: var(--text-xs);
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
   color: var(--muted);
   white-space: nowrap;
 }
@@ -140,13 +141,15 @@
 }
 
 .canvas-guide h2 {
-  font-size: var(--text-xl);
+  font-size: var(--text-head);
+  line-height: var(--lh-head);
 }
 
 .canvas-guide p {
   font-weight: 400;
   color: var(--muted);
-  font-size: var(--text-sm);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
 }
 
 .canvas-guide .row {
@@ -168,15 +171,16 @@
   border-radius: var(--radius-lg);
   background: var(--sheet-2);
   border: 1px solid var(--line);
-  font-size: var(--text-xs);
+  font-size: var(--text-aux);
   color: var(--muted);
-  line-height: 1.5;
+  line-height: var(--lh-aux);
 }
 
 .canvas-guide .steps b {
   display: block;
   color: var(--key-text);
-  font-size: var(--text-sm);
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
   margin-bottom: 2px;
 }
 

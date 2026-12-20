@@ -86,10 +86,30 @@ async function buildUi() {
 // CSS is plain files concatenated in a fixed order so tokens come first and views last.
 const CSS_ORDER = ['tokens.css', 'base.css', 'chrome.css', 'canvas.css', 'nodes.css', 'views.css', 'assets.css', 'bible.css', 'settings.css'];
 
+// The panel is one self-contained HTML file (ZCode reads it as a single MCP resource), so the bundled
+// fonts travel inside the CSS as data URIs — no CDN and no separate font requests.
+const FONTS = [
+  { file: 'inter-var-latin.woff2', family: 'Inter', weight: '100 900' },
+  { file: 'noto-sans-sc-var.woff2', family: 'Noto Sans SC', weight: '100 900' },
+  { file: 'noto-serif-sc-600.woff2', family: 'Noto Serif SC', weight: '600' },
+];
+
+async function buildFontFaces() {
+  const dir = join(root, 'src/ui/fonts');
+  const parts = ['/* fonts: Inter, Noto Sans SC, Noto Serif SC — SIL OFL 1.1, see src/ui/fonts/ */'];
+  for (const f of FONTS) {
+    const bytes = await readFile(join(dir, f.file));
+    parts.push(
+      `@font-face{font-family:"${f.family}";font-style:normal;font-weight:${f.weight};font-display:swap;src:url(data:font/woff2;base64,${bytes.toString('base64')}) format("woff2")}`,
+    );
+  }
+  return parts.join('\n');
+}
+
 async function buildCss() {
   const dir = join(root, 'src/ui/styles');
   const have = new Set(await readdir(dir));
-  const parts = [];
+  const parts = [await buildFontFaces()];
   for (const name of CSS_ORDER) {
     if (!have.has(name)) continue;
     parts.push(`/* ---- ${name} ---- */\n${await readFile(join(dir, name), 'utf8')}`);

@@ -527,6 +527,221 @@ const steps = {
     }
   },
 
+  /** 字体与字阶: the views where the bundled fonts and the five steps show
+   *  (only: f-topbar, f-cv-card, f-console-modal, f-script, f-script-head, f-script-card, f-structure, f-board, f-board-head, f-assets, f-bible, f-bible-close, f-settings, f-settings-close, f-modal, f-420-script, f-420-settings, f-dark-cv) */
+  async fonts() {
+    const at100 = async (page) => {
+      await fit(page);
+      await page.click('.zoom-value');
+      await page.waitForTimeout(300);
+    };
+    const openSettings = async (page) => {
+      await page.click('.topbar button[title="设置与自定义"]');
+      await page.waitForSelector('.settings-nav');
+      await page.waitForTimeout(300);
+    };
+    const openProjectDialog = async (page) => {
+      await page.click('.topbar .tb-btn >> nth=0');
+      await page.click('.menu-item:has-text("新建 / 打开项目")');
+      await page.waitForSelector('.modal');
+      await page.waitForTimeout(250);
+    };
+    await visit({ w: 1800, h: 1400, scale: 2 }, async ({ page, around, close }) => {
+      if (want('f-topbar')) console.log(await around('f-topbar', ['.brand', '.budget', '.save-state'], 14));
+      if (want('f-cv-card')) {
+        await at100(page);
+        console.log(await around('f-cv-card', ['.node[data-kind="scene"] >> nth=1'], 14));
+      }
+    });
+    await visit({ w: 1280, h: 900, scale: 2 }, async ({ page, around, close }) => {
+      if (want('f-console-modal')) {
+        await dock(page, '剧本页');
+        await openConsoleModal(page);
+        await page.waitForTimeout(300);
+        console.log(await around('f-console-modal', ['.modal'], 10));
+        await page.keyboard.press('Escape');
+      }
+      if (want('f-script') || want('f-script-head') || want('f-script-card')) await dock(page, '剧本页');
+      if (want('f-script')) await page.screenshot({ path: join(outDir, `${tag}-f-script.png`) });
+      if (want('f-script-head')) console.log(await around('f-script-head', ['.episode-head'], 10));
+      if (want('f-script-card')) console.log(await around('f-script-card', ['.scene-art >> nth=0'], 10));
+      if (want('f-structure')) {
+        await dock(page, '结构板');
+        await page.screenshot({ path: join(outDir, `${tag}-f-structure.png`) });
+      }
+      if (want('f-board') || want('f-board-head')) {
+        await dock(page, '分镜表');
+        await page.waitForTimeout(300);
+        if (want('f-board')) await page.screenshot({ path: join(outDir, `${tag}-f-board.png`) });
+        if (want('f-board-head')) console.log(await around('f-board-head', ['.page-head', '.card >> nth=0'], 10));
+      }
+      if (want('f-assets')) {
+        await dock(page, '素材');
+        await page.screenshot({ path: join(outDir, `${tag}-f-assets.png`) });
+      }
+      if (want('f-bible') || want('f-bible-close')) {
+        await dock(page, '设定');
+        await page.waitForTimeout(350);
+        if (want('f-bible')) await page.screenshot({ path: join(outDir, `${tag}-f-bible.png`) });
+        if (want('f-bible-close')) console.log(await around('f-bible-close', ['.entity-card >> nth=0'], 12));
+      }
+      if (want('f-settings') || want('f-settings-close')) {
+        await openSettings(page);
+        if (want('f-settings')) await page.screenshot({ path: join(outDir, `${tag}-f-settings.png`) });
+      }
+      if (want('f-modal')) {
+        // the top bar's project menu works in every view (the dock is hidden in 自定义中心)
+        await openProjectDialog(page);
+        console.log(await around('f-modal', ['.modal'], 12));
+      }
+    });
+    await visit({ w: 820, h: 760, scale: 2 }, async ({ page, around }) => {
+      if (!want('f-settings-close')) return;
+      await openSettings(page);
+      console.log(await around('f-settings-close', ['.settings-layout'], 10));
+    });
+    for (const [name, w] of [['f-420-script', 420], ['f-420-settings', 420]]) {
+      await visit({ w, h: 900 }, async ({ page, view }) => {
+        if (!want(name)) return;
+        if (name.includes('script')) await dock(page, '剧本页');
+        else await openSettings(page);
+        console.log(await view(name));
+      });
+    }
+    if (want('f-dark-cv'))
+      await visit({ w: 1800, h: 1400, scale: 2, dark: true }, async ({ page, around }) => {
+        await at100(page);
+        console.log(await around('f-dark-cv', ['.node[data-kind="scene"] >> nth=1'], 14));
+      });
+  },
+
+  /** 字体与字阶的数值检查: real faces used, five steps, placeholder/input colours, no weight ≥ 700, no external requests */
+  async fontsFlow() {
+    const ctx = await browser.newContext({ viewport: { width: 1600, height: 900 } });
+    const page = await ctx.newPage();
+    const ext = new Set();
+    page.on('request', (r) => {
+      const u = r.url();
+      if (!u.startsWith('data:') && !u.startsWith(base)) ext.add(u.slice(0, 120));
+    });
+    page.setDefaultTimeout(6000);
+    await page.goto(`${base}/?mock=1`, { waitUntil: 'load' });
+    await page.waitForSelector('.topbar', { timeout: 20000 });
+    await page.waitForTimeout(600);
+    const fonts = await page.evaluate(async () => {
+      await document.fonts.ready;
+      return {
+        faces: [...document.fonts].map((f) => `${f.family} ${f.weight} ${f.status}`),
+        checks: {
+          inter: document.fonts.check('14px Inter'),
+          sans: document.fonts.check('14px "Noto Sans SC"'),
+          serif: document.fonts.check('600 28px "Noto Serif SC"'),
+        },
+      };
+    });
+    const cdp = await ctx.newCDPSession(page);
+    await cdp.send('DOM.enable');
+    await cdp.send('CSS.enable');
+    const doc = await cdp.send('DOM.getDocument', { depth: 0 });
+    const used = async (sel) => {
+      try {
+        const { nodeId } = await cdp.send('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel });
+        if (!nodeId) return null;
+        const { fonts: list } = await cdp.send('CSS.getPlatformFontsForNode', { nodeId });
+        return list.filter((f) => f.glyphCount > 0).map((f) => `${f.familyName}×${f.glyphCount}`);
+      } catch {
+        return null;
+      }
+    };
+    const style = (sel, pseudo) =>
+      page.evaluate(
+        ([s, p]) => {
+          const el = document.querySelector(s);
+          if (!el) return null;
+          const cs = getComputedStyle(el, p || undefined);
+          return { ff: cs.fontFamily.split(',')[0], fs: cs.fontSize, lh: cs.lineHeight, fw: cs.fontWeight, color: cs.color };
+        },
+        [sel, pseudo],
+      );
+    const canvas = {
+      body: await style('body'),
+      project: await style('.tb-project'),
+      projectFont: await used('.tb-project'),
+      cardTitle: await style('.node[data-kind="scene"] .node-title'),
+      summary: await style('.node[data-kind="scene"] .node-summary'),
+      cardSmallText: await page.evaluate(() => {
+        const skip = '.tag, .meta-btn, .badge, .avatar, .ref-chip, .kbd, .chip';
+        const out = [];
+        for (const node of document.querySelectorAll('.node')) {
+          for (const el of node.querySelectorAll('*')) {
+            if (el.closest(skip)) continue;
+            const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+            if (!own) continue;
+            const cs = getComputedStyle(el);
+            if (cs.display === 'none' || cs.visibility === 'hidden' || !el.offsetParent) continue;
+            if (parseFloat(cs.fontSize) < 12) out.push(`${el.className || el.tagName}:${cs.fontSize}`);
+          }
+        }
+        return [...new Set(out)];
+      }),
+      cardSizes: await page.evaluate(() => {
+        const sizes = new Set();
+        for (const el of document.querySelectorAll('.node *')) {
+          const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+          if (own && el.offsetParent) sizes.add(parseFloat(getComputedStyle(el).fontSize));
+        }
+        return [...sizes].sort((a, b) => a - b);
+      }),
+      digits: await used('.budget .num'),
+      latin: await used('.zoom-value'),
+    };
+    await page.click('.dock-btn[title="分镜表"]');
+    await page.waitForTimeout(400);
+    const board = {
+      title: await style('.page-title'),
+      titleFont: await used('.page-title'),
+      desc: await style('.page-desc'),
+      descFont: await used('.page-desc'),
+      cardH3: await style('.card-head h3'),
+      badge: await style('.badge'),
+      cell: await style('.shots .cell'),
+    };
+    await page.click('.topbar .tb-btn >> nth=0');
+    await page.click('.menu-item:has-text("新建 / 打开项目")');
+    await page.waitForSelector('.modal');
+    await page.waitForTimeout(250);
+    const modal = {
+      h2: await style('.modal-head h2'),
+      input: await style('.modal input.input'),
+      inputPh: await style('.modal input.input', '::placeholder'),
+    };
+    await page.keyboard.press('Escape');
+    await page.click('.topbar button[title="设置与自定义"]');
+    await page.waitForSelector('.settings-nav');
+    await page.waitForTimeout(300);
+    const settings = {
+      navBtn: await style('.settings-nav button'),
+      navTitle: await style('.nav-title'),
+      setTitle: await style('.set-title'),
+      setNote: await style('.set-note'),
+      provModel: await style('.prov-model'),
+    };
+    await page.click('.settings-nav button:has-text("本项目的时长")');
+    await page.waitForTimeout(300);
+    settings.setLabel = await style('.set-label');
+    const heavy = await page.evaluate(() => {
+      const out = [];
+      for (const el of document.querySelectorAll('body *')) {
+        const w = Number(getComputedStyle(el).fontWeight);
+        const own = [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+        if (w >= 700 && own && el.offsetParent) out.push(`${el.tagName}.${el.className}:${w}`);
+      }
+      return [...new Set(out)].slice(0, 10);
+    });
+    console.log(JSON.stringify({ fonts, usedFonts: { project: canvas.projectFont, title: board.titleFont, desc: board.descFont, digits: canvas.digits, latin: canvas.latin }, canvas, board, modal, settings, heavy, externalRequests: [...ext] }));
+    await ctx.close();
+  },
+
   /** 设置页: every section at page width, the AI group close up (open row, dirty state, hover), narrow panels, dark
    *  (only: set-ai, set-duration, … set-about, set-ai-close, set-ai-open, set-ai-dirty, set-nav-hover, set-ai-560, set-ai-420, set-ai-dark) */
   async settings() {
