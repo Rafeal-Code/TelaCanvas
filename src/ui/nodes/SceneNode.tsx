@@ -128,7 +128,7 @@ export function SceneNode({ id, box }: { id: string; box: NodeBox }) {
           <Popover
             align="right"
             trigger={(open) => (
-              <button class="icon-btn icon-btn-sm" title="AI" onClick={open}>
+              <button class="icon-btn icon-btn-sm is-ai" title="AI" onClick={open}>
                 <Icon name="sparkle" size={13} />
               </button>
             )}

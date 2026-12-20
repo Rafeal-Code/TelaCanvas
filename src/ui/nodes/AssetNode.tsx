@@ -87,7 +87,7 @@ export function AssetNode({ id, box }: { id: string; box: NodeBox }) {
     >
       <div class="asset-preview">
         <AssetPreview asset={asset} />
-        <span class="kind badge info">{ASSET_KIND_LABEL[asset.kind]}</span>
+        <span class="kind badge picture">{ASSET_KIND_LABEL[asset.kind]}</span>
       </div>
       <div class="asset-meta">
         <span class="small muted ellipsis" title={meta}>

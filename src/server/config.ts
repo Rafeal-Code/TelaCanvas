@@ -1,7 +1,7 @@
 // User config (providers + keys, projectsRoot, lastProject) and customisation (自定义中心 data).
 // API keys live only in <dataDir>/config.json and never leave the process except to the provider itself.
 import { join } from 'node:path';
-import { defaultCustom } from '../core/defaults';
+import { defaultCustom, PALETTE } from '../core/defaults';
 import { ApiError, readJson, writeJsonAtomic } from './env';
 import type { Paths } from './env';
 import type { ColumnDef, Custom, DurationPreset, FrameworkDef, BlockTypeDef } from '../core/types';
@@ -196,7 +196,7 @@ function normalizeBlockType(raw: Record<string, unknown>, fallbackId: string): B
     id: asStr(raw.id, fallbackId),
     label: asStr(raw.label, '自定义'),
     kind: kind as BlockTypeDef['kind'],
-    color: /^#[0-9a-fA-F]{3,8}$/.test(asStr(raw.color)) ? asStr(raw.color) : '#49596d',
+    color: /^#[0-9a-fA-F]{3,8}$/.test(asStr(raw.color)) ? asStr(raw.color) : PALETTE.neutral,
     builtIn: raw.builtIn === true,
     hint: raw.hint === undefined ? undefined : asStr(raw.hint),
   };

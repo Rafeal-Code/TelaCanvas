@@ -184,6 +184,16 @@
   color: var(--ink);
 }
 
+/* the AI actions in the dock: purple, like every ✧ button */
+.dock-btn.is-ai {
+  color: var(--kind-ai-ink);
+}
+
+.dock-btn.is-ai:hover {
+  background: color-mix(in srgb, var(--kind-ai) 12%, transparent);
+  color: var(--kind-ai-ink);
+}
+
 .dock-btn.is-active {
   background: var(--selected);
   color: var(--key-text);
@@ -295,13 +305,24 @@
   background: var(--action-hover);
 }
 
+/* secondary action: neutral grey — blue is kept for the one primary button on screen */
 .btn-soft {
-  background: var(--selected);
-  color: var(--key-text);
+  background: var(--hover);
+  color: var(--ink);
 }
 
 .btn-soft:not(:disabled):hover {
-  background: color-mix(in srgb, var(--key) 18%, var(--sheet));
+  background: var(--hover-deep);
+}
+
+/* an AI action (the ✧ buttons): purple, like the console — and nothing else is */
+.btn-ai {
+  background: color-mix(in srgb, var(--kind-ai) 12%, transparent);
+  color: var(--kind-ai-ink);
+}
+
+.btn-ai:not(:disabled):hover {
+  background: color-mix(in srgb, var(--kind-ai) 19%, transparent);
 }
 
 .btn-ghost {
@@ -368,6 +389,15 @@
 .icon-btn.is-active {
   background: var(--selected);
   color: var(--key-text);
+}
+
+.icon-btn.is-ai {
+  color: var(--kind-ai-ink);
+}
+
+.icon-btn.is-ai:hover {
+  background: color-mix(in srgb, var(--kind-ai) 12%, transparent);
+  color: var(--kind-ai-ink);
 }
 
 .icon-btn.danger:hover {
@@ -588,18 +618,20 @@ button.chip:hover {
   background: color-mix(in srgb, currentColor 18%, transparent);
 }
 
+/* the type capsule of a block: the colour at 12 %, its ink (computed in ink.ts) as text.
+   --cue-ink falls back to the colour for callers that only set a --cue */
 .tag {
   --cue: var(--faint);
   display: inline-flex;
   align-items: center;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 5px;
-  font-size: var(--text-xs);
-  font-weight: 600;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-2xs);
+  font-weight: 500;
   line-height: 1;
-  color: var(--cue);
-  background: color-mix(in srgb, var(--cue) 9%, transparent);
+  color: var(--cue-ink, var(--cue));
+  background: color-mix(in srgb, var(--cue) 12%, transparent);
   white-space: nowrap;
   flex: none;
   cursor: pointer;
@@ -607,7 +639,7 @@ button.chip:hover {
 }
 
 .tag:hover {
-  background: color-mix(in srgb, var(--cue) 18%, transparent);
+  background: color-mix(in srgb, var(--cue) 19%, transparent);
 }
 
 .badge {
@@ -620,6 +652,18 @@ button.chip:hover {
   font-size: var(--text-2xs);
   font-weight: 600;
   white-space: nowrap;
+}
+
+/* a plain marker such as a scene number: grey, not a state */
+.badge.neutral {
+  background: color-mix(in srgb, var(--kind-neutral) 12%, transparent);
+  color: var(--kind-neutral-ink);
+}
+
+/* the kind of an asset: the colour of asset cards */
+.badge.picture {
+  background: color-mix(in srgb, var(--kind-picture) 12%, transparent);
+  color: var(--kind-picture-ink);
 }
 
 .badge.ok {
@@ -780,14 +824,16 @@ button.chip:hover {
   max-width: 100%;
 }
 
+/* the place capsule hugs its name and gives it room: on a tight row it takes a whole line and truncates,
+   instead of stretching to fill whatever is left next to the setting */
 .scene-meta > .pop-anchor:nth-child(2) {
-  flex: 1;
+  flex: 0 1 auto;
   min-width: 0;
   display: flex;
 }
 
 .scene-meta > .pop-anchor:nth-child(2) > .meta-btn {
-  flex: 1;
+  flex: 0 1 auto;
   max-width: none;
 }
 
@@ -1030,7 +1076,7 @@ button.chip:hover {
   display: grid;
   place-items: center;
   background: color-mix(in srgb, var(--cue, var(--faint)) 14%, var(--sheet));
-  color: var(--cue, var(--muted));
+  color: var(--cue-ink, var(--cue, var(--muted)));
   font-size: var(--text-xs);
   font-weight: 600;
   flex: none;

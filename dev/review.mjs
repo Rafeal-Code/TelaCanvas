@@ -147,6 +147,87 @@ const steps = {
     });
   },
 
+  /** 积木: block capsules, scene meta capsules, card tones, the AI buttons — in light and dark */
+  async blocks() {
+    await visit({ scale: 2 }, async ({ page, close, around }) => {
+      await fit(page);
+      if (want('scene-card')) console.log(await close('scene-card', '.node[data-kind="scene"]'));
+      if (want('scene-menu')) {
+        // the type menu of the first block: one dot per type
+        await page.click('.node[data-kind="scene"] .block .tag');
+        await page.waitForSelector('.pop .menu');
+        await page.waitForTimeout(250);
+        console.log(await around('scene-menu', ['.node[data-kind="scene"]', '.pop']));
+        await page.keyboard.press('Escape');
+      }
+      if (want('scene-ai')) {
+        // the ✧ menu in the card footer
+        await page.click('.node[data-kind="scene"] .node-foot .icon-btn[title="AI"]');
+        await page.waitForSelector('.pop .menu');
+        await page.waitForTimeout(250);
+        console.log(await around('scene-ai', ['.node[data-kind="scene"] .node-foot', '.pop']));
+        await page.keyboard.press('Escape');
+      }
+    });
+    await visit({ scale: 2 }, async ({ page, close }) => {
+      if (!want('scene-card-3') && !want('scene-hover')) return;
+      await fit(page);
+      // the third scene wears every capsule colour: 动作 音乐 对白 字卡 转场
+      if (want('scene-card-3')) console.log(await close('scene-card-3', '.node[data-kind="scene"] >> nth=2'));
+      if (want('scene-hover')) {
+        // the row under the pointer: its grey wash, grip and actions
+        const card = '.node[data-kind="scene"] >> nth=0';
+        await page.locator(`${card} >> .block >> nth=1`).hover();
+        await page.waitForTimeout(250);
+        console.log(await close('scene-hover', card));
+      }
+    });
+    await visit(async ({ page, view }) => {
+      if (!want('canvas')) return;
+      await fit(page);
+      console.log(await view('canvas'));
+    });
+    await visit(async ({ page, view }) => {
+      if (!want('script')) return;
+      await dock(page, '剧本页');
+      console.log(await view('script'));
+    });
+    await visit({ scale: 2 }, async ({ page, close }) => {
+      if (!want('script-scene')) return;
+      await dock(page, '剧本页');
+      console.log(await close('script-scene', 'article.scene-art'));
+    });
+    await visit(async ({ page, view }) => {
+      if (!want('bible')) return;
+      await dock(page, '设定');
+      console.log(await view('bible'));
+    });
+    await visit({ scale: 2, dark: true }, async ({ page, close }) => {
+      if (!want('scene-card-dark')) return;
+      await fit(page);
+      console.log(await close('scene-card-dark', '.node[data-kind="scene"]'));
+    });
+  },
+
+  /** every view as it opens — the dock and the page-level actions of each (only: canvas, script, structure, board, assets, bible) */
+  async views() {
+    const list = [
+      ['canvas', '画布'],
+      ['script', '剧本页'],
+      ['structure', '结构板'],
+      ['board', '分镜表'],
+      ['assets', '素材'],
+      ['bible', '设定'],
+    ];
+    for (const [id, title] of list) {
+      if (!want(id)) continue;
+      await visit(async ({ page, view }) => {
+        await dock(page, title);
+        console.log(await view(`view-${id}`));
+      });
+    }
+  },
+
   /** 创作台 dropdown by keyboard, and Escape inside the modal */
   async consoleKeys() {
     await visit({ w: 560, h: 900 }, async ({ page }) => {

@@ -32,7 +32,7 @@ export function BoardTableView() {
         </p>
         <div class="page-actions">
           {unbroken.length > 0 && (
-            <Btn kind="soft" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: unbroken[0].id })}>
+            <Btn kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: unbroken[0].id })}>
               AI 拆分镜（还有 {unbroken.length} 场未拆）
             </Btn>
           )}
@@ -61,7 +61,7 @@ export function BoardTableView() {
         return (
           <section key={scene.id} class="card">
             <div class="card-head">
-              <span class="badge info">第 {sceneNo(project, scene.id)} 场</span>
+              <span class="badge neutral">第 {sceneNo(project, scene.id)} 场</span>
               <h3>
                 {[scene.title || scene.setting + '景', scene.locationText, scene.time].filter(Boolean).join(' · ')}
               </h3>
@@ -79,7 +79,7 @@ export function BoardTableView() {
                 <div class="empty" style={{ margin: 8 }}>
                   这场还没有分镜
                   <div class="row">
-                    <Btn sm kind="soft" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: scene.id })}>
+                    <Btn sm kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: scene.id })}>
                       AI 拆分镜
                     </Btn>
                     <Btn sm kind="outline" icon="plus" onClick={() => commit([{ op: 'add_shot', sceneId: scene.id, shot: { id: newId('shot'), size: '中景', movement: '固定', duration: settings.maxShotSeconds } }])}>

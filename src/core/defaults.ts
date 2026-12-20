@@ -19,18 +19,55 @@ import type {
   Shot,
 } from './types';
 
+/** The palette (Apple's system colours) — the same values as --kind-* in tokens.css. */
+export const PALETTE = {
+  /** places, and what the camera sees */
+  picture: '#30b0c7',
+  /** characters, and words said or shown */
+  people: '#ff2d55',
+  /** sound and music */
+  sound: '#ff9500',
+  /** the console and the ✧ buttons only */
+  ai: '#af52de',
+  /** transitions, scene / storyboard cards, time and setting */
+  neutral: '#8e8e93',
+} as const;
+
 export const DEFAULT_BLOCK_TYPES: BlockTypeDef[] = [
-  { id: 'action', label: '动作', kind: 'action', color: '#49596d', builtIn: true, hint: '镜头看得到的动作与画面，一行一件事' },
-  { id: 'environment', label: '环境', kind: 'environment', color: '#107461', builtIn: true, hint: '这场戏的场景氛围、光线、天气' },
-  { id: 'dialogue', label: '对白', kind: 'dialogue', color: '#215eb5', builtIn: true, hint: '某人说的一句话' },
-  { id: 'transition', label: '转场', kind: 'transition', color: '#ad3b63', builtIn: true, hint: '硬切 / 叠化 / 淡出…' },
-  { id: 'sound', label: '声音', kind: 'sound', color: '#975b03', builtIn: true, hint: '音效、环境声' },
-  { id: 'music', label: '音乐', kind: 'music', color: '#6d4fc4', builtIn: true, hint: '配乐提示 ♪' },
-  { id: 'lyric', label: '歌词', kind: 'lyric', color: '#b03a8c', builtIn: true, hint: 'MV / 歌曲字幕' },
-  { id: 'super', label: '字卡', kind: 'super', color: '#0b7fa8', builtIn: true, hint: '字幕、标题、地点字卡' },
-  { id: 'shot', label: '镜头', kind: 'shot', color: '#4a4fa8', builtIn: true, hint: '给导演的镜头指示' },
-  { id: 'note', label: '备注', kind: 'note', color: '#6e6e73', builtIn: true, hint: '只给自己看，不导出' },
+  { id: 'action', label: '动作', kind: 'action', color: PALETTE.picture, builtIn: true, hint: '镜头看得到的动作与画面，一行一件事' },
+  { id: 'environment', label: '环境', kind: 'environment', color: PALETTE.picture, builtIn: true, hint: '这场戏的场景氛围、光线、天气' },
+  { id: 'dialogue', label: '对白', kind: 'dialogue', color: PALETTE.people, builtIn: true, hint: '某人说的一句话' },
+  { id: 'transition', label: '转场', kind: 'transition', color: PALETTE.neutral, builtIn: true, hint: '硬切 / 叠化 / 淡出…' },
+  { id: 'sound', label: '声音', kind: 'sound', color: PALETTE.sound, builtIn: true, hint: '音效、环境声' },
+  { id: 'music', label: '音乐', kind: 'music', color: PALETTE.sound, builtIn: true, hint: '配乐提示 ♪' },
+  { id: 'lyric', label: '歌词', kind: 'lyric', color: PALETTE.people, builtIn: true, hint: 'MV / 歌曲字幕' },
+  { id: 'super', label: '字卡', kind: 'super', color: PALETTE.people, builtIn: true, hint: '字幕、标题、地点字卡' },
+  { id: 'shot', label: '镜头', kind: 'shot', color: PALETTE.picture, builtIn: true, hint: '给导演的镜头指示' },
+  { id: 'note', label: '备注', kind: 'note', color: PALETTE.neutral, builtIn: true, hint: '只给自己看，不导出' },
 ];
+
+/** What the built-in types wore before the palette. A saved type still in it never had its colour picked on purpose, so it follows the default again. */
+const PRE_PALETTE_COLORS: Record<string, string> = {
+  action: '#49596d',
+  environment: '#107461',
+  dialogue: '#215eb5',
+  transition: '#ad3b63',
+  sound: '#975b03',
+  music: '#6d4fc4',
+  lyric: '#b03a8c',
+  super: '#0b7fa8',
+  shot: '#4a4fa8',
+  note: '#6e6e73',
+};
+
+/** Saved block types with a built-in's pre-palette colour swapped for the current one; a colour the user chose stays. */
+export function withCurrentBlockColors(saved: BlockTypeDef[] | undefined): BlockTypeDef[] | undefined {
+  if (!saved) return saved;
+  return saved.map((t) => {
+    const def = DEFAULT_BLOCK_TYPES.find((d) => d.id === t.id);
+    return def && PRE_PALETTE_COLORS[t.id]?.toLowerCase() === t.color?.trim().toLowerCase() ? { ...t, color: def.color } : t;
+  });
+}
 
 export const DEFAULT_COLUMNS: ColumnDef[] = [
   { id: 'no', label: '镜号', width: 48, on: false },

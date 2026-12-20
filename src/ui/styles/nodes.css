@@ -202,30 +202,38 @@
   margin-bottom: 6px;
 }
 
+/* the heading capsules share the block capsule recipe: 11px / 500, the colour at 12 %, its ink as text.
+   Time, setting and tag are neutral; the place is the one thing with a colour of its own */
 .meta-btn {
-  --cue: var(--tone-scene);
+  --cue: var(--kind-neutral);
+  --cue-ink: var(--kind-neutral-ink);
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 24px;
+  height: 22px;
   padding: 0 8px;
   border-radius: var(--radius-sm);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--cue);
-  background: color-mix(in srgb, var(--cue) 9%, transparent);
+  font-size: var(--text-2xs);
+  font-weight: 500;
+  line-height: 1;
+  color: var(--cue-ink);
+  background: color-mix(in srgb, var(--cue) 12%, transparent);
   white-space: nowrap;
   max-width: 180px;
 }
 
 .meta-btn:hover {
-  background: color-mix(in srgb, var(--cue) 16%, transparent);
+  background: color-mix(in srgb, var(--cue) 19%, transparent);
 }
 
 .meta-btn.is-empty {
   color: var(--faint);
   background: var(--hover);
-  font-weight: 400;
+}
+
+.meta-btn.meta-loc {
+  --cue: var(--kind-picture);
+  --cue-ink: var(--kind-picture-ink);
 }
 
 .meta-btn.grow {
@@ -247,7 +255,8 @@
 }
 
 .scene-cast .avatar {
-  --cue: var(--tone-character);
+  --cue: var(--kind-people);
+  --cue-ink: var(--kind-people-ink);
   width: 20px;
   height: 20px;
   border-radius: 6px;
@@ -296,10 +305,12 @@
 .blocks {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 8px;
   position: relative;
 }
 
+/* a block is plain paper — no bar, no frame. Its type is the one coloured capsule; the whole row
+   washes grey when hovered or being edited */
 .block {
   --cue: var(--faint);
   position: relative;
@@ -309,14 +320,12 @@
   gap: 4px;
   padding: 3px 4px 3px 6px;
   border-radius: 10px;
-  border-left: 3px solid var(--cue);
-  background: color-mix(in srgb, var(--cue) 4%, transparent);
   transition: background var(--duration-fast) var(--ease-standard);
 }
 
 .block:hover,
 .block:focus-within {
-  background: color-mix(in srgb, var(--cue) 9%, transparent);
+  background: var(--hover-block);
 }
 
 .block.is-highlight {
@@ -381,13 +390,13 @@
   opacity: 1;
 }
 
-/* dialogue is two lines: who / how, then what is said (screenplay convention) */
+/* dialogue is two lines: who / how, then what is said (screenplay convention). The empty first
+   column keeps its capsule in line with the other blocks' */
 .block.is-dialogue {
-  grid-template-columns: auto auto 1fr auto;
+  grid-template-columns: 12px auto auto 1fr auto;
   grid-template-areas:
-    'tag speaker aside acts'
-    'text text text text';
-  padding-left: 9px;
+    '. tag speaker aside acts'
+    'text text text text text';
 }
 
 .block.is-dialogue .grip {
@@ -440,15 +449,16 @@
   padding-left: 0;
 }
 
+/* who is speaking: a name, not a type — plain ink. The capsule beside it is the block's only colour */
 .speaker {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   height: 22px;
   padding: 0 8px;
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--cue) 15%, var(--sheet));
-  color: var(--cue);
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink);
   font-weight: 600;
   font-size: var(--text-sm);
   white-space: nowrap;
@@ -460,14 +470,12 @@
 }
 
 .speaker.is-empty {
-  background: transparent;
   color: var(--faint);
   font-weight: 400;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
 }
 
 .speaker:hover {
-  filter: brightness(0.96);
+  background: var(--hover);
 }
 
 .aside {
@@ -595,9 +603,8 @@
   line-height: var(--lh-script);
 }
 
-.block.is-page.is-dialogue {
-  padding-left: 14px;
-  background: color-mix(in srgb, var(--cue) 5%, transparent);
+.block.is-page .tag {
+  margin-top: 2px;
 }
 
 /* ---------- shot table ---------- */
@@ -842,8 +849,8 @@ textarea.cell {
   border-radius: 6px;
   font-size: var(--text-2xs);
   font-weight: 600;
-  color: var(--cue);
-  background: color-mix(in srgb, var(--cue) 15%, var(--sheet));
+  color: var(--cue-ink, var(--cue));
+  background: color-mix(in srgb, var(--cue) 12%, transparent);
   overflow: hidden;
   cursor: pointer;
   border: 0;

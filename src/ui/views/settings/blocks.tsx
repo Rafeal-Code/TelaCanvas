@@ -1,7 +1,7 @@
 // 「积木类型」section of the 自定义中心: user-defined script block types (id / label / kind /
 // colour / hint), edited row by row and persisted through editCustom.
 import { useState } from 'preact/hooks';
-import { defaultCustom } from '../../../core/defaults';
+import { defaultCustom, PALETTE } from '../../../core/defaults';
 import type { BlockKind } from '../../../core/types';
 import { Btn, IconBtn, Select } from '../../chrome/fields';
 import { confirmDialog } from '../../chrome/Modal';
@@ -29,7 +29,7 @@ export function BlocksSection() {
     <div class="card">
       <div class="card-head">
         <h3>积木类型</h3>
-        <Btn sm icon="plus" onClick={() => editCustom((c) => ({ ...c, blockTypes: [...c.blockTypes, { id: `custom_${rand()}`, label: '新类型', kind: 'custom', color: '#49596d', builtIn: false, hint: '' }] }))}>
+        <Btn sm icon="plus" onClick={() => editCustom((c) => ({ ...c, blockTypes: [...c.blockTypes, { id: `custom_${rand()}`, label: '新类型', kind: 'custom', color: PALETTE.neutral, builtIn: false, hint: '' }] }))}>
           新增类型
         </Btn>
         <IconBtn

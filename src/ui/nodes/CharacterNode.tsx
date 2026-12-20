@@ -1,10 +1,10 @@
 // Character and location cards (the 设定库 on the canvas).
-import type { JSX } from 'preact';
 import type { Character, Location, NodeBox } from '../../core/types';
 import { nodeKey } from '../../core/layout';
 import { splitList } from '../../core/text';
 import { AutoGrow } from '../chrome/fields';
 import { Popover, confirmDialog } from '../chrome/Modal';
+import { toneStyle } from '../lib/ink';
 import { MenuItem, NodeFrame } from '../canvas/CanvasView';
 import { EntityPicker } from '../components/EntityPicker';
 import { S, commit, commitLive, flushLive, uploadFiles } from '../state/store';
@@ -81,7 +81,7 @@ function EntityNode({ id, box, kind }: { id: string; box: NodeBox; kind: 'charac
   const field = (keyName: 'look' | 'wardrobe' | 'personality' | 'voice' | 'mood', placeholder: string) => (
     <AutoGrow class="textarea" value={((c ?? l) as unknown as Record<string, string>)[keyName] ?? ''} placeholder={placeholder} minHeight={28} onInput={(v) => live({ [keyName]: v })} onBlur={() => flushLive()} />
   );
-  const labelStyle = { '--cue': isChar ? 'var(--tone-character)' : 'var(--tone-location)' } as JSX.CSSProperties;
+  const labelStyle = toneStyle(isChar ? 'character' : 'location');
 
   const remove = async () => {
     const ok = await confirmDialog({

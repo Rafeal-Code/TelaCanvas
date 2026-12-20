@@ -9,6 +9,7 @@ import { AutoGrow } from '../chrome/fields';
 import { Popover } from '../chrome/Modal';
 import { MenuItem } from '../canvas/CanvasView';
 import { EntityPicker } from '../components/EntityPicker';
+import { cueStyle } from '../lib/ink';
 import { S, blockDef, blockTypes, commit, commitLive, episode, flushLive } from '../state/store';
 
 const TAGS = ['闪回', '梦境', '回忆', '想象', '序章', '尾声'];
@@ -42,7 +43,7 @@ export function SceneMeta({ scene }: { scene: Scene }) {
       </Popover>
       <Popover
         trigger={(open) => (
-          <button class={`meta-btn${loc ? '' : ' is-empty'}`} onClick={open} title="地点（可从设定库选择，或直接输入）">
+          <button class={`meta-btn meta-loc${loc ? '' : ' is-empty'}`} onClick={open} title="地点（可从设定库选择，或直接输入）">
             <Icon name="map-pin" size={11} /> <span class="ellipsis">{loc || '地点…'}</span>
           </button>
         )}
@@ -282,7 +283,7 @@ export function BlockEditor({ sceneId, page }: { sceneId: string; page?: boolean
             key={block.id}
             data-block={block.id}
             class={`block${dialogue ? ' is-dialogue' : ''}${page ? ' is-page' : ''}${dropAt === index ? ' is-drop-before' : ''}`}
-            style={{ '--cue': cue } as JSX.CSSProperties}
+            style={cueStyle(cue)}
             draggable={dragId === block.id}
             onDragStart={(e) => {
               if (e.dataTransfer) {
@@ -315,8 +316,10 @@ export function BlockEditor({ sceneId, page }: { sceneId: string; page?: boolean
                 <div class="menu" style={{ minWidth: 200 }}>
                   {types.map((t) => (
                     <MenuItem key={t.id} on={t.id === block.type} onClick={() => (patchBlock(block, { type: t.id }), close())}>
-                      <span class="dot" style={{ background: t.color }} />
-                      {t.label}
+                      {/* the capsule the block will wear */}
+                      <span class="tag" style={cueStyle(t.color)}>
+                        {t.label}
+                      </span>
                       {t.hint && <small>{t.hint}</small>}
                     </MenuItem>
                   ))}

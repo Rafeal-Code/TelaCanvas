@@ -1,9 +1,9 @@
 // Entity picker (characters / locations / assets) used inside popovers all over the panel.
 import { useState } from 'preact/hooks';
-import type { JSX } from 'preact';
 import type { Asset } from '../../core/types';
 import { Icon } from '../chrome/icons';
 import { S, refKind } from '../state/store';
+import { toneStyle } from '../lib/ink';
 import { useThumb } from '../state/assets';
 
 export type RefKind = 'character' | 'location' | 'asset';
@@ -17,8 +17,7 @@ export function RefThumb({ id, size = 22 }: { id: string; size?: number }) {
   void firstRef;
   const { url } = useThumb(image);
   const name = kind === 'character' ? project.characters[id]?.name : kind === 'location' ? project.locations[id]?.name : asset?.label || asset?.name || '?';
-  const cue = kind === 'character' ? 'var(--tone-character)' : kind === 'location' ? 'var(--tone-location)' : 'var(--tone-asset)';
-  const style = { '--cue': cue, width: size, height: size } as JSX.CSSProperties;
+  const style = toneStyle(kind ?? 'asset', { width: size, height: size });
   if (url) return <span class="ref-chip" style={style} title={name}><img src={url} alt="" /></span>;
   return (
     <span class="ref-chip" style={style} title={name}>

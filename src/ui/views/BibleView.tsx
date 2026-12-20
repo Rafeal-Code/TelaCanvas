@@ -1,7 +1,6 @@
 // 设定库：人物与地点的设定卡。AI 靠这里的设定保持人物形象、地点氛围前后一致；
 // 参考图会进入视频提示词。所有编辑通过 upsert_character / upsert_location 操作即时保存。
 import { useState } from 'preact/hooks';
-import type { JSX } from 'preact';
 import { newId } from '../../core/ids';
 import { characterNode, locationNode, placeNode } from '../../core/layout';
 import { dialogueShare } from '../../core/selectors';
@@ -9,6 +8,7 @@ import { splitList } from '../../core/text';
 import type { Character, Location } from '../../core/types';
 import { AutoGrow, Bar, Btn, IconBtn } from '../chrome/fields';
 import { confirmDialog } from '../chrome/Modal';
+import { toneStyle } from '../lib/ink';
 import { toast } from '../chrome/Toast';
 import { S, commit, commitLive, episode, flushLive } from '../state/store';
 import { useThumb } from '../state/assets';
@@ -49,7 +49,7 @@ function EntityCard({ kind, id }: { kind: 'character' | 'location'; id: string }
   const refs = c?.refs ?? l?.refs ?? [];
   const opName = isChar ? 'upsert_character' : 'upsert_location';
   const live = (patch: Record<string, unknown>) => commitLive(`${kind}:${id}:${Object.keys(patch)[0]}`, [{ op: opName, [isChar ? 'character' : 'location']: { id, ...patch } }]);
-  const tone = isChar ? 'var(--tone-character)' : 'var(--tone-location)';
+  const tone = toneStyle(isChar ? 'character' : 'location');
 
   const remove = async () => {
     const ok = await confirmDialog({
@@ -79,7 +79,7 @@ function EntityCard({ kind, id }: { kind: 'character' | 'location'; id: string }
   return (
     <div class="entity-card">
       <div class="entity-head">
-        <span class="avatar avatar-lg" style={{ '--cue': tone } as JSX.CSSProperties} title={isChar ? '人物封面（第一张参考图）' : '地点封面'}>
+        <span class="avatar avatar-lg" style={tone} title={isChar ? '人物封面（第一张参考图）' : '地点封面'}>
           {url ? <img src={url} alt="" /> : name.slice(0, 1) || '?'}
         </span>
         <div class="col" style={{ flex: 1, minWidth: 0, gap: 4 }}>

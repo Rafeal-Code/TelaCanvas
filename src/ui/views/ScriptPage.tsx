@@ -90,7 +90,7 @@ export function ScriptPage() {
             <Btn kind="ghost" icon="upload" onClick={openFountainImport}>
               导入剧本
             </Btn>
-            <Btn kind="soft" icon="sparkle" onClick={() => openConsoleModal({ skill: 'architect' })}>
+            <Btn kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'architect' })}>
               AI 写整集
             </Btn>
           </div>
@@ -246,7 +246,7 @@ function SceneArticle({
             <div class="empty">
               这场还没有分镜
               <div class="row wrap" style={{ justifyContent: 'center' }}>
-                <Btn sm kind="soft" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: scene.id })}>
+                <Btn sm kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: scene.id })}>
                   AI 拆分镜
                 </Btn>
                 <Btn sm kind="outline" icon="plus" onClick={() => commit([{ op: 'add_shot', sceneId: scene.id, shot: { size: '中景', movement: '固定', duration: project.settings.maxShotSeconds } }])}>

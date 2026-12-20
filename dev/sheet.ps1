@@ -1,6 +1,7 @@
 # Lay screenshots side by side into one review sheet (so a whole step can be checked in one picture).
 # Usage: powershell -NoProfile -ExecutionPolicy Bypass -File dev/sheet.ps1 -Out dev/shots/step1-review.png -Title "第 1 条" -List dev/shots/step1.txt
-#   The list file holds one cell per line, UTF-8:  label|=relative/path.png
+#   The list file holds one cell per line, UTF-8:  label|=relative/path.png[|=@x,y,w,h]
+#   The optional third field keeps only that rectangle of the picture (a detail of a wide shot).
 #   -Cols 2  columns per row      -CellW 640  max cell width in px (bigger images are scaled down)
 param(
   [Parameter(Mandatory = $true)][string]$Out,
@@ -19,9 +20,17 @@ $titleH = 0
 if ($Title) { $titleH = 48 }
 
 $cells = @(foreach ($it in $Items) {
-  $label, $path = $it -split '\|=', 2
+  $label, $path, $crop = $it -split '\|=', 3
   $img = [System.Drawing.Image]::FromFile((Resolve-Path $path))
-  $scale = [Math]::Min(1, $CellW / $img.Width)
+  if ($crop) {
+    $cx, $cy, $cw, $ch = @($crop.TrimStart('@').Split(',') | ForEach-Object { [int]$_ })
+    $rect = New-Object System.Drawing.Rectangle $cx, $cy, $cw, $ch
+    $part = (New-Object System.Drawing.Bitmap $img).Clone($rect, $img.PixelFormat)
+    $img.Dispose()
+    $img = $part
+  }
+  # 1.0, not 1: with an integer limit PowerShell picks the integer overload and rounds the factor to 0
+  $scale = [Math]::Min(1.0, $CellW / $img.Width)
   [pscustomobject]@{ Label = $label; Img = $img; W = [int]($img.Width * $scale); H = [int]($img.Height * $scale) }
 })
 

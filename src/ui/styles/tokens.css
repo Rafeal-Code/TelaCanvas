@@ -49,6 +49,7 @@
   --sheet-2: light-dark(#fafbfc, #1a1c22);
   --input: light-dark(#f5f6f8, #1c1f25);
   --hover: light-dark(rgba(0, 0, 0, 0.04), rgba(245, 245, 247, 0.07));
+  --hover-deep: light-dark(rgba(0, 0, 0, 0.07), rgba(245, 245, 247, 0.11));
   --ink: light-dark(#1d1d1f, #f5f5f7);
   --muted: light-dark(#5a5a5f, #a1a1a6);
   --faint: light-dark(#6e6e73, #8e8e94);
@@ -64,14 +65,14 @@
   --glass-blur: blur(20px) saturate(1.5);
   --shadow-glass: 0 8px 24px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.45));
 
-  /* action */
-  --action: light-dark(#0071e3, #0a84ff);
-  --action-hover: light-dark(#0077ed, #3a9bff);
+  /* action — blue is the primary button, the selected state and the focus ring, nothing else */
+  --action: light-dark(#007aff, #0a84ff);
+  --action-hover: light-dark(#0071e3, #3a9bff);
   --action-text: #ffffff;
-  --key: light-dark(#0071e3, #0a84ff);
+  --key: light-dark(#007aff, #0a84ff);
   --key-text: light-dark(color-mix(in srgb, var(--key) 76%, var(--ink)), #6fb6ff);
-  --selected: light-dark(rgba(0, 113, 227, 0.1), rgba(10, 132, 255, 0.2));
-  --accent-soft: light-dark(rgba(0, 113, 227, 0.08), rgba(10, 132, 255, 0.16));
+  --selected: light-dark(rgba(0, 122, 255, 0.1), rgba(10, 132, 255, 0.2));
+  --accent-soft: light-dark(rgba(0, 122, 255, 0.08), rgba(10, 132, 255, 0.16));
 
   /* semantics */
   --success: light-dark(#146644, #70dfaf);
@@ -84,14 +85,41 @@
   --port: light-dark(#6f7d90, #7c8493);
   --focus: var(--key);
 
-  /* card tone colours (header tile + accent) */
-  --tone-scene: #0071e3;
-  --tone-board: #4a4fa8;
-  --tone-character: #8140b5;
-  --tone-location: #107461;
-  --tone-asset: #0b7fa8;
-  --tone-console: #7353be;
+  /* what a thing is — Apple's system palette, one colour one meaning:
+     picture = places and what the camera sees · people = characters and words on screen ·
+     sound = sound and music · ai = the console and the ✧ buttons, nowhere else ·
+     neutral = transitions, scene / storyboard cards, time and setting capsules.
+     -ink is the same colour darkened (lightened in dark mode) until it reads as text on its 12 % tint;
+     src/ui/lib/ink.ts computes the same for block type colours, which are data. */
+  --kind-picture: light-dark(#30b0c7, #40c8e0);
+  --kind-people: light-dark(#ff2d55, #ff375f);
+  --kind-sound: light-dark(#ff9500, #ff9f0a);
+  --kind-ai: light-dark(#af52de, #bf5af2);
+  --kind-neutral: #8e8e93;
+  --kind-picture-ink: light-dark(#217887, #40c8e0);
+  --kind-people-ink: light-dark(#c72342, #ff3f65);
+  --kind-sound-ink: light-dark(#9e5c00, #ff9f0a);
+  --kind-ai-ink: light-dark(#9345ba, #c261f3);
+  --kind-neutral-ink: light-dark(#6c6c70, #8e8e93);
+
+  /* a block rests on plain paper; the whole row washes this much when hovered or focused */
+  --hover-block: light-dark(rgba(0, 0, 0, 0.03), rgba(245, 245, 247, 0.05));
+
+  /* card tone colours (header tile, reference wires): the kind colour of each card type */
+  --tone-scene: var(--kind-neutral);
+  --tone-scene-ink: var(--kind-neutral-ink);
+  --tone-board: var(--kind-neutral);
+  --tone-board-ink: var(--kind-neutral-ink);
+  --tone-character: var(--kind-people);
+  --tone-character-ink: var(--kind-people-ink);
+  --tone-location: var(--kind-picture);
+  --tone-location-ink: var(--kind-picture-ink);
+  --tone-asset: var(--kind-picture);
+  --tone-asset-ink: var(--kind-picture-ink);
+  --tone-console: var(--kind-ai);
+  --tone-console-ink: var(--kind-ai-ink);
   --tone-note: #975b03;
+  --tone-note-ink: #975b03;
 
   /* shadows */
   --shadow: 0 18px 40px -32px rgba(16, 24, 40, 0.3), 0 1px 2px rgba(16, 24, 40, 0.05);

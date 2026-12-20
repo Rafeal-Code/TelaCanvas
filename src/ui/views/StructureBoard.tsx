@@ -6,6 +6,7 @@ import type { FrameworkDef, Scene } from '../../core/types';
 import { Icon } from '../chrome/icons';
 import { Btn, Select } from '../chrome/fields';
 import { confirmDialog } from '../chrome/Modal';
+import { toneStyle } from '../lib/ink';
 import { fmtSeconds } from '../lib/format';
 import { S, addEpisode, blockTypes, commit, episode, sceneNo } from '../state/store';
 
@@ -168,7 +169,7 @@ export function StructureBoard() {
                         {shots.length === 0 && <span class="badge warn">未拆分镜</span>}
                         <span class="spacer" />
                         {cast.slice(0, 3).map((id) => (
-                          <span key={id} class="avatar" style={{ '--cue': 'var(--tone-character)', width: 20, height: 20, fontSize: 11 } as JSX.CSSProperties} title={project.characters[id]?.name}>
+                          <span key={id} class="avatar" style={toneStyle('character', { width: 20, height: 20, fontSize: 11 })} title={project.characters[id]?.name}>
                             {project.characters[id]?.name.slice(0, 1)}
                           </span>
                         ))}

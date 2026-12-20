@@ -64,7 +64,7 @@ export function BoardNode({ id, box }: { id: string; box: NodeBox }) {
             一键拆镜
           </Btn>
         )}
-        <Btn sm kind="ghost" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: sceneId ?? undefined })}>
+        <Btn sm kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: sceneId ?? undefined })}>
           AI 拆分镜
         </Btn>
       </div>

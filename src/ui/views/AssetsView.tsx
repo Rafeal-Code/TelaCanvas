@@ -255,7 +255,7 @@ export function AssetsView() {
                           <span class="row" style={{ minWidth: 0 }}>
                             <span class="ellipsis">{a.label || a.name}</span>
                             <span class="spacer" />
-                            <span class="badge info">{ASSET_KIND_LABEL[a.kind]}</span>
+                            <span class="badge picture">{ASSET_KIND_LABEL[a.kind]}</span>
                           </span>
                           {a.tags.length > 0 && (
                             <span class="row wrap" style={{ gap: 4 }}>

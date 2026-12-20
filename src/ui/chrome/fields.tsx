@@ -10,6 +10,7 @@ export function IconBtn({
   title,
   onClick,
   active,
+  ai,
   danger,
   small,
   disabled,
@@ -19,6 +20,8 @@ export function IconBtn({
   title?: string;
   onClick?: (e: MouseEvent) => void;
   active?: boolean;
+  /** an AI action: purple, like every ✧ button */
+  ai?: boolean;
   danger?: boolean;
   small?: boolean;
   disabled?: boolean;
@@ -27,7 +30,7 @@ export function IconBtn({
   return (
     <button
       type="button"
-      class={`icon-btn${small ? ' icon-btn-sm' : ''}${active ? ' is-active' : ''}${danger ? ' danger' : ''}`}
+      class={`icon-btn${small ? ' icon-btn-sm' : ''}${active ? ' is-active' : ''}${ai ? ' is-ai' : ''}${danger ? ' danger' : ''}`}
       title={title}
       aria-label={title}
       disabled={disabled}
@@ -38,7 +41,7 @@ export function IconBtn({
   );
 }
 
-type BtnKind = 'primary' | 'soft' | 'ghost' | 'outline' | 'danger';
+type BtnKind = 'primary' | 'ai' | 'soft' | 'ghost' | 'outline' | 'danger';
 
 interface BtnProps {
   kind?: BtnKind;

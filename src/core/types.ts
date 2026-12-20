@@ -31,7 +31,7 @@ export interface BlockTypeDef {
   id: string;
   label: string;
   kind: BlockKind;
-  /** any CSS color; the tint used for the block tag and left bar */
+  /** any CSS color; the tint of the block's type capsule (ink.ts derives the text colour from it) */
   color: string;
   builtIn: boolean;
   /** one-line hint shown in the type picker */

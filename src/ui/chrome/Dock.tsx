@@ -78,7 +78,7 @@ export function Dock() {
                   <span class="dock-label">导入剧本</span>
                   <span class="dock-label dock-label-sm">导入</span>
                 </button>
-                <button class="dock-btn" title="让 AI 规划结构、写出整集" onClick={() => openConsoleModal({ skill: view === 'script' ? 'architect' : 'short_drama' })}>
+                <button class="dock-btn is-ai" title="让 AI 规划结构、写出整集" onClick={() => openConsoleModal({ skill: view === 'script' ? 'architect' : 'short_drama' })}>
                   <Icon name="sparkle" size={16} />
                   <span class="dock-label">AI 写整集</span>
                   <span class="dock-label dock-label-sm">AI 写</span>
@@ -86,14 +86,14 @@ export function Dock() {
               </>
             )}
             {view === 'bible' && (
-              <button class="dock-btn" title="AI 从剧本提取人物与地点" onClick={() => openConsoleModal({ skill: 'bible' })}>
+              <button class="dock-btn is-ai" title="AI 从剧本提取人物与地点" onClick={() => openConsoleModal({ skill: 'bible' })}>
                 <Icon name="sparkle" size={16} />
                 <span class="dock-label">AI 提取设定</span>
                 <span class="dock-label dock-label-sm">AI 提取</span>
               </button>
             )}
             {view === 'board' && (
-              <button class="dock-btn" title="让 AI 给还没拆的场次拆分镜" onClick={() => openConsoleModal({ skill: 'breakdown' })}>
+              <button class="dock-btn is-ai" title="让 AI 给还没拆的场次拆分镜" onClick={() => openConsoleModal({ skill: 'breakdown' })}>
                 <Icon name="sparkle" size={16} />
                 <span class="dock-label">AI 拆分镜</span>
                 <span class="dock-label dock-label-sm">AI 拆镜</span>

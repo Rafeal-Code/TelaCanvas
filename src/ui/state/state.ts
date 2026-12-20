@@ -2,7 +2,7 @@
 // (episode, totals, settings, hasAi) and the view registry + small lookup helpers. Leaf module —
 // every other state module and the store facade import it, so it must not import any of them.
 import { computed, signal } from '@preact/signals';
-import { defaultCustom } from '../../core/defaults';
+import { defaultCustom, withCurrentBlockColors } from '../../core/defaults';
 import { episodeTotals } from '../../core/selectors';
 import type { BlockTypeDef, Custom, Project } from '../../core/types';
 import type { IconName } from '../chrome/icons';
@@ -101,7 +101,7 @@ export function withDefaults(custom: Custom | undefined): Custom {
   const merge = <T extends { id: string }>(def: T[], got: T[] | undefined): T[] => [...(got ?? def), ...def.filter((x) => !got?.some((g) => g.id === x.id))];
   return {
     ...custom,
-    blockTypes: merge(d.blockTypes, custom.blockTypes),
+    blockTypes: merge(d.blockTypes, withCurrentBlockColors(custom.blockTypes)),
     columns: merge(d.columns, custom.columns),
     presets: merge(d.presets, custom.presets),
     vocab: { ...d.vocab, ...(custom.vocab ?? {}) },
