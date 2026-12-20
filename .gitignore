@@ -1,0 +1,13 @@
+# generated / machine-local, rebuilt by npm run build / build.mjs
+node_modules/
+dist/
+.test-out/
+.video_agent/
+
+# dev artifacts (screenshots, logs)
+dev/shots/
+*.log
+
+# os noise
+Thumbs.db
+.DS_Store

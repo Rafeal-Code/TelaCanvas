@@ -1,0 +1,68 @@
+// The commit orchestration on top of the pipeline: commit / commitQuiet (local-first apply + enqueue),
+// the layout auto-save wrapper, undo / redo (whole-project replace batches) and whenSaved, the barrier
+// every "replace the whole project" call waits behind.
+import { applyOps } from '../../core/ops';
+import { errorMessage, toast } from '../chrome/Toast';
+import { backTarget, forwardTarget, remember, stepBack, stepForward } from './history';
+import { flushLive } from './live';
+import { bumpSeq, enqueue, isBusy } from './pipeline';
+import { S, blockTypes } from './state';
+
+/** Apply operations locally at once and persist them. Returns the human-readable change list. */
+export function commit(ops: unknown[], opts: { history?: boolean } = {}): string[] | null {
+  // anything typed but not sent yet goes out first, in order, before this change
+  flushLive();
+  const current = S.project.value;
+  if (!current) return null;
+  let result;
+  try {
+    result = applyOps(current, ops, { blockTypes: blockTypes(), presets: S.custom.value.presets });
+  } catch (e) {
+    toast(errorMessage(e), 'err');
+    return null;
+  }
+  if (opts.history !== false) remember(current);
+  S.project.value = result.project;
+  enqueue({ ops, seq: bumpSeq() });
+  return result.changes;
+}
+
+export function commitQuiet(ops: unknown[]) {
+  return commit(ops, { history: false });
+}
+
+export function setLayout(episodeId: string, nodes: Record<string, unknown>, viewport?: { x: number; y: number; zoom: number }) {
+  return commitQuiet([{ op: 'set_layout', episodeId, ...(nodes && Object.keys(nodes).length ? { nodes } : {}), ...(viewport ? { viewport } : {}) }]);
+}
+
+export function undo() {
+  flushLive();
+  if (!S.project.value) return;
+  const target = backTarget();
+  if (!target) return;
+  stepBack();
+  S.project.value = target;
+  enqueue({ ops: [], replace: target, seq: bumpSeq() });
+}
+
+export function redo() {
+  flushLive();
+  const target = forwardTarget();
+  if (!target) return;
+  stepForward();
+  S.project.value = target;
+  enqueue({ ops: [], replace: target, seq: bumpSeq() });
+}
+
+/** Resolves once every pending edit has been written: the typing burst is flushed and the queue is drained. */
+export function whenSaved(): Promise<void> {
+  flushLive();
+  if (!isBusy()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const tick = () => {
+      if (isBusy()) setTimeout(tick, 25);
+      else resolve();
+    };
+    setTimeout(tick, 0);
+  });
+}

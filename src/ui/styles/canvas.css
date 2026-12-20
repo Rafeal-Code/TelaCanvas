@@ -1,0 +1,195 @@
+/* Infinite canvas: dotted background, transformed world layer, wires, marquee, guide. */
+
+.canvas {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  cursor: grab;
+  background-color: var(--canvas);
+  background-image: radial-gradient(var(--dot) 0.9px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: 12px 12px;
+  touch-action: none;
+  user-select: none;
+  outline: none;
+}
+
+.canvas.is-panning,
+.canvas.is-dragging {
+  cursor: grabbing;
+}
+
+.world {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 0;
+  height: 0;
+  transform-origin: 0 0;
+  will-change: transform;
+}
+
+.wires {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1px;
+  height: 1px;
+  overflow: visible;
+  pointer-events: none;
+  z-index: var(--z-wires);
+}
+
+.wire {
+  fill: none;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.wire.is-order {
+  stroke: var(--key);
+  stroke-width: 2;
+  opacity: 0.5;
+}
+
+.wire.is-ref {
+  stroke-width: 2;
+  stroke-dasharray: 5 6;
+  opacity: 0.72;
+}
+
+.wire.is-child {
+  stroke: var(--tone-board);
+  stroke-width: 1.6;
+  stroke-dasharray: 2 6;
+  opacity: 0.6;
+}
+
+.wire.is-temp {
+  stroke: var(--key);
+  stroke-width: 2.2;
+  stroke-dasharray: 7 6;
+  opacity: 0.95;
+}
+
+.marquee {
+  position: absolute;
+  z-index: 5;
+  border: 1px solid var(--key);
+  background: var(--accent-soft);
+  border-radius: var(--radius-md);
+  pointer-events: none;
+}
+
+.canvas-hint {
+  position: absolute;
+  left: var(--space-4);
+  bottom: calc(var(--dock-h) + var(--space-6));
+  z-index: 6;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100% - var(--space-8));
+  padding: 5px 6px 5px 14px;
+  border-radius: var(--radius-full);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  box-shadow: var(--shadow);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.canvas-hint .btn {
+  flex: none;
+}
+
+/* narrow panels: wrap instead of running under the compact zoom pill (see chrome.css) */
+@media (max-width: 760px) {
+  .canvas-hint {
+    max-width: calc(100% - 176px);
+    white-space: normal;
+  }
+}
+
+.canvas-guide {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -54%);
+  z-index: 6;
+  width: min(440px, calc(100% - var(--space-8)));
+  padding: var(--space-6);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow), var(--surface-inset);
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+  user-select: text;
+}
+
+.canvas-guide h2 {
+  font-size: var(--text-xl);
+}
+
+.canvas-guide p {
+  font-weight: 400;
+  color: var(--muted);
+  font-size: var(--text-sm);
+}
+
+.canvas-guide .row {
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.canvas-guide .steps {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+  width: 100%;
+  margin-top: var(--space-2);
+  text-align: left;
+}
+
+.canvas-guide .steps div {
+  padding: var(--space-3);
+  border-radius: var(--radius-lg);
+  background: var(--sheet-2);
+  border: 1px solid var(--line);
+  font-size: var(--text-xs);
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.canvas-guide .steps b {
+  display: block;
+  color: var(--key-text);
+  font-size: var(--text-sm);
+  margin-bottom: 2px;
+}
+
+@media (max-width: 520px) {
+  .canvas-guide .steps {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* keyboard focus ring for blocks / rows reached through "jump to" */
+.flash {
+  animation: flash 1.4s var(--ease-standard);
+}
+
+@keyframes flash {
+  0%,
+  35% {
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--key) 45%, transparent);
+  }
+  100% {
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
