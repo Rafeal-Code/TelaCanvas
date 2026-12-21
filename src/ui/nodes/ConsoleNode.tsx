@@ -6,9 +6,10 @@ import type { SkillDef, SkillScope } from '../../core/skills';
 import { applyOps } from '../../core/ops';
 import { AutoGrow, Btn, Select, Spinner } from '../chrome/fields';
 import { pushModal } from '../chrome/Modal';
-import { errorMessage } from '../chrome/Toast';
+import { errorMessage, toast } from '../chrome/Toast';
 import { NodeFrame } from '../canvas/CanvasView';
 import { Lite } from '../components/Lite';
+import { aiMode, setAiMode } from '../state/aiMode';
 import { S, applyDraft, blockTypes, episode, hasAi, runSkill } from '../state/store';
 import type { AiResult } from '../lib/types';
 
@@ -39,9 +40,20 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
   const [instruction, setInstruction] = useState(initialInstruction);
   const [result, setResult] = useState<AiResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [nativeText, setNativeText] = useState('');
   const skill: SkillDef = SKILLS.find((s) => s.id === skillId) ?? SKILLS[0];
   const busy = S.aiBusy.value;
   const ready = hasAi.value;
+  const mode = aiMode.value;
+  const epIndex = project.episodes.indexOf(ep) + 1;
+  const targetScene = target ? project.scenes[target] : undefined;
+  const targetSceneNo = target ? ep.scenes.indexOf(target) + 1 : 0;
+  const switchMode = (next: 'native' | 'custom') => {
+    setAiMode(next);
+    setResult(null);
+    setError(null);
+    setNativeText('');
+  };
 
   const changes = useMemo(() => {
     if (!result?.ops?.length) return null;
@@ -69,8 +81,59 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
     }
   };
 
+  const buildNativePrompt = (): string => {
+    const scopeText =
+      skill.scope === 'project'
+        ? `整部《${project.title}》`
+        : skill.scope === 'scene'
+          ? `第 ${epIndex} 集「${ep.title}」· 第 ${targetSceneNo} 场${targetScene?.title ? `「${targetScene.title}」` : ''}`
+          : `第 ${epIndex} 集「${ep.title}」`;
+    const ask = instruction.trim() || '按该技能的默认流程处理';
+    return [
+      `请用 storydesk 技能：${skill.label}（${skill.id}）。`,
+      `目标：${scopeText}。`,
+      `要求：${ask}。`,
+      '先读最新内容，先给我草稿或修改提案，等我确认后再写回工程，不要整份覆盖。',
+    ].join('\n');
+  };
+
+  const copyNative = () => {
+    const text = buildNativePrompt();
+    setNativeText(text);
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(text)
+        .then(() => toast('已复制指令，粘贴到右下角对话发送'))
+        .catch(() => toast('已生成指令，请手动复制下面的文字'));
+    } else {
+      toast('已生成指令，请手动复制下面的文字');
+    }
+  };
+
   return (
     <div class="console">
+      <div class="console-mode" role="radiogroup" aria-label="AI 方式">
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === 'native'}
+          class={`console-mode-opt${mode === 'native' ? ' is-on' : ''}`}
+          data-ai-mode="native"
+          onClick={() => switchMode('native')}
+        >
+          ZCode 对话（默认 · 不用 Key）
+        </button>
+        <button
+          type="button"
+          role="radio"
+          aria-checked={mode === 'custom'}
+          class={`console-mode-opt${mode === 'custom' ? ' is-on' : ''}`}
+          data-ai-mode="custom"
+          onClick={() => switchMode('custom')}
+        >
+          使用自配 API
+        </button>
+      </div>
       <div class="console-scope">
         <Select
           class="console-skill"
@@ -93,13 +156,24 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
         )}
       </div>
       <div class="small muted">{skill.description}</div>
-      <div class="console-self-api">
-        <span class="console-badge">使用自配 API</span>
-        <span class="small muted">这里走你在「设置 → AI 服务」配的接口（需要 Key）；日常改这一镜请直接用右下角 ZCode 对话，不需要 Key。</span>
-      </div>
+      {mode === 'native' ? (
+        <div class="console-self-api">
+          <span class="console-badge">ZCode 对话</span>
+          <span class="small muted">不用填 Key：点下面的按钮会生成一段指令，复制后粘贴到右下角 ZCode 对话发送，由 ZCode 直接完成，结果回到这里预览。</span>
+        </div>
+      ) : (
+        <div class="console-self-api">
+          <span class="console-badge">使用自配 API</span>
+          <span class="small muted">走你在「设置 → AI 服务」配的接口（需要 Key）；没有 Key 可在上方切回「ZCode 对话」，或去设置里配置接口。</span>
+        </div>
+      )}
       <AutoGrow value={instruction} minHeight={84} placeholder={PLACEHOLDER[skill.id] ?? '写下你的要求…'} onInput={(v) => setInstruction(v)} />
       <div class="row wrap">
-        {ready ? (
+        {mode === 'native' ? (
+          <Btn kind="primary" icon="copy" data-console-copy disabled={skill.scope === 'scene' && !target} onClick={copyNative}>
+            复制指令，去右下角发送
+          </Btn>
+        ) : ready ? (
           <Btn kind="primary" icon="sparkle" disabled={busy || (skill.scope === 'scene' && !target)} onClick={() => void run()}>
             {busy ? <Spinner size={14} /> : null}
             {busy ? 'AI 正在写…' : skill.output === 'report' ? '生成报告' : '生成草稿'}
@@ -110,6 +184,12 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
           </Btn>
         )}
       </div>
+      {mode === 'native' && nativeText && (
+        <div class="console-out console-instruction" data-console-instruction>
+          <h4>发给右下角对话的指令</h4>
+          <div class="console-instruction-text">{nativeText}</div>
+        </div>
+      )}
       {error && <div class="callout danger">{error}</div>}
       {result && !error && (
         <>
@@ -170,7 +250,7 @@ export function openConsoleModal(opts: { skill?: string; sceneId?: string; instr
   pushModal({
     title: (
       <span class="row">
-        创作台 <span class="muted small" style="fontWeight: 400">使用自配 API · AI 草稿先预览，再应用</span>
+        创作台 <span class="muted small" style="fontWeight: 400">ZCode 对话 / 使用自配 API 可切换 · 草稿先预览，再应用</span>
       </span>
     ),
     size: 'lg',

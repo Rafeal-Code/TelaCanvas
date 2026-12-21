@@ -1187,6 +1187,47 @@ textarea.cell {
   align-items: center;
 }
 
+/* 创作台 AI 方式：默认 ZCode 对话（不用 Key），可随时切到使用自配 API */
+.console-mode {
+  display: inline-flex;
+  align-self: flex-start;
+  flex-wrap: wrap;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+}
+
+.console-mode-opt {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-aux);
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.console-mode-opt.is-on {
+  background: var(--selected);
+  color: var(--key-text);
+}
+
+.console-mode-opt:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.console-instruction-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
 /* run_skill / 创作台 are the opt-in 「使用自配 API」 path; the default ZCode chat needs no key */
 .console-self-api {
   display: flex;

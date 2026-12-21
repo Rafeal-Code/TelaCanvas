@@ -14,19 +14,21 @@
 | `E:\small model\plugins\storydesk\src\ui\state\store.ts` / `queue.ts` | `start()` 启动 `startProposalSync()`；`onExternalChange` 同时 `syncNow()` + `pollProposalNow()`（surface 工具结果 nudge 即时出卡）。`adoptServerWrite(project)`：采纳服务端已提交的「写回分镜」结果时 `remember(current)` 保留一步撤销，更新 `S.project`/`serverRevision`，所以 `Ctrl+Z` 能撤销写回。 |
 | `E:\small model\plugins\storydesk\src\ui\components\ShotPanel.tsx` | 面板顶部新增提案卡（`.proposal-card`，紫色仅用于提案）：标题 `ZCode 提案` + 范围 chip、`summary`、逐项 `字段 旧值 → 新值`、`本次将送出`（首帧缩略图+名称/没有首帧、时长/画幅+超上限提示、最终提示词+来源「手写提示词 / 按模板组合」）、分段选择「仅本次（默认）/ 写回分镜」、说明（仅本次不改原分镜 / 写回可撤销，均注明不启动生成）、主按钮「用作本次输入」或「写回分镜」+「忽略」。接受「仅本次」后显示蓝色边框的草稿卡（`本次输入已采用提案 · 仅本次`、旧→新、本次将送出、`取消本次修改`），原分镜字段不变。新提案自动重置范围回「仅本次」。mock 模式（`?mock=1`）操作区多一个「模拟收到提案（预览）」按钮便于网页试玩。 |
 | `E:\small model\plugins\storydesk\src\ui\dev\mock.ts` | 仅 mock 实现 `proposal.mockCreate/poll/accept/dismiss/clearDraft`（同样校验目标与旧值、`only once` 不改镜头、`write` 走 `applyOps` + revision+1），镜像 `globalThis.__storydeskMockProposals`（pending/drafts/dismissed/acceptedOnce/acceptedWrite/lastProposalId/lastAcceptedScope）供 e2e 检查；切工程/载入示例清空。 |
-| `E:\small model\plugins\storydesk\src\ui\styles\nodes.css` | 新增提案卡样式（紫边/淡紫底、草稿卡蓝边、旧值删除线、新值加粗、范围分段按钮、提示词滚动区、首帧缩略图、焦点环），沿用 tokens.css 间距/字号/圆角。 |
-| `E:\small model\plugins\storydesk\src\ui\views\settings\ai.tsx` | 区块标题改「AI 服务（使用自配 API）」，说明默认由 ZCode 对话出提案不需要在这里填 Key，这里的接口只供「创作台」和 `run_skill`（使用自配 API）。 |
-| `E:\small model\plugins\storydesk\src\ui\nodes\ConsoleNode.tsx` | 创作台顶部加「使用自配 API」徽标与说明（走设置里配的接口需要 Key；日常改这一镜用右下角对话不需要 Key）；弹窗标题加「使用自配 API」。 |
+| `E:\small model\plugins\storydesk\src\ui\styles\nodes.css` | 新增提案卡样式（紫边/淡紫底、草稿卡蓝边、旧值删除线、新值加粗、范围分段按钮、提示词滚动区、首帧缩略图、焦点环）与创作台方式分段样式（`.console-mode` / `.console-instruction-text`），沿用 tokens.css 间距/字号/圆角。 |
+| `E:\small model\plugins\storydesk\src\ui\views\settings\ai.tsx` | 区块标题改「AI 服务（使用自配 API）」，说明默认由 ZCode 对话出提案不需要在这里填 Key，创作台顶部可随时切换「ZCode 对话（默认）」和「使用自配 API」，这里的接口用于自配模式和 `run_skill`。 |
+| `E:\small model\plugins\storydesk\src\ui\state\aiMode.ts`（新） | 创作台 AI 方式本机偏好 `localStorage['storydesk:ai-mode:v1']`：`native`（ZCode 对话，默认，不用 Key）/ `custom`（使用自配 API）；不进 project.json。 |
+| `E:\small model\plugins\storydesk\src\ui\nodes\ConsoleNode.tsx` | 创作台顶部加可切换分段「ZCode 对话（默认 · 不用 Key） / 使用自配 API」；原生模式：徽标「ZCode 对话」+说明，主按钮「复制指令，去右下角发送」把「请用 storydesk 技能：… 目标：… 要求：… 先读最新内容，先给我草稿或修改提案，等我确认后再写回工程，不要整份覆盖」复制到剪贴板并在下方显示（不调任何 API/不调 run_skill）；自配模式：徽标「使用自配 API」+说明，保留原 `hasAi` / 生成草稿 / 去配置 AI 接口流程与预览/应用；切换时清空旧结果与指令。弹窗标题改为「ZCode 对话 / 使用自配 API 可切换 · 草稿先预览，再应用」。 |
 | `E:\small model\plugins\storydesk\src\server\proposal.test.ts`（新） | 12 项服务端单测：提案结构/旧→新/预览/不改工程与 revision/零任务；默认取选中镜与无选中/歧义/viewId/shotId/同镜新提案替换；字段校验（未知字段/status/id、duration、文字类型、首尾帧不存在或非图片、refs 非法/数组、无变化、duration 夹取）；`baseRevision` 不符 `stale`；手改同字段 poll 失效 + 直接 accept `stale` 且不改工程，无关字段改动仍有效并标 `changedSinceProposed`；仅本次草稿（字节不变、按视图隔离、另一视图无草稿、`get_selected_shot` 提示、`clearDraft`）；写回分镜（只改目标字段、revision+1、落盘、提案消费、零任务）；切镜后旧提案不能套新目标且不消费原提案；删镜失效 + 切工程清空且切回不恢复；预览（首帧摘要 available/label、手写 prompt 覆盖模板、模板组合、超上限标记、清空首帧、refs 文本）；TTL 过期（提案/草稿）与忽略；两个独立 app 不共享提案/草稿。 |
 | `E:\small model\plugins\storydesk\dev\e2e-proposal.mjs`（新） | 23 项真机式联调：真 `dist/server.mjs` MCP stdio + 临时 HTTP 侧服务 + Edge 整页面板；确认全新配置无任何 Key、`propose_shot_change` / `run_skill` 工具描述；选 2-1 → 提案（固定→缓慢推近，默认仅本次、不改工程、任务 0、文本提醒勿直接 edit_storyboard/run_skill）→ 面板卡片字段/首帧/时长画幅/最终提示词/默认范围 → 忽略（无改动）→ 仅本次（草稿卡、原镜仍固定、字节不变、`get_selected_shot` acceptedDraft）→ 取消本次修改 → 写回分镜（只改字段、revision+1、面板更新）→ Ctrl+Z 撤销回固定 → 表格手改同一字段（提案卡消失并 toast 失效，旧提案无法再接受，手改值未被覆盖）→ 切到 1-1（新目标无卡片，旧提案带错目标被 `stale` 拒绝且工程字节不变，原目标提案仍等待）→ 切工程清空且切回不复活 → 控制台干净。 |
 | `E:\small model\plugins\storydesk\dev\e2e-shots.mjs` | 新增 4 项（共 25 项）：mock 预览「模拟收到提案」出卡（旧值→新值、默认仅本次、本次将送出/最终提示词）、忽略不改镜头、仅本次保留草稿不改原镜、写回分镜就地更新字段。 |
+| `E:\small model\plugins\storydesk\dev\e2e-behavior.mjs` | 新增 3 项（共 28 项）：创作台默认「ZCode 对话」模式（segmented on、按钮「复制指令，去右下角发送」、无「生成草稿」、徽标 ZCode 对话）；点按钮生成指令（含技能 id/目标要求、要求先给草稿）；切到「使用自配 API」后恢复徽标与「生成草稿」原流程（假的 OpenAI 兼容端点回归）。 |
 | `E:\small model\plugins\storydesk\docs\ROUND-04-PROPOSAL.md`（新） | 本记录。 |
 
 ## 2. 构建与入口
 
 - 按 2026-12-21 约定：本轮**不升版本、不装插件、不重启 ZCode**；插件版本仍为 `0.1.6`（用户 ZCode 里装的仍是 round 01 状态的 0.1.6）。
 - 只执行 `npm run build`（`node build.mjs --no-bump --no-stage`），产物：
-  - `E:\small model\plugins\storydesk\dist\ui\panel.html`（3,676,204 字节）
+  - `E:\small model\plugins\storydesk\dist\ui\panel.html`（3,680,176 字节）
   - `E:\small model\plugins\storydesk\dist\server.mjs`（1,660,926 字节）
 - 浏览器预览（已启动、每次请求读最新 `panel.html`）：`http://127.0.0.1:17898/?mock=1`，点任一镜头行 → 面板操作区点「模拟收到提案（预览）」即可试完整提案卡。
 - 真 MCP 工具/提案流程由 `dev/e2e-proposal.mjs` 对着真实 `dist/server.mjs` + 真实整页面板验证（不是 mock）；**真实 ZCode 宿主对话与右侧面板里的实际点击未验证**（要等把这份 0.1.6 构建更新进插件并重启 ZCode）。
@@ -36,6 +38,7 @@
 1. 打开 `http://127.0.0.1:17898/?mock=1`，点 1-2 行 → 右侧「当前镜头 1-2」面板里点「模拟收到提案（预览）」→ 出现紫色「ZCode 提案」卡：`运镜 跟拍 → 缓慢推近`，下方「本次将送出」有首帧缩略图与名称、`5 秒 · 16:9`、最终提示词；默认选中「仅本次」，按钮是「用作本次输入」+「忽略」。
 2. 点「忽略」→ 卡片消失，镜头信息仍是「中景 · 平拍 · 跟拍」；再点模拟提案 → 直接点「用作本次输入」→ 卡片变蓝色「本次输入已采用提案 · 仅本次」，镜头信息仍是 跟拍；点「取消本次修改」→ 草稿消失。
 3. 再点模拟提案 → 切到「写回分镜」→ 按钮变「写回分镜」→ 点它 → 卡片消失，镜头信息变「中景 · 平拍 · 缓慢推近」（可 Ctrl+Z 撤销）；或切到表格手改「运镜」→ 提案卡自动消失并提示失效。真实 ZCode 对话验收（需先更新插件并重启 ZCode）：选 2-1 对右下角说「改成慢推，再出一版」→ 不填任何 API Key 也应出提案卡，原镜不变，再选仅本次/写回分镜。
+4. 创作台切换：底部切到「剧本页」→「AI 写整集」→ 顶部默认「ZCode 对话（默认 · 不用 Key）」，填一句要求点「复制指令，去右下角发送」→ 下方出现可直接粘贴的指令；切到「使用自配 API」→ 变回「生成草稿」/「去配置 AI 接口」原流程。两种方式随时可切。
 
 ## 4. 正常与失败表现
 
@@ -49,15 +52,16 @@
 - `round-04-proposal-1600.png`（真 MCP + 真 HTTP 面板：2-1「固定 → 缓慢推近」提案卡，含首帧/时长画幅/最终提示词与默认「仅本次」）
 - `round-04-draft-1600.png`（真面板：接受「仅本次」后的蓝色草稿卡，原镜仍为「固定」）
 - `round-04-mock-proposal-1600.png`（`?mock=1` 预览：1-2 带示例首帧缩略图的提案卡）
+- `round-04-console-native-1600.png` / `round-04-console-native-copied-1600.png` / `round-04-console-custom-1600.png`（创作台：默认 ZCode 对话、点击后生成指令、切到使用自配 API）
 
 | 命令 / 场景 | 结果 |
 |---|---|
 | `npm run check` | 通过（0 错误） |
 | `npm test` | 139 / 139 通过（新增 `proposal.test.ts` 12 项） |
-| `npm run build` | 0.1.6 构建成功（`dist/ui/panel.html` 3,676,204 B、`dist/server.mjs` 1,660,926 B） |
+| `npm run build` | 0.1.6 构建成功（`dist/ui/panel.html` 3,680,176 B、`dist/server.mjs` 1,660,926 B） |
 | `node dev/e2e-proposal.mjs`（新增） | 23 / 23 通过（全新无 Key；MCP 提议 → 面板卡片 → 忽略 / 仅本次 / 取消草稿 / 写回分镜 / Ctrl+Z / 表格手改同字段失效 / 切镜隔离与错目标拒绝 / 切工程清空 / 控制台干净） |
 | `node dev/e2e-shots.mjs` | 25 / 25 通过（新增 mock 模拟提案 4 项） |
-| `node dev/e2e-behavior.mjs`（配 `node dev/fake-ai.mjs 17896`，跑完已停） | 25 / 25 通过（原自配 API / 假端点回归） |
+| `node dev/e2e-behavior.mjs`（配 `node dev/fake-ai.mjs 17896`，跑完已停） | 28 / 28 通过（新增创作台 ZCode 对话默认/复制指令/切自配 API 3 项；原假端点回归） |
 | `node dev/e2e-selection.mjs` | 22 / 22 通过 |
 | `node dev/e2e-layout.mjs` | 44 / 44 通过 |
 | `node dev/e2e-tidy.mjs` | 16 / 16 通过 |
