@@ -121,10 +121,11 @@ check(
   connected.facts,
 );
 check(
-  '环境齐全: exactly one highlighted next step + 先写剧本 + simulated tag + five preview states',
+  '环境齐全: exactly one highlighted next step + 查看模型方案 + simulated tag + five preview states',
   connected.nextCount === 1 &&
-    /环境已就绪/.test(connected.nextTitle) &&
-    connected.nextAction === '先写剧本' &&
+    /环境齐全/.test(connected.summary) &&
+    /查看模型方案/.test(connected.nextTitle) &&
+    connected.nextAction === '查看模型方案' &&
     connected.simStates.join(',') === 'connected,installed-not-running,not-found,port-conflict,incompatible' &&
     /模拟状态/.test(connected.text),
   { nextCount: connected.nextCount, nextTitle: connected.nextTitle, nextAction: connected.nextAction, simStates: connected.simStates },

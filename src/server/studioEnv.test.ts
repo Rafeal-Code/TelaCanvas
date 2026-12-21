@@ -113,7 +113,14 @@ test('studioEnv: connected Studio reads versions/hardware/ffmpeg/model dir witho
       assert.equal(report.facts.ffmpegOk, true);
       assert.equal(report.facts.modelDir, '/tmp/tela-models');
       assert.equal(report.facts.diskFreeGb, 48);
-      assert.equal(report.nextStep.action, 'write-script');
+      assert.equal(report.nextStep.action, 'model-plan');
+      assert.equal(report.nextStep.actionLabel, '查看模型方案');
+      assert.ok(report.models, 'connected report carries the sanitized model snapshot');
+      assert.equal(report.models?.catalogAvailable, false);
+      assert.equal(report.models?.devices[0].gpuCc, 89);
+      assert.equal(report.models?.activeDevice, 0);
+      assert.equal(report.models?.modelsDir, '/tmp/tela-models');
+      assert.equal(report.models?.diskFreeGb, 48);
       assert.equal(report.checkedAt, '2026-12-21T10:00:00.000Z');
       assert.ok(report.log.some((l) => l.includes('GET') && l.includes('/api/status')));
       assert.ok(report.log.some((l) => l.includes('version=0.5.0')));
@@ -353,7 +360,140 @@ test('studioEnv: version range and report copy helpers', () => {
     },
   });
   assert.equal(report.ready, true);
-  assert.equal(report.nextStep.action, 'write-script');
+  assert.equal(report.nextStep.action, 'model-plan');
+  assert.equal(report.nextStep.actionLabel, '查看模型方案');
+  assert.equal(report.models, null);
+});
+
+test('studioEnv: model snapshot is whitelisted — catalog, GPUs, extra dirs and reasons only, never secrets or raw paths', async () => {
+  const full = {
+    ...studioStatus(),
+    config: {
+      models_dir: 'D:\\Tela\\models',
+      extra_models_dirs: ['E:\\Tela\\models-extra'],
+      model_download_source: 'modelscope',
+      llm_api_key: 'sk-secret-must-not-leak',
+      mcp_lan_token: 'lan-secret-must-not-leak',
+    },
+    env: {
+      ...studioStatus().env,
+      active_gpu_device: 1,
+      gpus: [
+        { index: 0, name: 'NVIDIA GeForce RTX 4070', driver_version: '566.36', vram_total_gb: 12, vram_free_gb: 10.4, gpu_cc: 89 },
+        { index: 1, name: 'NVIDIA GeForce RTX 5090', driver_version: '572.10', vram_total_gb: 32, vram_free_gb: 30.2, gpu_cc: 120 },
+      ],
+    },
+    models: {
+      catalog: [
+        {
+          id: 'qwen3vl_int4',
+          name: 'Qwen3-VL 32B 文本编码器 (INT4 W4A8 · 轻量首推)',
+          category: 'text_encoders',
+          filename: 'qwen3vl_32b_minimax_h3_int4.safetensors',
+          size_gb: 14.73,
+          group: 'core',
+          precision: 'int4',
+          installed: true,
+          abs_path: 'D:\\Tela\\models\\text_encoders\\qwen3vl_32b_minimax_h3_int4.safetensors',
+          hf_path: 'text_encoders/qwen3vl_32b_minimax_h3_int4.safetensors',
+        },
+        {
+          id: 'dit_fl2va_int4',
+          name: 'FL2VA 首帧视频主模型 (INT4)',
+          category: 'diffusion_models',
+          filename: 'minimax-h3-fl2va-int4.safetensors',
+          size_gb: 11.78,
+          group: 'dit_int4',
+          role: 'fl2va',
+          precision: 'int4',
+          installed: false,
+          has_download_cache: true,
+        },
+      ],
+      incompatible_dit: [
+        {
+          filename: 'bad-mixed-runtime.safetensors',
+          size_gb: 9.1,
+          role: 'fl2va',
+          precision: 'int8',
+          reason: '混合 runtime 量化底模：comfy_quant 布局与 Tela 不兼容',
+          abs_path: 'D:\\secret\\bad-mixed-runtime.safetensors',
+        },
+      ],
+      extra_roots_summary: [{ path: 'E:\\Tela\\models-extra', exists: true, installed_count: 1, checkpoint_count: 0 }],
+    },
+  };
+  await withHttp(
+    (_url, _method, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(full));
+    },
+    async (baseUrl) => {
+      const report = await probeStudioEnv({
+        baseUrl,
+        env: {},
+        homeDir: mkdtempSync(join(tmpdir(), 'storydesk-env-home-')),
+        runImpl: async () => {
+          throw new Error('local commands must not run when Studio already answered');
+        },
+        statfsImpl: () => ({ freeGb: 48, path: 'D:\\Tela\\models' }),
+      });
+      assert.equal(report.state, 'connected');
+      const snap = report.models!;
+      assert.ok(snap);
+      assert.equal(snap.available, true);
+      assert.equal(snap.catalogAvailable, true);
+      assert.equal(snap.catalog.length, 2);
+      assert.equal(snap.catalog[0].installed, true);
+      assert.equal(snap.catalog[1].installed, false);
+      assert.equal(snap.catalog[1].hasDownloadCache, true);
+      assert.equal(snap.catalog[1].role, 'fl2va');
+      assert.equal(snap.incompatible.length, 1);
+      assert.match(snap.incompatible[0].reason, /不兼容/);
+      assert.deepEqual(snap.extraDirs, [{ path: 'E:\\Tela\\models-extra', exists: true, installedCount: 1, checkpointCount: 0 }]);
+      assert.equal(snap.modelsDir, 'D:\\Tela\\models');
+      assert.equal(snap.diskFreeGb, 48);
+      assert.equal(snap.diskPath, 'D:\\Tela\\models');
+      assert.equal(snap.downloadSource, 'modelscope');
+      assert.equal(snap.devices.length, 2);
+      assert.equal(snap.activeDevice, 1);
+      assert.equal(snap.devices[0].gpuCc, 89);
+      assert.equal(snap.devices[0].recommendedPrecision, 'int4');
+      assert.equal(snap.devices[1].gpuCc, 120);
+      assert.equal(snap.devices[1].isBlackwell, true);
+      assert.equal(snap.devices[1].recommendedPrecision, 'nvfp4');
+      assert.equal(snap.devices[1].ccSupported, true);
+      const dumped = JSON.stringify(report);
+      for (const secret of ['sk-secret', 'lan-secret', 'llm_api_key', 'mcp_lan_token', 'abs_path', 'hf_path', 'D:\\\\secret']) {
+        assert.ok(!dumped.includes(secret), `report must not leak ${secret}`);
+      }
+      assert.ok(report.log.some((l) => l.includes('模型目录：共 2 项') && l.includes('不兼容 1 项')));
+    },
+  );
+});
+
+test('studioEnv: missing catalog list is reported as unavailable instead of guessing', async () => {
+  const noCatalog = { ...studioStatus(), models: {} };
+  await withHttp(
+    (_url, _method, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(noCatalog));
+    },
+    async (baseUrl) => {
+      const report = await probeStudioEnv({
+        baseUrl,
+        env: {},
+        homeDir: mkdtempSync(join(tmpdir(), 'storydesk-env-home-')),
+        runImpl: async () => null,
+        statfsImpl: () => null,
+      });
+      assert.equal(report.state, 'connected');
+      assert.ok(report.models);
+      assert.equal(report.models?.catalogAvailable, false);
+      assert.match(report.models?.reason ?? '', /没有模型目录清单/);
+      assert.ok(report.log.some((l) => l.includes('没有返回模型目录清单')));
+    },
+  );
 });
 
 test('config: studio block defaults, persists through normalizeConfig, patches independently of AI providers', () => {

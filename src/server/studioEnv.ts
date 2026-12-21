@@ -7,8 +7,16 @@ import { execFile } from 'node:child_process';
 import { existsSync, readFileSync, statSync, statfsSync } from 'node:fs';
 import { homedir, totalmem } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
-import { buildStudioEnvReport, isCompatibleStudioVersion, STUDIO_SUPPORTED } from '../core/studioEnv';
+import { buildStudioEnvReport, emptyEnvFacts, isCompatibleStudioVersion, STUDIO_SUPPORTED } from '../core/studioEnv';
 import type { StudioEnvFacts, StudioEnvReport } from '../core/studioEnv';
+import type {
+  ModelCatalogItem,
+  ModelExtraDir,
+  ModelGpuDevice,
+  ModelIncompatibleItem,
+  ModelPrecision,
+  StudioModelSnapshot,
+} from '../core/modelPlan';
 
 export const DEFAULT_STUDIO_URL = 'http://127.0.0.1:17860';
 const DEFAULT_TIMEOUT_MS = 8000;
@@ -179,6 +187,141 @@ function readConnectedFacts(status: Record<string, unknown>, modelDirCfg?: strin
   const modelDirFromStatus = str(cfg.models_dir) || null;
   facts.modelDir = modelDirFromStatus || modelDirCfg || null;
   return { ...facts, modelDirFromStatus };
+}
+
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+const precisionOf = (raw: unknown, fallback: ModelPrecision): ModelPrecision => (raw === 'nvfp4' || raw === 'int4' || raw === 'int8' ? raw : fallback);
+
+function parseGpuDevices(status: Record<string, unknown>, facts: StudioEnvFacts): ModelGpuDevice[] {
+  const env = obj(status.env);
+  const doctor = obj(env.doctor);
+  const rawGpus = arr(env.gpus);
+  const devices: ModelGpuDevice[] = [];
+  rawGpus.forEach((raw, index) => {
+    const g = obj(raw);
+    const name = str(g.name);
+    if (!name) return;
+    const cc = num(g.gpu_cc) ?? 0;
+    const isBlackwell = g.is_blackwell === true || cc >= 120;
+    const ccSupported = typeof g.cc_supported === 'boolean' ? g.cc_supported : cc > 0 ? cc >= 86 : true;
+    devices.push({
+      index,
+      name,
+      vramTotalGb: num(g.vram_total_gb),
+      vramFreeGb: num(g.vram_free_gb),
+      gpuCc: cc,
+      ccSupported,
+      isBlackwell,
+      recommendedPrecision: precisionOf(g.recommended_precision, isBlackwell ? 'nvfp4' : 'int4'),
+    });
+  });
+  if (devices.length > 0) return devices;
+  const name = str(doctor.gpu_name) || facts.gpu || '';
+  if (!name) return [];
+  const cc = num(doctor.gpu_cc) ?? 0;
+  const isBlackwell = doctor.is_blackwell === true || cc >= 120;
+  const ccSupported = typeof doctor.cc_supported === 'boolean' ? doctor.cc_supported : cc > 0 ? cc >= 86 : true;
+  return [
+    {
+      index: 0,
+      name,
+      vramTotalGb: num(doctor.vram_total_gb) ?? facts.vramTotalGb,
+      vramFreeGb: num(doctor.vram_free_gb) ?? facts.vramFreeGb,
+      gpuCc: cc,
+      ccSupported,
+      isBlackwell,
+      recommendedPrecision: precisionOf(doctor.recommended_precision, isBlackwell ? 'nvfp4' : 'int4'),
+    },
+  ];
+}
+
+function parseCatalogItem(raw: unknown): ModelCatalogItem | null {
+  const c = obj(raw);
+  const id = str(c.id);
+  const filename = str(c.filename);
+  const sizeGb = num(c.size_gb);
+  if (!id || !filename || sizeGb == null || sizeGb < 0) return null;
+  const out: ModelCatalogItem = {
+    id,
+    name: str(c.name) || id,
+    category: str(c.category) || 'other',
+    filename,
+    sizeGb,
+    installed: c.installed === true,
+  };
+  const group = str(c.group);
+  if (group) out.group = group;
+  const precision = str(c.precision);
+  if (precision) out.precision = precision;
+  const role = str(c.role);
+  if (role) out.role = role;
+  if (c.has_download_cache === true) out.hasDownloadCache = true;
+  if (c.from_fallback === true) out.fromExtraDir = true;
+  return out;
+}
+
+/**
+ * Round 07: pick only the whitelisted read-only fields the model plan needs out of Studio's
+ * /api/status (catalog, incompatible files, extra roots, GPUs, dirs, download source).
+ * Never copies config.llm_api_key / mcp_lan_token or any raw config / paths of files.
+ */
+export function parseModelSnapshot(status: Record<string, unknown>, opts: { facts?: StudioEnvFacts; simulated?: boolean } = {}): StudioModelSnapshot {
+  const env = obj(status.env);
+  const cfg = obj(status.config);
+  const models = obj(status.models);
+  const facts = opts.facts;
+  const catalog = arr(models.catalog)
+    .map(parseCatalogItem)
+    .filter((x): x is ModelCatalogItem => !!x);
+  const incompatible: ModelIncompatibleItem[] = arr(models.incompatible_dit)
+    .map((raw) => {
+      const x = obj(raw);
+      const filename = str(x.filename);
+      if (!filename) return null;
+      const item: ModelIncompatibleItem = { filename, sizeGb: num(x.size_gb) ?? 0, reason: str(x.reason) || '不兼容或残缺' };
+      const role = str(x.role);
+      if (role) item.role = role;
+      const precision = str(x.precision);
+      if (precision) item.precision = precision;
+      return item;
+    })
+    .filter((x): x is ModelIncompatibleItem => !!x);
+  const devices = parseGpuDevices(status, facts ?? emptyEnvFacts());
+  const activeRaw = num(env.active_gpu_device) ?? num(obj(env.doctor).gpu_device) ?? 0;
+  const activeDevice = devices.length ? Math.max(0, Math.min(devices.length - 1, Math.trunc(activeRaw))) : 0;
+  const summaryByPath = new Map<string, Record<string, unknown>>();
+  for (const raw of arr(models.extra_roots_summary)) {
+    const s = obj(raw);
+    const p = str(s.path);
+    if (p) summaryByPath.set(p.toLowerCase(), s);
+  }
+  const extraPaths = arr(cfg.extra_models_dirs).map((x) => str(x)).filter(Boolean);
+  const extraDirs: ModelExtraDir[] = extraPaths.map((path) => {
+    const s = summaryByPath.get(path.toLowerCase());
+    return {
+      path,
+      exists: s ? s.exists !== false : true,
+      installedCount: num(s?.installed_count) ?? 0,
+      checkpointCount: num(s?.checkpoint_count) ?? 0,
+    };
+  });
+  const catalogAvailable = catalog.length > 0;
+  const downloadRaw = str(cfg.model_download_source).toLowerCase().slice(0, 24);
+  return {
+    available: true,
+    catalogAvailable,
+    reason: catalogAvailable ? undefined : 'Studio 状态里没有模型目录清单（models.catalog）；先不估算下载量，避免猜错',
+    catalog,
+    incompatible,
+    modelsDir: str(cfg.models_dir) || str(models.models_dir) || facts?.modelDir || null,
+    extraDirs,
+    devices,
+    activeDevice,
+    diskFreeGb: facts?.diskFreeGb ?? null,
+    diskPath: facts?.diskPath ?? null,
+    downloadSource: downloadRaw || 'auto',
+    simulated: opts.simulated || undefined,
+  };
 }
 
 function isDir(path: string): boolean {
@@ -393,6 +536,7 @@ export async function probeStudioEnv(opts: StudioEnvOptions = {}): Promise<Studi
   let version: string | null = null;
   let compatible: boolean | null = null;
   let installDir: string | null = null;
+  let models: StudioModelSnapshot | null = null;
 
   const url = parseLoopbackUrl(baseUrl);
   if (!url) {
@@ -413,6 +557,13 @@ export async function probeStudioEnv(opts: StudioEnvOptions = {}): Promise<Studi
       } else {
         state = 'connected';
         log.push(`已核对版本范围：${STUDIO_SUPPORTED}`);
+        models = parseModelSnapshot(probe.status, { facts, simulated: opts.simulated });
+        if (models.catalogAvailable) {
+          const installedCount = models.catalog.filter((c) => c.installed).length;
+          log.push(`模型目录：共 ${models.catalog.length} 项，已安装 ${installedCount} 项，不兼容 ${models.incompatible.length} 项`);
+        } else {
+          log.push('Studio 没有返回模型目录清单；模型方案先不估算下载量');
+        }
       }
     } else if (probe.kind === 'conflict') {
       state = 'port-conflict';
@@ -446,14 +597,23 @@ export async function probeStudioEnv(opts: StudioEnvOptions = {}): Promise<Studi
 
   if (!facts.modelDir && modelDirCfg) facts.modelDir = modelDirCfg;
   const diskTarget = facts.modelDir || installDir;
+  let diskResult: { freeGb: number; path: string } | null = null;
   if (diskTarget) {
     const statfs = opts.statfsImpl ?? defaultStatfs;
     const disk = statfs(diskTarget);
     if (disk) {
+      diskResult = disk;
       facts.diskFreeGb = disk.freeGb;
       facts.diskPath = disk.path;
       log.push(`磁盘检查：${disk.path} 可用 ${disk.freeGb} GB`);
     }
+  }
+  if (models) {
+    if (diskResult) {
+      models.diskFreeGb = diskResult.freeGb;
+      models.diskPath = diskResult.path;
+    }
+    if (!models.modelsDir && facts.modelDir) models.modelsDir = facts.modelDir;
   }
 
   return buildStudioEnvReport({
@@ -463,6 +623,7 @@ export async function probeStudioEnv(opts: StudioEnvOptions = {}): Promise<Studi
     version,
     compatible,
     facts,
+    models,
     log,
     checkedAt: now,
     simulated: opts.simulated,

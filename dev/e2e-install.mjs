@@ -399,9 +399,9 @@ await page.waitForTimeout(150);
 const running = await envSnapshot();
 const runningButtons = running.buttons.filter((b) => !['环境齐全', '已装未启动', '未安装', '端口被占用', '版本不兼容'].includes(b));
 check(
-  'Studio 正在运行: next step is 先写剧本 (no install pushed), no stop/end button anywhere',
+  'Studio 正在运行: next step is 查看模型方案 (no install pushed), no stop/end button anywhere',
   running.state === 'connected' &&
-    running.nextAction === '先写剧本' &&
+    running.nextAction === '查看模型方案' &&
     !runningButtons.some((b) => /安装|重装|结束|停止|关闭程序|kill/i.test(b)) &&
     /不会?启动、结束或重启任何 Studio 进程/.test(running.text),
   { nextAction: running.nextAction, state: running.state, buttons: runningButtons, hasNoKillText: /不会?启动、结束或重启任何 Studio 进程/.test(running.text) },

@@ -1,6 +1,7 @@
 // Shared shapes and copy for the environment check (round 05 先只检测，给出下一步).
 // The server probes the local machine + Tela Studio; the mock transport returns simulated
 // reports with the exact same shape so the UI and tests exercise one contract.
+import type { StudioModelSnapshot } from './modelPlan';
 
 export type StudioEnvState = 'connected' | 'installed-not-running' | 'not-found' | 'port-conflict' | 'incompatible';
 
@@ -28,7 +29,7 @@ export interface StudioEnvNextStep {
   title: string;
   detail: string;
   actionLabel: string;
-  action: 'recheck' | 'write-script' | 'install-plan';
+  action: 'recheck' | 'write-script' | 'install-plan' | 'model-plan';
 }
 
 export interface StudioEnvReport {
@@ -46,6 +47,8 @@ export interface StudioEnvReport {
   facts: StudioEnvFacts;
   nextStep: StudioEnvNextStep;
   log: string[];
+  /** sanitized catalog/hardware/dir snapshot for the model plan; only for a connected, compatible Studio */
+  models: StudioModelSnapshot | null;
   /** true for the browser preview's simulated states (?mock=1) */
   simulated?: boolean;
 }
@@ -94,6 +97,7 @@ export interface StudioEnvReportInput {
   version?: string | null;
   compatible?: boolean | null;
   facts?: Partial<StudioEnvFacts>;
+  models?: StudioModelSnapshot | null;
   log?: string[];
   checkedAt?: string | Date;
   simulated?: boolean;
@@ -133,17 +137,17 @@ export function buildStudioEnvReport(input: StudioEnvReportInput): StudioEnvRepo
             }
           : {
               title: `下一步：${first.text}`,
-              detail: '模型目录与下载会在后续步骤放进这一页；现在可以先写剧本，写剧本不受影响。',
-              actionLabel: '先写剧本',
-              action: 'write-script',
+              detail: '可在下方「模型方案」先核对要装哪些文件；更换目录和下载会在下一步单独说明并确认，现在不会改动任何文件。',
+              actionLabel: '查看模型方案',
+              action: 'model-plan',
             };
       } else {
         summary = `Studio${version ? ` v${version}` : ''} 与 tela 引擎都可用，环境齐全。`;
         nextStep = {
-          title: '环境已就绪，先写剧本或回到这一镜',
-          detail: '这一步只做检测，不会启动生成或占用显卡；需要出片时再回来。',
-          actionLabel: '先写剧本',
-          action: 'write-script',
+          title: '查看模型方案：按用途核对还缺哪些文件（先不下载）',
+          detail: '默认先看「按首帧生成视频」，可多选生图、多参考、放大等；共享的文件只算一次。这一步只估算，不下载、不改设置、不占用显卡。',
+          actionLabel: '查看模型方案',
+          action: 'model-plan',
         };
       }
       break;
@@ -210,6 +214,7 @@ export function buildStudioEnvReport(input: StudioEnvReportInput): StudioEnvRepo
     facts,
     nextStep,
     log: input.log ?? [],
+    models: input.models ?? null,
     simulated: input.simulated || undefined,
   };
 }

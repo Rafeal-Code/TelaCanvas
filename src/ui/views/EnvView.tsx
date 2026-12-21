@@ -20,6 +20,7 @@ import {
 } from '../state/env';
 import { S } from '../state/store';
 import { openInstallDialog } from './InstallDialog';
+import { ModelPlanCard } from './ModelPlanCard';
 
 const MOCK_LABEL: Record<StudioEnvState, string> = {
   connected: '环境齐全',
@@ -143,6 +144,19 @@ function ConnectCard() {
   );
 }
 
+/** Bring the model plan card below the floating top bar (the env page scrolls inside .view-env). */
+function scrollToModelPlan(): void {
+  const el = document.querySelector<HTMLElement>('[data-model-plan]');
+  const scroller = document.querySelector<HTMLElement>('.view-env');
+  if (!el) return;
+  if (!scroller) {
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+    return;
+  }
+  const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 78;
+  scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+}
+
 export function EnvView() {
   const loading = envLoading.value;
   const error = envError.value;
@@ -157,11 +171,13 @@ export function EnvView() {
   const actionIcon = (reportNext: StudioEnvReport['nextStep']): IconName => {
     if (reportNext.action === 'recheck') return 'refresh';
     if (reportNext.action === 'install-plan') return 'download';
+    if (reportNext.action === 'model-plan') return 'layers';
     return 'script';
   };
   const runNext = (reportNext: StudioEnvReport['nextStep']) => {
     if (reportNext.action === 'recheck') void probeEnv();
     else if (reportNext.action === 'install-plan') openInstallDialog();
+    else if (reportNext.action === 'model-plan') scrollToModelPlan();
     else closeEnvView();
   };
 
@@ -172,7 +188,7 @@ export function EnvView() {
       <div class="page page-env">
         <div class="page-head">
           <h1 class="page-title">环境与模型</h1>
-          <p class="page-desc">先检测 Tela Studio 和本机环境，再给出下一步：已有 Studio 可直接连接；没有时可先核对安装计划，只装独立主程序，不下载模型。</p>
+          <p class="page-desc">先检测 Tela Studio 和本机环境，再给出下一步：已有 Studio 可直接连接；没有时可先核对安装计划，只装独立主程序，不下载模型。连接后可按创作用途核对模型方案，先估算、不下载。</p>
           <div class="page-actions">
             <Btn sm kind="outline" icon="refresh" data-env-recheck disabled={loading} onClick={() => void probeEnv()}>
               重新检测
@@ -304,6 +320,8 @@ export function EnvView() {
               </div>
             </section>
 
+            <ModelPlanCard />
+
             <ConnectCard />
 
             <details class="card env-log" data-env-log>
@@ -314,7 +332,7 @@ export function EnvView() {
               <pre data-env-log-text>{report.log.length ? report.log.join('\n') : '（无）'}</pre>
             </details>
 
-            <p class="small muted env-foot">检测是只读的；安装只在「安装前核对」里单独确认后才写入目标目录，不启动、结束或重启任何 Studio 进程，也不下载模型或触发生成。</p>
+            <p class="small muted env-foot">检测是只读的；安装只在「安装前核对」里单独确认后才写入目标目录；模型方案只估算，不下载、不改 Studio 设置。本页不启动、结束或重启任何 Studio 进程，也不触发生成。</p>
           </>
         )}
       </div>

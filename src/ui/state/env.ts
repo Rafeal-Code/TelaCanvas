@@ -1,11 +1,13 @@
 // Environment check page state (round 05) + round 06 connection settings and guided install:
 // the last probe report, returning to the same shot, the browser-preview state switcher, the
 // read-only install plan preview and the single confirmed install call.
-import { signal } from '@preact/signals';
+import { computed, signal } from '@preact/signals';
 import { errorMessage, toast } from '../chrome/Toast';
 import { call } from '../lib/transport';
 import type { StudioInstallPlan, StudioInstallResult } from '../../core/studioInstall';
 import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
+import { applyModelFixToOverrides, buildModelPlan } from '../../core/modelPlan';
+import type { ModelFix, ModelOverrides, ModelPlan, ModelPrecisionChoice, ModelPurposeId } from '../../core/modelPlan';
 import { S } from './state';
 import type { ViewId } from './state';
 
@@ -25,6 +27,90 @@ export const envInstallError = signal<string | null>(null);
 /** 连接现有 Studio form state */
 export const envConnectBusy = signal(false);
 export const envConnectError = signal<string | null>(null);
+
+/** 模型方案 (round 07): purposes / precision / GPU estimate / manual catalog overrides; all local, no writes */
+export type ModelMockPreset = 'fresh' | 'core-vaes' | 'video';
+export const modelMockPreset = signal<ModelMockPreset>('fresh');
+export const modelPurposes = signal<ModelPurposeId[]>(['video']);
+export const modelPrecision = signal<ModelPrecisionChoice>('auto');
+export const modelGpuIndex = signal<number | null>(null);
+export const modelOverrides = signal<ModelOverrides>({ include: [], exclude: [] });
+export const modelPlan = computed<ModelPlan | null>(() => {
+  const snap = envReport.value?.models;
+  if (!snap) return null;
+  return buildModelPlan({
+    snapshot: snap,
+    purposes: modelPurposes.value,
+    precision: modelPrecision.value,
+    gpuIndex: modelGpuIndex.value,
+    overrides: modelOverrides.value,
+  });
+});
+
+export function resetModelPlanSelection(): void {
+  modelMockPreset.value = 'fresh';
+  modelPurposes.value = ['video'];
+  modelPrecision.value = 'auto';
+  modelGpuIndex.value = null;
+  modelOverrides.value = { include: [], exclude: [] };
+}
+
+export function toggleModelPurpose(id: ModelPurposeId): void {
+  const cur = modelPurposes.value;
+  modelPurposes.value = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+}
+
+export function setModelPrecision(p: ModelPrecisionChoice): void {
+  modelPrecision.value = p;
+}
+
+export function setModelGpuIndex(i: number | null): void {
+  modelGpuIndex.value = i;
+}
+
+export function toggleModelCatalogItem(id: string): void {
+  const plan = modelPlan.value;
+  if (!plan) return;
+  const overrides = modelOverrides.value;
+  const include = new Set(overrides.include);
+  const exclude = new Set(overrides.exclude);
+  const isRequired = plan.requiredIds.includes(id);
+  const isWanted = plan.wantedIds.includes(id);
+  if (isWanted) {
+    if (isRequired) {
+      exclude.add(id);
+      include.delete(id);
+    } else {
+      include.delete(id);
+    }
+  } else if (isRequired) {
+    exclude.delete(id);
+  } else {
+    include.add(id);
+    exclude.delete(id);
+  }
+  modelOverrides.value = { include: [...include], exclude: [...exclude] };
+}
+
+export function applyModelConflictFix(fix: ModelFix): void {
+  if (fix.setPrecision) modelPrecision.value = fix.setPrecision;
+  modelOverrides.value = applyModelFixToOverrides(modelOverrides.value, fix);
+}
+
+export function resetModelOverrides(): void {
+  modelOverrides.value = { include: [], exclude: [] };
+}
+
+/** Browser preview only: swap the simulated installed-files preset and re-render the same snapshot shape. */
+export async function setMockModelPreset(preset: ModelMockPreset): Promise<void> {
+  try {
+    const res = await call<{ report: StudioEnvReport }>('env.setMockModelPreset', { preset });
+    envReport.value = res.report;
+    modelMockPreset.value = preset;
+  } catch (e) {
+    toast(errorMessage(e));
+  }
+}
 
 let probing = false;
 
@@ -66,6 +152,7 @@ export async function setMockEnvState(state: StudioEnvState): Promise<void> {
   try {
     const res = await call<{ report: StudioEnvReport }>('env.setMockState', { state });
     envReport.value = res.report;
+    resetModelPlanSelection();
   } catch (e) {
     envError.value = errorMessage(e);
   } finally {

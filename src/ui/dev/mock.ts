@@ -9,6 +9,8 @@ import { buildStudioEnvReport, emptyEnvFacts } from '../../core/studioEnv';
 import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
 import { buildStudioInstallPlan, UPSTREAM_STUDIO } from '../../core/studioInstall';
 import type { StudioInstallPlan, StudioInstallTargetCheck } from '../../core/studioInstall';
+import { createMockModelSnapshot } from './mockModels';
+import type { MockModelPreset } from './mockModels';
 import type { StudioSettings } from '../lib/types';
 import type { Asset, AssetKind, Custom, Project } from '../../core/types';
 import { unwrap } from '../lib/transport';
@@ -99,13 +101,22 @@ export interface MockInstallStore {
   failedCalls: number;
 }
 
+/** Dev-only mirror of the round 07 model plan preview state, read by browser e2e checks. */
+export interface MockModelStore {
+  installedPreset: MockModelPreset;
+  presetCalls: number;
+  /** stays 0: the model plan page never downloads or changes Studio settings */
+  downloadCalls: number;
+  settingsWrites: number;
+}
+
 const MOCK_ENV_STATES: StudioEnvState[] = ['connected', 'installed-not-running', 'not-found', 'port-conflict', 'incompatible'];
 
 const MOCK_DATA_DIR = 'C:\\Users\\LEGION\\.zcode\\storydesk';
 const MOCK_DEFAULT_TARGET = `${MOCK_DATA_DIR}\\studio\\TelaStudio-${UPSTREAM_STUDIO.version}`;
 
 /** Simulated environment reports for the 环境与模型 page preview (?mock=1). Same shape as the server. */
-function mockEnvReport(state: StudioEnvState, studio: StudioSettings): StudioEnvReport {
+function mockEnvReport(state: StudioEnvState, studio: StudioSettings, modelPreset: MockModelPreset = 'fresh'): StudioEnvReport {
   const baseUrl = studio.baseUrl;
   const installedDir = studio.installDir || 'D:\\Apps\\TelaStudio';
   const local = {
@@ -130,7 +141,14 @@ function mockEnvReport(state: StudioEnvState, studio: StudioSettings): StudioEnv
         version: '0.5.0',
         compatible: true,
         facts: { ...local, studioVersion: '0.5.0', engineVersion: '0.5.21', modelDir: 'D:\\Tela\\models', diskFreeGb: 48, diskPath: 'D:\\Tela\\models' },
-        log: [...log, `GET ${baseUrl}/api/status → 200 JSON（模拟）`, 'Studio 响应正常：version=0.5.0', '已核对版本范围：0.5.x'],
+        models: createMockModelSnapshot({ installedPreset: modelPreset, modelsDir: studio.modelDir || 'D:\\Tela\\models' }),
+        log: [
+          ...log,
+          `GET ${baseUrl}/api/status → 200 JSON（模拟）`,
+          'Studio 响应正常：version=0.5.0',
+          '已核对版本范围：0.5.x',
+          '模型目录：共 40 项（模拟），模型方案只读估算',
+        ],
       });
     case 'installed-not-running':
       return buildStudioEnvReport({
@@ -207,6 +225,9 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
   let activeProviderId: string | null = opts.noAi ? null : 'glm';
   let envState: StudioEnvState = MOCK_ENV_STATES.includes(opts.envState as StudioEnvState) ? (opts.envState as StudioEnvState) : 'connected';
   let studioCfg: StudioSettings = { baseUrl: 'http://127.0.0.1:17860', installDir: '', modelDir: 'D:\\Tela\\models' };
+  let modelPreset: MockModelPreset = 'fresh';
+  const modelMirror: MockModelStore = { installedPreset: modelPreset, presetCalls: 0, downloadCalls: 0, settingsWrites: 0 };
+  (globalThis as unknown as { __storydeskMockModels?: MockModelStore }).__storydeskMockModels = modelMirror;
   /** simulated folders created by the mock installer; the existing demo Studio stays separate */
   const mockInstalledDirs = new Map<string, string>();
   const installMirror: MockInstallStore = { installedDirs: [], studio: { ...studioCfg }, installCalls: 0, failedCalls: 0 };
@@ -692,7 +713,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
         return ok({ url: null });
       case 'env.probe':
         await delay(160);
-        return ok({ report: mockEnvReport(envState, studioCfg) });
+        return ok({ report: mockEnvReport(envState, studioCfg, modelPreset) });
       case 'env.setMockState': {
         const next = String(p.state ?? '');
         if (!MOCK_ENV_STATES.includes(next as StudioEnvState)) return bad('params', `未知模拟状态：${next}`);
@@ -702,8 +723,22 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
         installMirror.installCalls = 0;
         installMirror.failedCalls = 0;
         syncInstallMirror();
+        modelPreset = 'fresh';
+        modelMirror.installedPreset = modelPreset;
+        modelMirror.presetCalls = 0;
+        modelMirror.downloadCalls = 0;
+        modelMirror.settingsWrites = 0;
         await delay(120);
-        return ok({ report: mockEnvReport(envState, studioCfg) });
+        return ok({ report: mockEnvReport(envState, studioCfg, modelPreset) });
+      }
+      case 'env.setMockModelPreset': {
+        const next = String(p.preset ?? '');
+        if (!['fresh', 'core-vaes', 'video'].includes(next)) return bad('params', `未知模拟已装预设：${next}`);
+        modelPreset = next as MockModelPreset;
+        modelMirror.installedPreset = modelPreset;
+        modelMirror.presetCalls++;
+        await delay(80);
+        return ok({ report: mockEnvReport(envState, studioCfg, modelPreset) });
       }
       case 'env.studio.save': {
         // mirrors src/server/api.ts env.studio.save: loopback address + user-chosen folder only
