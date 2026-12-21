@@ -82,6 +82,7 @@ function adopt(res: Loaded) {
   S.serverRevision.value = res.project.revision;
   S.episodeId.value = res.project.episodes[0]?.id ?? null;
   S.selection.value = [];
+  S.selectedShotId.value = null;
   S.focus.value = null;
   S.lint.value = null;
   resetHistory();

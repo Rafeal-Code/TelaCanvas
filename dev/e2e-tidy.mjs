@@ -191,9 +191,9 @@ const colOk =
     const b = boards.find((x) => x.id === `board:${s.id.slice('scene:'.length)}`);
     return b && Math.abs(b.x - s.x) < 0.5 && b.y >= s.y + s.expandedH + 40 - 0.5;
   }) &&
-  scenes[1].x >= scenes[0].x + 780 + 80 - 0.5 &&
-  scenes[2].x >= scenes[1].x + 780 + 80 - 0.5;
-check('整理 columns advance by the widest card (780 board) and boards sit under their scenes', colOk, {
+  scenes[1].x >= scenes[0].x + 400 + 80 - 0.5 &&
+  scenes[2].x >= scenes[1].x + 400 + 80 - 0.5;
+check('整理 columns advance by the widest card (400 scene/board) and boards sit under their scenes', colOk, {
   scenes: scenes.map((s) => `${s.x},${s.y},h=${s.expandedH}`),
   boards: boards.map((b) => `${b.x},${b.y}`),
 });

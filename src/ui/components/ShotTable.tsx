@@ -10,10 +10,12 @@ import { AutoGrow, Btn } from '../chrome/fields';
 import { Popover } from '../chrome/Modal';
 import { EntityPicker, RefThumb } from './EntityPicker';
 import { S, commit, commitLive, flushLive, sceneNo } from '../state/store';
+import { selectShot } from '../state/shotSelection';
 import { fmtSeconds } from '../lib/format';
 import { useThumb } from '../state/assets';
+import { scrollRowIntoView } from './shotScroll';
 
-const STATUS_CUE: Record<ShotStatus, string> = {
+export const STATUS_CUE: Record<ShotStatus, string> = {
   draft: 'var(--faint)',
   ready: 'var(--info)',
   generating: 'var(--warning)',
@@ -129,8 +131,9 @@ export function ShotTable({ scene }: { scene: Scene }) {
   useEffect(() => {
     if (!focus?.shotId || !shots.some((s) => s.id === focus.shotId)) return;
     S.focus.value = null;
+    selectShot(focus.shotId);
     const row = list.current?.querySelector<HTMLElement>(`[data-shot="${focus.shotId}"]`);
-    row?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    scrollRowIntoView(row, 'center');
     row?.classList.remove('flash');
     if (row) {
       void row.offsetWidth;
@@ -242,7 +245,16 @@ export function ShotTable({ scene }: { scene: Scene }) {
         </thead>
         <tbody>
           {shots.map((shot, i) => (
-            <tr key={shot.id} data-shot={shot.id} class={isOverLimit(project, shot) ? 'is-over' : ''}>
+            <tr
+              key={shot.id}
+              data-shot={shot.id}
+              class={`${isOverLimit(project, shot) ? 'is-over' : ''}${S.selectedShotId.value === shot.id ? ' is-selected' : ''}`}
+              onClick={(e) => {
+                const t = e.target as Element;
+                if (t.closest('input, textarea, select, button, a, .pop')) return;
+                selectShot(shot.id);
+              }}
+            >
               <td class="col-no">
                 {no}-{i + 1}
               </td>

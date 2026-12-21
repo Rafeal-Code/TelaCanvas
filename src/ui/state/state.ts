@@ -43,6 +43,8 @@ export const S = {
   episodeId: signal<string | null>(null),
   /** selected node ids on the canvas */
   selection: signal<string[]>([]),
+  /** the shot picked inside a storyboard card (row / table row / production panel); null = none */
+  selectedShotId: signal<string | null>(null),
   /** what the canvas should scroll to / highlight */
   focus: signal<FocusTarget | null>(null),
   /** bumps every time the project was replaced from outside (agent edit) */

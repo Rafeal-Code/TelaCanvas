@@ -77,6 +77,16 @@ export function estimateSceneSeconds(project: Project, scene: Scene, blockTypes:
   return round1(seconds);
 }
 
+/** One-line visual description of a shot for compact rows and panels. */
+export function shotSummary(shot: Shot): string {
+  const line = shot.visual
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .find(Boolean);
+  if (line) return line;
+  return [shot.size, shot.movement].filter(Boolean).join(' · ') || '未写画面';
+}
+
 export function isOverLimit(project: Project, shot: Shot): boolean {
   return shot.duration > project.settings.maxShotSeconds + 1e-6;
 }

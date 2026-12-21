@@ -17,6 +17,8 @@ import { ConsoleNode } from '../nodes/ConsoleNode';
 import { LocationNode } from '../nodes/LocationNode';
 import { NoteNode } from '../nodes/NoteNode';
 import { SceneNode } from '../nodes/SceneNode';
+import { ShotPanel } from '../components/ShotPanel';
+import { selectedShot } from '../state/shotSelection';
 import { commit, episode, loadSample, S } from '../state/store';
 import { AddMenu, CanvasCtx, hintHidden, HINT_KEY, MenuItem, NodeFrame, tipAppears } from './chrome';
 import type { CanvasApi } from './chrome';
@@ -191,6 +193,27 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
     [ep],
   );
 
+  // the stage itself never scrolls: a stray scrollIntoView from a card's input or row must not
+  // shift the whole canvas sideways (the view moves via vp, not via scrollLeft)
+  useEffect(() => {
+    const el = root.current;
+    if (!el) return;
+    const pin = () => {
+      if (el.scrollLeft) el.scrollLeft = 0;
+      if (el.scrollTop) el.scrollTop = 0;
+    };
+    el.addEventListener('scroll', pin);
+    return () => el.removeEventListener('scroll', pin);
+  }, []);
+
+  // a shot picked in another episode / deleted from the project can no longer stay selected
+  useEffect(() => {
+    const id = S.selectedShotId.value;
+    if (!id) return;
+    const info = selectedShot.value;
+    if (!info || info.episodeId !== ep.id) S.selectedShotId.value = null;
+  }, [ep.id, S.selectedShotId.value, project]);
+
   // drop layout entries whose entity no longer exists
   const orphans = Object.keys(ep.layout.nodes)
     .filter((id) => !entityFor(project, id))
@@ -209,7 +232,7 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
   const onPointerDown = (e: JSX.TargetedPointerEvent<HTMLDivElement>) => {
     if (gesture.value) return;
     const el = e.target as Element;
-    if (el.closest('[data-node], button, input, textarea, select, .pop')) return;
+    if (el.closest('[data-node], button, input, textarea, select, .pop, .shot-panel')) return;
     root.current?.focus();
     if (e.button !== 0) return;
     if (e.ctrlKey || e.metaKey) gesture.value = { type: 'marquee', sx: e.clientX, sy: e.clientY, x: e.clientX, y: e.clientY };
@@ -288,6 +311,12 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
       if (t && t.closest?.('input, textarea, select, [contenteditable]')) return;
       if (document.querySelector('.modal, .pop')) return;
       if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'Escape' && S.selectedShotId.value) {
+        e.preventDefault();
+        S.selectedShotId.value = null;
+        return;
+      }
+      if (t && t.closest?.('.shot-panel')) return;
       const patch: Record<string, NodeBox> = {};
       switch (e.key) {
         case 'Delete':
@@ -410,6 +439,7 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
             </button>
           </div>
         )}
+        <ShotPanel />
       </div>
       {menu && <AddMenu x={menu.x} y={menu.y} toWorld={toWorld} close={() => (addMenu.value = null)} />}
     </CanvasCtx.Provider>

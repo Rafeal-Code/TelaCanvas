@@ -8,19 +8,62 @@ import type { Envelope, Transport } from '../lib/transport';
 import type { Bootstrap, ProjectListItem } from '../lib/types';
 
 const KIND_BY_EXT: Record<string, AssetKind> = {
-  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', mp4: 'video', mov: 'video', webm: 'video',
+  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', gif: 'image', svg: 'image', mp4: 'video', mov: 'video', webm: 'video',
   mp3: 'audio', wav: 'audio', ogg: 'audio', m4a: 'audio', md: 'text', txt: 'text', json: 'text', csv: 'text',
 };
+
+// A demo first-frame picture for the mock sample only (never written to a project on disk), so
+// 「选已有首帧」 can be tried in the browser preview without importing a file first.
+const DEMO_FRAME_ID = 'a_mock_frame';
+const DEMO_FRAME_SVG =
+  '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">' +
+  '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1626"/><stop offset="1" stop-color="#1e3a5c"/></linearGradient>' +
+  '<linearGradient id="sea" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#10243d"/><stop offset="1" stop-color="#07111d"/></linearGradient>' +
+  '<linearGradient id="beam" x1="1" y1="0" x2="0" y2="0"><stop offset="0" stop-color="#ffe9a8" stop-opacity=".55"/><stop offset="1" stop-color="#ffe9a8" stop-opacity="0"/></linearGradient></defs>' +
+  '<rect width="1280" height="720" fill="url(#sky)"/>' +
+  '<rect y="512" width="1280" height="208" fill="url(#sea)"/>' +
+  '<polygon points="940,150 0,60 0,320 940,180" fill="url(#beam)"/>' +
+  '<g fill="#0a111c" opacity=".85"><path d="M340 516l34-30 30 30z"/><rect x="338" y="512" width="74" height="14" rx="4"/></g>' +
+  '<circle cx="390" cy="486" r="5" fill="#ffd166"/>' +
+  '<g><rect x="894" y="212" width="92" height="300" fill="#e9edf2"/>' +
+  '<path d="M894 252h92v42h-92zM894 336h92v42h-92zM894 420h92v42h-92z" fill="#c9484f"/>' +
+  '<rect x="918" y="168" width="44" height="46" fill="#1d2735"/><rect x="924" y="176" width="32" height="28" fill="#ffd166"/>' +
+  '<path d="M884 168h112l-56-46z" fill="#2b3849"/>' +
+  '<rect x="878" y="508" width="124" height="16" rx="5" fill="#1c2836"/>' +
+  '<rect x="938" y="284" width="9" height="9" fill="#ffe9a8"/></g>' +
+  '<g stroke="#9fc3ee" stroke-width="2" opacity=".35"><path d="M120 40l-34 110M280 20l-34 110M480 70l-34 110M640 30l-34 110M820 60l-34 110M1040 20l-34 110M1180 80l-34 110M200 360l-34 110M560 380l-34 110M760 340l-34 110M1120 360l-34 110M420 540l-34 110M700 560l-34 110M1020 540l-34 110"/></g>' +
+  '<g fill="#2f4d70" opacity=".6"><rect y="540" width="1280" height="3"/><rect y="590" width="1280" height="2"/><rect y="650" width="1280" height="3"/></g>' +
+  '</svg>';
 
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ok = (data: Record<string, unknown> = {}): Envelope => ({ ok: true, ...data });
 const bad = (code: string, message: string): Envelope => ({ ok: false, error: { code, message } });
 
 export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
-  let project: Project = createSampleProject();
+  const blobs = new Map<string, string>();
+  const withDemoFrame = (p: Project): Project => {
+    p.assets[DEMO_FRAME_ID] = {
+      id: DEMO_FRAME_ID,
+      file: 'assets/a_mock_frame-demo-frame.svg',
+      name: 'storydesk_frame_1280x720.svg',
+      kind: 'image',
+      label: '雨夜灯塔 · 示例首帧',
+      tags: ['示例'],
+      bytes: DEMO_FRAME_SVG.length,
+      width: 1280,
+      height: 720,
+    };
+    blobs.set(DEMO_FRAME_ID, `data:image/svg+xml;base64,${btoa(DEMO_FRAME_SVG)}`);
+    // 1-1 already has a first frame; 1-2 stays empty so 「选已有首帧」 can be tried on it
+    const ep = p.episodes[0];
+    const firstScene = ep ? p.scenes[ep.scenes[0]] : undefined;
+    const firstShot = firstScene ? p.shots[firstScene.shots[0]] : undefined;
+    if (firstShot) firstShot.firstFrame = DEMO_FRAME_ID;
+    return p;
+  };
+  let project: Project = withDemoFrame(createSampleProject());
   let path = 'E:\\small model\\storydesk\\sample';
   let custom: Custom = defaultCustom();
-  const blobs = new Map<string, string>();
   const uploads = new Map<string, { name: string; chunks: string[] }>();
   let snapshots: { id: string; note: string; savedAt: string; project: Project }[] = [];
   // the same four seeds the server starts from (src/server/config.ts), so the 「AI 服务」 list looks real
@@ -81,7 +124,7 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
         project.revision++;
         return ok({ project, path });
       case 'sample.load':
-        project = createSampleProject();
+        project = withDemoFrame(createSampleProject());
         return ok({ project, path });
       case 'assets.upload.begin': {
         const uploadId = `u${uploads.size + 1}`;

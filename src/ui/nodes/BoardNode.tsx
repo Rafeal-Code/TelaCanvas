@@ -1,11 +1,14 @@
-// Storyboard card: the shot table for one scene (or the whole episode) with the duration cap in the header.
+// Storyboard card: the shots of one scene (or the whole episode). 镜头 mode shows a compact,
+// selectable row per Shot; 表格 keeps the complete editable table. The duration cap stays in the header.
 import { orderedScenes, totals } from '../../core/selectors';
 import type { NodeBox } from '../../core/types';
 import { boardNode, nodeKey } from '../../core/layout';
 import { Btn } from '../chrome/fields';
 import { Popover } from '../chrome/Modal';
 import { MenuItem, NodeFrame } from '../canvas/CanvasView';
+import { ShotList } from '../components/ShotList';
 import { ShotTable } from '../components/ShotTable';
+import { boardModes, setBoardMode } from '../state/boardPrefs';
 import { S, blockTypes, commit, episode, sceneNo } from '../state/store';
 import { fmtSeconds } from '../lib/format';
 import { openConsoleModal } from './ConsoleNode';
@@ -14,6 +17,7 @@ export function BoardNode({ id, box }: { id: string; box: NodeBox }) {
   const key = nodeKey(id);
   const project = S.project.value!;
   const ep = episode.value!;
+  const mode = boardModes.value[id] ?? 'shots';
   const sceneId = key === 'episode' ? null : key;
   const scene = sceneId ? project.scenes[sceneId] : null;
   if (sceneId && !scene) return null;
@@ -60,6 +64,14 @@ export function BoardNode({ id, box }: { id: string; box: NodeBox }) {
         <span class="meta">
           {t.shots} 镜 · {fmtSeconds(t.seconds)} 秒 {t.overLimit > 0 ? <span class="badge bad">{t.overLimit} 镜超过 {max} 秒</span> : <span class="badge info">上限 {max} 秒 / 镜</span>}
         </span>
+        <div class="seg-toggle" role="group" aria-label="分镜卡显示方式">
+          <button type="button" class={mode === 'shots' ? 'is-on' : ''} aria-pressed={mode === 'shots'} title="镜头模式：缩略图、镜号、描述、秒数、状态" onClick={() => setBoardMode(id, 'shots')}>
+            镜头
+          </button>
+          <button type="button" class={mode === 'table' ? 'is-on' : ''} aria-pressed={mode === 'table'} title="表格模式：完整可编辑分镜表" onClick={() => setBoardMode(id, 'table')}>
+            表格
+          </button>
+        </div>
         {overShots.length > 0 && (
           <Btn sm kind="ghost" icon="scissors" title={`把每个超时镜头在 ${max} 秒处拆成两镜`} onClick={fixAll}>
             一键拆镜
@@ -76,7 +88,7 @@ export function BoardNode({ id, box }: { id: string; box: NodeBox }) {
               第 {sceneNo(project, s.id)} 场 · {[s.setting + '景', s.locationText, s.time].filter(Boolean).join(' · ')}
             </div>
           )}
-          <ShotTable scene={s} />
+          {mode === 'shots' ? <ShotList scene={s} /> : <ShotTable scene={s} />}
         </div>
       ))}
     </NodeFrame>

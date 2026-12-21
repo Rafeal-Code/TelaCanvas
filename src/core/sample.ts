@@ -181,15 +181,15 @@ export function createSampleProject(): Project {
   for (const shot of shots) project.shots[shot.id] = shot;
 
   // ---- canvas ---------------------------------------------------------------
-  // scenes in a row on top, one board card per scene below, then the bible row
-  // (boards are 780 wide so they cannot all sit under their own scene column)
+  // three same-width scene columns, each with its storyboard card directly underneath (400 px,
+  // same width as the scene card); the bible row sits below the boards
   episode.layout.nodes = {
     [sceneNode(s1.id)]: { x: 60, y: 40, w: 400 },
     [sceneNode(s2.id)]: { x: 540, y: 40, w: 400 },
     [sceneNode(s3.id)]: { x: 1020, y: 40, w: 400 },
-    [boardNode(s1.id)]: { x: 60, y: 570, w: 780 },
-    [boardNode(s2.id)]: { x: 900, y: 570, w: 780 },
-    [boardNode(s3.id)]: { x: 1740, y: 570, w: 780 },
+    [boardNode(s1.id)]: { x: 60, y: 620, w: 400 },
+    [boardNode(s2.id)]: { x: 540, y: 620, w: 400 },
+    [boardNode(s3.id)]: { x: 1020, y: 620, w: 400 },
     [characterNode(xiaoman.id)]: { x: 60, y: 1000, w: 300 },
     [characterNode(lao.id)]: { x: 440, y: 1000, w: 300 },
     [locationNode(dock.id)]: { x: 800, y: 1000, w: 300 },

@@ -1225,3 +1225,402 @@ textarea.cell {
 .note-text::placeholder {
   color: light-dark(rgba(74, 58, 18, 0.5), rgba(255, 226, 168, 0.45));
 }
+
+/* ---------- board card: 镜头 / 表格 toggle + compact shot rows ---------- */
+.seg-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--sheet-2);
+  border: 1px solid var(--line);
+  flex: none;
+}
+
+.seg-toggle button {
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
+  color: var(--muted);
+  white-space: nowrap;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+
+.seg-toggle button:hover {
+  color: var(--ink);
+}
+
+.seg-toggle button.is-on {
+  background: var(--sheet);
+  color: var(--ink);
+  font-weight: 600;
+  box-shadow: var(--control-shadow);
+}
+
+.shot-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.shot-row {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  min-height: 84px;
+  padding: 8px 10px;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+  color: var(--ink);
+  transition:
+    border-color var(--duration-fast) var(--ease-standard),
+    background var(--duration-fast) var(--ease-standard),
+    box-shadow var(--duration-fast) var(--ease-standard);
+}
+
+.shot-row:hover {
+  background: var(--hover);
+  border-color: var(--line-strong);
+}
+
+.shot-row.is-selected,
+.shot-row.is-selected:hover {
+  border-color: var(--key);
+  background: var(--selected);
+  box-shadow: 0 0 0 1px var(--key);
+}
+
+.shot-row.is-over {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+
+.shot-thumb {
+  width: 104px;
+  height: 59px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background: var(--sheet-2);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  flex: none;
+}
+
+.shot-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.shot-thumb-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  color: var(--faint);
+  font-size: var(--text-label);
+  line-height: 1.2;
+  width: 100%;
+  height: 100%;
+}
+
+.shot-row-main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.shot-row-head {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+
+.shot-row-no {
+  flex: none;
+  font-size: var(--text-aux);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+}
+
+.shot-row-title {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
+  font-weight: 500;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.shot-row-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: var(--text-label);
+  line-height: 16px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+.shot-row-dur {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.shot-row-move {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 96px;
+}
+
+.shot-row-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.shot-status {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 5px;
+  font-size: var(--text-label);
+  line-height: 1;
+  font-weight: 500;
+  white-space: nowrap;
+  color: var(--cue-ink, var(--cue));
+  background: color-mix(in srgb, var(--cue) 14%, transparent);
+}
+
+.shot-row-tags .badge {
+  height: 18px;
+  padding: 0 6px;
+  font-size: var(--text-label);
+}
+
+.shot-list-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 2px 0;
+}
+
+.shot-list-foot .btn:only-child {
+  margin-left: auto;
+}
+
+/* ---------- single-shot production panel (wide: right dock, narrow: full-width detail) ---------- */
+.shot-panel {
+  position: absolute;
+  z-index: 18;
+  top: calc(var(--topbar-margin) + var(--topbar-h) + var(--space-4));
+  right: var(--space-4);
+  width: 380px;
+  max-width: calc(100% - var(--space-8));
+  bottom: max(calc(var(--space-4) + var(--shot-panel-host, 0px)), calc(var(--space-4) + var(--dock-h) + var(--space-3)));
+  display: flex;
+  flex-direction: column;
+  background: var(--sheet);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-pop), var(--surface-inset);
+  overflow: hidden;
+  user-select: text;
+}
+
+/* the dev-only mock badge floats under the top bar; keep the panel header below it in ?mock=1 */
+.shot-panel.is-mock {
+  top: calc(var(--topbar-margin) + var(--topbar-h) + 42px);
+}
+
+.shot-panel-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 14px 12px 12px 16px;
+  border-bottom: 1px solid var(--line);
+  flex: none;
+}
+
+.shot-panel-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.shot-panel-eyebrow {
+  display: block;
+  font-size: var(--text-label);
+  line-height: 16px;
+  color: var(--faint);
+  letter-spacing: 0.04em;
+  margin-bottom: 2px;
+}
+
+.shot-panel-title h2 {
+  font-size: var(--text-head);
+  line-height: var(--lh-head);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.shot-panel-no {
+  font-variant-numeric: tabular-nums;
+  color: var(--key-text);
+  margin-right: 6px;
+}
+
+.shot-panel-back {
+  display: none;
+  flex: none;
+  padding: 0 8px 0 4px;
+}
+
+.shot-panel-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 14px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.shot-panel-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.shot-panel-label {
+  font-size: var(--text-label);
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 6px;
+}
+
+.shot-preview {
+  width: 100%;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--line);
+  background: var(--sheet-2);
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+}
+
+.shot-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.shot-preview-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  color: var(--faint);
+  font-size: var(--text-aux);
+}
+
+.shot-panel-frame-row {
+  margin-top: 8px;
+  align-items: center;
+  gap: 8px;
+}
+
+.shot-panel-frame-row > .small {
+  flex: 1;
+  min-width: 100px;
+}
+
+.shot-facts {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.shot-fact {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+  font-size: var(--text-aux);
+  line-height: 18px;
+}
+
+.shot-fact > span:first-child {
+  color: var(--muted);
+}
+
+.shot-fact b {
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.shot-panel-text {
+  font-size: var(--text-body);
+  line-height: var(--lh-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.shot-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.shot-panel-note {
+  line-height: var(--lh-aux);
+}
+
+@media (max-width: 799px) {
+  .shot-panel {
+    top: calc(var(--topbar-margin) + var(--topbar-h) + var(--space-2));
+    left: var(--space-3);
+    right: var(--space-3);
+    width: auto;
+    max-width: none;
+    bottom: calc(var(--space-4) + var(--dock-h) + var(--space-3));
+  }
+
+  .shot-panel-head {
+    align-items: center;
+    padding: 10px 10px 10px 10px;
+  }
+
+  .shot-panel-back {
+    display: inline-flex;
+  }
+
+  .shot-panel-close {
+    display: none;
+  }
+}
