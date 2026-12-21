@@ -28,6 +28,36 @@
   white-space: nowrap;
 }
 
+/* dev preview badge (?mock=1 only): always visible under the top bar so demo data can never be
+   mistaken for a project that is saved to disk. pointer-events: none keeps the canvas usable. */
+.mock-banner {
+  position: absolute;
+  top: calc(var(--topbar-margin) + var(--topbar-h) + var(--space-2));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-topbar);
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  max-width: calc(100% - var(--space-6));
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--warning) 42%, transparent);
+  background: color-mix(in srgb, var(--warning) 13%, var(--bar-glass));
+  -webkit-backdrop-filter: var(--bar-blur);
+  backdrop-filter: var(--bar-blur);
+  box-shadow: var(--shadow-bar);
+  color: var(--warning);
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+
 .brand {
   display: flex;
   align-items: center;

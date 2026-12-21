@@ -235,6 +235,8 @@ check('panel boots inside the fake host through the bridge', boot.nodes >= 8 && 
 check('every bridge call goes through the hidden storydesk_app tool', methods.every((m) => m.startsWith('storydesk_app:')), { other: methods.filter((m) => !m.startsWith('storydesk_app:')).slice(0, 5) });
 const handshakes = log.filter((l) => l.msg.method === 'ui/initialize');
 check('ui/initialize handshake happened once', handshakes.length === 1, { protocolVersion: handshakes[0]?.msg.params?.protocolVersion, app: handshakes[0]?.msg.params?.appInfo });
+const mockBanner = await frame.locator('.mock-banner').count();
+check('surface mode shows no mock-only banner', mockBanner === 0, { mockBanner });
 
 // a user edit made in the side panel is saved — even when another save (adding a block) lands
 // while the user is still typing, the field must never lose what was typed

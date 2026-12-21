@@ -43,6 +43,7 @@ function App() {
   const mode = S.mode.value;
   const view = S.view.value;
   const hasProject = !!S.project.value;
+  const isMock = S.transport?.mode === 'mock';
 
   // pick up edits made elsewhere (another panel, the full-page tab). Agent edits in this session
   // arrive at once through the tool-result nudge, so this fallback can stay relaxed.
@@ -120,6 +121,11 @@ function App() {
   return (
     <>
       <TopBar />
+      {isMock && (
+        <div class="mock-banner" role="status" title="当前是开发预览(?mock=1)：数据只在内存里，不会写入任何工程文件">
+          示例 · 不保存到工程
+        </div>
+      )}
       {!hasProject ? (
         <Welcome />
       ) : (
