@@ -1,6 +1,7 @@
 // The single RPC dispatcher shared by the MCP transport and the web transport.
 // Every method returns the same envelope: { ok:true, ...data } on success, or throws ApiError
 // (transports turn that into { ok:false, error:{ code, message, detail? } }).
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fountainOps, parseFountain, toFountain } from '../core/fountain';
@@ -12,8 +13,9 @@ import { toScriptMarkdown } from '../core/markdown';
 import { toStoryboardCsv } from '../core/csv';
 import { toStoryboardXlsx } from '../core/xlsx';
 import { SKILLS, skillById } from '../core/skills';
-import { castOf, estimateSceneSeconds, episodeTotals, locationName, sceneNumber, shotsOf, totals } from '../core/selectors';
-import type { Asset, Custom, Project, Scene } from '../core/types';
+import { castOf, estimateSceneSeconds, episodeTotals, locationName, sceneHeading, sceneNumber, shotsOf, totals } from '../core/selectors';
+import { SHOT_STATUS_LABEL } from '../core/types';
+import type { Asset, Custom, Episode, Project, Scene, Shot, ShotStatus } from '../core/types';
 import type { ProviderCfg } from './config';
 import { chatCompletion, testProvider } from './ai';
 import { readAssetBase64, storeFile, trashAssetFile, UploadManager } from './assets';
@@ -83,6 +85,117 @@ export interface ExportFile {
   name: string;
 }
 
+// ---------------------------------------------------------------------------
+// 选中的镜头（会话内，不写进 project.json）
+// ---------------------------------------------------------------------------
+
+/** A view keeps its selection alive with pings; a view that stops pinging (closed panel/tab) is dropped. */
+export const SELECTION_TTL_MS = 60_000;
+
+/** One panel view's pick. Only in memory for the life of this server process. */
+export interface PanelSelectionRecord {
+  viewId: string;
+  viewKind: string;
+  projectPath: string;
+  projectKey: string;
+  projectId: string;
+  episodeId: string;
+  sceneId: string;
+  shotId: string;
+  /** per-view monotonic counter: an older set/clear arriving late never overwrites a newer pick */
+  seq: number;
+  selectedAt: string;
+  selectedRevision: number;
+  lastSeenAt: number;
+}
+
+export interface SelectedShotAssetSummary {
+  id: string;
+  missing?: boolean;
+  available?: boolean;
+  label?: string;
+  name?: string;
+  kind?: Asset['kind'];
+  width?: number | null;
+  height?: number | null;
+  duration?: number | null;
+  bytes?: number;
+}
+
+export interface SelectionSnapshot {
+  ok: true;
+  selected: boolean;
+  ambiguous?: boolean;
+  reason?: 'no-project' | 'no-selection' | 'target-missing' | 'stale' | 'ambiguous';
+  message: string;
+  project?: { id: string; key: string; title: string; revision: number };
+  revision?: number;
+  episode?: { id: string; index: number; title: string };
+  scene?: { id: string; no: number; title: string; heading: string; setting: string; location: string; time: string };
+  shot?: {
+    id: string;
+    displayNo: string;
+    sceneId: string;
+    duration: number;
+    size: string;
+    angle: string;
+    movement: string;
+    visual: string;
+    dialogue: string;
+    sfx: string;
+    music: string;
+    transition: string;
+    prompt: string;
+    negative: string;
+    status: ShotStatus;
+    statusLabel: string;
+    notes: string;
+    refs: { id: string; kind: 'character' | 'location' | 'asset' | 'unknown'; name: string }[];
+    firstFrame: SelectedShotAssetSummary | null;
+    lastFrame: SelectedShotAssetSummary | null;
+  };
+  selection?: { viewId: string; viewKind: string; seq: number; selectedAt: string; selectedRevision: number };
+  changedSinceSelected?: boolean;
+  selectedVersion?: {
+    basis: 'shot-fields';
+    status: ShotStatus;
+    statusLabel: string;
+    firstFrame: SelectedShotAssetSummary | null;
+    lastFrame: SelectedShotAssetSummary | null;
+    takeId: null;
+    availableVersions: { id: string; label: string }[];
+    note: string;
+  };
+  candidates?: {
+    viewId: string;
+    viewKind: string;
+    episodeId: string;
+    sceneId: string;
+    shotId: string;
+    displayNo: string;
+    sceneTitle: string;
+    selectedAt: string;
+  }[];
+}
+
+function resolveSelectionTarget(
+  project: Project,
+  episodeId: string,
+  sceneId: string,
+  shotId: string,
+): { episode: Episode; scene: Scene; shot: Shot; sceneNo: number; shotNo: number; no: string } | null {
+  const episode = project.episodes.find((e) => e.id === episodeId);
+  if (!episode) return null;
+  const scene = project.scenes[sceneId];
+  if (!scene || !episode.scenes.includes(sceneId)) return null;
+  const shot = project.shots[shotId];
+  if (!shot || shot.sceneId !== sceneId) return null;
+  const sceneIndex = episode.scenes.indexOf(sceneId);
+  const shotIndex = scene.shots.indexOf(shotId);
+  if (sceneIndex < 0 || shotIndex < 0) return null;
+  return { episode, scene, shot, sceneNo: sceneIndex + 1, shotNo: shotIndex + 1, no: `${sceneIndex + 1}-${shotIndex + 1}` };
+}
+
 /** Wires the stores together and answers every RPC method. One instance per server process. */
 export class StoryDeskApp {
   readonly paths: Paths;
@@ -91,6 +204,9 @@ export class StoryDeskApp {
   private configValue: Config;
   private customValue: Custom;
   private webUrlValue: string | null = null;
+  /** active user-session shot picks, keyed by panel viewId; never persisted */
+  private readonly selections = new Map<string, PanelSelectionRecord>();
+  private lastActivePath: string | null = null;
 
   constructor(paths?: Paths) {
     this.paths = paths ?? resolvePaths();
@@ -101,6 +217,11 @@ export class StoryDeskApp {
       () => this.projectsRoot(),
       () => this.customValue,
       (path) => {
+        // switching to another project (or closing one) drops every view's pick: 切工程清空
+        if (path !== this.lastActivePath) {
+          this.lastActivePath = path;
+          this.selections.clear();
+        }
         this.configValue.lastProject = path ?? undefined;
         saveConfig(this.paths, this.configValue);
       },
@@ -184,6 +305,12 @@ export class StoryDeskApp {
         // the panel polls this: surface edits made by another process as a new revision
         this.store.refreshIfStale();
         return ok({ revision: this.store.activeProject?.revision ?? null, path: this.store.activePath });
+      case 'selection.set':
+        return ok(this.selectionSet(p));
+      case 'selection.clear':
+        return ok(this.selectionClear(p));
+      case 'selection.ping':
+        return ok(this.selectionPing(p));
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;
         if (!ops) throw new ApiError('params', '缺少操作列表（ops 必须是数组）');
@@ -321,6 +448,254 @@ export class StoryDeskApp {
       default:
         throw new ApiError('params', `未知方法：${method}`);
     }
+  }
+
+  // -------------------------------------------------------------------------
+  // 选中的镜头: in-memory session context, never written to project.json
+  // -------------------------------------------------------------------------
+
+  private projectKey(path: string): string {
+    return createHash('sha1').update(resolve(path).toLowerCase()).digest('hex').slice(0, 12);
+  }
+
+  private selectionSet(p: Record<string, unknown>): Record<string, unknown> {
+    const viewId = str(p.viewId).trim();
+    if (!viewId) throw new ApiError('params', '缺少视图标识（viewId）');
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const activePath = this.store.activePath!;
+    const episodeId = str(p.episodeId);
+    const sceneId = str(p.sceneId);
+    const shotId = str(p.shotId);
+    if (!episodeId || !sceneId || !shotId) throw new ApiError('params', 'selection.set 需要 episodeId、sceneId、shotId');
+    const target = resolveSelectionTarget(project, episodeId, sceneId, shotId);
+    if (!target) {
+      const episode = project.episodes.find((e) => e.id === episodeId);
+      if (!episode) throw new ApiError('not_found', `找不到集 ${episodeId}`);
+      if (!project.scenes[sceneId] || !episode.scenes.includes(sceneId)) throw new ApiError('not_found', `找不到这一集里的场 ${sceneId}`);
+      if (!project.shots[shotId]) throw new ApiError('not_found', `找不到镜头 ${shotId}`);
+      throw new ApiError('params', '该镜头不属于这一场，无法选中');
+    }
+    const seqRaw = Number(p.seq);
+    const seq = Number.isFinite(seqRaw) ? Math.floor(seqRaw) : 0;
+    const prev = this.selections.get(viewId);
+    if (prev && prev.projectId === project.id && prev.seq > seq) {
+      return {
+        selected: { viewId, projectKey: prev.projectKey, episodeId: prev.episodeId, sceneId: prev.sceneId, shotId: prev.shotId },
+        seq: prev.seq,
+        stale: true,
+      };
+    }
+    const now = Date.now();
+    const record: PanelSelectionRecord = {
+      viewId,
+      viewKind: str(p.kind) || 'panel',
+      projectPath: activePath,
+      projectKey: this.projectKey(activePath),
+      projectId: project.id,
+      episodeId,
+      sceneId,
+      shotId,
+      seq,
+      selectedAt: new Date(now).toISOString(),
+      selectedRevision: project.revision,
+      lastSeenAt: now,
+    };
+    this.selections.set(viewId, record);
+    return {
+      selected: { viewId, projectKey: record.projectKey, episodeId, sceneId, shotId, displayNo: target.no },
+      seq,
+      revision: project.revision,
+    };
+  }
+
+  private selectionClear(p: Record<string, unknown>): Record<string, unknown> {
+    const viewId = str(p.viewId).trim();
+    if (!viewId) throw new ApiError('params', '缺少视图标识（viewId）');
+    const prev = this.selections.get(viewId);
+    if (!prev) return { cleared: false };
+    const seqRaw = Number(p.seq);
+    if (Number.isFinite(seqRaw) && Math.floor(seqRaw) < prev.seq) return { cleared: false, stale: true };
+    this.selections.delete(viewId);
+    return { cleared: true };
+  }
+
+  private selectionPing(p: Record<string, unknown>): Record<string, unknown> {
+    const viewId = str(p.viewId).trim();
+    if (!viewId) throw new ApiError('params', '缺少视图标识（viewId）');
+    const rec = this.selections.get(viewId);
+    if (rec) rec.lastSeenAt = Date.now();
+    return { alive: !!rec };
+  }
+
+  /**
+   * Read-only view of the selected shot for the conversation (get_selected_shot tool): the active
+   * project's one picked shot with identity, revision, fields, first/last frame summary and the
+   * selected-version summary. Drops picks whose project switched, target disappeared or view went
+   * silent; two views picking different shots asks the user to disambiguate instead of guessing.
+   */
+  selectionSnapshot(opts: { now?: number; viewId?: string } = {}): SelectionSnapshot {
+    const now = opts.now ?? Date.now();
+    this.store.refreshIfStale();
+    const project = this.store.activeProject;
+    const activePath = this.store.activePath;
+    if (!project || !activePath) {
+      return { ok: true, selected: false, reason: 'no-project', message: '当前还没有打开工程；请用户先在剧本分镜台打开工程，并在分镜卡里点选一镜。' };
+    }
+    const projectKey = this.projectKey(activePath);
+    let sawMissing = false;
+    let sawStale = false;
+    for (const [viewId, rec] of [...this.selections]) {
+      if (rec.projectPath !== activePath || rec.projectId !== project.id || rec.projectKey !== projectKey) {
+        this.selections.delete(viewId);
+        continue;
+      }
+      if (now - rec.lastSeenAt > SELECTION_TTL_MS) {
+        this.selections.delete(viewId);
+        sawStale = true;
+        continue;
+      }
+      if (!resolveSelectionTarget(project, rec.episodeId, rec.sceneId, rec.shotId)) {
+        this.selections.delete(viewId);
+        sawMissing = true;
+      }
+    }
+    const projectInfo = { id: project.id, key: projectKey, title: project.title, revision: project.revision };
+    const all = [...this.selections.values()];
+    const records = opts.viewId ? all.filter((r) => r.viewId === opts.viewId) : all;
+    if (!records.length) {
+      const reason = sawMissing ? 'target-missing' : sawStale ? 'stale' : 'no-selection';
+      const message =
+        reason === 'target-missing'
+          ? '之前选中的镜头已经不存在（可能被删除或移出这一场），选择已清空。请用户先在分镜卡里重新点选一镜，再问我。'
+          : reason === 'stale'
+            ? '之前选中的镜头对应的面板已断联或长时间没有回应，选择已失效。请用户重新点选一镜。'
+            : '当前没有选中任何镜头。请用户先在分镜卡里点选一镜（画布上会出现选中环和「当前镜头」面板），再问我；不要从剧本或最近改动里猜。';
+      return { ok: true, selected: false, reason, message, project: projectInfo, revision: project.revision };
+    }
+    const latestByShot = new Map<string, PanelSelectionRecord>();
+    for (const rec of records) {
+      const key = `${rec.episodeId}|${rec.sceneId}|${rec.shotId}`;
+      const prev = latestByShot.get(key);
+      if (!prev || rec.selectedAt > prev.selectedAt || (rec.selectedAt === prev.selectedAt && rec.seq > prev.seq)) latestByShot.set(key, rec);
+    }
+    if (latestByShot.size > 1) {
+      const candidates = [...latestByShot.values()].map((rec) => {
+        const t = resolveSelectionTarget(project, rec.episodeId, rec.sceneId, rec.shotId)!;
+        return {
+          viewId: rec.viewId,
+          viewKind: rec.viewKind,
+          episodeId: rec.episodeId,
+          sceneId: rec.sceneId,
+          shotId: rec.shotId,
+          displayNo: t.no,
+          sceneTitle: t.scene.title,
+          selectedAt: rec.selectedAt,
+        };
+      });
+      return {
+        ok: true,
+        selected: false,
+        ambiguous: true,
+        reason: 'ambiguous',
+        message: `有多个视图分别选中了不同的镜头：${candidates.map((c) => `${c.displayNo}（${c.sceneTitle || '未命名场'}，视图 ${c.viewId}）`).join('、')}。请用户明确要用哪一个（在画布上只保留目标镜头的选中，或直接说出镜号），不要自己猜。`,
+        project: projectInfo,
+        revision: project.revision,
+        candidates,
+      };
+    }
+    const rec = [...latestByShot.values()][0];
+    const target = resolveSelectionTarget(project, rec.episodeId, rec.sceneId, rec.shotId)!;
+    const { episode, scene, shot, sceneNo, shotNo } = target;
+    const displayNo = `${sceneNo}-${shotNo}`;
+    const firstFrame = this.assetSummary(project, shot.firstFrame);
+    const lastFrame = this.assetSummary(project, shot.lastFrame);
+    const statusLabel = SHOT_STATUS_LABEL[shot.status] ?? shot.status;
+    const refs = shot.refs.map((id): { id: string; kind: 'character' | 'location' | 'asset' | 'unknown'; name: string } => {
+      const character = project.characters[id];
+      if (character) return { id, kind: 'character', name: character.name };
+      const location = project.locations[id];
+      if (location) return { id, kind: 'location', name: location.name };
+      const asset = project.assets[id];
+      if (asset) return { id, kind: 'asset', name: asset.label || asset.name };
+      return { id, kind: 'unknown', name: id };
+    });
+    const episodeIndex = project.episodes.indexOf(episode) + 1;
+    return {
+      ok: true,
+      selected: true,
+      message: `当前选中的是《${project.title}》第 ${episodeIndex} 集「${episode.title}」第 ${sceneNo} 场${scene.title ? `「${scene.title}」` : ''}的镜头 ${displayNo}。`,
+      project: projectInfo,
+      revision: project.revision,
+      episode: { id: episode.id, index: episodeIndex, title: episode.title },
+      scene: {
+        id: scene.id,
+        no: sceneNo,
+        title: scene.title,
+        heading: sceneHeading(project, scene),
+        setting: scene.setting,
+        location: locationName(project, scene),
+        time: scene.time,
+      },
+      shot: {
+        id: shot.id,
+        displayNo,
+        sceneId: shot.sceneId,
+        duration: shot.duration,
+        size: shot.size,
+        angle: shot.angle,
+        movement: shot.movement,
+        visual: shot.visual,
+        dialogue: shot.dialogue,
+        sfx: shot.sfx,
+        music: shot.music,
+        transition: shot.transition,
+        prompt: shot.prompt,
+        negative: shot.negative,
+        status: shot.status,
+        statusLabel,
+        notes: shot.notes,
+        refs,
+        firstFrame,
+        lastFrame,
+      },
+      selection: {
+        viewId: rec.viewId,
+        viewKind: rec.viewKind,
+        seq: rec.seq,
+        selectedAt: rec.selectedAt,
+        selectedRevision: rec.selectedRevision,
+      },
+      changedSinceSelected: rec.selectedRevision !== project.revision,
+      selectedVersion: {
+        basis: 'shot-fields',
+        status: shot.status,
+        statusLabel,
+        firstFrame,
+        lastFrame,
+        takeId: null,
+        availableVersions: [],
+        note: '当前还没有生成候选/选版；已选内容就是这一镜的镜头字段与首/尾帧。',
+      },
+    };
+  }
+
+  private assetSummary(project: Project, id: string | undefined): SelectedShotAssetSummary | null {
+    if (!id) return null;
+    const asset = project.assets[id];
+    if (!asset) return { id, missing: true, available: false };
+    const dir = this.store.projectDir();
+    return {
+      id: asset.id,
+      available: !!dir && existsSync(join(dir, asset.file)),
+      label: asset.label || asset.name,
+      name: asset.name,
+      kind: asset.kind,
+      width: asset.width ?? null,
+      height: asset.height ?? null,
+      duration: asset.duration ?? null,
+      bytes: asset.bytes,
+    };
   }
 
   // -------------------------------------------------------------------------

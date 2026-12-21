@@ -239,6 +239,24 @@ check('selecting 1-2 shows the selection ring and the closable right-hand produc
   dockTop: selected.dock.t,
 });
 
+// round 03: the same pick is announced to the server session through selection.set (mock mirror)
+const synced = await page.evaluate(() => {
+  const m = globalThis.__storydeskMockSelection;
+  const row = document.querySelector('.shot-row.is-selected');
+  return {
+    current: m?.current ?? null,
+    sets: m?.sets ?? 0,
+    copyBtn: [...document.querySelectorAll('.shot-panel-actions button')].some((b) => b.textContent.includes('引用此镜')),
+    rowShot: row?.dataset.shot ?? null,
+    panelTitle: document.querySelector('.shot-panel h2')?.textContent ?? '',
+  };
+});
+check('round 03: selecting 1-2 syncs the session selection context and offers 引用此镜', synced.current?.shotId === synced.rowShot && synced.current?.shotId === p?.shotId && synced.sets >= 1 && synced.copyBtn && synced.panelTitle.includes('1-2'), {
+  current: synced.current,
+  sets: synced.sets,
+  copyBtn: synced.copyBtn,
+});
+
 // ---------------------------------------------------------------------------
 // 3. pick an existing first frame in the panel → row thumb, panel preview and table cell agree
 // ---------------------------------------------------------------------------
@@ -473,6 +491,8 @@ await page.click('.shot-panel-close');
 await page.waitForTimeout(300);
 const closed = await snapshot();
 check('wide close button clears the selection and closes the panel', !closed.panel && (await selectedNo()) === null, { panel: closed.panel });
+const clearedSync = await page.evaluate(() => globalThis.__storydeskMockSelection?.current ?? null);
+check('round 03: clearing the selection clears the session selection context too', clearedSync === null, { current: clearedSync });
 
 // 在表格中编辑: switches that scene's board to 表格, reveals it and selects the same Shot row
 await page.locator('.shot-row[data-shot-no="2-2"]').click();

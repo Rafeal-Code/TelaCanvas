@@ -39,6 +39,15 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const ok = (data: Record<string, unknown> = {}): Envelope => ({ ok: true, ...data });
 const bad = (code: string, message: string): Envelope => ({ ok: false, error: { code, message } });
 
+/** Dev-only mirror of the server's in-memory selection, read by browser e2e checks. */
+export interface MockSelectionStore {
+  current: { viewId: string; kind: string; episodeId: string; sceneId: string; shotId: string; seq: number; selectedAt: string } | null;
+  sets: number;
+  clears: number;
+  pings: number;
+  rejected: number;
+}
+
 export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
   const blobs = new Map<string, string>();
   const withDemoFrame = (p: Project): Project => {
@@ -93,6 +102,8 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
     project.updatedAt = new Date().toISOString();
     project.revision++;
   };
+  const selection: MockSelectionStore = { current: null, sets: 0, clears: 0, pings: 0, rejected: 0 };
+  (globalThis as unknown as { __storydeskMockSelection?: MockSelectionStore }).__storydeskMockSelection = selection;
 
   const handle = async (method: string, p: Record<string, any> = {}): Promise<Envelope> => {
     switch (method) {
@@ -103,12 +114,47 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
       case 'projects.create':
         project = createProject(p.title || p.name);
         path = `E:\\small model\\storydesk\\${p.name}`;
+        selection.current = null;
         return ok({ project, path });
       case 'projects.open':
       case 'project.load':
         return ok({ project, path });
       case 'project.check':
         return ok({ revision: project.revision, path });
+      case 'selection.set': {
+        const viewId = String(p.viewId ?? '').trim();
+        const episodeId = String(p.episodeId ?? '');
+        const sceneId = String(p.sceneId ?? '');
+        const shotId = String(p.shotId ?? '');
+        const episode = project.episodes.find((e) => e.id === episodeId);
+        const scene = project.scenes[sceneId];
+        const shot = project.shots[shotId];
+        const seqRaw = Number(p.seq);
+        const seq = Number.isFinite(seqRaw) ? Math.floor(seqRaw) : 0;
+        if (!viewId || !episode || !scene || !episode.scenes.includes(sceneId) || !shot || shot.sceneId !== sceneId || !scene.shots.includes(shotId)) {
+          selection.rejected++;
+          return bad('params', 'mock selection.set 目标无效');
+        }
+        if (selection.current && selection.current.viewId === viewId && selection.current.seq > seq) {
+          return ok({ stale: true, seq: selection.current.seq });
+        }
+        selection.current = { viewId, kind: String(p.kind ?? 'mock'), episodeId, sceneId, shotId, seq, selectedAt: new Date().toISOString() };
+        selection.sets++;
+        return ok({ selected: { viewId, episodeId, sceneId, shotId }, seq, revision: project.revision });
+      }
+      case 'selection.clear': {
+        const viewId = String(p.viewId ?? '').trim();
+        const seqRaw = Number(p.seq);
+        if (selection.current && selection.current.viewId === viewId && (!Number.isFinite(seqRaw) || Math.floor(seqRaw) >= selection.current.seq)) {
+          selection.current = null;
+          selection.clears++;
+          return ok({ cleared: true });
+        }
+        return ok({ cleared: false });
+      }
+      case 'selection.ping':
+        selection.pings++;
+        return ok({ alive: !!selection.current });
       case 'project.commit':
       case 'edit': {
         try {

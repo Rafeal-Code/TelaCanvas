@@ -39,6 +39,7 @@ license: MIT
 | --- | --- | --- |
 | 打开右侧面板 / 切换工程 | `open_board` | `path?`（project.json 或其文件夹）、`episodeIndex?` |
 | 看全貌（集/场/镜头、人物、地点、素材、缺失项、时长设置；每场的 `shots` 带镜头 id） | `get_overview` | — |
+| 读用户当前选中的镜头（只读，不修改剧本） | `get_selected_shot` | `viewId?`（仅 ambiguous 后用户明确指定） |
 | 读剧本 | `read_script` | `episodeIndex?`、`sceneNo?`（都从 1 起） |
 | 改剧本（场、积木块、集、项目信息） | `edit_script` | `ops` |
 | 改分镜（镜头的景别/运镜/画面/时长/台词…） | `edit_storyboard` | `ops` |
@@ -48,6 +49,8 @@ license: MIT
 | 快速体检（19 条规则，按错误/警告/信息分档） | `check_script` | `episodeIndex?` |
 | 导出 | `export_project` | `formats`：`markdown` / `fountain` / `csv` / `xlsx` / `pipeline` |
 | 快照 | `snapshot` / `list_snapshots` / `restore_snapshot` | `note?` / — / `id` |
+
+**当前选中镜头（这一镜）**：用户问「我选的哪镜」「这一镜有首帧吗」等指代画布当前选择的问题时，先调 `get_selected_shot`（只读）。不要用 `read_script` / `get_overview` 猜，也不要把「能读剧本」当作「能读到选中镜头」。它返回工程、集、场、镜头 ID、显示镜号、修订号、镜头字段、首帧/尾帧摘要和已选版本摘要；`selected:false` 时请用户先在分镜卡点选一镜，`ambiguous:true` 时让用户明确要哪一个，多个 ZCode 任务各有自己的会话与选中镜头。此工具不改剧本。
 
 **id 从哪来、怎么用**：`read_script` 的返回里有集 / 场 / 块的 id（`<!--ep_…-->`、`<!--sc_…-->`、`<!--b_…-->`）；人物 / 地点 / 素材的 id 在 `get_overview` 里，**每个场的 `shots` 数组也带镜头的 `id` / 镜号 / 时长**，用户在面板里建的镜头直接从那里拿。**改已有内容必须带这些 id**。另一处镜头 id 来源：`check_script` 问题详情的 `shotId` 字段。
 

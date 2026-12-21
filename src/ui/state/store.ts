@@ -11,6 +11,7 @@ import { updateHistoryFlags, resetHistory, clearHistory } from './history';
 import { adoptServer, hasLiveSession } from './live';
 import { resetPipeline, isBusy, setServerAdopt } from './pipeline';
 import { commit } from './queue';
+import { startSelectionSync } from './selectionSync';
 import { S, VIEWS, withDefaults } from './state';
 import type { ViewId } from './state';
 
@@ -61,6 +62,7 @@ function writePrefs(patch: Record<string, unknown>) {
 export async function start(transport: Transport): Promise<void> {
   S.transport = transport;
   setTransport(transport);
+  startSelectionSync();
   const boot = await call<Bootstrap>('bootstrap');
   S.boot.value = boot;
   S.custom.value = withDefaults(boot.custom);

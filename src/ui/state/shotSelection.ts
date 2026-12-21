@@ -54,8 +54,9 @@ export function locateShot(shotId: string, opts: { table?: boolean } = {}): void
   if (!scene) return;
   const ep = episodeOfScene(project, scene.id);
   if (!ep) return;
-  S.selectedShotId.value = shotId;
+  // switch episode first so selection sync never sees a pick from another episode
   if (S.episodeId.value !== ep.id) S.episodeId.value = ep.id;
+  S.selectedShotId.value = shotId;
   const boardId = boardNode(scene.id);
   setBoardMode(boardId, opts.table ? 'table' : 'shots');
   // the canvas has the scene's board card when it exists there, otherwise the scene card itself

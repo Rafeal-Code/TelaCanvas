@@ -9,6 +9,7 @@ import { SKILLS } from '../core/skills';
 import type { Episode, Project, Scene } from '../core/types';
 import { durationLabel } from '../core/selectors';
 import { ApiError, StoryDeskApp } from './api';
+import type { SelectedShotAssetSummary, SelectionSnapshot } from './api';
 import { toScriptMarkdownWithIds } from '../core/markdown';
 import { readPanel, VERSION } from './env';
 import { errorEnvelope } from './web';
@@ -62,11 +63,34 @@ function sceneAt(app: StoryDeskApp, episode: Episode | undefined, sceneNo: unkno
   return scene;
 }
 
+function selectedShotText(s: SelectionSnapshot): string {
+  if (s.selected && s.project && s.episode && s.scene && s.shot) {
+    const frameText = (f: SelectedShotAssetSummary | null) => {
+      if (!f) return '没有';
+      return `${f.label ?? '未命名'}${f.available === false ? '（素材文件缺失）' : ''}`;
+    };
+    const shot = s.shot;
+    const rev = s.changedSinceSelected ? `；选中时是第 ${s.selection?.selectedRevision} 版，之后工程有改动` : '';
+    return [
+      `当前选中的是《${s.project.title}》第 ${s.episode.index} 集「${s.episode.title}」第 ${s.scene.no} 场${s.scene.title ? `「${s.scene.title}」` : ''}的镜头 ${shot.displayNo}（shotId: ${shot.id}；第 ${s.project.revision} 版${rev}）。`,
+      `首帧：${frameText(shot.firstFrame)}；尾帧：${frameText(shot.lastFrame)}；状态：${shot.statusLabel}；时长 ${shot.duration} 秒；景别 ${shot.size || '—'}；运镜 ${shot.movement || '—'}；机位 ${shot.angle || '—'}。`,
+      `画面：${shot.visual || '（空）'}`,
+      `台词：${shot.dialogue || '（空）'}`,
+      `已选版本摘要：${s.selectedVersion?.note ?? '以镜头字段为准'}（状态 ${s.selectedVersion?.statusLabel ?? shot.statusLabel}，首帧 ${frameText(shot.firstFrame)}，可用选版 0 个）`,
+      `（只读读取；没有修改剧本或工程。镜号会随重排变化，后续操作请用 shotId ${shot.id}。）`,
+    ].join('\n');
+  }
+  if (s.ambiguous && s.candidates?.length) {
+    return `${s.message}\n候选：${s.candidates.map((c) => `${c.displayNo}（${c.sceneTitle || '未命名场'}，视图 ${c.viewId}，shotId ${c.shotId}）`).join('；')}`;
+  }
+  return s.message;
+}
+
 /** Register the panel resource and every tool on a fresh McpServer; then connect stdio. */
 export async function startMcp(app: StoryDeskApp): Promise<void> {
   const server = new McpServer({ name: 'storydesk', version: VERSION }, {
     capabilities: { resources: {}, tools: { listChanged: false } },
-    instructions: 'StoryDesk 剧本分镜台：用 open_board 打开分镜工作台（不能新建工程），用 read_script / edit_script 读写剧本，用 run_skill 调用 AI 技能，大改动前先 snapshot。',
+    instructions: 'StoryDesk 剧本分镜台：用 open_board 打开分镜工作台（不能新建工程），用 read_script / edit_script 读写剧本，用户问「我选的哪镜」「这一镜」等当前选中镜头时先用只读工具 get_selected_shot（不要从剧本猜，也不要把它当修改工具），用 run_skill 调用 AI 技能，大改动前先 snapshot。',
   });
 
   server.registerResource(
@@ -149,6 +173,22 @@ export async function startMcp(app: StoryDeskApp): Promise<void> {
         { ok: true, overview, path: app.store.activePath },
         `《${overview.title}》：${overview.episodes.length} 集 / ${overview.totals.scenes} 场 / ${overview.totals.shots} 镜，约 ${durationLabel(overview.totals.seconds)}；人物 ${overview.characters.length}，地点 ${overview.locations.length}，素材 ${overview.assets.length}。${problems.length ? `待补：${problems.join('、')}` : '没有明显缺口。'}`,
       );
+    } catch (error) {
+      return toolError(error);
+    }
+  });
+
+  server.registerTool('get_selected_shot', {
+    description:
+      '只读读取用户在剧本分镜台画布上当前选中的那一个镜头（「这一镜」）：返回工程、集、场、镜头 ID、显示镜号（如 1-2）、当前工程修订号、必要字段、首帧/尾帧摘要和已选版本摘要。用户问「我选的哪镜」「这一镜有首帧吗」等指代画布当前选择的问题时，先调用本工具；不要从剧本、最近改动或镜号猜测，也不要把「能读剧本」当成「能读到选中镜头」。本工具不修改剧本和工程。返回 selected:false 时请提醒用户先在分镜卡里点选一镜；ambiguous:true 时请让用户明确要哪一个。',
+    inputSchema: {
+      viewId: z.string().optional().describe('仅当上次返回 ambiguous:true 且用户已明确指定某个视图时才传；平时不要传，默认读取唯一的选中镜头'),
+    },
+    _meta: UI_META,
+  }, async ({ viewId }) => {
+    try {
+      const snapshot = app.selectionSnapshot(viewId ? { viewId } : {});
+      return done(snapshot as unknown as Record<string, unknown>, selectedShotText(snapshot));
     } catch (error) {
       return toolError(error);
     }

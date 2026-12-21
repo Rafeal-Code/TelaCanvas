@@ -7,6 +7,7 @@ import { shotSummary } from '../../core/selectors';
 import { SHOT_STATUS_LABEL, type ShotStatus } from '../../core/types';
 import { Icon } from '../chrome/icons';
 import { Btn } from '../chrome/fields';
+import { toast } from '../chrome/Toast';
 import { Popover } from '../chrome/Modal';
 import { EntityPicker } from './EntityPicker';
 import { STATUS_CUE } from './ShotTable';
@@ -46,10 +47,23 @@ export function ShotPanel() {
   const hostH = pref.enabled ? pref.height : 0;
   const sceneTitle = `第 ${sceneNo(project, scene.id)} 场${scene.title ? ` · ${scene.title}` : ''}`;
   const meta = [shot.size, shot.angle, shot.movement].filter(Boolean).join(' · ') || '—';
+  const episodeIndex = project.episodes.indexOf(ep) + 1;
+  const refText = `镜头 ${sel.no}（第 ${episodeIndex} 集「${ep.title}」· 第 ${sceneNo(project, scene.id)} 场${scene.title ? `「${scene.title}」` : ''}）·《${project.title}》`;
 
   const pickFrame = (value: string | string[]) => {
     const id = typeof value === 'string' ? value : '';
     commit([{ op: 'update_shot', id: shot.id, patch: { firstFrame: id } }]);
+  };
+
+  const copyRef = () => {
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(refText)
+        .then(() => toast(`已复制镜头引用：镜头 ${sel.no}`))
+        .catch(() => toast(`复制失败，当前镜头是 ${sel.no}`, 'err'));
+    } else {
+      toast(`当前镜头：${refText}`);
+    }
   };
 
   return (
@@ -140,6 +154,9 @@ export function ShotPanel() {
           <Btn sm kind="soft" icon="table" title="切换这一场的分镜卡到完整表格并定位到此镜" onClick={() => locateShot(shot.id, { table: true })}>
             在表格中编辑
           </Btn>
+          <Btn sm kind="ghost" icon="copy" title="复制这一镜的可读镜号和短引用，可粘贴到对话里" onClick={copyRef}>
+            引用此镜
+          </Btn>
         </div>
 
         <section class="shot-panel-section">
@@ -159,7 +176,7 @@ export function ShotPanel() {
           <p class="shot-panel-text muted">{shot.prompt || '还没写提示词；可切到表格或让 AI 补全。'}</p>
         </section>
 
-        <p class="small muted shot-panel-note">首帧与手动修改都会写回同一个镜头；切到表格可以编辑全部字段、拆镜和导出。</p>
+        <p class="small muted shot-panel-note">右下角对话会只读读取当前选中的这一镜；也可点「引用此镜」把镜号贴进对话。首帧与手动修改都会写回同一个镜头；切到表格可以编辑全部字段、拆镜和导出。</p>
       </div>
     </aside>
   );
