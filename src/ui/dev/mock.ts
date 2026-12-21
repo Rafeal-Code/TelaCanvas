@@ -7,7 +7,11 @@ import { formatProposalValue, proposalPreview, proposalValueEquals, proposalValu
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
 import { buildStudioEnvReport, emptyEnvFacts } from '../../core/studioEnv';
 import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
+import { buildStudioInstallPlan, UPSTREAM_STUDIO } from '../../core/studioInstall';
+import type { StudioInstallPlan, StudioInstallTargetCheck } from '../../core/studioInstall';
+import type { StudioSettings } from '../lib/types';
 import type { Asset, AssetKind, Custom, Project } from '../../core/types';
+import { unwrap } from '../lib/transport';
 import type { Envelope, Transport } from '../lib/transport';
 import type { Bootstrap, ProjectListItem } from '../lib/types';
 
@@ -87,11 +91,23 @@ interface MockDraftRec {
   acceptedAt: string;
 }
 
+/** Dev-only mirror of the mock's simulated install/connection state, read by browser e2e checks. */
+export interface MockInstallStore {
+  installedDirs: string[];
+  studio: StudioSettings;
+  installCalls: number;
+  failedCalls: number;
+}
+
 const MOCK_ENV_STATES: StudioEnvState[] = ['connected', 'installed-not-running', 'not-found', 'port-conflict', 'incompatible'];
 
+const MOCK_DATA_DIR = 'C:\\Users\\LEGION\\.zcode\\storydesk';
+const MOCK_DEFAULT_TARGET = `${MOCK_DATA_DIR}\\studio\\TelaStudio-${UPSTREAM_STUDIO.version}`;
+
 /** Simulated environment reports for the 环境与模型 page preview (?mock=1). Same shape as the server. */
-function mockEnvReport(state: StudioEnvState): StudioEnvReport {
-  const baseUrl = 'http://127.0.0.1:17860';
+function mockEnvReport(state: StudioEnvState, studio: StudioSettings): StudioEnvReport {
+  const baseUrl = studio.baseUrl;
+  const installedDir = studio.installDir || 'D:\\Apps\\TelaStudio';
   const local = {
     ...emptyEnvFacts(),
     gpu: 'NVIDIA GeForce RTX 4070 SUPER（示例）',
@@ -121,9 +137,9 @@ function mockEnvReport(state: StudioEnvState): StudioEnvReport {
         state,
         baseUrl,
         simulated: true,
-        installDir: 'D:\\Apps\\TelaStudio',
+        installDir: installedDir,
         facts: { ...local, modelDir: 'D:\\Tela\\models', diskFreeGb: 48, diskPath: 'D:\\Tela\\models' },
-        log: [...log, `GET ${baseUrl}/api/status → 连接被拒绝（端口没有服务在监听）`, '发现 Studio 安装目录：D:\\Apps\\TelaStudio'],
+        log: [...log, `GET ${baseUrl}/api/status → 连接被拒绝（端口没有服务在监听）`, `发现 Studio 安装目录：${installedDir}`],
       });
     case 'port-conflict':
       return buildStudioEnvReport({
@@ -190,21 +206,77 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
   ];
   let activeProviderId: string | null = opts.noAi ? null : 'glm';
   let envState: StudioEnvState = MOCK_ENV_STATES.includes(opts.envState as StudioEnvState) ? (opts.envState as StudioEnvState) : 'connected';
+  let studioCfg: StudioSettings = { baseUrl: 'http://127.0.0.1:17860', installDir: '', modelDir: 'D:\\Tela\\models' };
+  /** simulated folders created by the mock installer; the existing demo Studio stays separate */
+  const mockInstalledDirs = new Map<string, string>();
+  const installMirror: MockInstallStore = { installedDirs: [], studio: { ...studioCfg }, installCalls: 0, failedCalls: 0 };
+  (globalThis as unknown as { __storydeskMockInstall?: MockInstallStore }).__storydeskMockInstall = installMirror;
+  const syncInstallMirror = () => {
+    installMirror.installedDirs = [...mockInstalledDirs.values()];
+    installMirror.studio = { ...studioCfg };
+  };
   let projectsRoot = 'E:\\small model\\storydesk';
   const projects = (): ProjectListItem[] => [
     { name: 'sample', path, title: project.title, updatedAt: project.updatedAt, revision: project.revision, episodes: project.episodes.length, scenes: Object.keys(project.scenes).length },
   ];
   /** the config the panel may see: no keys, only hasKey flags */
   const config = () => ({
-    dataDir: 'C:\\Users\\LEGION\\.zcode\\storydesk',
+    dataDir: MOCK_DATA_DIR,
     projectsRoot,
     workspace: 'E:\\small model',
     ai: {
       providers: providers.map(({ apiKey, ...rest }) => ({ ...rest, hasKey: !!apiKey })),
       activeProviderId,
     },
+    studio: { ...studioCfg },
     lastProject: path,
   });
+
+  const mockTargetCheck = (targetPath: string): StudioInstallTargetCheck => {
+    const raw = targetPath.trim();
+    if (!raw) return { path: '', status: 'invalid', message: '缺少目标目录。' };
+    const norm = raw.replace(/\//g, '\\').replace(/\\+$/, '');
+    if (!/^[a-zA-Z]:\\/.test(norm) || norm.split('\\').includes('..')) {
+      return { path: norm, status: 'invalid', message: '请输入完整的目标目录路径（例如 D:\\Apps\\TelaStudio-0.5.7）。' };
+    }
+    const existingStudio = new Map<string, string>([['d:\\apps\\telastudio', 'D:\\Apps\\TelaStudio']]);
+    for (const [k, v] of mockInstalledDirs) existingStudio.set(k, v);
+    const key = norm.toLowerCase();
+    for (const [k, v] of existingStudio) {
+      if (key === k) {
+        return { path: norm, status: 'existing-studio', message: '已有 Tela Studio 安装：不会覆盖，可以直接连接它并重新检测。', existingVersion: '0.5.0' };
+      }
+      if (key.startsWith(`${k}\\`)) {
+        return { path: norm, status: 'inside-studio', message: `目标在已有 Studio 目录里面（${v}）：不会改动它，请换一个独立的新目录。` };
+      }
+    }
+    if (new Set(['d:\\apps', 'c:\\windows', 'c:\\users']).has(key)) {
+      return { path: norm, status: 'existing-nonempty', message: '目录已存在且不是空的（示例：3 项）：不会写入或覆盖，请换一个新的独立目录。' };
+    }
+    return { path: norm, status: 'new', message: '新目录：将创建为独立安装目录。' };
+  };
+
+  const mockInstallPlan = (targetDir?: string): StudioInstallPlan => {
+    const raw = (targetDir ?? '').trim() || studioCfg.installDir.trim() || MOCK_DEFAULT_TARGET;
+    const target = /^[a-zA-Z]:[\\/]/.test(raw) ? raw.replace(/\//g, '\\') : raw;
+    const check = mockTargetCheck(target);
+    const port = (() => {
+      try {
+        return Number(new URL(studioCfg.baseUrl).port) || 17860;
+      } catch {
+        return 17860;
+      }
+    })();
+    return buildStudioInstallPlan({
+      targetPath: check.path || target,
+      targetCheck: check,
+      port,
+      diskFreeGb: 48,
+      diskPath: 'D:\\',
+      source: UPSTREAM_STUDIO,
+      simulated: true,
+    });
+  };
   const touch = () => {
     project.updatedAt = new Date().toISOString();
     project.revision++;
@@ -542,7 +614,15 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
       case 'config.save': {
         // mirrors the server: an empty key keeps the stored one, null clears it, a null entry deletes
         // the provider (refused while it is the one in use)
-        const patch = (p.patch ?? {}) as { ai?: { activeProviderId?: string | null; providers?: Record<string, Record<string, unknown> | null> | Record<string, unknown>[] }; projectsRoot?: string };
+        const patch = (p.patch ?? {}) as { ai?: { activeProviderId?: string | null; providers?: Record<string, Record<string, unknown> | null> | Record<string, unknown>[] }; projectsRoot?: string; studio?: Partial<StudioSettings> };
+        if (patch.studio && typeof patch.studio === 'object') {
+          studioCfg = {
+            baseUrl: typeof patch.studio.baseUrl === 'string' && patch.studio.baseUrl.trim() ? patch.studio.baseUrl.trim().replace(/\/+$/, '') : studioCfg.baseUrl,
+            installDir: typeof patch.studio.installDir === 'string' ? patch.studio.installDir.trim() : studioCfg.installDir,
+            modelDir: typeof patch.studio.modelDir === 'string' ? patch.studio.modelDir.trim() : studioCfg.modelDir,
+          };
+          syncInstallMirror();
+        }
         const ai = patch.ai ?? {};
         const entries = Object.entries(ai.providers ?? {});
         const updates = Array.isArray(ai.providers) ? ai.providers.map((v, i) => [String(v.id ?? `p${i}`), v] as [string, Record<string, unknown>]) : (entries as [string, Record<string, unknown> | null][]);
@@ -612,13 +692,80 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
         return ok({ url: null });
       case 'env.probe':
         await delay(160);
-        return ok({ report: mockEnvReport(envState) });
+        return ok({ report: mockEnvReport(envState, studioCfg) });
       case 'env.setMockState': {
         const next = String(p.state ?? '');
         if (!MOCK_ENV_STATES.includes(next as StudioEnvState)) return bad('params', `未知模拟状态：${next}`);
         envState = next as StudioEnvState;
+        studioCfg = { baseUrl: 'http://127.0.0.1:17860', installDir: '', modelDir: studioCfg.modelDir };
+        mockInstalledDirs.clear();
+        installMirror.installCalls = 0;
+        installMirror.failedCalls = 0;
+        syncInstallMirror();
         await delay(120);
-        return ok({ report: mockEnvReport(envState) });
+        return ok({ report: mockEnvReport(envState, studioCfg) });
+      }
+      case 'env.studio.save': {
+        // mirrors src/server/api.ts env.studio.save: loopback address + user-chosen folder only
+        const rawUrl = String(p.baseUrl ?? '').trim() || 'http://127.0.0.1:17860';
+        const withScheme = /^https?:\/\//i.test(rawUrl) ? rawUrl : `http://${rawUrl}`;
+        let parsed: URL | null = null;
+        try {
+          parsed = new URL(withScheme);
+        } catch {
+          parsed = null;
+        }
+        const host = parsed?.hostname.toLowerCase() ?? '';
+        const loopback = !!parsed && ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host) && !parsed.username && !parsed.password;
+        if (!parsed || !loopback || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+          return bad('params', 'Studio 地址必须是本机回环地址，例如 http://127.0.0.1:17860（不会连接外网）');
+        }
+        const installDir = String(p.installDir ?? '').trim();
+        // the preview cannot read the disk; any absolute-looking folder is accepted and treated as found
+        if (installDir && !/^[a-zA-Z]:[\\/]|^\//.test(installDir)) {
+          return bad('params', '请输入完整的安装目录路径（例如 D:\\Apps\\TelaStudio），或留空自动查找常见位置');
+        }
+        studioCfg = { ...studioCfg, baseUrl: `${parsed.protocol}//${parsed.host}`, installDir: installDir.replace(/\//g, '\\').replace(/\\+$/, '') };
+        if (studioCfg.installDir && envState === 'not-found') envState = 'installed-not-running';
+        syncInstallMirror();
+        await delay(120);
+        return ok({ studio: { ...studioCfg } });
+      }
+      case 'env.install.plan': {
+        const targetDir = typeof p.targetDir === 'string' ? p.targetDir : undefined;
+        await delay(120);
+        return ok({ plan: mockInstallPlan(targetDir) });
+      }
+      case 'env.install': {
+        if (p.confirm !== true) return bad('params', '安装前需要单独确认（confirm: true）');
+        const targetDir = String(p.targetDir ?? '').trim();
+        if (!targetDir) return bad('params', '缺少安装目标目录（targetDir）');
+        const plan = mockInstallPlan(targetDir);
+        if (String(p.planId ?? '') !== plan.planId) return bad('stale', '目标目录或安装计划已经变化，请重新核对安装计划后再确认');
+        if (!plan.installable) return bad('blocked', plan.blockReason ?? '当前目标目录不能安装');
+        installMirror.installCalls++;
+        await delay(650);
+        if (p.simulateFailure === true) {
+          installMirror.failedCalls++;
+          return bad('install', '模拟下载中断：校验没有通过，临时文件已清理，目标目录没有改动；可以重试。');
+        }
+        const key = plan.targetPath.toLowerCase().replace(/\\+$/, '');
+        mockInstalledDirs.set(key, plan.targetPath);
+        studioCfg = { ...studioCfg, installDir: plan.targetPath };
+        envState = 'installed-not-running';
+        syncInstallMirror();
+        return ok({
+          installDir: plan.targetPath,
+          targetPath: plan.targetPath,
+          version: plan.version,
+          bytes: plan.source.zipBytes,
+          log: [
+            '（模拟）校验文件与 SHA-256 通过',
+            `（模拟）已写入独立安装目录：${plan.targetPath}`,
+            '（模拟）没有启动、结束或重启任何 Studio 进程',
+          ],
+          studio: { ...studioCfg },
+        });
       }
       default:
         return bad('unknown-method', `mock 未实现：${method}`);
@@ -629,7 +776,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
     mode: 'mock',
     call: async <T>(method: string, params?: Record<string, unknown>) => {
       await delay(40);
-      return (await handle(method, params)) as T;
+      return unwrap<T>(await handle(method, params));
     },
     onExternalChange: () => () => undefined,
     openLink: () => Promise.resolve(),

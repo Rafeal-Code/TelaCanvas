@@ -12,11 +12,18 @@ export interface ProviderCfg {
   hasKey?: boolean;
 }
 
+export interface StudioSettings {
+  baseUrl: string;
+  installDir: string;
+  modelDir: string;
+}
+
 export interface PublicConfig {
   dataDir: string;
   projectsRoot: string;
   workspace: string | null;
   ai: { providers: ProviderCfg[]; activeProviderId: string | null };
+  studio: StudioSettings;
   lastProject: string | null;
 }
 

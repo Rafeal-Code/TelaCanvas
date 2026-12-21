@@ -28,7 +28,7 @@ export interface StudioEnvNextStep {
   title: string;
   detail: string;
   actionLabel: string;
-  action: 'recheck' | 'write-script';
+  action: 'recheck' | 'write-script' | 'install-plan';
 }
 
 export interface StudioEnvReport {
@@ -186,12 +186,12 @@ export function buildStudioEnvReport(input: StudioEnvReportInput): StudioEnvRepo
     }
     default: {
       stateLabel = '还没找到 Tela Studio';
-      summary = '没有检测到运行中的 Studio，也没有找到安装目录。可以先用 ZCode 写剧本、做分镜，出片前再来配置。';
+      summary = '没有检测到运行中的 Studio，也没有找到安装目录。可以先核对安装计划，在本机装一份独立主程序；也可以先用 ZCode 写剧本，出片前再来配置。';
       nextStep = {
-        title: '先写剧本，稍后再配置出片环境',
-        detail: '连接或安装 Studio 的引导会在后续步骤提供；现在写剧本不受影响。',
-        actionLabel: '先写剧本',
-        action: 'write-script',
+        title: '先安装 Tela Studio 主程序（不下载模型）',
+        detail: '先看安装前核对：来源、版本、许可、目标目录、空间与下载项；确认前不会改动电脑。已有 Studio 的话，在下面「连接现有 Studio」填目录和端口即可。',
+        actionLabel: '查看安装计划',
+        action: 'install-plan',
       };
       break;
     }

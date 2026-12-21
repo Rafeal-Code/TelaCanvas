@@ -279,9 +279,10 @@ test('studioEnv: nothing running and no install folder → not-found, suggests w
     assert.equal(report.facts.ffmpegOk, false);
     assert.equal(report.facts.modelDir, null);
     assert.equal(report.facts.diskFreeGb, null);
-    assert.equal(report.nextStep.action, 'write-script');
-    assert.equal(report.nextStep.actionLabel, '先写剧本');
-    assert.match(report.summary, /可以先用 ZCode 写剧本/);
+    assert.equal(report.nextStep.action, 'install-plan');
+    assert.equal(report.nextStep.actionLabel, '查看安装计划');
+    assert.match(report.nextStep.title, /安装 Tela Studio/);
+    assert.match(report.summary, /先核对安装计划/);
     assert.ok(report.log.some((l) => l.includes('没有找到 Tela Studio 安装目录')));
     assert.ok(!report.log.some((l) => l.includes('安装程序')));
     assert.ok(calls.includes('nvidia-smi') && calls.includes('ffmpeg'));

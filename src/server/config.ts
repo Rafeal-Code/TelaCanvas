@@ -61,6 +61,8 @@ export interface PublicConfig {
   projectsRoot: string;
   workspace: string;
   ai: { providers: ProviderPublic[]; activeProviderId: string };
+  /** Studio address / install folder / optional model folder — local paths only, no secrets */
+  studio: StudioCfg;
   lastProject?: string;
 }
 
@@ -184,6 +186,7 @@ export function publicConfig(paths: Paths, config: Config, projectsRoot: string)
       providers: config.ai.providers.map((p) => ({ id: p.id, label: p.label, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.apiKey, kind: p.kind })),
       activeProviderId: config.ai.activeProviderId,
     },
+    studio: { ...config.studio },
     lastProject: config.lastProject,
   };
 }

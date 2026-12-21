@@ -1,12 +1,25 @@
 // 环境与模型 (round 05 先只检测，给出下一步): read-only status of Tela Studio and the local machine.
 // One highlighted next step, hardware facts, technical log collapsed by default, and 先写剧本 to
 // leave without changing anything. In ?mock=1 the five detection states can be tried in place.
-import { useEffect } from 'preact/hooks';
+import { useEffect, useState } from 'preact/hooks';
 import { Icon } from '../chrome/icons';
 import type { IconName } from '../chrome/icons';
 import { Btn, Spinner } from '../chrome/fields';
 import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
-import { closeEnvView, envError, envFromShotNo, envLoading, envReport, probeEnv, setMockEnvState } from '../state/env';
+import {
+  closeEnvView,
+  envConnectBusy,
+  envConnectError,
+  envError,
+  envFromShotNo,
+  envLoading,
+  envReport,
+  probeEnv,
+  saveStudioSettings,
+  setMockEnvState,
+} from '../state/env';
+import { S } from '../state/store';
+import { openInstallDialog } from './InstallDialog';
 
 const MOCK_LABEL: Record<StudioEnvState, string> = {
   connected: '环境齐全',
@@ -66,6 +79,70 @@ function EnvFact({
   );
 }
 
+/** 连接现有 Studio (round 06): the saved address + install folder live in StoryDesk's own config. */
+function ConnectCard() {
+  const cfg = S.boot.value?.config.studio;
+  const [baseUrl, setBaseUrl] = useState(cfg?.baseUrl ?? '');
+  const [installDir, setInstallDir] = useState(cfg?.installDir ?? '');
+  const saving = envConnectBusy.value;
+  const err = envConnectError.value;
+
+  useEffect(() => {
+    setBaseUrl(cfg?.baseUrl ?? '');
+    setInstallDir(cfg?.installDir ?? '');
+  }, [cfg?.baseUrl, cfg?.installDir]);
+
+  const save = async (e?: Event) => {
+    e?.preventDefault();
+    if (saving) return;
+    await saveStudioSettings({ baseUrl, installDir });
+  };
+
+  return (
+    <section class="card env-connect" data-env-connect aria-label="连接现有 Studio">
+      <div class="card-head">
+        <h3>连接现有 Studio</h3>
+        <span class="small muted">已有安装时用：优先使用你填的目录和端口</span>
+      </div>
+      <form class="env-connect-body" onSubmit={(e) => void save(e)}>
+        <label class="env-field">
+          <span class="env-fact-label">Studio 地址</span>
+          <input
+            class="input mono"
+            data-env-connect-url
+            value={baseUrl}
+            placeholder="http://127.0.0.1:17860"
+            spellcheck={false}
+            onInput={(e) => setBaseUrl((e.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
+        <label class="env-field">
+          <span class="env-fact-label">安装目录（可留空，自动查找常见位置）</span>
+          <input
+            class="input mono"
+            data-env-connect-dir
+            value={installDir}
+            placeholder="例如 D:\Apps\TelaStudio"
+            spellcheck={false}
+            onInput={(e) => setInstallDir((e.currentTarget as HTMLInputElement).value)}
+          />
+        </label>
+        {err && (
+          <div class="callout danger" role="alert" data-env-connect-error>
+            {err}
+          </div>
+        )}
+        <div class="env-connect-actions">
+          <Btn kind="outline" icon="link" data-env-connect-save disabled={saving} onClick={() => void save()}>
+            {saving ? '正在保存并检测…' : '保存并重新检测'}
+          </Btn>
+          <span class="small muted">只改 StoryDesk 自己的本机配置，不会启动或结束 Studio。</span>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 export function EnvView() {
   const loading = envLoading.value;
   const error = envError.value;
@@ -77,9 +154,14 @@ export function EnvView() {
     void probeEnv();
   }, []);
 
-  const actionIcon = (reportNext: StudioEnvReport['nextStep']): IconName => (reportNext.action === 'recheck' ? 'refresh' : 'script');
+  const actionIcon = (reportNext: StudioEnvReport['nextStep']): IconName => {
+    if (reportNext.action === 'recheck') return 'refresh';
+    if (reportNext.action === 'install-plan') return 'download';
+    return 'script';
+  };
   const runNext = (reportNext: StudioEnvReport['nextStep']) => {
     if (reportNext.action === 'recheck') void probeEnv();
+    else if (reportNext.action === 'install-plan') openInstallDialog();
     else closeEnvView();
   };
 
@@ -90,7 +172,7 @@ export function EnvView() {
       <div class="page page-env">
         <div class="page-head">
           <h1 class="page-title">环境与模型</h1>
-          <p class="page-desc">先只检测：看清 Tela Studio 和本机环境，再给出下一步。不会安装、下载、启动或结束任何程序。</p>
+          <p class="page-desc">先检测 Tela Studio 和本机环境，再给出下一步：已有 Studio 可直接连接；没有时可先核对安装计划，只装独立主程序，不下载模型。</p>
           <div class="page-actions">
             <Btn sm kind="outline" icon="refresh" data-env-recheck disabled={loading} onClick={() => void probeEnv()}>
               重新检测
@@ -222,6 +304,8 @@ export function EnvView() {
               </div>
             </section>
 
+            <ConnectCard />
+
             <details class="card env-log" data-env-log>
               <summary>
                 <span>技术日志</span>
@@ -230,7 +314,7 @@ export function EnvView() {
               <pre data-env-log-text>{report.log.length ? report.log.join('\n') : '（无）'}</pre>
             </details>
 
-            <p class="small muted env-foot">本页只做检测：不安装、不下载、不启动或结束任何程序，也不触发生成。</p>
+            <p class="small muted env-foot">检测是只读的；安装只在「安装前核对」里单独确认后才写入目标目录，不启动、结束或重启任何 Studio 进程，也不下载模型或触发生成。</p>
           </>
         )}
       </div>

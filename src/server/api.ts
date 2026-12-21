@@ -3,7 +3,7 @@
 // (transports turn that into { ok:false, error:{ code, message, detail? } }).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { fountainOps, parseFountain, toFountain } from '../core/fountain';
 import { createSampleProject } from '../core/sample';
 import { runLint } from '../core/lint';
@@ -36,7 +36,9 @@ import type { Config, PublicConfig } from './config';
 import { ApiError, asciiSlug, displayPath, resolvePaths, VERSION } from './env';
 import type { Paths } from './env';
 import { buildSkillPrompt, parseSkillOutput, skillKnowledge, validateSkillOps } from './skills';
-import { probeStudioEnv } from './studioEnv';
+import { looksLikeStudioInstall, normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv } from './studioEnv';
+import { executeStudioInstall, planStudioInstall } from './studioInstall';
+import type { StudioInstallSource } from '../core/studioInstall';
 import { isAbsolutePath, normalizeProject, ProjectStore } from './store';
 
 export { ApiError };
@@ -258,11 +260,20 @@ function resolveSelectionTarget(
   return { episode, scene, shot, sceneNo: sceneIndex + 1, shotNo: shotIndex + 1, no: `${sceneIndex + 1}-${shotIndex + 1}` };
 }
 
+/** Test seams for the guided Studio install (the shipped server uses the pinned upstream release). */
+export interface StoryDeskDeps {
+  studioSource?: StudioInstallSource;
+  studioFetch?: typeof fetch;
+  studioNow?: () => Date;
+  studioStatfs?: (path: string) => { freeGb: number; path: string } | null;
+}
+
 /** Wires the stores together and answers every RPC method. One instance per server process. */
 export class StoryDeskApp {
   readonly paths: Paths;
   readonly store: ProjectStore;
   readonly uploads = new UploadManager();
+  private readonly deps: StoryDeskDeps;
   private configValue: Config;
   private customValue: Custom;
   private webUrlValue: string | null = null;
@@ -274,8 +285,9 @@ export class StoryDeskApp {
   private readonly drafts = new Map<string, ShotDraftRecord>();
   private lastActivePath: string | null = null;
 
-  constructor(paths?: Paths) {
+  constructor(paths?: Paths, deps: StoryDeskDeps = {}) {
     this.paths = paths ?? resolvePaths();
+    this.deps = deps;
     this.configValue = loadConfig(this.paths);
     this.customValue = loadCustom(this.paths);
     this.store = new ProjectStore(
@@ -396,6 +408,77 @@ export class StoryDeskApp {
           modelDir: studio.modelDir || undefined,
         });
         return ok({ report });
+      }
+      case 'env.studio.save': {
+        // round 06 连接现有 Studio: validate and save the user's chosen address + install folder
+        const baseUrl = normalizeBaseUrl(str(p.baseUrl));
+        if (!parseLoopbackUrl(baseUrl)) {
+          throw new ApiError('params', 'Studio 地址必须是本机回环地址，例如 http://127.0.0.1:17860（不会连接外网）');
+        }
+        const rawDir = str(p.installDir).trim();
+        let installDir = '';
+        if (rawDir) {
+          installDir = isAbsolute(rawDir) ? resolve(rawDir) : resolve(this.paths.workspace, rawDir);
+          if (!looksLikeStudioInstall(installDir)) {
+            throw new ApiError('params', `这个目录里没有找到 Tela Studio（应包含 studio/app.py 等文件）：${installDir}`);
+          }
+        }
+        this.configValue = { ...this.configValue, studio: { ...this.configValue.studio, baseUrl, installDir } };
+        saveConfig(this.paths, this.configValue);
+        return ok({ studio: this.configValue.studio });
+      }
+      case 'env.install.plan': {
+        // round 06 安装前核对: read-only preview; nothing is created, downloaded or changed
+        const plan = planStudioInstall({
+          dataDir: this.paths.dataDir,
+          workspace: this.paths.workspace,
+          studio: this.configValue.studio,
+          targetDir: str(p.targetDir).trim() || undefined,
+          source: this.deps.studioSource,
+          now: this.deps.studioNow?.(),
+          statfsImpl: this.deps.studioStatfs,
+        });
+        return ok({ plan });
+      }
+      case 'env.install': {
+        // round 06 引导安装: explicit confirmation, verified archive, isolated target, transactional rollback
+        if (p.confirm !== true) throw new ApiError('params', '安装前需要单独确认（confirm: true）');
+        const targetDir = str(p.targetDir).trim();
+        if (!targetDir) throw new ApiError('params', '缺少安装目标目录（targetDir）');
+        const plan = planStudioInstall({
+          dataDir: this.paths.dataDir,
+          workspace: this.paths.workspace,
+          studio: this.configValue.studio,
+          targetDir,
+          source: this.deps.studioSource,
+          now: this.deps.studioNow?.(),
+          statfsImpl: this.deps.studioStatfs,
+        });
+        if (str(p.planId) !== plan.planId) {
+          throw new ApiError('stale', '目标目录或安装计划已经变化，请重新核对安装计划后再确认');
+        }
+        if (!plan.installable) throw new ApiError('blocked', plan.blockReason ?? '当前目标目录不能安装');
+        let result;
+        try {
+          result = await executeStudioInstall({
+            plan,
+            dataDir: this.paths.dataDir,
+            workspace: this.paths.workspace,
+            source: this.deps.studioSource ?? plan.source,
+            fetchImpl: this.deps.studioFetch,
+          });
+        } catch (error) {
+          throw new ApiError('install', errorMessage(error));
+        }
+        if (this.configValue.studio.installDir !== result.installDir) {
+          this.configValue = { ...this.configValue, studio: { ...this.configValue.studio, installDir: result.installDir } };
+          try {
+            saveConfig(this.paths, this.configValue);
+          } catch (error) {
+            throw new ApiError('io', `主程序已装到 ${result.installDir}，但保存连接设置失败：${errorMessage(error)}`);
+          }
+        }
+        return ok({ ...result, studio: this.configValue.studio });
       }
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;

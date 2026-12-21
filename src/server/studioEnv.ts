@@ -190,7 +190,7 @@ function isDir(path: string): boolean {
 }
 
 /** A folder is a Tela Studio install when it holds the upstream layout (studio/app.py …). */
-function looksLikeStudioInstall(dir: string): boolean {
+export function looksLikeStudioInstall(dir: string): boolean {
   if (!dir || !isDir(dir)) return false;
   if (existsSync(join(dir, 'studio', 'app.py')) || existsSync(join(dir, 'studio', 'mcp_server.py'))) return true;
   // a user may point straight at the inner studio/ folder
@@ -204,6 +204,21 @@ function looksLikeStudioInstall(dir: string): boolean {
     }
   }
   return false;
+}
+
+/** Read `STUDIO_VERSION = "x.y.z"` from a Studio folder (used for install verification / existing-jar checks). */
+export function readStudioInstallVersion(dir: string): string | null {
+  for (const file of [join(dir, 'studio', 'app.py'), join(dir, 'app.py')]) {
+    try {
+      if (!existsSync(file)) continue;
+      const head = readFileSync(file, 'utf8').slice(0, 16 * 1024);
+      const m = /STUDIO_VERSION\s*=\s*["']([^"']+)["']/.exec(head);
+      if (m) return m[1].trim();
+    } catch {
+      /* unreadable file */
+    }
+  }
+  return null;
 }
 
 function readInstallModelDir(dir: string): string | null {
@@ -255,7 +270,16 @@ function candidateInstallDirs(env: Record<string, string | undefined>, home: str
 
 function findStudioInstall(opts: StudioEnvOptions, env: Record<string, string | undefined>, home: string, log: string[]): { dir: string; modelDir: string | null } | null {
   const explicit = opts.installDir?.trim() || env.STORYDESK_STUDIO_DIR?.trim() || '';
-  if (explicit && !isDir(explicit)) log.push(`配置的 Studio 安装目录不存在：${explicit}`);
+  if (explicit) {
+    if (!isDir(explicit)) {
+      log.push(`配置的 Studio 安装目录不存在：${explicit}`);
+    } else if (!looksLikeStudioInstall(explicit)) {
+      log.push(`配置的 Studio 安装目录里没有找到 studio/app.py：${explicit}`);
+    } else {
+      log.push(`发现 Studio 安装目录：${explicit}`);
+      return { dir: explicit, modelDir: readInstallModelDir(explicit) };
+    }
+  }
   for (const dir of candidateInstallDirs(env, home)) {
     if (looksLikeStudioInstall(dir)) {
       log.push(`发现 Studio 安装目录：${dir}`);
@@ -278,7 +302,7 @@ function runCommand(file: string, args: string[], timeoutMs: number): Promise<st
   });
 }
 
-function defaultStatfs(path: string): { freeGb: number; path: string } | null {
+export function defaultStatfs(path: string): { freeGb: number; path: string } | null {
   let current = resolve(path);
   for (let i = 0; i < 8; i++) {
     try {

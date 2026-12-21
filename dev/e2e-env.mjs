@@ -161,13 +161,14 @@ await shot('round-05-env-installed-not-running-1600.png');
 await clickMock('not-found');
 const notFound = await envSnapshot();
 check(
-  '未安装: says not found, suggests writing first, no reinstall/install action button',
+  '未安装: says not found, offers the install-plan preview + connect card, no reinstall action button',
   notFound.label === '还没找到 Tela Studio' &&
-    /可以先用 ZCode 写剧本/.test(notFound.summary) &&
-    /先写剧本/.test(notFound.nextTitle) &&
-    notFound.nextAction === '先写剧本' &&
-    !notFound.buttons.some((b) => /重装|重新安装|安装程序|查看安装|模拟安装/.test(b)),
-  { label: notFound.label, summary: notFound.summary, nextTitle: notFound.nextTitle, buttons: notFound.buttons },
+    /先核对安装计划/.test(notFound.summary) &&
+    /安装 Tela Studio/.test(notFound.nextTitle) &&
+    notFound.nextAction === '查看安装计划' &&
+    !notFound.buttons.some((b) => /重装|重新安装/.test(b)) &&
+    /连接现有 Studio/.test(notFound.text),
+  { label: notFound.label, summary: notFound.summary, nextTitle: notFound.nextTitle, nextAction: notFound.nextAction, buttons: notFound.buttons },
 );
 await shot('round-05-env-not-found-1600.png');
 await page.click('[data-env-back]');
