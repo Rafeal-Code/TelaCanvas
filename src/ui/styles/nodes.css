@@ -1187,6 +1187,32 @@ textarea.cell {
   align-items: center;
 }
 
+/* run_skill / 创作台 are the opt-in 「使用自配 API」 path; the default ZCode chat needs no key */
+.console-self-api {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+}
+
+.console-self-api > .small {
+  flex: 1;
+  min-width: 0;
+  line-height: var(--lh-aux);
+}
+
+.console-badge {
+  flex: none;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--kind-ai-ink);
+  background: color-mix(in srgb, var(--kind-ai) 10%, var(--sheet));
+  border: 1px solid color-mix(in srgb, var(--kind-ai) 35%, var(--line));
+  border-radius: 999px;
+  padding: 0 7px;
+  white-space: nowrap;
+}
+
 /* the skill and the target scene share the row; they only stack in a very narrow card */
 .console-skill,
 .console-target {
@@ -1623,4 +1649,195 @@ textarea.cell {
   .shot-panel-close {
     display: none;
   }
+}
+
+/* ---------- ZCode proposal card (round 04): purple marks proposals; blue marks an accepted draft ---------- */
+.proposal-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid color-mix(in srgb, var(--kind-ai) 42%, var(--line));
+  border-radius: var(--radius-md);
+  background: color-mix(in srgb, var(--kind-ai) 7%, var(--sheet));
+  flex: none;
+}
+
+.proposal-card.is-draft {
+  border-color: color-mix(in srgb, var(--action) 40%, var(--line));
+  background: color-mix(in srgb, var(--action) 6%, var(--sheet));
+}
+
+.proposal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.proposal-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-label);
+  line-height: 16px;
+  font-weight: 600;
+  color: var(--kind-ai-ink);
+}
+
+.proposal-card.is-draft .proposal-tag {
+  color: var(--key-text);
+}
+
+.proposal-scope-chip {
+  flex: none;
+  font-size: var(--text-xs);
+  line-height: 16px;
+  color: var(--muted);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  padding: 1px 8px;
+}
+
+.proposal-summary {
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.proposal-changes {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.proposal-changes li {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: var(--text-aux);
+  line-height: 18px;
+}
+
+.proposal-field {
+  flex: none;
+  min-width: 40px;
+  font-size: var(--text-label);
+  color: var(--muted);
+}
+
+.proposal-old {
+  color: var(--muted);
+  text-decoration: line-through;
+  text-decoration-color: color-mix(in srgb, var(--muted) 45%, transparent);
+  overflow-wrap: anywhere;
+}
+
+.proposal-arrow {
+  flex: none;
+  align-self: center;
+  color: var(--kind-ai-ink);
+}
+
+.proposal-card.is-draft .proposal-arrow {
+  color: var(--key-text);
+}
+
+.proposal-new {
+  color: var(--ink);
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.proposal-review {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px dashed var(--line);
+  padding-top: 8px;
+}
+
+.proposal-prompt-label {
+  margin-top: 2px;
+  margin-bottom: 0;
+}
+
+.proposal-prompt {
+  background: var(--sheet);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
+  max-height: 150px;
+  overflow: auto;
+}
+
+.proposal-frame {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.proposal-frame img {
+  width: 44px;
+  height: 25px;
+  object-fit: cover;
+  border-radius: var(--radius-xs);
+  border: 1px solid var(--line);
+  flex: none;
+}
+
+.proposal-scope {
+  display: inline-flex;
+  align-self: flex-start;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  border: 1px solid var(--line);
+}
+
+.proposal-opt {
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-aux);
+  font-weight: 600;
+  padding: 3px 10px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.proposal-opt.is-on {
+  background: var(--selected);
+  color: var(--key-text);
+}
+
+.proposal-opt:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+
+.proposal-hint {
+  font-size: var(--text-xs);
+  line-height: 17px;
+  color: var(--muted);
+}
+
+.proposal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.proposal-note {
+  line-height: var(--lh-aux);
 }

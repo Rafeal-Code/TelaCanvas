@@ -93,6 +93,10 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
         )}
       </div>
       <div class="small muted">{skill.description}</div>
+      <div class="console-self-api">
+        <span class="console-badge">使用自配 API</span>
+        <span class="small muted">这里走你在「设置 → AI 服务」配的接口（需要 Key）；日常改这一镜请直接用右下角 ZCode 对话，不需要 Key。</span>
+      </div>
       <AutoGrow value={instruction} minHeight={84} placeholder={PLACEHOLDER[skill.id] ?? '写下你的要求…'} onInput={(v) => setInstruction(v)} />
       <div class="row wrap">
         {ready ? (
@@ -166,7 +170,7 @@ export function openConsoleModal(opts: { skill?: string; sceneId?: string; instr
   pushModal({
     title: (
       <span class="row">
-        创作台 <span class="muted small" style="fontWeight: 400">AI 草稿先预览，再应用</span>
+        创作台 <span class="muted small" style="fontWeight: 400">使用自配 API · AI 草稿先预览，再应用</span>
       </span>
     ),
     size: 'lg',

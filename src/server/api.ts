@@ -14,8 +14,20 @@ import { toStoryboardCsv } from '../core/csv';
 import { toStoryboardXlsx } from '../core/xlsx';
 import { SKILLS, skillById } from '../core/skills';
 import { castOf, estimateSceneSeconds, episodeTotals, locationName, sceneHeading, sceneNumber, shotsOf, totals } from '../core/selectors';
-import { SHOT_STATUS_LABEL } from '../core/types';
+import { MAX_SHOT_SECONDS, MIN_SHOT_SECONDS, SHOT_STATUS_LABEL } from '../core/types';
 import type { Asset, Custom, Episode, Project, Scene, Shot, ShotStatus } from '../core/types';
+import {
+  clipProposalText,
+  formatProposalValue,
+  isProposalField,
+  PROPOSAL_FIELD_LABEL,
+  PROPOSAL_FIELDS,
+  PROPOSAL_TEXT_FIELDS,
+  proposalPreview,
+  proposalValueEquals,
+  proposalValueOf,
+} from '../core/proposals';
+import type { ProposalChange, ProposalDraftView, ProposalField, ProposalValue, ProposalView } from '../core/proposals';
 import type { ProviderCfg } from './config';
 import { chatCompletion, testProvider } from './ai';
 import { readAssetBase64, storeFile, trashAssetFile, UploadManager } from './assets';
@@ -91,6 +103,51 @@ export interface ExportFile {
 
 /** A view keeps its selection alive with pings; a view that stops pinging (closed panel/tab) is dropped. */
 export const SELECTION_TTL_MS = 60_000;
+
+// ---------------------------------------------------------------------------
+// 镜头修改提案（会话内，不写进 project.json；用户核对前不改工程）
+// ---------------------------------------------------------------------------
+
+/** A proposal waits in memory for the user to accept/dismiss it; older ones expire. */
+export const PROPOSAL_TTL_MS = 30 * 60_000;
+/** "仅本次" drafts live only in this server session. */
+export const PROPOSAL_DRAFT_TTL_MS = 4 * 60 * 60_000;
+
+/** One structured proposal for a shot (in memory only). */
+export interface ShotProposalRecord {
+  id: string;
+  projectPath: string;
+  projectKey: string;
+  projectId: string;
+  episodeId: string;
+  sceneId: string;
+  shotId: string;
+  displayNo: string;
+  baseRevision: number;
+  summary: string;
+  changes: ProposalChange[];
+  createdAt: string;
+  expiresAt: number;
+}
+
+/** "仅本次" draft accepted by one panel view for one shot; never written to project.json. */
+export interface ShotDraftRecord {
+  id: string;
+  proposalId: string;
+  viewId: string;
+  projectPath: string;
+  projectKey: string;
+  projectId: string;
+  episodeId: string;
+  sceneId: string;
+  shotId: string;
+  displayNo: string;
+  baseRevision: number;
+  summary: string;
+  changes: ProposalChange[];
+  acceptedAt: string;
+  expiresAt: number;
+}
 
 /** One panel view's pick. Only in memory for the life of this server process. */
 export interface PanelSelectionRecord {
@@ -176,6 +233,10 @@ export interface SelectionSnapshot {
     sceneTitle: string;
     selectedAt: string;
   }[];
+  /** a proposal waiting for the user to review in the panel (in-memory, not applied) */
+  pendingProposal?: { id: string; summary: string; createdAt: string };
+  /** a "仅本次" draft the user already accepted for this shot */
+  acceptedDraft?: { id: string; proposalId: string; summary: string; acceptedAt: string; viewId: string };
 }
 
 function resolveSelectionTarget(
@@ -206,6 +267,10 @@ export class StoryDeskApp {
   private webUrlValue: string | null = null;
   /** active user-session shot picks, keyed by panel viewId; never persisted */
   private readonly selections = new Map<string, PanelSelectionRecord>();
+  /** latest pending proposal per shotId (in memory; the newest proposal replaces the old one) */
+  private readonly proposals = new Map<string, ShotProposalRecord>();
+  /** "仅本次" drafts keyed by `${viewId}::${shotId}` (in memory; project.json untouched) */
+  private readonly drafts = new Map<string, ShotDraftRecord>();
   private lastActivePath: string | null = null;
 
   constructor(paths?: Paths) {
@@ -217,10 +282,12 @@ export class StoryDeskApp {
       () => this.projectsRoot(),
       () => this.customValue,
       (path) => {
-        // switching to another project (or closing one) drops every view's pick: 切工程清空
+        // switching to another project (or closing one) drops picks, proposals and drafts: 切工程清空
         if (path !== this.lastActivePath) {
           this.lastActivePath = path;
           this.selections.clear();
+          this.proposals.clear();
+          this.drafts.clear();
         }
         this.configValue.lastProject = path ?? undefined;
         saveConfig(this.paths, this.configValue);
@@ -311,6 +378,14 @@ export class StoryDeskApp {
         return ok(this.selectionClear(p));
       case 'selection.ping':
         return ok(this.selectionPing(p));
+      case 'proposal.poll':
+        return ok(this.proposalPoll(p));
+      case 'proposal.accept':
+        return ok(this.proposalAccept(p));
+      case 'proposal.dismiss':
+        return ok(this.proposalDismiss(p));
+      case 'proposal.clearDraft':
+        return ok(this.proposalClearDraft(p));
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;
         if (!ops) throw new ApiError('params', '缺少操作列表（ops 必须是数组）');
@@ -621,6 +696,14 @@ export class StoryDeskApp {
       return { id, kind: 'unknown', name: id };
     });
     const episodeIndex = project.episodes.indexOf(episode) + 1;
+    const pendingRec = this.proposals.get(shot.id);
+    const pendingProposal = pendingRec && this.proposalStaleReason(project, pendingRec) === null
+      ? { id: pendingRec.id, summary: pendingRec.summary, createdAt: pendingRec.createdAt }
+      : undefined;
+    const draftRec = [...this.drafts.values()].find((d) => d.shotId === shot.id && d.projectPath === activePath);
+    const acceptedDraft = draftRec && this.proposalStaleReason(project, draftRec) === null
+      ? { id: draftRec.id, proposalId: draftRec.proposalId, summary: draftRec.summary, acceptedAt: draftRec.acceptedAt, viewId: draftRec.viewId }
+      : undefined;
     return {
       ok: true,
       selected: true,
@@ -677,6 +760,8 @@ export class StoryDeskApp {
         availableVersions: [],
         note: '当前还没有生成候选/选版；已选内容就是这一镜的镜头字段与首/尾帧。',
       },
+      ...(pendingProposal ? { pendingProposal } : {}),
+      ...(acceptedDraft ? { acceptedDraft } : {}),
     };
   }
 
@@ -696,6 +781,365 @@ export class StoryDeskApp {
       duration: asset.duration ?? null,
       bytes: asset.bytes,
     };
+  }
+
+  // -------------------------------------------------------------------------
+  // 镜头修改提案: propose → panel polls → user accepts (仅本次 / 写回分镜) or dismisses
+  // -------------------------------------------------------------------------
+
+  /**
+   * Create (or replace) the pending in-memory proposal for one shot. Never writes project.json,
+   * never starts generation. The target defaults to the currently selected shot; baseRevision
+   * protects against a proposal built from a stale read (AI thinking while the user edits).
+   */
+  proposeShotChange(input: { shotId?: string; viewId?: string; changes?: unknown; summary?: string; baseRevision?: number }): Record<string, unknown> {
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const activePath = this.store.activePath!;
+    let shotId = str(input.shotId).trim();
+    let viewId = str(input.viewId).trim();
+    if (!shotId) {
+      const snap = this.selectionSnapshot(viewId ? { viewId } : {});
+      if (snap.ambiguous) throw new ApiError('ambiguous', `${snap.message} 请让用户明确要哪一镜，或传 viewId 后再调用。`);
+      if (!snap.selected || !snap.shot || !snap.episode || !snap.scene) {
+        throw new ApiError('no-selection', `当前没有选中镜头，无法默认对「这一镜」提案。${snap.message}`);
+      }
+      shotId = snap.shot.id;
+      viewId = snap.selection?.viewId ?? viewId;
+    }
+    const shot = project.shots[shotId];
+    if (!shot) throw new ApiError('not_found', `找不到镜头 ${shotId}（请先调用 get_selected_shot 或 get_overview 取最新的 shotId）`);
+    const scene = project.scenes[shot.sceneId];
+    if (!scene) throw new ApiError('not_found', `镜头 ${shotId} 没有所属场景`);
+    const episode = project.episodes.find((e) => e.scenes.includes(shot.sceneId));
+    if (!episode) throw new ApiError('not_found', `镜头 ${shotId} 不在任何一集里`);
+    const target = resolveSelectionTarget(project, episode.id, scene.id, shotId);
+    if (!target) throw new ApiError('not_found', `镜头 ${shotId} 不在当前工程的结构里`);
+    if (input.baseRevision !== undefined && input.baseRevision !== null) {
+      const baseNum = Number(input.baseRevision);
+      if (!Number.isFinite(baseNum)) throw new ApiError('params', 'baseRevision 必须是数字（工程版本号）');
+      if (Math.floor(baseNum) !== project.revision) {
+        throw new ApiError(
+          'stale',
+          `提案基于第 ${Math.floor(baseNum)} 版，但《${project.title}》现在是第 ${project.revision} 版——你读取这一镜之后工程或这一镜已被改动。请重新调用 get_selected_shot 读取最新内容，再按新值重新提案；不要沿用旧值。`,
+        );
+      }
+    }
+    const changes = this.buildProposalChanges(project, shot, input.changes);
+    const summary =
+      str(input.summary).trim() ||
+      `镜头 ${target.no}：${changes.map((c) => `${c.label} ${clipProposalText(c.oldText, 24)} → ${clipProposalText(c.newText, 40)}`).join('；')}`;
+    const now = Date.now();
+    const record: ShotProposalRecord = {
+      id: `prop_${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+      projectPath: activePath,
+      projectKey: this.projectKey(activePath),
+      projectId: project.id,
+      episodeId: episode.id,
+      sceneId: scene.id,
+      shotId,
+      displayNo: target.no,
+      baseRevision: project.revision,
+      summary: summary.slice(0, 400),
+      changes,
+      createdAt: new Date(now).toISOString(),
+      expiresAt: now + PROPOSAL_TTL_MS,
+    };
+    // one pending proposal per shot: the newest replaces the previous one
+    this.proposals.set(shotId, record);
+    const view = this.proposalView(project, record);
+    return {
+      ok: true,
+      proposal: view,
+      defaultScope: 'once',
+      projectUnchanged: true,
+      revision: project.revision,
+      tasksStarted: 0,
+      generationStarted: false,
+      ...(viewId ? { viewId } : {}),
+    };
+  }
+
+  private buildProposalChanges(project: Project, shot: Shot, raw: unknown): ProposalChange[] {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new ApiError('params', 'changes 必须是对象：{ 字段名: 新值 }');
+    const entries = Object.entries(raw as Record<string, unknown>);
+    if (!entries.length) throw new ApiError('params', 'changes 不能为空：请写出要修改的字段和新值');
+    const byField = new Map<string, ProposalValue>();
+    for (const [key, value] of entries) {
+      const field = key.trim();
+      if (!isProposalField(field)) {
+        throw new ApiError('params', `提案不支持修改字段「${field}」。允许的字段：${PROPOSAL_FIELDS.join('、')}（不能改 id、sceneId、status 等）`);
+      }
+      byField.set(field, this.validateProposalValue(project, field, value));
+    }
+    const changes: ProposalChange[] = [];
+    for (const field of PROPOSAL_FIELDS) {
+      if (!byField.has(field)) continue;
+      const newValue = byField.get(field)!;
+      const oldValue = proposalValueOf(shot, field);
+      if (proposalValueEquals(oldValue, newValue)) continue;
+      changes.push({
+        field,
+        label: PROPOSAL_FIELD_LABEL[field],
+        oldValue,
+        newValue,
+        oldText: formatProposalValue(project, field, oldValue),
+        newText: formatProposalValue(project, field, newValue),
+      });
+    }
+    if (!changes.length) throw new ApiError('params', '提案没有任何实际改动（新值和这一镜当前值一样）。请只提交要改的字段和新值。');
+    return changes;
+  }
+
+  private validateProposalValue(project: Project, field: ProposalField, value: unknown): ProposalValue {
+    if (field === 'duration') {
+      const num = typeof value === 'number' ? value : typeof value === 'string' && value.trim() ? Number(value) : NaN;
+      if (!Number.isFinite(num)) throw new ApiError('params', 'duration 必须是数字秒数（例如 4 或 3.5）');
+      return Math.round(Math.min(MAX_SHOT_SECONDS, Math.max(MIN_SHOT_SECONDS, num)) * 10) / 10;
+    }
+    if (PROPOSAL_TEXT_FIELDS.has(field)) {
+      if (typeof value !== 'string') throw new ApiError('params', `${field}（${PROPOSAL_FIELD_LABEL[field]}）必须是文字`);
+      if (value.length > 20_000) throw new ApiError('params', `${field}（${PROPOSAL_FIELD_LABEL[field]}）太长了（上限 20000 字）`);
+      return value;
+    }
+    if (field === 'firstFrame' || field === 'lastFrame') {
+      if (typeof value !== 'string') throw new ApiError('params', `${field} 必须是图片素材 id 或空字符串`);
+      const id = value.trim();
+      if (!id) return '';
+      const asset = project.assets[id];
+      if (!asset) throw new ApiError('params', `${field} 引用的素材 ${id} 不存在；请先用 import_assets 导入，或从 get_overview 取已有素材 id；清空请传空字符串`);
+      if (asset.kind !== 'image') throw new ApiError('params', `${field} 只能选图片素材（${id} 是 ${asset.kind}）；首帧/尾帧需要图片`);
+      return id;
+    }
+    if (field === 'refs') {
+      if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) throw new ApiError('params', 'refs 必须是 id 字符串数组（人物 / 地点 / 素材）');
+      const ids = [...new Set(value.map((v) => v.trim()).filter(Boolean))];
+      if (ids.length > 50) throw new ApiError('params', 'refs 最多 50 个');
+      for (const id of ids) {
+        if (!project.characters[id] && !project.locations[id] && !project.assets[id]) {
+          throw new ApiError('params', `refs 里的 ${id} 不存在；只能引用已有的人物 / 地点 / 素材 id`);
+        }
+      }
+      return ids;
+    }
+    throw new ApiError('params', `不支持的提案字段：${field}`);
+  }
+
+  /** null = still applicable; otherwise why it no longer applies (expired / target missing / field edited). */
+  private proposalStaleReason(
+    project: Project,
+    rec: { expiresAt: number; episodeId: string; sceneId: string; shotId: string; changes: ProposalChange[] },
+    now = Date.now(),
+  ): 'expired' | 'target-missing' | 'changed' | null {
+    if (now > rec.expiresAt) return 'expired';
+    const target = resolveSelectionTarget(project, rec.episodeId, rec.sceneId, rec.shotId);
+    if (!target) return 'target-missing';
+    for (const c of rec.changes) {
+      if (!proposalValueEquals(proposalValueOf(target.shot, c.field), c.oldValue)) return 'changed';
+    }
+    return null;
+  }
+
+  private proposalView(project: Project, rec: ShotProposalRecord): ProposalView {
+    const target = resolveSelectionTarget(project, rec.episodeId, rec.sceneId, rec.shotId)!;
+    const preview = proposalPreview(project, target.shot, rec.changes, this.customValue);
+    return {
+      id: rec.id,
+      shotId: rec.shotId,
+      episodeId: rec.episodeId,
+      sceneId: rec.sceneId,
+      displayNo: rec.displayNo,
+      baseRevision: rec.baseRevision,
+      summary: rec.summary,
+      createdAt: rec.createdAt,
+      changes: rec.changes.map((c) => ({ ...c })),
+      preview,
+      firstFrame: this.assetSummary(project, preview.firstFrameId ?? undefined),
+      changedSinceProposed: rec.baseRevision !== project.revision,
+    };
+  }
+
+  private proposalDraftView(project: Project, draft: ShotDraftRecord): ProposalDraftView {
+    const target = resolveSelectionTarget(project, draft.episodeId, draft.sceneId, draft.shotId)!;
+    const preview = proposalPreview(project, target.shot, draft.changes, this.customValue);
+    return {
+      id: draft.id,
+      proposalId: draft.proposalId,
+      shotId: draft.shotId,
+      episodeId: draft.episodeId,
+      sceneId: draft.sceneId,
+      displayNo: draft.displayNo,
+      acceptedAt: draft.acceptedAt,
+      summary: draft.summary,
+      changes: draft.changes.map((c) => ({ ...c })),
+      preview,
+      firstFrame: this.assetSummary(project, preview.firstFrameId ?? undefined),
+      scope: 'once',
+      changedSinceAccepted: draft.baseRevision !== project.revision,
+    };
+  }
+
+  /**
+   * Panel poll: returns the pending proposal and/or "仅本次" draft for the selected shot, freshly
+   * validated against the project. Expired, retargeted or field-edited proposals are dropped and
+   * reported through `invalidated` so the panel can tell the user why the card vanished.
+   */
+  private proposalPoll(p: Record<string, unknown>): Record<string, unknown> {
+    return this.proposalPollAt(p, Date.now());
+  }
+
+  private proposalPollAt(p: Record<string, unknown>, now: number): Record<string, unknown> {
+    const viewId = str(p.viewId).trim();
+    const shotId = str(p.shotId).trim();
+    if (!viewId || !shotId) throw new ApiError('params', 'proposal.poll 需要 viewId 和 shotId');
+    this.store.refreshIfStale();
+    const project = this.store.activeProject;
+    const activePath = this.store.activePath;
+    if (!project || !activePath) return { proposal: null, draft: null };
+    const projectKey = this.projectKey(activePath);
+    let invalidated: 'stale' | 'expired' | 'target-missing' | 'project-changed' | undefined;
+    let draftView: ProposalDraftView | null = null;
+    const draftKey = `${viewId}::${shotId}`;
+    const draft = this.drafts.get(draftKey);
+    if (draft) {
+      const wrongProject = draft.projectPath !== activePath || draft.projectId !== project.id || draft.projectKey !== projectKey;
+      const reason = wrongProject ? 'project-changed' : this.proposalStaleReason(project, draft, now);
+      if (reason) {
+        this.drafts.delete(draftKey);
+        invalidated = reason === 'changed' ? 'stale' : reason;
+      } else {
+        draftView = this.proposalDraftView(project, draft);
+      }
+    }
+    let proposalView: ProposalView | null = null;
+    const rec = this.proposals.get(shotId);
+    if (rec) {
+      const wrongProject = rec.projectPath !== activePath || rec.projectId !== project.id || rec.projectKey !== projectKey;
+      const reason = wrongProject ? 'project-changed' : this.proposalStaleReason(project, rec, now);
+      if (reason) {
+        this.proposals.delete(shotId);
+        invalidated = reason === 'changed' ? 'stale' : reason;
+      } else {
+        proposalView = this.proposalView(project, rec);
+      }
+    }
+    return { proposal: proposalView, draft: draftView, ...(invalidated ? { invalidated } : {}) };
+  }
+
+  /**
+   * Panel confirms a proposal: scope 'once' keeps a session-only draft (project untouched);
+   * scope 'write' applies the changes to the shot via the normal op pipeline (undoable, revision
+   * bumped). Either way a stale proposal (field edited / target gone / shot switched / project
+   * switched / expired) is refused; no generation or GPU work is ever started here.
+   */
+  private proposalAccept(p: Record<string, unknown>): Record<string, unknown> {
+    const viewId = str(p.viewId).trim();
+    const proposalId = str(p.proposalId).trim();
+    const scope = str(p.scope) || 'once';
+    const shotId = str(p.shotId).trim();
+    if (!viewId) throw new ApiError('params', 'proposal.accept 需要 viewId');
+    if (!proposalId) throw new ApiError('params', 'proposal.accept 需要 proposalId');
+    if (scope !== 'once' && scope !== 'write') throw new ApiError('params', "scope 只能是 'once'（仅本次）或 'write'（写回分镜）");
+    if (!shotId) throw new ApiError('params', 'proposal.accept 需要当前选中的 shotId（防止旧提案套到别的镜头）');
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const activePath = this.store.activePath!;
+    const projectKey = this.projectKey(activePath);
+    let rec: ShotProposalRecord | undefined;
+    let recKey = '';
+    for (const [key, item] of this.proposals) {
+      if (item.id === proposalId) {
+        rec = item;
+        recKey = key;
+        break;
+      }
+    }
+    if (!rec) throw new ApiError('not_found', '这份提案不存在或已经处理过了（忽略 / 已接受 / 已过期）。请让对话重新读取这一镜后再提案。');
+    if (rec.projectPath !== activePath || rec.projectId !== project.id || rec.projectKey !== projectKey) {
+      this.proposals.delete(recKey);
+      throw new ApiError('stale', '工程已经切换，这份提案已失效，没有做任何改动。');
+    }
+    if (rec.shotId !== shotId) {
+      throw new ApiError('stale', `这份提案属于镜头 ${rec.displayNo}（${rec.shotId}），不是当前选中的镜头 ${shotId}；旧提案不会套到新目标。请让对话重新读取当前选中的镜头后再提案。`);
+    }
+    const reason = this.proposalStaleReason(project, rec);
+    if (reason) {
+      this.proposals.delete(recKey);
+      throw new ApiError(
+        'stale',
+        reason === 'target-missing'
+          ? '提案对应的镜头已不存在（可能被删除或移出这一场），提案已失效，没有做任何改动。'
+          : reason === 'expired'
+            ? '提案已过期，没有做任何改动。请让对话重新读取这一镜后再提案。'
+            : '这一镜的字段在你核对后已经改动，旧提案不能套用，没有做任何改动。请让对话重新读取最新内容后再提案。',
+      );
+    }
+    if (scope === 'once') {
+      const now = Date.now();
+      const draft: ShotDraftRecord = {
+        id: `draft_${now.toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+        proposalId: rec.id,
+        viewId,
+        projectPath: activePath,
+        projectKey,
+        projectId: project.id,
+        episodeId: rec.episodeId,
+        sceneId: rec.sceneId,
+        shotId: rec.shotId,
+        displayNo: rec.displayNo,
+        baseRevision: rec.baseRevision,
+        summary: rec.summary,
+        changes: rec.changes,
+        acceptedAt: new Date(now).toISOString(),
+        expiresAt: now + PROPOSAL_DRAFT_TTL_MS,
+      };
+      this.proposals.delete(recKey);
+      this.drafts.set(`${viewId}::${rec.shotId}`, draft);
+      return {
+        scope: 'once',
+        draft: this.proposalDraftView(project, draft),
+        revision: project.revision,
+        projectUnchanged: true,
+        tasksStarted: 0,
+        generationStarted: false,
+        message: '已作为本次输入（仅本次）：原分镜没有改动，也没有启动生成。',
+      };
+    }
+    const patch: Record<string, unknown> = {};
+    for (const c of rec.changes) patch[c.field] = c.newValue;
+    const saved = this.store.commit([{ op: 'update_shot', id: rec.shotId, patch }]);
+    this.proposals.delete(recKey);
+    for (const [key, d] of [...this.drafts]) if (d.shotId === rec.shotId) this.drafts.delete(key);
+    return {
+      scope: 'write',
+      project: saved.project,
+      path: saved.path,
+      changes: saved.changes,
+      warnings: saved.warnings,
+      revision: saved.project.revision,
+      tasksStarted: 0,
+      generationStarted: false,
+      message: '已写回分镜（面板里可以撤销），没有启动生成。',
+    };
+  }
+
+  private proposalDismiss(p: Record<string, unknown>): Record<string, unknown> {
+    const proposalId = str(p.proposalId).trim();
+    if (!proposalId) throw new ApiError('params', 'proposal.dismiss 需要 proposalId');
+    for (const [key, rec] of this.proposals) {
+      if (rec.id === proposalId) {
+        this.proposals.delete(key);
+        return { dismissed: true, message: '已忽略提案，分镜没有改动。' };
+      }
+    }
+    return { dismissed: false };
+  }
+
+  private proposalClearDraft(p: Record<string, unknown>): Record<string, unknown> {
+    const viewId = str(p.viewId).trim();
+    const shotId = str(p.shotId).trim();
+    if (!viewId || !shotId) throw new ApiError('params', 'proposal.clearDraft 需要 viewId 和 shotId');
+    return { cleared: this.drafts.delete(`${viewId}::${shotId}`) };
   }
 
   // -------------------------------------------------------------------------

@@ -1,20 +1,25 @@
 // 单镜制作面板: opens on the canvas while one shot is selected. Wide screens dock it on the right
 // (closable, clear of the host chat reserve and the dock); below 800px the same content becomes a
-// full-width detail with 返回画布 (styles in nodes.css). Selection state only — no generation yet.
-import { useEffect } from 'preact/hooks';
+// full-width detail with 返回画布 (styles in nodes.css). Round 04 adds the ZCode proposal card:
+// review old → new, first frame / duration / aspect / final prompt, choose 仅本次 (default) or
+// 写回分镜, or 忽略. Accepting never starts generation.
+import { useEffect, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { shotSummary } from '../../core/selectors';
-import { SHOT_STATUS_LABEL, type ShotStatus } from '../../core/types';
+import { SHOT_STATUS_LABEL, type Project, type ShotStatus } from '../../core/types';
 import { Icon } from '../chrome/icons';
 import { Btn } from '../chrome/fields';
-import { toast } from '../chrome/Toast';
+import { toast, errorMessage } from '../chrome/Toast';
 import { Popover } from '../chrome/Modal';
 import { EntityPicker } from './EntityPicker';
 import { STATUS_CUE } from './ShotTable';
-import { S, commit, episode, sceneNo } from '../state/store';
+import { S, adoptServerWrite, commit, episode, sceneNo, whenSaved } from '../state/store';
 import { locateShot, selectShot, selectedShot } from '../state/shotSelection';
+import { proposal, draft, pollProposalNow } from '../state/proposalSync';
+import { viewId } from '../state/selectionSync';
 import { hostReserve } from '../state/canvasPrefs';
 import { fmtSeconds } from '../lib/format';
+import { call } from '../lib/transport';
 import { useThumb } from '../state/assets';
 
 const asStyle = (obj: Record<string, string>) => obj as unknown as JSX.CSSProperties;
@@ -24,11 +29,26 @@ function aspectCss(aspect: string): string {
   return m ? `${m[1]} / ${m[2]}` : '16 / 9';
 }
 
+function frameLine(frame: { label?: string; name?: string; available?: boolean } | null): string {
+  if (!frame) return '没有首帧';
+  return `${frame.label ?? frame.name ?? '未命名'}${frame.available === false ? '（素材文件缺失）' : ''}`;
+}
+
 export function ShotPanel() {
   const project = S.project.value;
   const ep = episode.value;
   const sel = selectedShot.value;
   const shotId = S.selectedShotId.value;
+  const pending = proposal.value;
+  const accepted = draft.value;
+  const [scope, setScope] = useState<'once' | 'write'>('once');
+  const [busy, setBusy] = useState(false);
+
+  // a new proposal always starts on the safe default: 仅本次
+  const pendingId = pending?.id ?? '';
+  useEffect(() => {
+    setScope('once');
+  }, [pendingId]);
 
   // leaving the episode / deleting the shot / replacing the project makes the old pick invalid
   useEffect(() => {
@@ -37,12 +57,16 @@ export function ShotPanel() {
     if (!info || !ep || info.episodeId !== ep.id) S.selectedShotId.value = null;
   }, [shotId, ep?.id, project]);
 
+  const asset = sel && project && sel.shot.firstFrame ? project.assets[sel.shot.firstFrame] : undefined;
+  const image = asset && asset.kind === 'image' ? asset : undefined;
+  const { url } = useThumb(image);
+  const review = pending?.preview ?? accepted?.preview ?? null;
+  const reviewFrameAsset = project && review?.firstFrameId ? project.assets[review.firstFrameId] : undefined;
+  const { url: reviewFrameUrl } = useThumb(reviewFrameAsset);
+
   if (!project || !ep || !sel) return null;
 
   const { shot, scene } = sel;
-  const asset = shot.firstFrame ? project.assets[shot.firstFrame] : undefined;
-  const image = asset && asset.kind === 'image' ? asset : undefined;
-  const { url } = useThumb(image);
   const pref = hostReserve.value;
   const hostH = pref.enabled ? pref.height : 0;
   const sceneTitle = `第 ${sceneNo(project, scene.id)} 场${scene.title ? ` · ${scene.title}` : ''}`;
@@ -66,9 +90,72 @@ export function ShotPanel() {
     }
   };
 
+  const acceptProposal = async () => {
+    if (!pending) return;
+    setBusy(true);
+    try {
+      await whenSaved();
+      const res = await call<{ scope: 'once' | 'write'; project?: Project; changes?: string[] }>('proposal.accept', {
+        viewId: viewId(),
+        proposalId: pending.id,
+        shotId: pending.shotId,
+        scope,
+      });
+      if (res.scope === 'write' && res.project) {
+        adoptServerWrite(res.project);
+        toast('已写回分镜（可以撤销）；没有启动生成');
+      } else {
+        toast('已用作本次输入（仅本次），原分镜没有改动');
+      }
+      await pollProposalNow();
+    } catch (e) {
+      toast(errorMessage(e), 'err');
+      await pollProposalNow();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const dismissProposal = async () => {
+    if (!pending) return;
+    setBusy(true);
+    try {
+      await call('proposal.dismiss', { viewId: viewId(), proposalId: pending.id });
+      toast('已忽略提案，分镜没有改动');
+    } catch (e) {
+      toast(errorMessage(e), 'err');
+    } finally {
+      setBusy(false);
+      await pollProposalNow();
+    }
+  };
+
+  const clearDraft = async () => {
+    if (!accepted) return;
+    try {
+      await call('proposal.clearDraft', { viewId: viewId(), shotId: accepted.shotId });
+      toast('已取消本次修改');
+    } catch (e) {
+      toast(errorMessage(e), 'err');
+    }
+    await pollProposalNow();
+  };
+
+  const mockPropose = async () => {
+    try {
+      await call('proposal.mockCreate', { shotId: shot.id });
+      await pollProposalNow();
+    } catch (e) {
+      toast(errorMessage(e), 'err');
+    }
+  };
+
+  const changedNote = pending?.changedSinceProposed ?? accepted?.changedSinceAccepted ?? false;
+  const isMock = S.transport?.mode === 'mock';
+
   return (
     <aside
-      class={`shot-panel${S.transport?.mode === 'mock' ? ' is-mock' : ''}`}
+      class={`shot-panel${isMock ? ' is-mock' : ''}`}
       aria-label="单镜制作面板"
       data-shot-panel={shot.id}
       data-shot-panel-no={sel.no}
@@ -95,6 +182,138 @@ export function ShotPanel() {
       </header>
 
       <div class="shot-panel-body">
+        {pending && (
+          <section class="proposal-card" data-proposal-id={pending.id} data-proposal-shot={pending.shotId} aria-label="ZCode 提案">
+            <div class="proposal-head">
+              <span class="proposal-tag">
+                <Icon name="sparkle" size={13} /> ZCode 提案
+              </span>
+              <span class="proposal-scope-chip">{scope === 'once' ? '仅本次（默认）' : '写回分镜'}</span>
+            </div>
+            <p class="proposal-summary">{pending.summary}</p>
+            <ul class="proposal-changes">
+              {pending.changes.map((c) => (
+                <li key={c.field} data-proposal-field={c.field}>
+                  <span class="proposal-field">{c.label}</span>
+                  <span class="proposal-old">{c.oldText}</span>
+                  <Icon name="arrow-right" size={12} class="proposal-arrow" />
+                  <span class="proposal-new">{c.newText}</span>
+                </li>
+              ))}
+            </ul>
+            <div class="proposal-review">
+              <div class="shot-panel-label">本次将送出</div>
+              <div class="shot-fact">
+                <span>首帧</span>
+                <b class="proposal-frame">
+                  {reviewFrameUrl && pending.firstFrame && <img src={reviewFrameUrl} alt="" />}
+                  {frameLine(pending.firstFrame)}
+                </b>
+              </div>
+              <div class="shot-fact">
+                <span>时长 / 画幅</span>
+                <b class="num">
+                  {pending.preview.duration} 秒 · {pending.preview.aspect}
+                  {pending.preview.durationOverLimit ? `（超过单镜上限 ${pending.preview.maxShotSeconds} 秒）` : ''}
+                </b>
+              </div>
+              <div class="shot-panel-label proposal-prompt-label">
+                最终提示词 <span class="muted small">（{pending.preview.promptSource === 'manual' ? '手写提示词' : '按模板组合'}）</span>
+              </div>
+              <p class="shot-panel-text proposal-prompt" data-proposal-prompt>
+                {pending.preview.finalPrompt || '（空）'}
+              </p>
+            </div>
+            <div class="proposal-scope" role="radiogroup" aria-label="提案应用范围">
+              <button
+                type="button"
+                role="radio"
+                aria-checked={scope === 'once'}
+                class={`proposal-opt${scope === 'once' ? ' is-on' : ''}`}
+                data-proposal-scope="once"
+                onClick={() => setScope('once')}
+              >
+                仅本次
+              </button>
+              <button
+                type="button"
+                role="radio"
+                aria-checked={scope === 'write'}
+                class={`proposal-opt${scope === 'write' ? ' is-on' : ''}`}
+                data-proposal-scope="write"
+                onClick={() => setScope('write')}
+              >
+                写回分镜
+              </button>
+            </div>
+            <p class="proposal-hint">
+              {scope === 'once' ? '仅本次：不改原分镜，只作为这一镜本次生成的输入。' : '写回分镜：修改这一镜的字段（可以撤销）。'}
+              接受提案不会启动生成。
+            </p>
+            <div class="proposal-actions">
+              <Btn sm kind="primary" data-proposal-accept disabled={busy} onClick={() => void acceptProposal()}>
+                {scope === 'once' ? '用作本次输入' : '写回分镜'}
+              </Btn>
+              <Btn sm kind="ghost" data-proposal-dismiss disabled={busy} onClick={() => void dismissProposal()}>
+                忽略
+              </Btn>
+            </div>
+            {pending.changedSinceProposed && <p class="small muted proposal-note">提案生成后工程其他内容有改动；上面是按最新工程算出的本次输入。</p>}
+          </section>
+        )}
+
+        {accepted && !pending && (
+          <section class="proposal-card is-draft" data-draft-id={accepted.id} data-draft-shot={accepted.shotId} aria-label="本次输入">
+            <div class="proposal-head">
+              <span class="proposal-tag">
+                <Icon name="check" size={13} /> 本次输入已采用提案
+              </span>
+              <span class="proposal-scope-chip">仅本次</span>
+            </div>
+            <p class="proposal-summary">{accepted.summary}</p>
+            <ul class="proposal-changes">
+              {accepted.changes.map((c) => (
+                <li key={c.field} data-draft-field={c.field}>
+                  <span class="proposal-field">{c.label}</span>
+                  <span class="proposal-old">{c.oldText}</span>
+                  <Icon name="arrow-right" size={12} class="proposal-arrow" />
+                  <span class="proposal-new">{c.newText}</span>
+                </li>
+              ))}
+            </ul>
+            <div class="proposal-review">
+              <div class="shot-panel-label">本次将送出</div>
+              <div class="shot-fact">
+                <span>首帧</span>
+                <b class="proposal-frame">
+                  {reviewFrameUrl && accepted.firstFrame && <img src={reviewFrameUrl} alt="" />}
+                  {frameLine(accepted.firstFrame)}
+                </b>
+              </div>
+              <div class="shot-fact">
+                <span>时长 / 画幅</span>
+                <b class="num">
+                  {accepted.preview.duration} 秒 · {accepted.preview.aspect}
+                  {accepted.preview.durationOverLimit ? `（超过单镜上限 ${accepted.preview.maxShotSeconds} 秒）` : ''}
+                </b>
+              </div>
+              <div class="shot-panel-label proposal-prompt-label">
+                最终提示词 <span class="muted small">（{accepted.preview.promptSource === 'manual' ? '手写提示词' : '按模板组合'}）</span>
+              </div>
+              <p class="shot-panel-text proposal-prompt" data-draft-prompt>
+                {accepted.preview.finalPrompt || '（空）'}
+              </p>
+            </div>
+            <p class="proposal-hint">仅本次：原分镜没有改动，也没有启动生成。</p>
+            <div class="proposal-actions">
+              <Btn sm kind="ghost" data-draft-clear onClick={() => void clearDraft()}>
+                取消本次修改
+              </Btn>
+            </div>
+            {changedNote && <p class="small muted proposal-note">接受后工程其他内容有改动；上面是按最新工程算出的本次输入。</p>}
+          </section>
+        )}
+
         <section class="shot-panel-section">
           <div class="shot-panel-label">首帧</div>
           <div class="shot-preview" style={{ aspectRatio: aspectCss(project.settings.aspect) }}>
@@ -142,7 +361,7 @@ export function ShotPanel() {
             </div>
             <div class="shot-fact">
               <span>景别 / 运镜</span>
-              <b>{meta}</b>
+              <b data-shot-meta>{meta}</b>
             </div>
           </div>
         </section>
@@ -157,6 +376,11 @@ export function ShotPanel() {
           <Btn sm kind="ghost" icon="copy" title="复制这一镜的可读镜号和短引用，可粘贴到对话里" onClick={copyRef}>
             引用此镜
           </Btn>
+          {isMock && !pending && !accepted && (
+            <Btn sm kind="ghost" icon="sparkle" title="开发预览：模拟 ZCode 对话给这一镜发来一份提案" data-mock-propose onClick={() => void mockPropose()}>
+              模拟收到提案（预览）
+            </Btn>
+          )}
         </div>
 
         <section class="shot-panel-section">
@@ -176,7 +400,9 @@ export function ShotPanel() {
           <p class="shot-panel-text muted">{shot.prompt || '还没写提示词；可切到表格或让 AI 补全。'}</p>
         </section>
 
-        <p class="small muted shot-panel-note">右下角对话会只读读取当前选中的这一镜；也可点「引用此镜」把镜号贴进对话。首帧与手动修改都会写回同一个镜头；切到表格可以编辑全部字段、拆镜和导出。</p>
+        <p class="small muted shot-panel-note">
+          右下角对话会只读读取当前选中的这一镜，并按你的要求生成修改提案：默认「仅本次」不改原分镜，也可以选「写回分镜」或「忽略」。也可点「引用此镜」把镜号贴进对话。
+        </p>
       </div>
     </aside>
   );

@@ -10,6 +10,8 @@ import type { Episode, Project, Scene } from '../core/types';
 import { durationLabel } from '../core/selectors';
 import { ApiError, StoryDeskApp } from './api';
 import type { SelectedShotAssetSummary, SelectionSnapshot } from './api';
+import { clipProposalText } from '../core/proposals';
+import type { ProposalView } from '../core/proposals';
 import { toScriptMarkdownWithIds } from '../core/markdown';
 import { readPanel, VERSION } from './env';
 import { errorEnvelope } from './web';
@@ -77,6 +79,8 @@ function selectedShotText(s: SelectionSnapshot): string {
       `画面：${shot.visual || '（空）'}`,
       `台词：${shot.dialogue || '（空）'}`,
       `已选版本摘要：${s.selectedVersion?.note ?? '以镜头字段为准'}（状态 ${s.selectedVersion?.statusLabel ?? shot.statusLabel}，首帧 ${frameText(shot.firstFrame)}，可用选版 0 个）`,
+      ...(s.pendingProposal ? [`面板里有一份待用户核对的提案（${s.pendingProposal.id}）：${s.pendingProposal.summary}。请等用户在面板里点「仅本次 / 写回分镜 / 忽略」，不要重复提案，也不要直接改。`] : []),
+      ...(s.acceptedDraft ? [`用户已接受一份「仅本次」提案：${s.acceptedDraft.summary}（原分镜没有改动）。`] : []),
       `（只读读取；没有修改剧本或工程。镜号会随重排变化，后续操作请用 shotId ${shot.id}。）`,
     ].join('\n');
   }
@@ -86,11 +90,25 @@ function selectedShotText(s: SelectionSnapshot): string {
   return s.message;
 }
 
+function proposalText(view: ProposalView): string {
+  const frame = view.firstFrame ? `${view.firstFrame.label ?? view.firstFrame.name ?? '未命名'}${view.firstFrame.available === false ? '（素材文件缺失）' : ''}` : '没有';
+  const lines = [
+    '已生成镜头修改提案（等用户在分镜台面板核对；默认「仅本次」，不会自动改分镜，也没有启动生成）：',
+    `镜头 ${view.displayNo}（shotId: ${view.shotId}；基于第 ${view.baseRevision} 版）`,
+    `说明：${view.summary}`,
+    ...view.changes.map((c) => `· ${c.label}：${clipProposalText(c.oldText, 80)} → ${clipProposalText(c.newText, 120)}`),
+    `本次将送出：首帧 ${frame}；时长 ${view.preview.duration} 秒；画幅 ${view.preview.aspect}${view.preview.durationOverLimit ? `（超过单镜上限 ${view.preview.maxShotSeconds} 秒）` : ''}`,
+    `最终提示词（${view.preview.promptSource === 'manual' ? '手写提示词' : '按模板组合'}）：${clipProposalText(view.preview.finalPrompt, 200) || '（空）'}`,
+    '请告诉用户：提案已显示在右侧「当前镜头」面板；用户可以点「用作本次输入」（默认「仅本次」，不改原分镜）、切到「写回分镜」再确认，或点「忽略」。在用户自己点之前，不要用 edit_storyboard 直接改这一镜；也不要调用 run_skill。',
+  ];
+  return lines.join('\n');
+}
+
 /** Register the panel resource and every tool on a fresh McpServer; then connect stdio. */
 export async function startMcp(app: StoryDeskApp): Promise<void> {
   const server = new McpServer({ name: 'storydesk', version: VERSION }, {
     capabilities: { resources: {}, tools: { listChanged: false } },
-    instructions: 'StoryDesk 剧本分镜台：用 open_board 打开分镜工作台（不能新建工程），用 read_script / edit_script 读写剧本，用户问「我选的哪镜」「这一镜」等当前选中镜头时先用只读工具 get_selected_shot（不要从剧本猜，也不要把它当修改工具），用 run_skill 调用 AI 技能，大改动前先 snapshot。',
+    instructions: 'StoryDesk 剧本分镜台：用 open_board 打开分镜工作台（不能新建工程），用 read_script / edit_script 读写剧本，用户问「我选的哪镜」「这一镜」等当前选中镜头时先用只读工具 get_selected_shot（不要从剧本猜，也不要把它当修改工具）。用户要求修改这一镜（如「改成慢推，再出一版」）时，默认由原生对话直接推理：先 get_selected_shot，再调用 propose_shot_change 生成结构化提案（不需要自配 API Key，不改工程，不启动生成，不同时用 edit_storyboard 直接改）；由用户在面板里选「仅本次 / 写回分镜 / 忽略」。run_skill 属于「使用自配 API」，只在用户明确选择时使用，原生提案不要回退到它。大改动前先 snapshot。',
   });
 
   server.registerResource(
@@ -194,6 +212,30 @@ export async function startMcp(app: StoryDeskApp): Promise<void> {
     }
   });
 
+  server.registerTool('propose_shot_change', {
+    description:
+      '【默认方式，不需要自配 API Key】针对当前选中的镜头（这一镜）或指定 shotId 生成一份结构化镜头修改提案，显示在分镜台面板里等用户核对：逐项列出字段旧值 → 新值，以及本次将送出的首帧、时长、画幅和最终提示词。只写入会话内存里的提案，不修改工程或 project.json、不写回分镜、不启动生成或 GPU，也不会调用 run_skill 或外部 API。用户说「改成慢推，再出一版」「把这一镜时长改 3 秒」「换首帧」等修改要求时：先 get_selected_shot 读取最新内容和 revision，再调用本工具并传 baseRevision；不要同时用 edit_storyboard 直接改同一镜（用户点「写回分镜」时面板会写，默认是「仅本次」不改原稿）。一次只针对一个镜头，多个字段放在同一个 changes 里；只传确实要改的字段。',
+    inputSchema: {
+      shotId: z.string().optional().describe('目标镜头 id；缺省用当前选中镜头。建议传 get_selected_shot 返回的 shot.id'),
+      viewId: z.string().optional().describe('仅当 get_selected_shot 返回 ambiguous:true 且用户已明确指定某个视图时传；平时不要传'),
+      baseRevision: z.number().int().optional().describe('提案基于的工程版本号：传 get_selected_shot 返回的 revision。若你读取后工程或这一镜已被改动，本工具会拒绝并要求重新读取'),
+      changes: z
+        .record(z.string(), z.union([z.string(), z.number(), z.array(z.string())]))
+        .describe(
+          '要修改的镜头字段 → 新值（只写要改的字段）。允许字段：movement（运镜）、size（景别）、angle（角度）、duration（时长，秒）、visual（画面）、dialogue（台词）、sfx（音效）、music（音乐）、transition（转场）、prompt（最终提示词，填了就直接作为本次最终提示词）、negative（负面提示词）、notes（备注）、firstFrame（首帧图片素材 id，空字符串=清除）、lastFrame（尾帧图片素材 id，空字符串=清除）、refs（参考 id 数组：人物/地点/素材）',
+        ),
+      summary: z.string().optional().describe('一句人话说明这份提案改了什么（面板会显示在提案标题下）'),
+    },
+    _meta: UI_META,
+  }, async ({ shotId, viewId, baseRevision, changes, summary }) => {
+    try {
+      const result = app.proposeShotChange({ shotId, viewId, baseRevision, changes, summary });
+      return done(result, proposalText(result.proposal as ProposalView));
+    } catch (error) {
+      return toolError(error);
+    }
+  });
+
   server.registerTool('read_script', {
     description: '读取剧本（可读 Markdown，块与场景带 id 注释，便于后续编辑定位）。',
     inputSchema: {
@@ -222,7 +264,10 @@ export async function startMcp(app: StoryDeskApp): Promise<void> {
   });
 
   commitTool('edit_script', '对剧本执行一组操作（积木块/场景/集的增删改移），操作会被校验并立即保存。');
-  commitTool('edit_storyboard', '对分镜执行一组操作（镜头增删改移、拆分、改状态），操作会被校验并立即保存。');
+  commitTool(
+    'edit_storyboard',
+    '对分镜执行一组操作（镜头增删改移、拆分、改状态），操作会被校验并立即保存。注意：用户要求修改当前这一镜（如「改成慢推，再出一版」）默认先用 propose_shot_change 生成提案让用户在面板确认，不要直接用本工具改；只有用户明确要求直接改写或已确认写回时才用本工具。',
+  );
   commitTool('edit_bible', '维护设定库（人物/地点增改删），操作会被校验并立即保存。');
 
   server.registerTool('import_assets', {
@@ -241,7 +286,7 @@ export async function startMcp(app: StoryDeskApp): Promise<void> {
   });
 
   server.registerTool('run_skill', {
-    description: '运行内置 AI 技能（normalize/architect/short_drama/scene_doctor/breakdown/prompt_writer/bible/budget/mv_mapper/audit/clip_review/pack）。',
+    description: '【使用自配 API】运行内置 AI 技能（normalize/architect/short_drama/scene_doctor/breakdown/prompt_writer/bible/budget/mv_mapper/audit/clip_review/pack）。需要用户在面板「设置 → AI 服务」里配好接口和 Key；没配会报错。原生对话修改这一镜请默认用 propose_shot_change（不需要 Key，只给提案），不要用本工具替代，也不要自动回退到本工具。',
     inputSchema: {
       skill: z.string().min(1).describe(`技能 id：${SKILLS.map((s) => s.id).join(' / ')}`),
       instruction: z.string().optional().describe('给技能的要求/素材文本（normalize、mv_mapper、clip_review 必填）'),

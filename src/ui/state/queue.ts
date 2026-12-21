@@ -2,8 +2,9 @@
 // the layout auto-save wrapper, undo / redo (whole-project replace batches) and whenSaved, the barrier
 // every "replace the whole project" call waits behind.
 import { applyOps } from '../../core/ops';
+import type { Project } from '../../core/types';
 import { errorMessage, toast } from '../chrome/Toast';
-import { backTarget, forwardTarget, remember, stepBack, stepForward } from './history';
+import { backTarget, forwardTarget, remember, stepBack, stepForward, updateHistoryFlags } from './history';
 import { flushLive } from './live';
 import { bumpSeq, enqueue, isBusy } from './pipeline';
 import { S, blockTypes, vp } from './state';
@@ -31,6 +32,19 @@ export function commit(ops: unknown[], opts: { history?: boolean } = {}): string
 
 export function commitQuiet(ops: unknown[]) {
   return commit(ops, { history: false });
+}
+
+/**
+ * Adopt a project the server already committed for us (proposal 「写回分镜」) while keeping one
+ * undo step, so Ctrl+Z restores the shot as it was before the proposal was written back.
+ */
+export function adoptServerWrite(project: Project): void {
+  const current = S.project.value;
+  if (current) remember(current);
+  S.project.value = project;
+  S.serverRevision.value = project.revision;
+  S.saveState.value = 'saved';
+  updateHistoryFlags();
 }
 
 export function setLayout(episodeId: string, nodes: Record<string, unknown>, viewport?: { x: number; y: number; zoom: number }) {

@@ -3,6 +3,8 @@
 import { createProject, defaultCustom } from '../../core/defaults';
 import { applyOps } from '../../core/ops';
 import { createSampleProject } from '../../core/sample';
+import { formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
+import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
 import type { Asset, AssetKind, Custom, Project } from '../../core/types';
 import type { Envelope, Transport } from '../lib/transport';
 import type { Bootstrap, ProjectListItem } from '../lib/types';
@@ -46,6 +48,41 @@ export interface MockSelectionStore {
   clears: number;
   pings: number;
   rejected: number;
+}
+
+/** Dev-only mirror of the mock's in-memory proposals, read by browser e2e checks. */
+export interface MockProposalStore {
+  pending: number;
+  drafts: number;
+  dismissed: number;
+  acceptedOnce: number;
+  acceptedWrite: number;
+  lastProposalId: string | null;
+  lastAcceptedScope: 'once' | 'write' | null;
+}
+
+interface MockProposalRec {
+  id: string;
+  shotId: string;
+  episodeId: string;
+  sceneId: string;
+  baseRevision: number;
+  summary: string;
+  changes: ProposalChange[];
+  createdAt: string;
+}
+
+interface MockDraftRec {
+  id: string;
+  proposalId: string;
+  viewId: string;
+  shotId: string;
+  episodeId: string;
+  sceneId: string;
+  baseRevision: number;
+  summary: string;
+  changes: ProposalChange[];
+  acceptedAt: string;
 }
 
 export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
@@ -104,6 +141,84 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
   };
   const selection: MockSelectionStore = { current: null, sets: 0, clears: 0, pings: 0, rejected: 0 };
   (globalThis as unknown as { __storydeskMockSelection?: MockSelectionStore }).__storydeskMockSelection = selection;
+  const proposals = new Map<string, MockProposalRec>();
+  const drafts = new Map<string, MockDraftRec>();
+  const proposalMirror: MockProposalStore = { pending: 0, drafts: 0, dismissed: 0, acceptedOnce: 0, acceptedWrite: 0, lastProposalId: null, lastAcceptedScope: null };
+  (globalThis as unknown as { __storydeskMockProposals?: MockProposalStore }).__storydeskMockProposals = proposalMirror;
+  const syncProposalMirror = () => {
+    proposalMirror.pending = proposals.size;
+    proposalMirror.drafts = drafts.size;
+  };
+  const shotTarget = (shotId: string) => {
+    const shot = project.shots[shotId];
+    if (!shot) return null;
+    const scene = project.scenes[shot.sceneId];
+    if (!scene) return null;
+    const ep = project.episodes.find((e) => e.scenes.includes(scene.id));
+    if (!ep) return null;
+    return { shot, scene, ep };
+  };
+  const frameSummary = (id: string | null): ProposalFrameSummary | null => {
+    if (!id) return null;
+    const a = project.assets[id];
+    return { id, label: a?.label || a?.name, name: a?.name, available: !!a };
+  };
+  const proposalStale = (rec: { shotId: string; changes: ProposalChange[] }): 'target-missing' | 'stale' | null => {
+    const t = shotTarget(rec.shotId);
+    if (!t) return 'target-missing';
+    for (const c of rec.changes) {
+      if (!proposalValueEquals(proposalValueOf(t.shot, c.field), c.oldValue)) return 'stale';
+    }
+    return null;
+  };
+  const proposalViewOf = (rec: MockProposalRec): ProposalView | null => {
+    const t = shotTarget(rec.shotId);
+    if (!t) return null;
+    const preview = proposalPreview(project, t.shot, rec.changes, custom);
+    const sceneNo = t.ep.scenes.indexOf(t.scene.id) + 1;
+    const shotNo = t.scene.shots.indexOf(rec.shotId) + 1;
+    return {
+      id: rec.id,
+      shotId: rec.shotId,
+      episodeId: rec.episodeId,
+      sceneId: rec.sceneId,
+      displayNo: `${sceneNo}-${shotNo}`,
+      baseRevision: rec.baseRevision,
+      summary: rec.summary,
+      createdAt: rec.createdAt,
+      changes: rec.changes.map((c) => ({ ...c })),
+      preview,
+      firstFrame: frameSummary(preview.firstFrameId),
+      changedSinceProposed: rec.baseRevision !== project.revision,
+    };
+  };
+  const draftViewOf = (rec: MockDraftRec): ProposalDraftView | null => {
+    const t = shotTarget(rec.shotId);
+    if (!t) return null;
+    const preview = proposalPreview(project, t.shot, rec.changes, custom);
+    const sceneNo = t.ep.scenes.indexOf(t.scene.id) + 1;
+    const shotNo = t.scene.shots.indexOf(rec.shotId) + 1;
+    return {
+      id: rec.id,
+      proposalId: rec.proposalId,
+      shotId: rec.shotId,
+      episodeId: rec.episodeId,
+      sceneId: rec.sceneId,
+      displayNo: `${sceneNo}-${shotNo}`,
+      acceptedAt: rec.acceptedAt,
+      summary: rec.summary,
+      changes: rec.changes.map((c) => ({ ...c })),
+      preview,
+      firstFrame: frameSummary(preview.firstFrameId),
+      scope: 'once',
+      changedSinceAccepted: rec.baseRevision !== project.revision,
+    };
+  };
+  const clearProposals = () => {
+    proposals.clear();
+    drafts.clear();
+    syncProposalMirror();
+  };
 
   const handle = async (method: string, p: Record<string, any> = {}): Promise<Envelope> => {
     switch (method) {
@@ -115,8 +230,12 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
         project = createProject(p.title || p.name);
         path = `E:\\small model\\storydesk\\${p.name}`;
         selection.current = null;
+        clearProposals();
         return ok({ project, path });
       case 'projects.open':
+        selection.current = null;
+        clearProposals();
+        return ok({ project, path });
       case 'project.load':
         return ok({ project, path });
       case 'project.check':
@@ -155,6 +274,148 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
       case 'selection.ping':
         selection.pings++;
         return ok({ alive: !!selection.current });
+      case 'proposal.mockCreate': {
+        const shotId = String(p.shotId ?? '').trim();
+        const t = shotTarget(shotId);
+        if (!t) return bad('not_found', 'mock 镜头不存在');
+        const newMovement = t.shot.movement === '缓慢推近' ? '固定' : '缓慢推近';
+        const field = 'movement' as const;
+        const oldValue = proposalValueOf(t.shot, field);
+        const changes: ProposalChange[] = [
+          {
+            field,
+            label: '运镜',
+            oldValue,
+            newValue: newMovement,
+            oldText: formatProposalValue(project, field, oldValue),
+            newText: formatProposalValue(project, field, newMovement),
+          },
+        ];
+        const now = Date.now();
+        const rec: MockProposalRec = {
+          id: `prop_mock_${now.toString(36)}`,
+          shotId,
+          episodeId: t.ep.id,
+          sceneId: t.scene.id,
+          baseRevision: project.revision,
+          summary: `镜头改为${newMovement === '固定' ? '固定机位' : '缓慢推近'}，其他内容不动。`,
+          changes,
+          createdAt: new Date(now).toISOString(),
+        };
+        proposals.set(shotId, rec);
+        proposalMirror.lastProposalId = rec.id;
+        syncProposalMirror();
+        return ok({ proposal: proposalViewOf(rec), defaultScope: 'once', projectUnchanged: true, tasksStarted: 0, generationStarted: false });
+      }
+      case 'proposal.poll': {
+        const viewId = String(p.viewId ?? '').trim();
+        const shotId = String(p.shotId ?? '').trim();
+        let invalidated: string | undefined;
+        let draftView: ProposalDraftView | null = null;
+        const draftKey = `${viewId}::${shotId}`;
+        const d = drafts.get(draftKey);
+        if (d) {
+          const stale = proposalStale(d);
+          if (stale) {
+            drafts.delete(draftKey);
+            invalidated = stale;
+            syncProposalMirror();
+          } else {
+            draftView = draftViewOf(d);
+          }
+        }
+        let pendingView: ProposalView | null = null;
+        const rec = proposals.get(shotId);
+        if (rec) {
+          const stale = proposalStale(rec);
+          if (stale) {
+            proposals.delete(shotId);
+            invalidated = stale;
+            syncProposalMirror();
+          } else {
+            pendingView = proposalViewOf(rec);
+          }
+        }
+        return ok({ proposal: pendingView, draft: draftView, ...(invalidated ? { invalidated } : {}) });
+      }
+      case 'proposal.accept': {
+        const viewId = String(p.viewId ?? '').trim();
+        const proposalId = String(p.proposalId ?? '').trim();
+        const shotId = String(p.shotId ?? '').trim();
+        const scope = String(p.scope ?? 'once');
+        let rec: MockProposalRec | undefined;
+        let recKey = '';
+        for (const [key, item] of proposals) {
+          if (item.id === proposalId) {
+            rec = item;
+            recKey = key;
+            break;
+          }
+        }
+        if (!rec) return bad('not_found', '这份提案不存在或已经处理过了（忽略 / 已接受 / 已过期）。');
+        if (rec.shotId !== shotId) return bad('stale', '这份提案属于别的镜头，旧提案不会套到新目标。');
+        const stale = proposalStale(rec);
+        if (stale) {
+          proposals.delete(recKey);
+          syncProposalMirror();
+          return bad('stale', stale === 'target-missing' ? '提案对应的镜头已不存在。' : '这一镜的字段在你核对后已经改动，旧提案不能套用。');
+        }
+        if (scope === 'once') {
+          const now = Date.now();
+          const draft: MockDraftRec = {
+            id: `draft_mock_${now.toString(36)}`,
+            proposalId: rec.id,
+            viewId,
+            shotId: rec.shotId,
+            episodeId: rec.episodeId,
+            sceneId: rec.sceneId,
+            baseRevision: rec.baseRevision,
+            summary: rec.summary,
+            changes: rec.changes,
+            acceptedAt: new Date(now).toISOString(),
+          };
+          proposals.delete(recKey);
+          drafts.set(`${viewId}::${rec.shotId}`, draft);
+          proposalMirror.acceptedOnce++;
+          proposalMirror.lastAcceptedScope = 'once';
+          syncProposalMirror();
+          return ok({ scope: 'once', draft: draftViewOf(draft), revision: project.revision, projectUnchanged: true, tasksStarted: 0, generationStarted: false });
+        }
+        const patch: Record<string, unknown> = {};
+        for (const c of rec.changes) patch[c.field] = c.newValue;
+        try {
+          const r = applyOps(project, [{ op: 'update_shot', id: rec.shotId, patch }], { blockTypes: custom.blockTypes, presets: custom.presets });
+          project = r.project;
+          touch();
+          proposals.delete(recKey);
+          for (const [key, d] of [...drafts]) if (d.shotId === rec.shotId) drafts.delete(key);
+          proposalMirror.acceptedWrite++;
+          proposalMirror.lastAcceptedScope = 'write';
+          syncProposalMirror();
+          return ok({ scope: 'write', project, path, changes: r.changes, revision: project.revision, tasksStarted: 0, generationStarted: false });
+        } catch (e) {
+          return bad('op', (e as Error).message);
+        }
+      }
+      case 'proposal.dismiss': {
+        const proposalId = String(p.proposalId ?? '').trim();
+        for (const [key, rec] of proposals) {
+          if (rec.id === proposalId) {
+            proposals.delete(key);
+            proposalMirror.dismissed++;
+            syncProposalMirror();
+            return ok({ dismissed: true });
+          }
+        }
+        return ok({ dismissed: false });
+      }
+      case 'proposal.clearDraft': {
+        const viewId = String(p.viewId ?? '').trim();
+        const shotId = String(p.shotId ?? '').trim();
+        const cleared = drafts.delete(`${viewId}::${shotId}`);
+        syncProposalMirror();
+        return ok({ cleared });
+      }
       case 'project.commit':
       case 'edit': {
         try {
@@ -171,6 +432,8 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
         return ok({ project, path });
       case 'sample.load':
         project = withDemoFrame(createSampleProject());
+        selection.current = null;
+        clearProposals();
         return ok({ project, path });
       case 'assets.upload.begin': {
         const uploadId = `u${uploads.size + 1}`;

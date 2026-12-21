@@ -516,6 +516,56 @@ check('在表格中编辑: same scene switches to the full table, locates it and
 await page.click('.shot-panel-close');
 await page.waitForTimeout(250);
 
+// ---------------------------------------------------------------------------
+// 8. round 04 preview: mock proposal card → 忽略 / 仅本次 / 写回分镜
+// ---------------------------------------------------------------------------
+await page.locator('.shot-row[data-shot-no="1-2"]').click();
+await page.waitForSelector('.shot-panel[data-shot-panel-no="1-2"]');
+await page.waitForTimeout(350);
+const mockMetaBefore = (await page.locator('[data-shot-meta]').textContent()) ?? '';
+await page.click('[data-mock-propose]');
+await page.waitForSelector('.proposal-card[data-proposal-shot]', { timeout: 6000 });
+const mockCard = await page.evaluate(() => {
+  const el = document.querySelector('.proposal-card');
+  const txt = (s) => el?.querySelector(s)?.textContent?.trim() ?? '';
+  return {
+    old: txt('[data-proposal-field="movement"] .proposal-old'),
+    new: txt('[data-proposal-field="movement"] .proposal-new'),
+    onceOn: el?.querySelector('[data-proposal-scope="once"]')?.classList.contains('is-on') ?? false,
+    primary: txt('[data-proposal-accept]'),
+    reviewText: el?.textContent ?? '',
+  };
+});
+await shot('round-04-mock-proposal-1600.png');
+check('round 04 mock: 模拟收到提案 shows 旧值 → 新值, default 仅本次 and the review inputs', mockCard.old === '跟拍' && mockCard.new === '缓慢推近' && mockCard.onceOn && mockCard.primary === '用作本次输入' && /本次将送出/.test(mockCard.reviewText) && /最终提示词/.test(mockCard.reviewText), mockCard);
+await page.click('[data-proposal-dismiss]');
+await page.waitForFunction(() => !document.querySelector('.proposal-card'));
+const afterMockDismiss = await page.evaluate(() => ({ ...(globalThis.__storydeskMockProposals ?? {}) }));
+const mockMetaAfterDismiss = (await page.locator('[data-shot-meta]').textContent()) ?? '';
+check('round 04 mock: 忽略 clears the card without changing the shot', afterMockDismiss.dismissed === 1 && afterMockDismiss.pending === 0 && mockMetaAfterDismiss === mockMetaBefore, { ...afterMockDismiss, meta: mockMetaAfterDismiss });
+
+await page.click('[data-mock-propose]');
+await page.waitForSelector('.proposal-card[data-proposal-shot]', { timeout: 6000 });
+await page.click('[data-proposal-accept]');
+await page.waitForSelector('.proposal-card.is-draft', { timeout: 6000 });
+const afterMockOnce = await page.evaluate(() => ({ ...(globalThis.__storydeskMockProposals ?? {}) }));
+const mockMetaAfterOnce = (await page.locator('[data-shot-meta]').textContent()) ?? '';
+check('round 04 mock: 仅本次 keeps a draft and leaves the original shot unchanged', afterMockOnce.acceptedOnce === 1 && afterMockOnce.drafts === 1 && mockMetaAfterOnce === mockMetaBefore, { ...afterMockOnce, meta: mockMetaAfterOnce });
+await page.click('[data-draft-clear]');
+await page.waitForFunction(() => !document.querySelector('.proposal-card.is-draft'));
+
+await page.click('[data-mock-propose]');
+await page.waitForSelector('.proposal-card[data-proposal-shot]', { timeout: 6000 });
+await page.click('[data-proposal-scope="write"]');
+await page.click('[data-proposal-accept]');
+await page.waitForFunction(() => !document.querySelector('.proposal-card'), null, { timeout: 6000 });
+await page.waitForFunction(() => (document.querySelector('[data-shot-meta]')?.textContent ?? '').includes('缓慢推近'), null, { timeout: 6000 });
+const afterMockWrite = await page.evaluate(() => ({ ...(globalThis.__storydeskMockProposals ?? {}) }));
+const mockMetaAfterWrite = (await page.locator('[data-shot-meta]').textContent()) ?? '';
+check('round 04 mock: 写回分镜 updates the shot field in place', afterMockWrite.acceptedWrite === 1 && afterMockWrite.pending === 0 && /缓慢推近/.test(mockMetaAfterWrite), { ...afterMockWrite, meta: mockMetaAfterWrite });
+await page.click('.shot-panel-close');
+await page.waitForTimeout(250);
+
 check('console is clean', errors.length === 0, { errors: errors.slice(0, 5) });
 
 await browser.close();
