@@ -6,7 +6,9 @@ import { errorMessage, toast } from '../chrome/Toast';
 import { backTarget, forwardTarget, remember, stepBack, stepForward } from './history';
 import { flushLive } from './live';
 import { bumpSeq, enqueue, isBusy } from './pipeline';
-import { S, blockTypes } from './state';
+import { S, blockTypes, vp } from './state';
+import { clearViewportTimer } from './viewportTimer';
+import { undoCameraFor } from './undoCamera';
 
 /** Apply operations locally at once and persist them. Returns the human-readable change list. */
 export function commit(ops: unknown[], opts: { history?: boolean } = {}): string[] | null {
@@ -41,6 +43,12 @@ export function undo() {
   const target = backTarget();
   if (!target) return;
   stepBack();
+  // only steps that explicitly marked a camera (整理) move the view back; other edits leave it alone
+  const camera = undoCameraFor(target);
+  if (camera) {
+    clearViewportTimer();
+    vp.value = { ...camera };
+  }
   S.project.value = target;
   enqueue({ ops: [], replace: target, seq: bumpSeq() });
 }

@@ -1,8 +1,10 @@
 // Bottom dock: view switcher + the current view's main actions. Narrow panels wrap to two rows
 // (chrome.css) instead of dropping labels — icons-only actions were undiscoverable at ~550px.
 import { Icon } from './icons';
-import { S, VIEWS, commit, episode, redo, undo } from '../state/store';
-import { fitView, openAddAtCenter, vp } from '../canvas/CanvasView';
+import { S, VIEWS, commit, episode, redo, setLayout, undo } from '../state/store';
+import { fitFor, fitView, measureExpanded, openAddAtCenter, scheduleViewportSave, vp } from '../canvas/viewport';
+import { clearViewportTimer } from '../state/viewportTimer';
+import { markUndoCamera } from '../state/undoCamera';
 import { tidyLayout } from '../../core/layout';
 import { castOf } from '../../core/selectors';
 import { openConsoleModal } from '../nodes/ConsoleNode';
@@ -19,23 +21,40 @@ function setZoom(zoom: number) {
   const cx = r.width / 2;
   const cy = r.height / 2;
   vp.value = { zoom: next, x: cx - ((cx - v.x) * next) / v.zoom, y: cy - ((cy - v.y) * next) / v.zoom };
+  scheduleViewportSave();
 }
 
-/** 整理: scenes in story order, everything attached to a scene stacked under it, loose cards in a bottom row. */
+/**
+ * 整理: scenes in story order, everything attached to a scene stacked under it (each shared card
+ * once), loose cards in a bottom row. Uses the measured expanded card sizes, commits the new
+ * positions and the fitted camera in one undoable step, and writes the pre-tidy camera into the
+ * snapshot so a single undo brings both the cards and the view back.
+ */
 function tidy() {
+  const el = canvasEl();
   const ep = episode.value;
   const project = S.project.value;
   if (!ep || !project) return;
-  const layout = structuredClone(ep.layout);
+  clearViewportTimer();
+  const viewportNow = { ...vp.value };
+  setLayout(ep.id, {}, viewportNow);
+  const cur = episode.value;
+  const base = S.project.value;
+  if (!cur || !base) return;
+  markUndoCamera(base, viewportNow);
+  const sizes = measureExpanded(el);
+  const layout = structuredClone(cur.layout);
   const related: Record<string, string[]> = {};
-  for (const sceneId of ep.scenes) {
+  for (const sceneId of cur.scenes) {
     const scene = project.scenes[sceneId];
     if (!scene) continue;
     related[sceneId] = [`board:${sceneId}`, ...castOf(project, scene).map((id) => `character:${id}`), ...(scene.locationId ? [`location:${scene.locationId}`] : []), ...(scene.refs ?? []).map((id) => `asset:${id}`)];
   }
-  tidyLayout(layout, ep.scenes, related, Math.max(2, Math.round(window.innerWidth / 520)));
-  commit([{ op: 'set_layout', episodeId: ep.id, nodes: layout.nodes }]);
-  requestAnimationFrame(() => fitView(canvasEl(), layout));
+  tidyLayout(layout, cur.scenes, related, Math.max(2, Math.round(window.innerWidth / 520)), sizes);
+  const fitted = fitFor(el, layout, sizes) ?? viewportNow;
+  layout.viewport = fitted;
+  commit([{ op: 'set_layout', episodeId: cur.id, nodes: layout.nodes, viewport: fitted }]);
+  vp.value = fitted;
 }
 
 export function Dock() {

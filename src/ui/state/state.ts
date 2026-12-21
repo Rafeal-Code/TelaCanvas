@@ -4,7 +4,7 @@
 import { computed, signal } from '@preact/signals';
 import { defaultCustom, withCurrentBlockColors } from '../../core/defaults';
 import { episodeTotals } from '../../core/selectors';
-import type { BlockTypeDef, Custom, Project } from '../../core/types';
+import type { BlockTypeDef, Custom, Project, Viewport } from '../../core/types';
 import type { IconName } from '../chrome/icons';
 import type { Transport } from '../lib/transport';
 import type { Bootstrap, LintIssue } from '../lib/types';
@@ -56,6 +56,9 @@ export const S = {
   /** set by other views to ask the canvas to centre a node */
   canvasCommand: signal<{ type: 'focus'; nodeId: string } | { type: 'fit' } | null>(null),
 };
+
+/** the canvas camera (world → screen); lives here so undo / redo can restore a saved viewport */
+export const vp = signal<Viewport>({ x: 60, y: 40, zoom: 1 });
 
 export const episode = computed(() => {
   const p = S.project.value;

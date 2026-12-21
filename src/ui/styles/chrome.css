@@ -281,9 +281,11 @@
   padding: 0 2px;
 }
 
+/* bottom-left: the bottom-right corner belongs to the host chat composer (see 自定义中心 → 画布) */
 .zoom {
   position: absolute;
-  right: var(--space-4);
+  left: var(--space-4);
+  right: auto;
   bottom: var(--space-4);
   z-index: var(--z-dock);
   display: flex;
@@ -310,6 +312,14 @@
 
 .zoom-value:hover {
   background: var(--hover);
+}
+
+/* medium widths: the one-row dock is centred and still wider than the room left of it, so the
+   bottom-left zoom pill stacks just above the dock instead of sliding under it */
+@media (min-width: 761px) and (max-width: 1279px) {
+  .zoom {
+    bottom: calc(var(--space-4) + var(--dock-h) + var(--space-3));
+  }
 }
 
 /* ---------- buttons ---------- */
@@ -1219,11 +1229,12 @@ button.chip:hover {
     display: inline;
   }
 
-  /* narrow panels keep the zoom controls, compact and stacked above the dock on the right;
+  /* narrow panels keep the zoom controls, compact and stacked above the dock on the left;
      height auto: inheriting the two-row dock height (74px) left a tall empty pill with the
      four controls floating in the middle */
   .zoom {
-    right: var(--space-3);
+    left: var(--space-3);
+    right: auto;
     bottom: calc(var(--dock-h) + var(--space-5));
     height: auto;
     padding: 3px;

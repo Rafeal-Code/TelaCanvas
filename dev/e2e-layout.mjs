@@ -294,7 +294,7 @@ await dockCheck(560);
 // 4. generic sweep across views, settings sections and dialogs (420/560 × light/dark)
 // ---------------------------------------------------------------------------
 const VIEWS_FOR_SWEEP = ['画布', '剧本页', '结构板', '分镜表', '素材', '设定'];
-const SECTIONS = ['AI 服务', '本项目的时长', '时长预设', '分镜列', '积木类型', '词表', '提示词模板', '结构模板', '存储', '快照', '关于'];
+const SECTIONS = ['AI 服务', '画布', '本项目的时长', '时长预设', '分镜列', '积木类型', '词表', '提示词模板', '结构模板', '存储', '快照', '关于'];
 const sweepFailures = [];
 const sweepState = async (label) => {
   const r = await sweepNow();
@@ -571,29 +571,35 @@ await page.emulateMedia({ colorScheme: 'light' });
 // ---------------------------------------------------------------------------
 await switchView('画布');
 const zoomResults = [];
-for (const w of [380, 420, 560, 760, 1200]) {
+for (const w of [380, 420, 560, 760, 761, 1000, 1200, 1280, 1600]) {
   await page.setViewportSize({ width: w, height: 900 });
   await page.waitForTimeout(400);
   const z = await page.evaluate(() => {
     const pill = document.querySelector('.zoom');
     const fit = document.querySelector('.zoom button[title^="适配画布"]');
+    const dock = document.querySelector('.dock');
     if (!pill || !fit) return null;
     const pr = pill.getBoundingClientRect();
     const fr = fit.getBoundingClientRect();
+    const dr = dock?.getBoundingClientRect();
     const btnH = Math.max(...[...pill.querySelectorAll('button')].map((b) => b.getBoundingClientRect().height));
+    const hit = document.elementFromPoint(fr.left + fr.width / 2, fr.top + fr.height / 2);
     return {
       pill: { left: Math.round(pr.left), right: Math.round(pr.right), top: Math.round(pr.top), h: Math.round(pr.height) },
       fitInsidePill: fr.left >= pr.left - 1 && fr.right <= pr.right + 1 && fr.top >= pr.top - 1 && fr.bottom <= pr.bottom + 1,
       fitInsideViewport: fr.left >= -1 && fr.right <= innerWidth + 1 && fr.top >= -1 && fr.bottom <= innerHeight + 1,
+      dockOverlap: !!dr && pr.left < dr.right && dr.left < pr.right && pr.top < dr.bottom && dr.top < pr.bottom,
+      fitClickable: !!hit && !!hit.closest('.zoom'),
+      bottomLeft: pr.left <= 24 && pr.top > innerHeight / 2,
       snug: pr.height < btnH * 1.6,
       btnH: Math.round(btnH),
     };
   });
-  const ok = !!z && z.fitInsidePill && z.fitInsideViewport && z.snug;
+  const ok = !!z && z.fitInsidePill && z.fitInsideViewport && z.snug && !z.dockOverlap && z.fitClickable && z.bottomLeft;
   zoomResults.push(ok);
-  say(`zoom pill compact at ${w}`, { ok, ...z });
+  say(`zoom pill compact, bottom-left, clear of the dock at ${w}`, { ok, ...z });
 }
-check('zoom control is one compact pill from 380 to 1200', zoomResults.every(Boolean), { zoomResults });
+check('zoom control is one compact clickable pill at bottom-left from 380 to 1600', zoomResults.every(Boolean), { zoomResults });
 
 // ---------------------------------------------------------------------------
 // 12. page heads: at 560 title (+actions) sit on the first row with the description below;

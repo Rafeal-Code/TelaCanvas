@@ -3,12 +3,13 @@
 import type { Episode, Project } from '../../core/types';
 import { S } from '../state/store';
 import { computeWires } from './geometry';
-import { dragLive, gesture, measured, resizeLive } from './viewport';
+import { dragLive, gesture, rendered, resizeLive } from './viewport';
 
 export function WireLayer({ project, ep }: { project: Project; ep: Episode }) {
   // the wires of the selected cards are lit; with a selection on the canvas every other wire steps back
   const focus = S.selection.value;
-  const wires = computeWires(project, ep, { gesture: gesture.value, live: dragLive.value, resize: resizeLive.value, measured: measured.value, focus });
+  // wires anchor to the painted card (compact at far zoom); layout / fit use the stable expanded sizes
+  const wires = computeWires(project, ep, { gesture: gesture.value, live: dragLive.value, resize: resizeLive.value, measured: rendered.value, focus });
   return (
     <svg class="wires">
       {wires.map((w) => (

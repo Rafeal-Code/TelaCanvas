@@ -20,7 +20,7 @@ import { Icon } from '../chrome/icons';
 import type { IconName } from '../chrome/icons';
 import { Popover } from '../chrome/Modal';
 import { commit, episode, S, uploadFiles } from '../state/store';
-import { addSceneAt, addSimple, dragLive, freeBox, gesture, measured, revealOnCanvas, resizeLive } from './viewport';
+import { addSceneAt, addSimple, dragLive, expandedHeight, freeBox, gesture, measured, rendered, revealOnCanvas, resizeLive } from './viewport';
 
 // the gesture tip above the dock: gone for good once 懂了 was clicked — or after it has shown three times
 export const HINT_KEY = 'storydesk:canvas-hint-v2';
@@ -87,12 +87,23 @@ export function NodeFrame({
   useLayoutEffect(() => {
     const node = el.current;
     if (!node) return;
-    const ro = new ResizeObserver(() => {
+    const measure = () => {
+      const w = node.offsetWidth;
+      const rh = node.offsetHeight;
+      const prevR = rendered.value[id];
+      if (!prevR || Math.abs(prevR.h - rh) >= 1 || Math.abs(prevR.w - w) >= 1) rendered.value = { ...rendered.value, [id]: { w, h: rh } };
+      // layout size is the expanded card, never the compact far-zoom summary height
+      const eh = expandedHeight(node);
       const prev = measured.value[id];
-      if (prev && Math.abs(prev.h - node.offsetHeight) < 1 && Math.abs(prev.w - node.offsetWidth) < 1) return;
-      measured.value = { ...measured.value, [id]: { w: node.offsetWidth, h: node.offsetHeight } };
-    });
+      if (prev && Math.abs(prev.h - eh) < 1 && Math.abs(prev.w - w) < 1) return;
+      measured.value = { ...measured.value, [id]: { w, h: eh } };
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(node);
+    // at far zoom the body is laid out out-of-flow, so its growth does not resize the card itself
+    const body = node.querySelector('.node-body');
+    if (body) ro.observe(body);
     return () => ro.disconnect();
   }, [id]);
 

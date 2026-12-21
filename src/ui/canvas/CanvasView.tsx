@@ -27,10 +27,13 @@ import {
   addSceneAt,
   addSimple,
   dragLive,
+  fitFor,
   fitView,
   gesture,
+  measureExpanded,
   measured,
   openAddAtCenter,
+  rendered,
   revealNode,
   revealOnCanvas,
   resizeLive,
@@ -40,7 +43,7 @@ import {
 } from './viewport';
 
 export { PORT_Y };
-export { fitView, zoomBy, vp, openAddAtCenter, revealOnCanvas };
+export { fitFor, fitView, measureExpanded, zoomBy, vp, openAddAtCenter, revealOnCanvas };
 export { NodeFrame, MenuItem };
 export { AddMenu };
 
@@ -272,7 +275,7 @@ function CanvasInner({ project, ep }: { project: Project; ep: Episode }) {
       const y1 = Math.min(g.sy, g.y) - r.top;
       const x2 = Math.max(g.sx, g.x) - r.left;
       const y2 = Math.max(g.sy, g.y) - r.top;
-      S.selection.value = nodesInRect(ep.layout, v, { x1, y1, x2, y2 }, measured.value);
+      S.selection.value = nodesInRect(ep.layout, v, { x1, y1, x2, y2 }, { ...measured.value, ...rendered.value });
     } else if (g.over) dropLink(g.from, g.over);
   };
 

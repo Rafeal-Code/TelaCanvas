@@ -8,6 +8,7 @@ import type { IconName } from '../chrome/icons';
 import { AboutSection } from './settings/about';
 import { AiSection } from './settings/ai';
 import { BlocksSection } from './settings/blocks';
+import { CanvasSection } from './settings/canvas';
 import { ColumnsSection } from './settings/columns';
 import { DurationSection, PresetsSection } from './settings/duration';
 import { FrameworksSection } from './settings/frameworks';
@@ -15,11 +16,12 @@ import { PromptsSection } from './settings/prompts';
 import { SnapshotsSection, StorageSection } from './settings/storage';
 import { VocabSection } from './settings/vocab';
 
-type SectionId = 'ai' | 'duration' | 'presets' | 'columns' | 'blocks' | 'vocab' | 'prompts' | 'frameworks' | 'storage' | 'snapshots' | 'about';
+type SectionId = 'ai' | 'canvas' | 'duration' | 'presets' | 'columns' | 'blocks' | 'vocab' | 'prompts' | 'frameworks' | 'storage' | 'snapshots' | 'about';
 
 /** the nav in three groups: the AI, everything that shapes a script or a storyboard, the rest */
 const NAV: { title: string; items: { id: SectionId; label: string; icon: IconName }[] }[] = [
   { title: 'AI', items: [{ id: 'ai', label: 'AI 服务', icon: 'sparkle' }] },
+  { title: '界面', items: [{ id: 'canvas', label: '画布', icon: 'layers' }] },
   {
     title: '时长与模板',
     items: [
@@ -71,6 +73,7 @@ export function SettingsView() {
         </nav>
         <div class="settings-body">
           {section === 'ai' && <AiSection />}
+          {section === 'canvas' && <CanvasSection />}
           {section === 'duration' && <DurationSection />}
           {section === 'presets' && <PresetsSection />}
           {section === 'columns' && <ColumnsSection />}

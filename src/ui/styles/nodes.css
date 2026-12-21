@@ -214,11 +214,26 @@
 
 /* (the ⋯ menu stays: it only shows on hover or selection anyway, and a selected card's menu must
    stay reachable without zooming in first) */
-.canvas.is-far .node-body,
 .canvas.is-far .port,
-.canvas.is-far .resize,
-.canvas.is-far .node-foot > :not(.meta) {
+.canvas.is-far .resize {
   display: none;
+}
+
+/* The body leaves the flow so the card stays compact, but keeps its layout (invisible, unclickable):
+   its height is the stable *expanded* card height that 整理 / 适配 / 连线 fallbacks measure while
+   the canvas is zoomed out, so zooming never rewrites card sizes or arranges cards by summary heights. */
+.canvas.is-far .node-body {
+  position: absolute;
+  top: 52px;
+  left: 0;
+  right: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+/* foot actions keep their space (invisible) so the measured expanded height matches the near view */
+.canvas.is-far .node-foot > :not(.meta) {
+  visibility: hidden;
 }
 
 .canvas.is-far .node-summary {
