@@ -9,7 +9,7 @@ import type { IconName } from '../chrome/icons';
 import type { Transport } from '../lib/transport';
 import type { Bootstrap, LintIssue } from '../lib/types';
 
-export type ViewId = 'canvas' | 'script' | 'structure' | 'board' | 'assets' | 'bible' | 'settings';
+export type ViewId = 'canvas' | 'script' | 'structure' | 'board' | 'assets' | 'bible' | 'settings' | 'env';
 
 export const VIEWS: { id: ViewId; label: string; short: string; icon: IconName }[] = [
   { id: 'canvas', label: '画布', short: '画布', icon: 'layers' },

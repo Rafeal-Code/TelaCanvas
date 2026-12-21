@@ -15,6 +15,7 @@ import { BoardTableView } from './views/BoardTableView';
 import { AssetsView } from './views/AssetsView';
 import { BibleView } from './views/BibleView';
 import { SettingsView } from './views/SettingsView';
+import { EnvView } from './views/EnvView';
 import { openProjectDialog } from './views/dialogs';
 
 import { VERSION } from '../version';
@@ -126,7 +127,9 @@ function App() {
           示例 · 不保存到工程
         </div>
       )}
-      {!hasProject ? (
+      {view === 'env' ? (
+        <EnvView />
+      ) : !hasProject ? (
         <Welcome />
       ) : (
         <>
@@ -151,7 +154,7 @@ function App() {
           )}
         </>
       )}
-      {hasProject && view !== 'settings' && <Dock />}
+      {hasProject && view !== 'settings' && view !== 'env' && <Dock />}
       <ModalHost />
       <ToastHost />
     </>

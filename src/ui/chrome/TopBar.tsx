@@ -4,6 +4,7 @@ import { Icon } from './icons';
 import { Popover, confirmDialog } from './Modal';
 import { Bar, Spinner } from './fields';
 import { S, addEpisode, commit, episode, loadSample, openProject, settings, totals } from '../state/store';
+import { closeEnvView, openEnvView } from '../state/env';
 import type { ProjectListItem } from '../lib/types';
 import { call } from '../lib/transport';
 import { fmtSeconds } from '../lib/format';
@@ -84,6 +85,15 @@ export function TopBar() {
         {saveText}
       </span>
       <span class="sep" />
+      <button
+        class={`tb-btn tb-env${S.view.value === 'env' ? ' is-active' : ''}`}
+        title="环境与模型：只读检测本机 Studio 与硬件，不安装不下载"
+        data-open-env
+        onClick={() => (S.view.value === 'env' ? closeEnvView() : openEnvView())}
+      >
+        <Icon name="activity" size={14} />
+        <span class="tb-env-label">环境与模型</span>
+      </button>
       <button class={`icon-btn${S.view.value === 'settings' ? ' is-active' : ''}`} title="设置与自定义" onClick={() => (S.view.value = S.view.value === 'settings' ? 'canvas' : 'settings')}>
         <Icon name="settings" size={17} />
       </button>

@@ -16,6 +16,7 @@ import { STATUS_CUE } from './ShotTable';
 import { S, adoptServerWrite, commit, episode, sceneNo, whenSaved } from '../state/store';
 import { locateShot, selectShot, selectedShot } from '../state/shotSelection';
 import { proposal, draft, pollProposalNow } from '../state/proposalSync';
+import { openEnvView, probeEnv } from '../state/env';
 import { viewId } from '../state/selectionSync';
 import { hostReserve } from '../state/canvasPrefs';
 import { fmtSeconds } from '../lib/format';
@@ -43,6 +44,7 @@ export function ShotPanel() {
   const accepted = draft.value;
   const [scope, setScope] = useState<'once' | 'write'>('once');
   const [busy, setBusy] = useState(false);
+  const [genBusy, setGenBusy] = useState(false);
 
   // a new proposal always starts on the safe default: 仅本次
   const pendingId = pending?.id ?? '';
@@ -147,6 +149,27 @@ export function ShotPanel() {
       await pollProposalNow();
     } catch (e) {
       toast(errorMessage(e), 'err');
+    }
+  };
+
+  // round 05: the first 生成 click checks the environment; not ready → the 环境与模型 page.
+  // Nothing here submits a task or starts a model — real generation arrives in later rounds.
+  const checkBeforeGenerate = async () => {
+    if (genBusy) return;
+    setGenBusy(true);
+    try {
+      const report = await probeEnv();
+      if (!report || !report.ready) {
+        openEnvView({ fromShotNo: sel.no });
+        return;
+      }
+      if (!shot.firstFrame) {
+        toast('环境已就绪；这一镜还没有首帧，请先选择首帧');
+        return;
+      }
+      toast('环境已就绪；真正的出片流程会在后续步骤接入，现在不会启动任务');
+    } finally {
+      setGenBusy(false);
     }
   };
 
@@ -337,6 +360,16 @@ export function ShotPanel() {
               {() => <EntityPicker kinds={['asset']} imagesOnly value={shot.firstFrame ?? ''} onChange={pickFrame} />}
             </Popover>
             <span class="small muted ellipsis">{asset ? asset.label || asset.name : '从素材里选一张图作为这一镜的开场画面'}</span>
+          </div>
+        </section>
+
+        <section class="shot-panel-section shot-generate">
+          <div class="shot-panel-label">出片</div>
+          <div class="shot-generate-row">
+            <Btn kind="primary" icon={genBusy ? undefined : 'video'} data-shot-generate disabled={genBusy} onClick={() => void checkBeforeGenerate()}>
+              {genBusy ? '检查环境…' : '生成视频'}
+            </Btn>
+            <span class="small muted">第一次点会先只读检查环境；没就绪会打开「环境与模型」，不会启动任务或显卡。</span>
           </div>
         </section>
 

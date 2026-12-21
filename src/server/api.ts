@@ -36,6 +36,7 @@ import type { Config, PublicConfig } from './config';
 import { ApiError, asciiSlug, displayPath, resolvePaths, VERSION } from './env';
 import type { Paths } from './env';
 import { buildSkillPrompt, parseSkillOutput, skillKnowledge, validateSkillOps } from './skills';
+import { probeStudioEnv } from './studioEnv';
 import { isAbsolutePath, normalizeProject, ProjectStore } from './store';
 
 export { ApiError };
@@ -386,6 +387,16 @@ export class StoryDeskApp {
         return ok(this.proposalDismiss(p));
       case 'proposal.clearDraft':
         return ok(this.proposalClearDraft(p));
+      case 'env.probe': {
+        // round 05: read-only check of the local machine + Tela Studio; never installs or starts anything
+        const studio = this.configValue.studio;
+        const report = await probeStudioEnv({
+          baseUrl: studio.baseUrl,
+          installDir: studio.installDir || undefined,
+          modelDir: studio.modelDir || undefined,
+        });
+        return ok({ report });
+      }
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;
         if (!ops) throw new ApiError('params', '缺少操作列表（ops 必须是数组）');

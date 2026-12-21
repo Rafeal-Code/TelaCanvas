@@ -5,6 +5,8 @@ import { applyOps } from '../../core/ops';
 import { createSampleProject } from '../../core/sample';
 import { formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
+import { buildStudioEnvReport, emptyEnvFacts } from '../../core/studioEnv';
+import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
 import type { Asset, AssetKind, Custom, Project } from '../../core/types';
 import type { Envelope, Transport } from '../lib/transport';
 import type { Bootstrap, ProjectListItem } from '../lib/types';
@@ -85,7 +87,74 @@ interface MockDraftRec {
   acceptedAt: string;
 }
 
-export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
+const MOCK_ENV_STATES: StudioEnvState[] = ['connected', 'installed-not-running', 'not-found', 'port-conflict', 'incompatible'];
+
+/** Simulated environment reports for the 环境与模型 page preview (?mock=1). Same shape as the server. */
+function mockEnvReport(state: StudioEnvState): StudioEnvReport {
+  const baseUrl = 'http://127.0.0.1:17860';
+  const local = {
+    ...emptyEnvFacts(),
+    gpu: 'NVIDIA GeForce RTX 4070 SUPER（示例）',
+    vramTotalGb: 12,
+    vramFreeGb: 10.4,
+    ramTotalGb: 32,
+    driver: '566.36',
+    cuda: '12.8',
+    cudaOk: true,
+    ffmpeg: 'v7.1',
+    ffmpegOk: true,
+  };
+  const log = ['模拟环境：不读取本机、不联网、不启动任何程序'];
+  switch (state) {
+    case 'connected':
+      return buildStudioEnvReport({
+        state,
+        baseUrl,
+        simulated: true,
+        version: '0.5.0',
+        compatible: true,
+        facts: { ...local, studioVersion: '0.5.0', engineVersion: '0.5.21', modelDir: 'D:\\Tela\\models', diskFreeGb: 48, diskPath: 'D:\\Tela\\models' },
+        log: [...log, `GET ${baseUrl}/api/status → 200 JSON（模拟）`, 'Studio 响应正常：version=0.5.0', '已核对版本范围：0.5.x'],
+      });
+    case 'installed-not-running':
+      return buildStudioEnvReport({
+        state,
+        baseUrl,
+        simulated: true,
+        installDir: 'D:\\Apps\\TelaStudio',
+        facts: { ...local, modelDir: 'D:\\Tela\\models', diskFreeGb: 48, diskPath: 'D:\\Tela\\models' },
+        log: [...log, `GET ${baseUrl}/api/status → 连接被拒绝（端口没有服务在监听）`, '发现 Studio 安装目录：D:\\Apps\\TelaStudio'],
+      });
+    case 'port-conflict':
+      return buildStudioEnvReport({
+        state,
+        baseUrl,
+        simulated: true,
+        facts: { ...local, ffmpeg: null, ffmpegOk: false },
+        log: [...log, `GET ${baseUrl}/api/status → HTTP 200，但不是 Tela Studio（可能是其他程序占用了这个端口）`, '没有结束、重启或改动任何进程'],
+      });
+    case 'incompatible':
+      return buildStudioEnvReport({
+        state,
+        baseUrl,
+        simulated: true,
+        version: '0.4.9',
+        compatible: false,
+        facts: { ...local, studioVersion: '0.4.9', engineVersion: '0.4.2', modelDir: 'D:\\Tela\\models', diskFreeGb: 48, diskPath: 'D:\\Tela\\models' },
+        log: [...log, `GET ${baseUrl}/api/status → 200 JSON（模拟）`, 'Studio 响应正常：version=0.4.9', '版本 0.4.9 不在已核对范围 0.5.x 内；只展示诊断，不继续使用其接口'],
+      });
+    default:
+      return buildStudioEnvReport({
+        state: 'not-found',
+        baseUrl,
+        simulated: true,
+        facts: { ...local, ffmpeg: null, ffmpegOk: false },
+        log: [...log, `GET ${baseUrl}/api/status → 连接被拒绝（端口没有服务在监听）`, '没有找到 Tela Studio 安装目录（已检查配置路径与常见位置）'],
+      });
+  }
+}
+
+export function createMockTransport(opts: { noAi?: boolean; envState?: string } = {}): Transport {
   const blobs = new Map<string, string>();
   const withDemoFrame = (p: Project): Project => {
     p.assets[DEMO_FRAME_ID] = {
@@ -120,6 +189,7 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
     { id: 'custom', label: '自定义', baseUrl: '', model: '', apiKey: '', kind: 'openai-compatible' },
   ];
   let activeProviderId: string | null = opts.noAi ? null : 'glm';
+  let envState: StudioEnvState = MOCK_ENV_STATES.includes(opts.envState as StudioEnvState) ? (opts.envState as StudioEnvState) : 'connected';
   let projectsRoot = 'E:\\small model\\storydesk';
   const projects = (): ProjectListItem[] => [
     { name: 'sample', path, title: project.title, updatedAt: project.updatedAt, revision: project.revision, episodes: project.episodes.length, scenes: Object.keys(project.scenes).length },
@@ -540,6 +610,16 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
         return ok({ ops: [] });
       case 'web.url':
         return ok({ url: null });
+      case 'env.probe':
+        await delay(160);
+        return ok({ report: mockEnvReport(envState) });
+      case 'env.setMockState': {
+        const next = String(p.state ?? '');
+        if (!MOCK_ENV_STATES.includes(next as StudioEnvState)) return bad('params', `未知模拟状态：${next}`);
+        envState = next as StudioEnvState;
+        await delay(120);
+        return ok({ report: mockEnvReport(envState) });
+      }
       default:
         return bad('unknown-method', `mock 未实现：${method}`);
     }

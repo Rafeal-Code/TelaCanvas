@@ -84,7 +84,7 @@ async function buildUi() {
 }
 
 // CSS is plain files concatenated in a fixed order so tokens come first and views last.
-const CSS_ORDER = ['tokens.css', 'base.css', 'chrome.css', 'canvas.css', 'nodes.css', 'views.css', 'assets.css', 'bible.css', 'settings.css'];
+const CSS_ORDER = ['tokens.css', 'base.css', 'chrome.css', 'canvas.css', 'nodes.css', 'views.css', 'assets.css', 'bible.css', 'settings.css', 'env.css'];
 
 // The panel is one self-contained HTML file (ZCode reads it as a single MCP resource), so the bundled
 // fonts travel inside the CSS as data URIs — no CDN and no separate font requests.

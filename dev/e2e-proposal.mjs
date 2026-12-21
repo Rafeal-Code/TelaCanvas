@@ -133,6 +133,17 @@ function startServer(baseDir) {
 
 const A = startServer(base);
 const { webUrl } = await A.ready;
+// round 05: the built server answers env.probe with a read-only report in the shared shape
+const probed = await A.rpc('env.probe', {});
+check(
+  'round 05 real server: env.probe returns a read-only report (state, next step, log; no keys)',
+  ['connected', 'installed-not-running', 'not-found', 'port-conflict', 'incompatible'].includes(probed.report?.state) &&
+    typeof probed.report?.nextStep?.title === 'string' &&
+    typeof probed.report?.stateLabel === 'string' &&
+    Array.isArray(probed.report?.log) &&
+    !JSON.stringify(probed).includes('llm_api_key'),
+  { state: probed.report?.state, label: probed.report?.stateLabel, next: probed.report?.nextStep?.title },
+);
 const loaded = await A.rpc('sample.load', { name: 'prop-e2e' });
 const path = loaded.path;
 const project = loaded.project;
