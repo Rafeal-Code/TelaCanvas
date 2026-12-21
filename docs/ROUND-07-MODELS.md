@@ -45,11 +45,14 @@
 - 按 2026-12-21 约定：本轮**不升版本、不装插件、不重启 ZCode**；插件版本仍为 `0.1.6`。
 - 只执行 `npm run build`（`node build.mjs --no-bump --no-stage`），产物：
   - `E:\small model\plugins\storydesk\dist\ui\panel.html`（3,785,457 字节）
-  - `E:\small model\plugins\storydesk\dist\server.mjs`（1,727,221 字节）
+  - `E:\small model\plugins\storydesk\dist\server.mjs`（1,727,584 字节，含真实接入后的小修：连接后安装目录取 Studio `env.root_dir`、FFmpeg 版本只保留版本号）
 - 浏览器预览（17898 仍在运行、每次请求读最新 `panel.html`）：
   - 环境齐全 + 模型方案：`http://127.0.0.1:17898/?mock=1&env=connected` → 顶栏「环境与模型」→ 点唯一推荐下一步「查看模型方案」（或向下滚到「模型方案」卡片）。
   - 其他模拟状态（`env=installed-not-running` / `not-found` / `port-conflict` / `incompatible`）的模型卡只说明「连接 Studio 后才能读取模型目录」，不猜测。
-- 真实服务端：`env.probe` 现在会附带白名单 `models` 快照（`npm test` 用本地假 Studio 状态验证，`dev/e2e-proposal.mjs` 继续验证真实 `dist/server.mjs` 的 `env.probe` 不泄露密钥）；真实 Studio 0.5.x 同时连接时的页面效果未点过（本机没有启动 Studio/GPU）。
+- 真实服务端：`env.probe` 现在会附带白名单 `models` 快照（`npm test` 用本地假 Studio 状态验证，`dev/e2e-proposal.mjs` 继续验证真实 `dist/server.mjs` 的 `env.probe` 不泄露密钥）。
+- **真实本地接入（2026-12-21 晚补充）**：已在本机启动本地 Tela Studio v0.5.0（`E:\small model\Tela`，不加载模型、不占显卡）并用真实 `dist/server.mjs --web=17900`（独立预览数据目录 `dev/shots/real-data`，已保存 `studio.baseUrl=http://127.0.0.1:17860`、`studio.installDir=E:\small model\Tela`）接上真实 `/api/status` 与模型目录 `E:\small model\Tela\models`：
+  - 真实环境：Studio v0.5.0 / tela 0.5.21 / RTX 4060 Laptop GPU 8 GB（sm_89）/ 驱动 591.74 / CUDA 12.8 / FFmpeg v9.0.2-full_build-www.gyan.dev / 模型目录 `E:\small model\Tela\models` / 磁盘可用 149.3 GB / 安装目录 `E:\small model\Tela`。
+  - 真实目录：40 项、已安装 16 项、不兼容 0 项；默认「首帧视频」推荐 INT4 → 已安装复用 5 项、缺 1 项（`qwen3vl_int4`，14.73 GB，本地装的是 INT8 文本编码器）；切 INT8 → 缺 `dit_fl2va_int8`（21 GB，文本编码器 `qwen3vl_int8` 复用）；加「单图参考/多参考」→ 7 个文件里 6 已装，仅缺 `qwen3vl_int4`，共享 4 项；生图 `dit_image_int4` 本地已装。与 Studio 目录清单逐项一致。
 
 ## 3. 三步内试法（浏览器预览）
 
@@ -75,12 +78,19 @@
 - `round-07-model-empty-1600.png`（空选：不会自动下载默认包）
 - `round-07-model-dark-1600.png`（暗色）
 - `round-07-model-420.png`（420 窄屏，单列无横向滚动）
+- 真实本地 Studio 接入截图：
+  - `round-07-real-default-1600.png`（真实环境页：Studio 已连接、RTX 4060、安装目录与模型目录）
+  - `round-07-real-plan-default-1600.png`（真实默认：首帧视频缺 1 个 / 净新增 14.7 GB）
+  - `round-07-real-plan-image-1600.png`（真实加生图：共享 4 项，生图主模型已装）
+  - `round-07-real-plan-int8-1600.png`（真实切 INT8：缺 `dit_fl2va_int8` / 21 GB）
+  - `round-07-real-plan-swap-1600.png`（真实加多参考：7 个文件 6 已装）
+  - `round-07-real-image-1600.png` / `round-07-real-int8-1600.png` / `round-07-real-swap-1600.png`（整页版）
 
 | 命令 / 场景 | 结果 |
 |---|---|
 | `npm run check` | 通过（0 错误） |
-| `npm test` | 172 / 172 通过（新增 `modelPlan.test.ts` 12 项；`studioEnv.test.ts` 新增快照白名单/缺清单 2 项并更新连接下一步断言） |
-| `npm run build` | 0.1.6 构建成功（`dist/ui/panel.html` 3,785,457 B、`dist/server.mjs` 1,727,221 B） |
+| `npm test` | 173 / 173 通过（新增 `modelPlan.test.ts` 12 项；`studioEnv.test.ts` 新增快照白名单/缺清单/FFmpeg 版本行 3 项并更新连接下一步与安装目录断言） |
+| `npm run build` | 0.1.6 构建成功（`dist/ui/panel.html` 3,785,457 B、`dist/server.mjs` 1,727,584 B） |
 | `node dev/e2e-model.mjs`（新增） | 31 / 31 通过（默认/加生图/取消生图、共享只算一次、INT8 差额、换显卡、手选冲突修复、旧卡不支持、空选、3-VAE 预设与附加目录、已装齐、高级选择、不兼容与目录、只读无下载按钮、键盘、暗色、420、控制台干净） |
 | `node dev/e2e-env.mjs` | 17 / 17 通过（连接齐全下一步更新为查看模型方案） |
 | `node dev/e2e-install.mjs` | 19 / 19 通过（运行中下一步更新为查看模型方案，仍无安装/结束按钮） |
@@ -98,8 +108,8 @@
 ## 6. 未验证项
 
 - **真实 ZCode 宿主**：插件仍是 round 01 的 0.1.6；未升版本 / `plugins update` / 重启 ZCode，右侧面板里的真实观感未点过。
-- **真实连接的 Studio 页面**：本机没有启动 Tela Studio（按约定不启动本地模型/GPU 服务），也没有在真实 0.5.x 服务上点过模型方案。快照解析按本机 0.5.0 源码字段写了白名单单测（含密钥不泄露）；真实 Studio 0.5.x 的 `/api/status` 返回若缺 `models.catalog`，页面会显示「没有读到模型目录清单」而不猜。
-- **真实模型目录与真实文件大小**：净新增体积来自 Studio 目录清单的 `size_gb`，未在本机磁盘上实际扫描核对；附加目录计数取 Studio 的 `extra_roots_summary`，真实多目录切换未点过。
+- **真实连接的 Studio 页面**：已在本机真实 Studio 0.5.0 上点过（见上面真实本地接入一节与 `round-07-real-*.png`）；密钥不泄露由单测与实测报告扫描覆盖。真实 Studio 版本若不在 0.5.x 或 `/api/status` 缺 `models.catalog`，页面会显示不兼容/「没有读到模型目录清单」而不猜。
+- **真实模型目录与真实文件大小**：净新增体积来自 Studio 目录清单的 `size_gb`；真实 Studio 已返回 40 项 / 16 项已安装并与本机 `E:\small model\Tela\models` 文件对应；未逐个用磁盘字节数复核 `size_gb`；附加目录计数取 Studio 的 `extra_roots_summary`，真实多目录切换未点过（本机附加目录为空）。
 - **换显卡**：真实模式下的「估算显卡」只改本页估算，不会调用 `POST /api/settings` 去切换 Studio 的运行显卡（写操作与各自确认留到后续/由用户在 Studio 里完成）；真实多显卡机器上的切换只按快照里的 `env.gpus` 计算。
 - **下载**：本轮按任务要求不下载、不写 Studio 配置、不改主目录/附加目录；这些写入与下载进度在第 08 步接入并单独确认。
 - **mock 与真实 GPU 对应**：RTX 5090 / GTX 1660 是预览里的模拟显卡档位，不代表本机实际硬件。

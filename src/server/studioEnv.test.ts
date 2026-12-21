@@ -9,7 +9,7 @@ import { StoryDeskApp } from './api';
 import { applyConfigPatch, defaultConfig, normalizeConfig } from './config';
 import { normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv } from './studioEnv';
 
-function studioStatus(over: { version?: string; ffmpeg_ok?: boolean; models_dir?: string } = {}) {
+function studioStatus(over: { version?: string; ffmpeg_ok?: boolean; ffmpeg_version?: string; models_dir?: string } = {}) {
   return {
     version: over.version ?? '0.5.0',
     config: { models_dir: over.models_dir ?? '/tmp/tela-models', llm_api_key: 'sk-secret-must-not-leak' },
@@ -32,7 +32,7 @@ function studioStatus(over: { version?: string; ffmpeg_ok?: boolean; models_dir?
       cublas_ok: true,
       cuda_toolkit: 'cu12',
       ffmpeg_ok: over.ffmpeg_ok ?? true,
-      ffmpeg_version: '7.1',
+      ffmpeg_version: over.ffmpeg_version ?? '7.1',
       ffmpeg_path: 'C:/ffmpeg/bin/ffmpeg.exe',
       driver: { driver_version: '566.36', driver_ok: true },
       drives: [],
@@ -111,6 +111,7 @@ test('studioEnv: connected Studio reads versions/hardware/ffmpeg/model dir witho
       assert.equal(report.facts.cudaOk, true);
       assert.equal(report.facts.ffmpeg, 'v7.1');
       assert.equal(report.facts.ffmpegOk, true);
+      assert.equal(report.installDir, '/opt/tela');
       assert.equal(report.facts.modelDir, '/tmp/tela-models');
       assert.equal(report.facts.diskFreeGb, 48);
       assert.equal(report.nextStep.action, 'model-plan');
@@ -128,6 +129,19 @@ test('studioEnv: connected Studio reads versions/hardware/ffmpeg/model dir witho
     },
   );
   assert.deepEqual(seen, [{ url: '/api/status', method: 'GET' }]);
+});
+
+test('studioEnv: Studio FFmpeg first line is shortened to the version token', async () => {
+  await withHttp(
+    (_url, _method, res) => {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify(studioStatus({ ffmpeg_version: 'ffmpeg version 9.0.2-full_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers' })));
+    },
+    async (baseUrl) => {
+      const report = await probeStudioEnv({ baseUrl, env: {}, homeDir: mkdtempSync(join(tmpdir(), 'storydesk-env-home-')), runImpl: async () => null, statfsImpl: () => null });
+      assert.equal(report.facts.ffmpeg, 'v9.0.2-full_build-www.gyan.dev');
+    },
+  );
 });
 
 test('studioEnv: connected but FFmpeg missing → one highlighted fix, not ready', async () => {

@@ -179,7 +179,13 @@ function readConnectedFacts(status: Record<string, unknown>, modelDirCfg?: strin
   if (env.ffmpeg_ok === true) {
     facts.ffmpegOk = true;
     const ff = str(env.ffmpeg_version);
-    facts.ffmpeg = ff ? (ff.startsWith('v') ? ff : `v${ff}`) : '可用';
+    if (ff) {
+      // Studio sends the whole first line of `ffmpeg -version`; keep just the version token.
+      const token = /ffmpeg version\s+(\S+)/i.exec(ff)?.[1] ?? ff.split(/\s+/)[0] ?? ff;
+      facts.ffmpeg = token.startsWith('v') ? token : `v${token}`;
+    } else {
+      facts.ffmpeg = '可用';
+    }
   } else if (env.ffmpeg_ok === false) {
     facts.ffmpegOk = false;
     facts.ffmpeg = '不可用';
@@ -548,6 +554,9 @@ export async function probeStudioEnv(opts: StudioEnvOptions = {}): Promise<Studi
       const parsed = readConnectedFacts(probe.status, modelDirCfg);
       const { modelDirFromStatus, ...connectedFacts } = parsed;
       facts = connectedFacts;
+      const studioRoot = str(obj(probe.status.env).root_dir);
+      if (studioRoot) installDir = studioRoot;
+      else if (opts.installDir && looksLikeStudioInstall(opts.installDir)) installDir = opts.installDir;
       version = str(probe.status.version) || null;
       compatible = isCompatibleStudioVersion(version);
       log.push(`Studio 响应正常：version=${version ?? '未知'}`);
