@@ -13,8 +13,10 @@ import {
   purposeSubtitle,
 } from '../../core/modelPlan';
 import type { ModelPlan, StudioModelSnapshot } from '../../core/modelPlan';
+import { DOWNLOAD_SOURCE_LABELS, normalizeDownloadSource } from '../../core/modelDownload';
 import {
   applyModelConflictFix,
+  effectiveDownloadSource,
   envReport,
   modelGpuIndex,
   modelMockPreset,
@@ -26,8 +28,10 @@ import {
   setModelPrecision,
   toggleModelCatalogItem,
   toggleModelPurpose,
+  verifyAndReturn,
 } from '../state/env';
 import type { ModelMockPreset } from '../state/env';
+import { openDownloadDialog } from './DownloadDialog';
 
 const MOCK_PRESETS: { id: ModelMockPreset; label: string }[] = [
   { id: 'fresh', label: '全新空目录' },
@@ -116,6 +120,23 @@ function PlanBody({
   for (const c of snapshot.catalog) if (!cats.includes(c.category)) cats.push(c.category);
   const orderedCats = [...CATEGORY_ORDER.filter((c) => cats.includes(c)), ...cats.filter((c) => !CATEGORY_ORDER.includes(c))];
   const disabledReasons = plan.precision.options.filter((o) => !o.allowed && o.reason);
+  const allInstalled = plan.items.length > 0 && plan.missingCount === 0;
+  const errorConflict = plan.conflicts.find((c) => c.severity === 'error');
+  const downloadBlock = plan.emptySelection
+    ? null
+    : !plan.available
+      ? (plan.reason ?? '模型方案当前不可用')
+      : plan.unsupportedGpu
+        ? '当前显卡不受 Tela Studio 支持，不能下载'
+        : errorConflict
+          ? `还有冲突没解决：${errorConflict.message}`
+          : plan.space.ok === false
+            ? `空间不够：还差 ${formatGb1(plan.space.shortfallGb)} GB`
+            : !snapshot.modelsDir
+              ? 'Studio 还没有设置模型存放目录'
+              : null;
+  const effectiveSource = effectiveDownloadSource();
+  const studioSource = normalizeDownloadSource(snapshot.downloadSource);
 
   return (
     <>
@@ -445,7 +466,54 @@ function PlanBody({
         </div>
       </details>
 
-      <p class="small muted model-foot">这一步只估算和核对：不下载文件、不改 Studio 设置、不占用显卡。确认变化与下载会在下一步单独确认。</p>
+      <div class="model-action" data-model-action>
+        {plan.emptySelection ? (
+          <p class="small muted model-action-note">还没有勾选用途：空选不会下载默认包，勾选后再核对变化。</p>
+        ) : plan.items.length === 0 ? (
+          <p class="small muted model-action-note">当前用途组合没有要下载或复用的模型文件。</p>
+        ) : (
+          <>
+            <div class="model-action-row">
+              <div class="model-action-text">
+                <p class="small muted" data-model-source-hint>
+                  下载源：{DOWNLOAD_SOURCE_LABELS[effectiveSource]}（Studio 当前设置：{DOWNLOAD_SOURCE_LABELS[studioSource]}）· 可在确认弹窗里更换
+                </p>
+                {allInstalled ? (
+                  <p class="small">方案里的 {plan.items.length} 个文件都已安装，不会重复下载；点一下重新检测并返回原处。</p>
+                ) : downloadBlock ? (
+                  <p class="small muted" data-model-download-block>
+                    暂时不能下载：{downloadBlock}
+                  </p>
+                ) : (
+                  <p class="small muted">
+                    下一步会先把「写入路径和偏好 / 新增文件 / 已有复用 / 将运行的依赖安装」分开列给你核对，确认后才交给 Tela Studio。
+                  </p>
+                )}
+              </div>
+              {allInstalled ? (
+                <Btn kind="primary" icon="check" data-model-verify-return onClick={() => void verifyAndReturn()}>
+                  验证并返回
+                </Btn>
+              ) : (
+                <Btn
+                  kind="primary"
+                  icon="download"
+                  data-model-download-open
+                  disabled={!!downloadBlock}
+                  title={downloadBlock ?? ''}
+                  onClick={openDownloadDialog}
+                >
+                  核对变化并下载（{plan.missingCount} 项 · {formatGb1(plan.netNewGb)} GB）
+                </Btn>
+              )}
+            </div>
+          </>
+        )}
+      </div>
+
+      <p class="small muted model-foot">
+        这一步只估算和核对：点下载会先打开变化核对，确认后才交给 Studio；本页不直接下载、不改 Studio 设置、不占用显卡。
+      </p>
     </>
   );
 }

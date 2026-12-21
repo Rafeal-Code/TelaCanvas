@@ -500,7 +500,8 @@ const actionButtons = await page.evaluate(() =>
     .filter((b) => !b.hasAttribute('data-model-purpose'))
     .map((b) => (b.textContent ?? '').replace(/\s+/g, ' ').trim()),
 );
-const forbidden = actionButtons.filter((b) => /下载|安装|启动|结束|停止|生成视频|开始安装|kill/i.test(b));
+const forbidden = actionButtons.filter((b) => /安装|启动|结束|停止|生成视频|开始安装|kill/i.test(b));
+const downloadButtons = actionButtons.filter((b) => /核对变化并下载/.test(b));
 const mirrors = await page.evaluate(() => ({
   models: globalThis.__storydeskMockModels,
   install: globalThis.__storydeskMockInstall,
@@ -515,13 +516,15 @@ check(
   { incompat: final.incompat, dirs: final.dirs },
 );
 check(
-  '只读: 模型卡没有任何下载/安装/启动/停止按钮，mock 没有下载或改设置动作',
+  '只读: 模型卡只有「核对变化并下载」入口，没有安装/启动/停止按钮；未确认前不下载不改设置',
   forbidden.length === 0 &&
-    /这一步只估算和核对：不下载文件、不改 Studio 设置、不占用显卡/.test(final.text) &&
+    downloadButtons.length === 1 &&
+    /这一步只估算和核对：点下载会先打开变化核对，确认后才交给 Studio/.test(final.text) &&
     mirrors.models.downloadCalls === 0 &&
     mirrors.models.settingsWrites === 0 &&
+    mirrors.models.previewCalls === 0 &&
     mirrors.install.installCalls === 0,
-  { forbidden, models: mirrors.models, installCalls: mirrors.install.installCalls },
+  { forbidden, downloadButtons, models: mirrors.models, installCalls: mirrors.install.installCalls },
 );
 
 // 11. keyboard: Space toggles purpose, Space toggles advanced checkbox

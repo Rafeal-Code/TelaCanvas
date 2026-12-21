@@ -451,14 +451,27 @@ const PRESET_INSTALLED: Record<MockModelPreset, string[]> = {
 };
 const EXTRA_DIR = 'E:\\Tela\\models-extra';
 
-export function createMockModelSnapshot(opts: { installedPreset: MockModelPreset; modelsDir?: string | null; diskFreeGb?: number }): StudioModelSnapshot {
+export function createMockModelSnapshot(opts: {
+  installedPreset: MockModelPreset;
+  modelsDir?: string | null;
+  diskFreeGb?: number;
+  /** round 08: files finished by the simulated download (added on top of the preset) */
+  downloadedIds?: string[];
+  downloadSource?: string;
+}): StudioModelSnapshot {
+  const downloaded = new Set(opts.downloadedIds ?? []);
   const installed = new Set(PRESET_INSTALLED[opts.installedPreset] ?? []);
+  for (const id of downloaded) installed.add(id);
   const modelsDir = opts.modelsDir || 'D:\\Tela\\models';
-  const extraInstalled = opts.installedPreset === 'fresh' ? [] : ['audio_vae_fp32'];
+  const extraInstalled = (opts.installedPreset === 'fresh' ? [] : ['audio_vae_fp32']).filter((id) => !downloaded.has(id));
   return {
     available: true,
     catalogAvailable: true,
-    catalog: MOCK_MODEL_CATALOG_BASE.map((c) => ({ ...c, installed: installed.has(c.id), fromExtraDir: installed.has(c.id) && extraInstalled.includes(c.id) })),
+    catalog: MOCK_MODEL_CATALOG_BASE.map((c) => ({
+      ...c,
+      installed: installed.has(c.id),
+      fromExtraDir: installed.has(c.id) && extraInstalled.includes(c.id) && !downloaded.has(c.id),
+    })),
     incompatible: MOCK_INCOMPATIBLE.map((x) => ({ ...x })),
     modelsDir,
     extraDirs: [{ path: EXTRA_DIR, exists: true, installedCount: extraInstalled.length, checkpointCount: 0 }],
@@ -466,7 +479,7 @@ export function createMockModelSnapshot(opts: { installedPreset: MockModelPreset
     activeDevice: 0,
     diskFreeGb: opts.diskFreeGb ?? 48,
     diskPath: modelsDir,
-    downloadSource: 'auto',
+    downloadSource: opts.downloadSource || 'auto',
     simulated: true,
   };
 }

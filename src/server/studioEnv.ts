@@ -80,7 +80,7 @@ function looksLikeStudioStatus(body: unknown): body is Record<string, unknown> {
   return 'config' in o || 'models' in o || 'doctor' in env;
 }
 
-function describeFetchError(err: unknown): string {
+export function describeFetchError(err: unknown): string {
   const e = err as { name?: string; message?: string; code?: string; cause?: { code?: string; message?: string } };
   if (e?.name === 'AbortError' || e?.name === 'TimeoutError') return '请求超时';
   const code = e?.cause?.code ?? e?.code;
@@ -328,6 +328,20 @@ export function parseModelSnapshot(status: Record<string, unknown>, opts: { fact
     downloadSource: downloadRaw || 'auto',
     simulated: opts.simulated || undefined,
   };
+}
+
+/**
+ * Round 08: lightweight rescan of Studio's model catalog (GET /api/status only).
+ * Used after a download task disappears from Studio's task slot, to see which confirmed files exist.
+ */
+export async function probeStudioModelSnapshot(
+  baseUrl: string,
+  opts: StudioEnvOptions = {},
+): Promise<{ ok: true; models: StudioModelSnapshot } | { ok: false; detail: string }> {
+  if (!parseLoopbackUrl(baseUrl)) return { ok: false, detail: 'Studio 地址必须是本机回环地址' };
+  const probe = await fetchStudioStatus(baseUrl, opts);
+  if (probe.kind === 'studio') return { ok: true, models: parseModelSnapshot(probe.status) };
+  return { ok: false, detail: probe.detail };
 }
 
 function isDir(path: string): boolean {

@@ -4,7 +4,8 @@ import { Icon } from './icons';
 import { Popover, confirmDialog } from './Modal';
 import { Bar, Spinner } from './fields';
 import { S, addEpisode, commit, episode, loadSample, openProject, settings, totals } from '../state/store';
-import { closeEnvView, openEnvView } from '../state/env';
+import { downloadJob, closeEnvView, openEnvView } from '../state/env';
+import { downloadProgress } from '../../core/modelDownload';
 import type { ProjectListItem } from '../lib/types';
 import { call } from '../lib/transport';
 import { fmtSeconds } from '../lib/format';
@@ -24,6 +25,26 @@ export function TopBar() {
   const over = !!totalsNow && !!projectSettings?.targetSeconds && totalsNow.seconds > projectSettings.targetSeconds;
   const savedAt = S.lastSavedAt.value;
   const saveText = save === 'saving' ? '保存中…' : save === 'error' ? '未保存' : savedAt ? `已保存 ${hhmm(savedAt)}` : '已保存';
+  const job = downloadJob.value;
+  const jobProg = job ? downloadProgress(job) : null;
+  const showJobChip = !!job && job.status !== 'done';
+  const jobText = job
+    ? job.status === 'running'
+      ? `模型下载 ${jobProg?.installedCount ?? 0}/${jobProg?.totalCount ?? 0}`
+      : job.status === 'partial'
+        ? `下载缺 ${jobProg?.missingCount ?? 0} 项`
+        : '下载未完成'
+    : '';
+  const openDownloadJob = () => {
+    if (S.view.value !== 'env') openEnvView();
+    setTimeout(() => {
+      const el = document.querySelector<HTMLElement>('[data-download-job]');
+      const scroller = document.querySelector<HTMLElement>('.view-env');
+      if (!el || !scroller) return;
+      const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 78;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }, 160);
+  };
 
   return (
     <header class="topbar">
@@ -85,6 +106,17 @@ export function TopBar() {
         {saveText}
       </span>
       <span class="sep" />
+      {showJobChip && job && (
+        <button
+          class={`tb-btn tb-download is-${job.status}`}
+          title={job.error ?? (job.status === 'running' ? `模型下载进行中：已下好 ${jobProg?.installedCount ?? 0}/${jobProg?.totalCount ?? 0} 项，点一下查看` : `模型下载未完成：还缺 ${jobProg?.missingCount ?? 0} 项，点一下查看并只重试缺项`)}
+          data-open-download
+          onClick={openDownloadJob}
+        >
+          <Icon name="download" size={14} />
+          <span class="tb-download-label">{jobText}</span>
+        </button>
+      )}
       <button
         class={`tb-btn tb-env${S.view.value === 'env' ? ' is-active' : ''}`}
         title="环境与模型：只读检测本机 Studio 与硬件，不安装不下载"

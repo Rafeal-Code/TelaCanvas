@@ -11,6 +11,9 @@ import { buildStudioInstallPlan, UPSTREAM_STUDIO } from '../../core/studioInstal
 import type { StudioInstallPlan, StudioInstallTargetCheck } from '../../core/studioInstall';
 import { createMockModelSnapshot } from './mockModels';
 import type { MockModelPreset } from './mockModels';
+import { buildDownloadChangeList, parseDownloadRequest } from '../../core/modelDownload';
+import type { DownloadJob, DownloadPreview, DownloadSource } from '../../core/modelDownload';
+import { buildModelPlan } from '../../core/modelPlan';
 import type { StudioSettings } from '../lib/types';
 import type { Asset, AssetKind, Custom, Project } from '../../core/types';
 import { unwrap } from '../lib/transport';
@@ -101,14 +104,23 @@ export interface MockInstallStore {
   failedCalls: number;
 }
 
-/** Dev-only mirror of the round 07 model plan preview state, read by browser e2e checks. */
+/** Dev-only mirror of the round 07/08 model plan + download preview state, read by browser e2e checks. */
 export interface MockModelStore {
   installedPreset: MockModelPreset;
   presetCalls: number;
-  /** stays 0: the model plan page never downloads or changes Studio settings */
+  /** confirmed downloads handed to the simulated Studio (only after 确认) */
   downloadCalls: number;
+  /** simulated Studio preference writes (only when the chosen source differs and was confirmed) */
   settingsWrites: number;
+  previewCalls: number;
+  /** stays 0: the page has no global stop button and never calls Studio's cancel endpoint */
+  cancelCalls: number;
+  lastDownloadRequest: { modelIds: string[]; source: string } | null;
+  jobStatus: string | null;
+  downloadSource: string;
 }
+
+const MOCK_MODEL_MODEL_DIR = 'D:\\Tela\\models';
 
 const MOCK_ENV_STATES: StudioEnvState[] = ['connected', 'installed-not-running', 'not-found', 'port-conflict', 'incompatible'];
 
@@ -116,7 +128,13 @@ const MOCK_DATA_DIR = 'C:\\Users\\LEGION\\.zcode\\storydesk';
 const MOCK_DEFAULT_TARGET = `${MOCK_DATA_DIR}\\studio\\TelaStudio-${UPSTREAM_STUDIO.version}`;
 
 /** Simulated environment reports for the 环境与模型 page preview (?mock=1). Same shape as the server. */
-function mockEnvReport(state: StudioEnvState, studio: StudioSettings, modelPreset: MockModelPreset = 'fresh'): StudioEnvReport {
+function mockEnvReport(
+  state: StudioEnvState,
+  studio: StudioSettings,
+  modelPreset: MockModelPreset = 'fresh',
+  downloadedIds: string[] = [],
+  downloadSource: DownloadSource = 'auto',
+): StudioEnvReport {
   const baseUrl = studio.baseUrl;
   const installedDir = studio.installDir || 'D:\\Apps\\TelaStudio';
   const local = {
@@ -141,7 +159,7 @@ function mockEnvReport(state: StudioEnvState, studio: StudioSettings, modelPrese
         version: '0.5.0',
         compatible: true,
         facts: { ...local, studioVersion: '0.5.0', engineVersion: '0.5.21', modelDir: 'D:\\Tela\\models', diskFreeGb: 48, diskPath: 'D:\\Tela\\models' },
-        models: createMockModelSnapshot({ installedPreset: modelPreset, modelsDir: studio.modelDir || 'D:\\Tela\\models' }),
+        models: createMockModelSnapshot({ installedPreset: modelPreset, modelsDir: studio.modelDir || MOCK_MODEL_MODEL_DIR, downloadedIds, downloadSource }),
         log: [
           ...log,
           `GET ${baseUrl}/api/status → 200 JSON（模拟）`,
@@ -226,8 +244,91 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
   let envState: StudioEnvState = MOCK_ENV_STATES.includes(opts.envState as StudioEnvState) ? (opts.envState as StudioEnvState) : 'connected';
   let studioCfg: StudioSettings = { baseUrl: 'http://127.0.0.1:17860', installDir: '', modelDir: 'D:\\Tela\\models' };
   let modelPreset: MockModelPreset = 'fresh';
-  const modelMirror: MockModelStore = { installedPreset: modelPreset, presetCalls: 0, downloadCalls: 0, settingsWrites: 0 };
+  let mockDownloadSource: DownloadSource = 'auto';
+  const mockDownloadedIds = new Set<string>();
+  let mockJob: DownloadJob | null = null;
+  let mockDownloadTimer: ReturnType<typeof setInterval> | null = null;
+  const modelMirror: MockModelStore = {
+    installedPreset: modelPreset,
+    presetCalls: 0,
+    downloadCalls: 0,
+    settingsWrites: 0,
+    previewCalls: 0,
+    cancelCalls: 0,
+    lastDownloadRequest: null,
+    jobStatus: null,
+    downloadSource: mockDownloadSource,
+  };
   (globalThis as unknown as { __storydeskMockModels?: MockModelStore }).__storydeskMockModels = modelMirror;
+
+  const resetMockDownload = (resetCounts: boolean): void => {
+    if (mockDownloadTimer) {
+      clearInterval(mockDownloadTimer);
+      mockDownloadTimer = null;
+    }
+    mockDownloadedIds.clear();
+    mockDownloadSource = 'auto';
+    mockJob = null;
+    modelMirror.jobStatus = null;
+    modelMirror.downloadSource = mockDownloadSource;
+    modelMirror.lastDownloadRequest = null;
+    if (resetCounts) {
+      modelMirror.downloadCalls = 0;
+      modelMirror.settingsWrites = 0;
+      modelMirror.previewCalls = 0;
+      modelMirror.cancelCalls = 0;
+    }
+  };
+  const mockSnapshotNow = () =>
+    createMockModelSnapshot({
+      installedPreset: modelPreset,
+      modelsDir: studioCfg.modelDir || MOCK_MODEL_MODEL_DIR,
+      downloadedIds: [...mockDownloadedIds],
+      downloadSource: mockDownloadSource,
+    });
+  const mockEnvNow = () => mockEnvReport(envState, studioCfg, modelPreset, [...mockDownloadedIds], mockDownloadSource);
+  const finishMockJob = (job: DownloadJob, lastError: string | null): void => {
+    if (mockDownloadTimer) {
+      clearInterval(mockDownloadTimer);
+      mockDownloadTimer = null;
+    }
+    const installed = job.items.filter((i) => i.state === 'installed').length;
+    const all = job.items.length > 0 && installed === job.items.length;
+    if (all) {
+      job.status = 'done';
+      job.error = null;
+      job.progressText = `全部 ${job.items.length} 个文件已下载并校验通过`;
+    } else {
+      const missing = job.items.length - installed;
+      job.status = installed > 0 ? 'partial' : 'failed';
+      job.error = lastError ? `${lastError}（还缺 ${missing} 项）` : `还缺 ${missing} 项没有完成；可重新核对后只重试缺失项。`;
+    }
+    job.finishedAt = new Date().toISOString();
+    job.lastSeenAt = job.finishedAt;
+    modelMirror.jobStatus = job.status;
+  };
+  const buildMockPreview = (p: Record<string, unknown>): { preview?: DownloadPreview; error?: string } => {
+    const parsed = parseDownloadRequest(p);
+    if (!parsed.ok) return { error: parsed.error };
+    if (envState !== 'connected') return { error: '连接不到可用的 Tela Studio（模拟）' };
+    const snap = mockSnapshotNow();
+    const plan = buildModelPlan({
+      snapshot: snap,
+      purposes: parsed.request.purposes,
+      precision: parsed.request.precision,
+      gpuIndex: parsed.request.gpuIndex,
+      overrides: parsed.request.overrides,
+    });
+    const preview = buildDownloadChangeList({
+      plan,
+      snapshot: snap,
+      facts: { cudaOk: true, ffmpegOk: true },
+      source: parsed.request.source,
+      baseUrl: studioCfg.baseUrl,
+      simulated: true,
+    });
+    return { preview };
+  };
   /** simulated folders created by the mock installer; the existing demo Studio stays separate */
   const mockInstalledDirs = new Map<string, string>();
   const installMirror: MockInstallStore = { installedDirs: [], studio: { ...studioCfg }, installCalls: 0, failedCalls: 0 };
@@ -713,7 +814,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
         return ok({ url: null });
       case 'env.probe':
         await delay(160);
-        return ok({ report: mockEnvReport(envState, studioCfg, modelPreset) });
+        return ok({ report: mockEnvNow() });
       case 'env.setMockState': {
         const next = String(p.state ?? '');
         if (!MOCK_ENV_STATES.includes(next as StudioEnvState)) return bad('params', `未知模拟状态：${next}`);
@@ -726,10 +827,9 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
         modelPreset = 'fresh';
         modelMirror.installedPreset = modelPreset;
         modelMirror.presetCalls = 0;
-        modelMirror.downloadCalls = 0;
-        modelMirror.settingsWrites = 0;
+        resetMockDownload(true);
         await delay(120);
-        return ok({ report: mockEnvReport(envState, studioCfg, modelPreset) });
+        return ok({ report: mockEnvNow() });
       }
       case 'env.setMockModelPreset': {
         const next = String(p.preset ?? '');
@@ -737,8 +837,112 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
         modelPreset = next as MockModelPreset;
         modelMirror.installedPreset = modelPreset;
         modelMirror.presetCalls++;
+        resetMockDownload(true);
         await delay(80);
-        return ok({ report: mockEnvReport(envState, studioCfg, modelPreset) });
+        return ok({ report: mockEnvNow() });
+      }
+      case 'env.download.preview': {
+        await delay(90);
+        const built = buildMockPreview(p);
+        if (built.error || !built.preview) return bad('params', built.error ?? '无法生成变化清单');
+        modelMirror.previewCalls++;
+        return ok({ preview: built.preview });
+      }
+      case 'env.download.start': {
+        if (p.confirm !== true) return bad('params', '下载前需要单独确认（confirm: true）');
+        const built = buildMockPreview(p);
+        if (built.error || !built.preview) return bad('params', built.error ?? '无法生成变化清单');
+        const preview = built.preview;
+        if (String(p.planId ?? '') !== preview.planId) {
+          return bad('stale', '模型文件或下载源在核对后有变化，请重新核对后再确认');
+        }
+        if (preview.blockedReason) return bad('blocked', preview.blockedReason);
+        if (preview.allInstalled) return ok({ started: false, allInstalled: true, preview, job: mockJob ? structuredClone(mockJob) : null });
+        if (mockJob && mockJob.status === 'running') {
+          return bad('busy', '已有一个模型下载任务在进行中；等它结束或在 Tela Studio 里查看后再试');
+        }
+        modelMirror.downloadCalls++;
+        const sourceChanged = preview.sourceChanged;
+        if (sourceChanged) {
+          mockDownloadSource = preview.source;
+          modelMirror.settingsWrites++;
+        }
+        modelMirror.downloadSource = mockDownloadSource;
+        modelMirror.lastDownloadRequest = { modelIds: [...preview.modelIds], source: preview.source };
+        const nowIso = new Date().toISOString();
+        const simFail = preview.simulated === true && p.simulateFailure === true;
+        const job: DownloadJob = {
+          id: `mock_dl_${Date.now().toString(36)}`,
+          baseUrl: studioCfg.baseUrl,
+          modelsDir: preview.modelsDir,
+          source: preview.source,
+          existingSource: preview.existingSource,
+          sourceChanged,
+          planId: preview.planId,
+          modelIds: [...preview.modelIds],
+          items: preview.newItems.map((i) => ({
+            id: i.id,
+            name: i.name,
+            filename: i.filename,
+            category: i.category,
+            sizeGb: i.sizeGb,
+            state: 'pending' as const,
+          })),
+          status: 'running',
+          error: null,
+          progressText: '已交给 Tela Studio，正在准备下载…',
+          elapsedSec: 0,
+          startedAt: nowIso,
+          finishedAt: null,
+          lastSeenAt: nowIso,
+          simulated: true,
+        };
+        mockJob = job;
+        modelMirror.jobStatus = job.status;
+        const startedAtMs = Date.now();
+        const failAt = job.items.length > 1 ? 1 : 0;
+        let idx = 0;
+        if (mockDownloadTimer) clearInterval(mockDownloadTimer);
+        mockDownloadTimer = setInterval(() => {
+          if (!mockJob || mockJob.status !== 'running') {
+            if (mockDownloadTimer) {
+              clearInterval(mockDownloadTimer);
+              mockDownloadTimer = null;
+            }
+            return;
+          }
+          const curJob = mockJob;
+          curJob.elapsedSec = Math.round((Date.now() - startedAtMs) / 100) / 10;
+          const cur = curJob.items[idx];
+          if (!cur) {
+            finishMockJob(curJob, null);
+            return;
+          }
+          if (cur.state === 'pending') {
+            cur.state = 'downloading';
+            curJob.progressText = `正在下载：${cur.name}`;
+          } else if (cur.state === 'downloading') {
+            if (simFail && idx === failAt) {
+              cur.state = 'failed';
+              finishMockJob(curJob, `模拟一项中断：第 ${idx + 1} 项「${cur.name}」下载失败`);
+              return;
+            }
+            cur.state = 'verifying';
+            curJob.progressText = `正在校验：${cur.name}`;
+          } else if (cur.state === 'verifying') {
+            cur.state = 'installed';
+            mockDownloadedIds.add(cur.id);
+            idx++;
+            curJob.progressText = `已下好 ${idx}/${curJob.items.length} 项`;
+            if (idx >= curJob.items.length) finishMockJob(curJob, null);
+          }
+          modelMirror.jobStatus = curJob.status;
+        }, 220);
+        return ok({ started: true, allInstalled: false, preview, job: structuredClone(job) });
+      }
+      case 'env.download.status': {
+        await delay(30);
+        return ok({ job: mockJob ? structuredClone(mockJob) : null, studio: { reachable: true } });
       }
       case 'env.studio.save': {
         // mirrors src/server/api.ts env.studio.save: loopback address + user-chosen folder only

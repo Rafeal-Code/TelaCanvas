@@ -39,6 +39,17 @@ import { buildSkillPrompt, parseSkillOutput, skillKnowledge, validateSkillOps } 
 import { looksLikeStudioInstall, normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv } from './studioEnv';
 import { executeStudioInstall, planStudioInstall } from './studioInstall';
 import type { StudioInstallSource } from '../core/studioInstall';
+import { buildDownloadChangeList, parseDownloadRequest } from '../core/modelDownload';
+import type { DownloadJob, DownloadPreview } from '../core/modelDownload';
+import { buildModelPlan } from '../core/modelPlan';
+import {
+  fetchStudioTask,
+  loadDownloadJob,
+  newDownloadJobId,
+  reconcileDownloadJob,
+  saveDownloadJob,
+  startStudioModelDownload,
+} from './studioDownload';
 import { isAbsolutePath, normalizeProject, ProjectStore } from './store';
 
 export { ApiError };
@@ -284,12 +295,15 @@ export class StoryDeskApp {
   /** "仅本次" drafts keyed by `${viewId}::${shotId}` (in memory; project.json untouched) */
   private readonly drafts = new Map<string, ShotDraftRecord>();
   private lastActivePath: string | null = null;
+  /** round 08: latest confirmed model download job (persisted in <dataDir>/studio-download.json) */
+  private downloadJob: DownloadJob | null = null;
 
   constructor(paths?: Paths, deps: StoryDeskDeps = {}) {
     this.paths = paths ?? resolvePaths();
     this.deps = deps;
     this.configValue = loadConfig(this.paths);
     this.customValue = loadCustom(this.paths);
+    this.downloadJob = loadDownloadJob(this.paths);
     this.store = new ProjectStore(
       this.paths,
       () => this.projectsRoot(),
@@ -333,6 +347,50 @@ export class StoryDeskApp {
     // 8.3 short names so they read with long folder names, like the per-project rows already do
     const shown = { ...this.paths, dataDir: displayPath(this.paths.dataDir) };
     return publicConfig(shown, this.configValue, displayPath(this.projectsRoot()));
+  }
+
+  /**
+   * Round 08: probe Studio fresh and compute the change list for the panel's selection.
+   * Read-only; throws when Studio is not connected.
+   */
+  private async buildDownloadPreview(p: Record<string, unknown>): Promise<DownloadPreview> {
+    const parsed = parseDownloadRequest(p);
+    if (!parsed.ok) throw new ApiError('params', parsed.error);
+    const studio = this.configValue.studio;
+    const report = await probeStudioEnv({
+      baseUrl: studio.baseUrl,
+      installDir: studio.installDir || undefined,
+      modelDir: studio.modelDir || undefined,
+      fetchImpl: this.deps.studioFetch,
+      statfsImpl: this.deps.studioStatfs,
+    });
+    if (report.state !== 'connected' || !report.models || !report.models.available) {
+      throw new ApiError('not_connected', `连接不到可用的 Tela Studio：${report.summary}`);
+    }
+    const plan = buildModelPlan({
+      snapshot: report.models,
+      purposes: parsed.request.purposes,
+      precision: parsed.request.precision,
+      gpuIndex: parsed.request.gpuIndex,
+      overrides: parsed.request.overrides,
+    });
+    return buildDownloadChangeList({
+      plan,
+      snapshot: report.models,
+      facts: report.facts,
+      source: parsed.request.source,
+      baseUrl: report.baseUrl,
+      simulated: report.simulated,
+    });
+  }
+
+  private persistDownloadJob(job: DownloadJob): void {
+    this.downloadJob = job;
+    try {
+      saveDownloadJob(this.paths, job);
+    } catch {
+      /* keep the in-memory record even if the data dir is temporarily unwritable */
+    }
   }
 
   // -------------------------------------------------------------------------
@@ -479,6 +537,79 @@ export class StoryDeskApp {
           }
         }
         return ok({ ...result, studio: this.configValue.studio });
+      }
+      case 'env.download.preview': {
+        // round 08 确认变化再下载: read-only change list (writes / new files / reused / deps); no POST
+        const preview = await this.buildDownloadPreview(p);
+        return ok({ preview });
+      }
+      case 'env.download.start': {
+        // round 08: only after explicit confirm + matching planId; hands the missing ids to Studio
+        if (p.confirm !== true) throw new ApiError('params', '下载前需要单独确认（confirm: true）');
+        const preview = await this.buildDownloadPreview(p);
+        if (str(p.planId) !== preview.planId) {
+          throw new ApiError('stale', '模型文件或下载源在核对后有变化，请重新核对后再确认');
+        }
+        if (preview.blockedReason) throw new ApiError('blocked', preview.blockedReason);
+        if (preview.allInstalled) {
+          return ok({ started: false, allInstalled: true, preview, job: this.downloadJob });
+        }
+        if (this.downloadJob && this.downloadJob.status === 'running') {
+          const rec = await reconcileDownloadJob(this.downloadJob, { fetchImpl: this.deps.studioFetch });
+          this.persistDownloadJob(rec.job);
+          if (rec.job.status === 'running' && rec.studio.reachable) {
+            throw new ApiError('busy', '已有一个模型下载任务在进行中；等它结束或在 Tela Studio 里查看后再试');
+          }
+        }
+        const studio = this.configValue.studio;
+        // Studio runs one system task at a time; never submit (and never let Studio write the source
+        // preference) while something else is running there.
+        const taskNow = await fetchStudioTask(studio.baseUrl, { fetchImpl: this.deps.studioFetch });
+        if (taskNow.ok && taskNow.task.running) {
+          throw new ApiError('busy', `Tela Studio 正在执行任务（${taskNow.task.title || taskNow.task.taskType || '忙碌'}），等它结束后再试`);
+        }
+        const started = await startStudioModelDownload(
+          studio.baseUrl,
+          { modelIds: preview.modelIds, source: preview.source },
+          { fetchImpl: this.deps.studioFetch },
+        );
+        if (!started.ok) throw new ApiError('download', started.error);
+        const nowIso = new Date().toISOString();
+        const job: DownloadJob = {
+          id: newDownloadJobId(),
+          baseUrl: studio.baseUrl,
+          modelsDir: preview.modelsDir,
+          source: preview.source,
+          existingSource: preview.existingSource,
+          sourceChanged: preview.sourceChanged,
+          planId: preview.planId,
+          modelIds: [...preview.modelIds],
+          items: preview.newItems.map((i) => ({
+            id: i.id,
+            name: i.name,
+            filename: i.filename,
+            category: i.category,
+            sizeGb: i.sizeGb,
+            state: 'pending' as const,
+          })),
+          status: 'running',
+          error: null,
+          progressText: '已交给 Tela Studio，正在准备下载…',
+          elapsedSec: 0,
+          startedAt: nowIso,
+          finishedAt: null,
+          lastSeenAt: nowIso,
+        };
+        this.persistDownloadJob(job);
+        return ok({ started: true, allInstalled: false, preview, job });
+      }
+      case 'env.download.status': {
+        // round 08: progress survives leaving the page / restarting StoryDesk; reconciled with Studio
+        const job = this.downloadJob;
+        if (!job) return ok({ job: null, studio: { reachable: true } });
+        const rec = await reconcileDownloadJob(job, { fetchImpl: this.deps.studioFetch });
+        if (JSON.stringify(rec.job) !== JSON.stringify(job)) this.persistDownloadJob(rec.job);
+        return ok({ job: rec.job, studio: rec.studio });
       }
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;

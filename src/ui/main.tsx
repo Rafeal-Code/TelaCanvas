@@ -16,6 +16,7 @@ import { AssetsView } from './views/AssetsView';
 import { BibleView } from './views/BibleView';
 import { SettingsView } from './views/SettingsView';
 import { EnvView } from './views/EnvView';
+import { downloadJob, refreshDownloadStatus } from './state/env';
 import { openProjectDialog } from './views/dialogs';
 
 import { VERSION } from '../version';
@@ -52,6 +53,16 @@ function App() {
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') void syncNow();
     }, 2500);
+    return () => clearInterval(tick);
+  }, []);
+
+  // round 08: model download job (persisted on the server) — load once at boot, then poll while running
+  useEffect(() => {
+    void refreshDownloadStatus();
+    const tick = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (downloadJob.value?.status === 'running') void refreshDownloadStatus();
+    }, 1200);
     return () => clearInterval(tick);
   }, []);
 

@@ -8,6 +8,8 @@ import type { StudioInstallPlan, StudioInstallResult } from '../../core/studioIn
 import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
 import { applyModelFixToOverrides, buildModelPlan } from '../../core/modelPlan';
 import type { ModelFix, ModelOverrides, ModelPlan, ModelPrecisionChoice, ModelPurposeId } from '../../core/modelPlan';
+import { normalizeDownloadSource } from '../../core/modelDownload';
+import type { DownloadJob, DownloadPreview, DownloadSource } from '../../core/modelDownload';
 import { S } from './state';
 import type { ViewId } from './state';
 
@@ -53,6 +55,145 @@ export function resetModelPlanSelection(): void {
   modelPrecision.value = 'auto';
   modelGpuIndex.value = null;
   modelOverrides.value = { include: [], exclude: [] };
+  downloadSourceChoice.value = null;
+  downloadPreview.value = null;
+  downloadPreviewError.value = null;
+  downloadConfirmError.value = null;
+}
+
+/** 确认变化再下载 (round 08): source choice, change preview, confirm and the persisted job */
+export const downloadSourceChoice = signal<DownloadSource | null>(null);
+export const downloadPreview = signal<DownloadPreview | null>(null);
+export const downloadPreviewLoading = signal(false);
+export const downloadPreviewError = signal<string | null>(null);
+export const downloadConfirmBusy = signal(false);
+export const downloadConfirmError = signal<string | null>(null);
+export const downloadJob = signal<DownloadJob | null>(null);
+export const downloadStudioReachable = signal(true);
+export const downloadStudioDetail = signal<string | null>(null);
+
+/** null source choice = follow Studio's current preference (snapshot.downloadSource). */
+export function effectiveDownloadSource(): DownloadSource {
+  return downloadSourceChoice.value ?? normalizeDownloadSource(envReport.value?.models?.downloadSource);
+}
+
+export function setDownloadSourceChoice(source: DownloadSource): void {
+  downloadSourceChoice.value = source;
+}
+
+export function resetDownloadPreview(): void {
+  downloadPreview.value = null;
+  downloadPreviewLoading.value = false;
+  downloadPreviewError.value = null;
+  downloadConfirmBusy.value = false;
+  downloadConfirmError.value = null;
+}
+
+export function downloadRequestParams(): Record<string, unknown> {
+  return {
+    purposes: modelPurposes.value,
+    precision: modelPrecision.value,
+    gpuIndex: modelGpuIndex.value,
+    overrides: modelOverrides.value,
+    source: effectiveDownloadSource(),
+  };
+}
+
+/** Read-only change list: writes / new files / reused files / dependency installs. Never downloads. */
+export async function fetchDownloadPreview(): Promise<DownloadPreview | null> {
+  downloadPreviewLoading.value = true;
+  downloadPreviewError.value = null;
+  try {
+    const res = await call<{ preview: DownloadPreview }>('env.download.preview', downloadRequestParams());
+    downloadPreview.value = res.preview;
+    return res.preview;
+  } catch (e) {
+    downloadPreview.value = null;
+    downloadPreviewError.value = errorMessage(e);
+    return null;
+  } finally {
+    downloadPreviewLoading.value = false;
+  }
+}
+
+/** The one confirmed download call: sends confirm + planId; Studio runs the download from here. */
+export async function confirmDownload(preview: DownloadPreview, opts: { simulateFailure?: boolean } = {}): Promise<boolean> {
+  if (downloadConfirmBusy.value) return false;
+  downloadConfirmBusy.value = true;
+  downloadConfirmError.value = null;
+  try {
+    const params: Record<string, unknown> = { ...downloadRequestParams(), planId: preview.planId, confirm: true };
+    if (opts.simulateFailure) params.simulateFailure = true;
+    const res = await call<{ started: boolean; allInstalled: boolean; job: DownloadJob | null }>('env.download.start', params);
+    if (res.job) downloadJob.value = res.job;
+    downloadStudioReachable.value = true;
+    downloadStudioDetail.value = null;
+    downloadSourceChoice.value = null;
+    if (res.started) {
+      toast('已交给 Tela Studio 下载；离开这页也会继续');
+      setTimeout(() => {
+        const el = document.querySelector<HTMLElement>('[data-download-job]');
+        const scroller = document.querySelector<HTMLElement>('.view-env');
+        if (!el || !scroller) return;
+        const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 78;
+        scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+      }, 120);
+    } else if (res.allInstalled) {
+      toast('模型文件已全部安装，不需要重复下载');
+      await probeEnv();
+    }
+    return true;
+  } catch (e) {
+    downloadConfirmError.value = errorMessage(e);
+    return false;
+  } finally {
+    downloadConfirmBusy.value = false;
+  }
+}
+
+let downloadingStatus = false;
+
+/** Poll the persisted job from the server; on running → finished, rescan the model catalog once. */
+export async function refreshDownloadStatus(): Promise<void> {
+  if (downloadingStatus) return;
+  downloadingStatus = true;
+  try {
+    const res = await call<{ job: DownloadJob | null; studio: { reachable: boolean; detail?: string } }>('env.download.status');
+    const prev = downloadJob.value;
+    downloadJob.value = res.job;
+    downloadStudioReachable.value = res.studio?.reachable !== false;
+    downloadStudioDetail.value = res.studio?.detail ?? null;
+    if (res.job && prev && prev.id === res.job.id && prev.status === 'running' && res.job.status !== 'running') {
+      await probeEnv();
+    }
+  } catch {
+    /* transient failure: keep the last known job; the next poll will refresh it */
+  } finally {
+    downloadingStatus = false;
+  }
+}
+
+/** All wanted files installed: re-verify with a fresh probe and go back to where the user came from. */
+export async function verifyAndReturn(): Promise<void> {
+  const report = await probeEnv();
+  const snap = report?.models;
+  const planNow = snap
+    ? buildModelPlan({
+        snapshot: snap,
+        purposes: modelPurposes.value,
+        precision: modelPrecision.value,
+        gpuIndex: modelGpuIndex.value,
+        overrides: modelOverrides.value,
+      })
+    : null;
+  if (planNow && planNow.items.length > 0 && planNow.missingCount === 0) {
+    toast('重新验证通过：模型文件已齐全');
+    const back = envReturnView.value === 'env' ? 'canvas' : envReturnView.value;
+    envFromShotNo.value = null;
+    S.view.value = back;
+  } else {
+    toast(planNow ? `重新验证后还缺 ${planNow.missingCount} 项，请看方案` : '重新检测没有读到模型目录');
+  }
 }
 
 export function toggleModelPurpose(id: ModelPurposeId): void {
@@ -107,6 +248,7 @@ export async function setMockModelPreset(preset: ModelMockPreset): Promise<void>
     const res = await call<{ report: StudioEnvReport }>('env.setMockModelPreset', { preset });
     envReport.value = res.report;
     modelMockPreset.value = preset;
+    await refreshDownloadStatus();
   } catch (e) {
     toast(errorMessage(e));
   }
@@ -153,6 +295,9 @@ export async function setMockEnvState(state: StudioEnvState): Promise<void> {
     const res = await call<{ report: StudioEnvReport }>('env.setMockState', { state });
     envReport.value = res.report;
     resetModelPlanSelection();
+    downloadJob.value = null;
+    downloadStudioReachable.value = true;
+    downloadStudioDetail.value = null;
   } catch (e) {
     envError.value = errorMessage(e);
   } finally {
