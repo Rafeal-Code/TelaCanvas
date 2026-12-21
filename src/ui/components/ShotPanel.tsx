@@ -17,6 +17,8 @@ import { S, adoptServerWrite, commit, episode, sceneNo, whenSaved } from '../sta
 import { locateShot, selectShot, selectedShot } from '../state/shotSelection';
 import { proposal, draft, pollProposalNow } from '../state/proposalSync';
 import { openEnvView, probeEnv } from '../state/env';
+import { refreshPreflight } from '../state/preflight';
+import { PreflightCard, scrollToPreflight } from './PreflightCard';
 import { viewId } from '../state/selectionSync';
 import { hostReserve } from '../state/canvasPrefs';
 import { fmtSeconds } from '../lib/format';
@@ -165,6 +167,24 @@ export function ShotPanel() {
       }
       if (!shot.firstFrame) {
         toast('环境已就绪；这一镜还没有首帧，请先选择首帧');
+        void refreshPreflight(shot.id);
+        scrollToPreflight();
+        return;
+      }
+      const pf = await refreshPreflight(shot.id);
+      if (!pf) {
+        toast('这一镜的预检没有完成，请在预检卡片里重新预检');
+        scrollToPreflight();
+        return;
+      }
+      if (!pf.ready) {
+        const kind = pf.nextStep.action?.kind;
+        if (kind === 'open-env' || kind === 'open-model-plan') {
+          openEnvView({ fromShotNo: sel.no });
+          return;
+        }
+        toast(`环境已就绪；这一镜还不能跑：${pf.headline.replace(/^还不能跑：/, '')}`);
+        scrollToPreflight();
         return;
       }
       toast('环境已就绪；真正的出片流程会在后续步骤接入，现在不会启动任务');
@@ -337,6 +357,17 @@ export function ShotPanel() {
           </section>
         )}
 
+        <section class="shot-panel-section shot-generate" data-shot-generate-section>
+          <PreflightCard shotId={shot.id} />
+          <div class="shot-panel-label shot-generate-label">出片</div>
+          <div class="shot-generate-row">
+            <Btn kind="primary" icon={genBusy ? undefined : 'video'} data-shot-generate disabled={genBusy} onClick={() => void checkBeforeGenerate()}>
+              {genBusy ? '检查预检…' : '生成视频'}
+            </Btn>
+            <span class="small muted">点「生成视频」会先跑上面的预检；现在不会启动任务或显卡，缺项会指向可点的修复。</span>
+          </div>
+        </section>
+
         <section class="shot-panel-section">
           <div class="shot-panel-label">首帧</div>
           <div class="shot-preview" style={{ aspectRatio: aspectCss(project.settings.aspect) }}>
@@ -352,7 +383,7 @@ export function ShotPanel() {
           <div class="row wrap shot-panel-frame-row">
             <Popover
               trigger={(open) => (
-                <Btn sm kind={shot.firstFrame ? 'outline' : 'primary'} icon="image" onClick={open}>
+                <Btn sm kind={shot.firstFrame ? 'outline' : 'primary'} icon="image" data-shot-frame-picker onClick={open}>
                   {shot.firstFrame ? '更换首帧' : '选择首帧'}
                 </Btn>
               )}
@@ -360,16 +391,6 @@ export function ShotPanel() {
               {() => <EntityPicker kinds={['asset']} imagesOnly value={shot.firstFrame ?? ''} onChange={pickFrame} />}
             </Popover>
             <span class="small muted ellipsis">{asset ? asset.label || asset.name : '从素材里选一张图作为这一镜的开场画面'}</span>
-          </div>
-        </section>
-
-        <section class="shot-panel-section shot-generate">
-          <div class="shot-panel-label">出片</div>
-          <div class="shot-generate-row">
-            <Btn kind="primary" icon={genBusy ? undefined : 'video'} data-shot-generate disabled={genBusy} onClick={() => void checkBeforeGenerate()}>
-              {genBusy ? '检查环境…' : '生成视频'}
-            </Btn>
-            <span class="small muted">第一次点会先只读检查环境；没就绪会打开「环境与模型」，不会启动任务或显卡。</span>
           </div>
         </section>
 

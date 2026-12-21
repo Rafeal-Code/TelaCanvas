@@ -1228,21 +1228,30 @@ textarea.cell {
   user-select: text;
 }
 
-/* run_skill / 创作台 are the opt-in 「使用自配 API」 path; the default ZCode chat needs no key */
+/* run_skill / 创作台 are the opt-in 「使用自配 API」 path; the default ZCode chat needs no key.
+   A quiet note box with the badge inline at the start of the sentence, so the text uses the full
+   card width instead of a squeezed column beside the pill. */
 .console-self-api {
-  display: flex;
-  align-items: flex-start;
-  gap: 6px;
+  display: block;
+  padding: 7px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet-2);
 }
 
 .console-self-api > .small {
-  flex: 1;
-  min-width: 0;
+  color: var(--muted);
+  font-size: var(--text-aux);
   line-height: var(--lh-aux);
+  overflow-wrap: anywhere;
 }
 
 .console-badge {
-  flex: none;
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  margin-right: 6px;
+  vertical-align: 1px;
   font-size: var(--text-xs);
   line-height: 16px;
   font-weight: 600;

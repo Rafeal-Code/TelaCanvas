@@ -3,8 +3,18 @@
 import { createProject, defaultCustom } from '../../core/defaults';
 import { applyOps } from '../../core/ops';
 import { createSampleProject } from '../../core/sample';
-import { formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
+import { applyProposalChanges, formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
+import {
+  buildShotPreflight,
+  mergeLocalPrefs,
+  normalizeLocalPrefs,
+  PREFLIGHT_MODEL_PURPOSE,
+  simulateShotPreview,
+  simulateSuggestedMp,
+  VIDEO_MP_TIERS,
+} from '../../core/shotPreflight';
+import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../../core/shotPreflight';
 import { buildStudioEnvReport, emptyEnvFacts } from '../../core/studioEnv';
 import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
 import { buildStudioInstallPlan, UPSTREAM_STUDIO } from '../../core/studioInstall';
@@ -120,6 +130,18 @@ export interface MockModelStore {
   downloadSource: string;
 }
 
+/** Dev-only mirror of the round 09 local prefs + preflight state, read by browser e2e checks. */
+export interface MockPrefsStore {
+  preflightCalls: number;
+  prefsSaves: number;
+  /** stays 0: preflight never submits generation */
+  generateCalls: number;
+  lastPrefs: LocalPrefs;
+  lastPreflightShot: string | null;
+}
+
+const MOCK_PREFS_KEY = 'storydesk:mock-prefs:v1';
+
 const MOCK_MODEL_MODEL_DIR = 'D:\\Tela\\models';
 
 const MOCK_ENV_STATES: StudioEnvState[] = ['connected', 'installed-not-running', 'not-found', 'port-conflict', 'incompatible'];
@@ -206,7 +228,7 @@ function mockEnvReport(
   }
 }
 
-export function createMockTransport(opts: { noAi?: boolean; envState?: string } = {}): Transport {
+export function createMockTransport(opts: { noAi?: boolean; envState?: string; models?: string } = {}): Transport {
   const blobs = new Map<string, string>();
   const withDemoFrame = (p: Project): Project => {
     p.assets[DEMO_FRAME_ID] = {
@@ -243,8 +265,33 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
   let activeProviderId: string | null = opts.noAi ? null : 'glm';
   let envState: StudioEnvState = MOCK_ENV_STATES.includes(opts.envState as StudioEnvState) ? (opts.envState as StudioEnvState) : 'connected';
   let studioCfg: StudioSettings = { baseUrl: 'http://127.0.0.1:17860', installDir: '', modelDir: 'D:\\Tela\\models' };
-  let modelPreset: MockModelPreset = 'fresh';
+  let modelPreset: MockModelPreset = opts.models === 'video' || opts.models === 'core-vaes' ? opts.models : 'fresh';
   let mockDownloadSource: DownloadSource = 'auto';
+  // round 09: local prefs live on "this machine" (mock: localStorage) — never inside the project
+  const readMockPrefs = (): LocalPrefs => {
+    try {
+      return normalizeLocalPrefs(JSON.parse(localStorage.getItem(MOCK_PREFS_KEY) ?? 'null'));
+    } catch {
+      return normalizeLocalPrefs(null);
+    }
+  };
+  let mockPrefs: LocalPrefs = readMockPrefs();
+  const prefsMirror: MockPrefsStore = {
+    preflightCalls: 0,
+    prefsSaves: 0,
+    generateCalls: 0,
+    lastPrefs: { ...mockPrefs },
+    lastPreflightShot: null,
+  };
+  (globalThis as unknown as { __storydeskMockPrefs?: MockPrefsStore }).__storydeskMockPrefs = prefsMirror;
+  const persistMockPrefs = (): void => {
+    try {
+      localStorage.setItem(MOCK_PREFS_KEY, JSON.stringify(mockPrefs));
+    } catch {
+      /* storage unavailable in some frames */
+    }
+    prefsMirror.lastPrefs = { ...mockPrefs };
+  };
   const mockDownloadedIds = new Set<string>();
   let mockJob: DownloadJob | null = null;
   let mockDownloadTimer: ReturnType<typeof setInterval> | null = null;
@@ -812,6 +859,99 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string } 
         return ok({ ops: [] });
       case 'web.url':
         return ok({ url: null });
+      case 'prefs.get':
+        return ok({ prefs: { ...mockPrefs } });
+      case 'prefs.save': {
+        const patch = p.patch && typeof p.patch === 'object' && !Array.isArray(p.patch) ? (p.patch as Record<string, unknown>) : p;
+        const clean: Record<string, unknown> = {};
+        if ('videoMp' in patch) {
+          const mp = typeof patch.videoMp === 'string' ? patch.videoMp.trim() : '';
+          if (!(VIDEO_MP_TIERS as readonly string[]).includes(mp)) return bad('params', '分辨率档位无效');
+          clean.videoMp = mp;
+        }
+        if ('audioMode' in patch) {
+          if (patch.audioMode !== 'generate' && patch.audioMode !== 'none') return bad('params', '声音偏好只能是 generate 或 none');
+          clean.audioMode = patch.audioMode;
+        }
+        if ('precision' in patch) {
+          if (patch.precision !== 'auto' && patch.precision !== 'int4' && patch.precision !== 'int8' && patch.precision !== 'nvfp4') return bad('params', '模型精度偏好无效');
+          clean.precision = patch.precision;
+        }
+        if ('gpuIndex' in patch) {
+          const gpu = patch.gpuIndex;
+          if (gpu === null || gpu === '') clean.gpuIndex = null;
+          else if (typeof gpu === 'number' && Number.isInteger(gpu) && gpu >= 0) clean.gpuIndex = gpu;
+          else return bad('params', '显卡序号无效');
+        }
+        mockPrefs = mergeLocalPrefs(mockPrefs, clean);
+        persistMockPrefs();
+        prefsMirror.prefsSaves++;
+        await delay(30);
+        return ok({ prefs: { ...mockPrefs } });
+      }
+      case 'shot.preflight': {
+        // round 09 单镜预检 (mock): same shape as the server, with a simulated Studio preview
+        const shotId = String(p.shotId ?? '').trim();
+        prefsMirror.preflightCalls++;
+        prefsMirror.lastPreflightShot = shotId || null;
+        const t = shotTarget(shotId);
+        if (!t) return bad('not_found', `找不到镜头 ${shotId}`);
+        let shot = t.shot;
+        const viewId = String(p.viewId ?? '').trim();
+        if (viewId) {
+          const key = `${viewId}::${shotId}`;
+          const d = drafts.get(key);
+          if (d) {
+            const stale = proposalStale(d);
+            if (stale) {
+              drafts.delete(key);
+              syncProposalMirror();
+            } else {
+              shot = applyProposalChanges(t.shot, d.changes);
+            }
+          }
+        }
+        const sceneNo = t.ep.scenes.indexOf(t.scene.id) + 1;
+        const shotNo = t.scene.shots.indexOf(shotId) + 1;
+        const displayNo = `${sceneNo}-${shotNo}`;
+        const env = mockEnvNow();
+        const snap = env.models;
+        const modelPlan =
+          env.state === 'connected' && snap
+            ? buildModelPlan({ snapshot: snap, purposes: [PREFLIGHT_MODEL_PURPOSE], precision: mockPrefs.precision, gpuIndex: mockPrefs.gpuIndex })
+            : null;
+        let preview: StudioShotPreview | null = null;
+        const simVram = p.simulateVram === true;
+        if (env.state === 'connected' && env.compatible && env.ready && snap) {
+          const device = snap.devices.find((d) => d.index === (mockPrefs.gpuIndex ?? snap.activeDevice)) ?? snap.devices[0] ?? null;
+          const common = { device, modelPlan, aspect: project.settings.aspect, seconds: shot.duration, audioMode: mockPrefs.audioMode };
+          preview = simulateShotPreview({ ...common, mp: mockPrefs.videoMp, simulateVram: simVram });
+          const v = preview.vram;
+          if (v && (v.level !== 'ok' || v.streamFloorTight || v.commitTight) && !v.commitTight) {
+            const sug = simulateSuggestedMp({ ...common, currentMp: mockPrefs.videoMp, simulateVram: simVram });
+            if (sug) {
+              preview.suggestedMp = sug.mp;
+              preview.suggestedSize = sug.size;
+            }
+          }
+        }
+        const preflight: ShotPreflight = buildShotPreflight({
+          project,
+          shot,
+          scene: t.scene,
+          displayNo,
+          prefs: { ...mockPrefs },
+          env,
+          envError: null,
+          modelPlan,
+          preview,
+          previewError: null,
+          assetFileExists: null,
+          simulated: true,
+        });
+        await delay(110);
+        return ok({ preflight });
+      }
       case 'env.probe':
         await delay(160);
         return ok({ report: mockEnvNow() });

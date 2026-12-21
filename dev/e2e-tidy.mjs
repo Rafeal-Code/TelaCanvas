@@ -462,7 +462,14 @@ const bboxOf = (s) => {
 const onBox = bboxOf(reserveOn);
 const offBox = bboxOf(reserveOff);
 const boxHitsHost = (b, host) => b.r > host.l + 1 && b.l < host.r - 1 && b.b > host.t + 1 && b.t < host.b - 1;
-const offUsesHost = boxHitsHost(offBox, reserveOff.host);
+// off mode fits the whole window: the box is height-limited and centred, so its right edge lands on
+// (or a sub-pixel short of) the host's left edge — reaching within 2 px of the host band counts as
+// using the bottom-right area, while on mode keeps a clear gap above/left of it
+const offUsesHost =
+  offBox.r >= reserveOff.host.l - 2 &&
+  offBox.b > reserveOff.host.t - 2 &&
+  offBox.r > onBox.r + 10 &&
+  offBox.b > onBox.b + 10;
 const onClearsHost = !boxHitsHost(onBox, reserveOn.host) && onBox.b <= reserveOn.host.t + 1;
 const reserveAgainOk = offHits.length === 0 && offUsesHost && onClearsHost && reserveOff.vp.zoom > reserveOn.vp.zoom + 0.01;
 check('switching 避让 off lets 适配画布 use the bottom-right host box; on keeps it clear', reserveAgainOk, {

@@ -17,6 +17,7 @@ import { castOf, estimateSceneSeconds, episodeTotals, locationName, sceneHeading
 import { MAX_SHOT_SECONDS, MIN_SHOT_SECONDS, SHOT_STATUS_LABEL } from '../core/types';
 import type { Asset, Custom, Episode, Project, Scene, Shot, ShotStatus } from '../core/types';
 import {
+  applyProposalChanges,
   clipProposalText,
   formatProposalValue,
   isProposalField,
@@ -37,6 +38,12 @@ import { ApiError, asciiSlug, displayPath, resolvePaths, VERSION } from './env';
 import type { Paths } from './env';
 import { buildSkillPrompt, parseSkillOutput, skillKnowledge, validateSkillOps } from './skills';
 import { looksLikeStudioInstall, normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv } from './studioEnv';
+import type { StudioEnvReport } from '../core/studioEnv';
+import { composeShotPrompt } from '../core/prompts';
+import { buildShotPreflight as composeShotPreflight, mergeLocalPrefs, PREFLIGHT_MODEL_PURPOSE, VIDEO_MP_TIERS } from '../core/shotPreflight';
+import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../core/shotPreflight';
+import { loadLocalPrefs, saveLocalPrefs } from './prefs';
+import { previewShotOnStudio } from './shotPreview';
 import { executeStudioInstall, planStudioInstall } from './studioInstall';
 import type { StudioInstallSource } from '../core/studioInstall';
 import { buildDownloadChangeList, parseDownloadRequest } from '../core/modelDownload';
@@ -297,6 +304,8 @@ export class StoryDeskApp {
   private lastActivePath: string | null = null;
   /** round 08: latest confirmed model download job (persisted in <dataDir>/studio-download.json) */
   private downloadJob: DownloadJob | null = null;
+  /** round 09: this machine's device / workflow preferences (<dataDir>/prefs.json, never project.json) */
+  private localPrefs: LocalPrefs;
 
   constructor(paths?: Paths, deps: StoryDeskDeps = {}) {
     this.paths = paths ?? resolvePaths();
@@ -304,6 +313,7 @@ export class StoryDeskApp {
     this.configValue = loadConfig(this.paths);
     this.customValue = loadCustom(this.paths);
     this.downloadJob = loadDownloadJob(this.paths);
+    this.localPrefs = loadLocalPrefs(this.paths);
     this.store = new ProjectStore(
       this.paths,
       () => this.projectsRoot(),
@@ -391,6 +401,144 @@ export class StoryDeskApp {
     } catch {
       /* keep the in-memory record even if the data dir is temporarily unwritable */
     }
+  }
+
+  /**
+   * Round 09: validate and save this machine's device / workflow preferences to
+   * <dataDir>/prefs.json. Never touches project.json; unknown or out-of-range values are refused.
+   */
+  private saveLocalPrefsFrom(p: Record<string, unknown>): LocalPrefs {
+    const patch = p.patch && typeof p.patch === 'object' && !Array.isArray(p.patch) ? (p.patch as Record<string, unknown>) : p;
+    const clean: Record<string, unknown> = {};
+    if ('videoMp' in patch) {
+      const mp = typeof patch.videoMp === 'string' ? patch.videoMp.trim() : '';
+      if (!(VIDEO_MP_TIERS as readonly string[]).includes(mp)) throw new ApiError('params', '分辨率档位无效');
+      clean.videoMp = mp;
+    }
+    if ('audioMode' in patch) {
+      if (patch.audioMode !== 'generate' && patch.audioMode !== 'none') throw new ApiError('params', '声音偏好只能是 generate 或 none');
+      clean.audioMode = patch.audioMode;
+    }
+    if ('precision' in patch) {
+      const prec = patch.precision;
+      if (prec !== 'auto' && prec !== 'int4' && prec !== 'int8' && prec !== 'nvfp4') throw new ApiError('params', '模型精度偏好无效');
+      clean.precision = prec;
+    }
+    if ('gpuIndex' in patch) {
+      const gpu = patch.gpuIndex;
+      if (gpu === null || gpu === '') clean.gpuIndex = null;
+      else if (typeof gpu === 'number' && Number.isInteger(gpu) && gpu >= 0) clean.gpuIndex = gpu;
+      else throw new ApiError('params', '显卡序号无效');
+    }
+    const next = mergeLocalPrefs(this.localPrefs, clean);
+    this.localPrefs = saveLocalPrefs(this.paths, next);
+    return this.localPrefs;
+  }
+
+  /**
+   * Round 09 单镜预检: read-only. Combines the project shot (with the accepted 「仅本次」 draft),
+   * file checks, a fresh env probe, the model plan for first-frame video and Studio's preview-cmd.
+   * Never writes the project, never changes prefs, never submits generation or downloads.
+   */
+  private async computeShotPreflight(p: Record<string, unknown>): Promise<ShotPreflight> {
+    const shotId = str(p.shotId).trim();
+    if (!shotId) throw new ApiError('params', '缺少镜头（shotId）');
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const activePath = this.store.activePath!;
+    let shot = project.shots[shotId];
+    if (!shot) throw new ApiError('not_found', `找不到镜头 ${shotId}`);
+    const scene = project.scenes[shot.sceneId];
+    if (!scene) throw new ApiError('not_found', '镜头所属的场次已不存在');
+    const episode = project.episodes.find((e) => e.scenes.includes(scene.id));
+    if (!episode) throw new ApiError('not_found', '镜头所属的集已不存在');
+    const sceneIndex = episode.scenes.indexOf(scene.id);
+    const shotIndex = scene.shots.indexOf(shotId);
+    if (sceneIndex < 0 || shotIndex < 0) throw new ApiError('not_found', '镜头不在场次的顺序里');
+    const displayNo = `${sceneIndex + 1}-${shotIndex + 1}`;
+    const viewId = str(p.viewId).trim();
+    if (viewId) {
+      const key = `${viewId}::${shotId}`;
+      const draft = this.drafts.get(key);
+      if (draft) {
+        const projectKey = this.projectKey(activePath);
+        const wrong = draft.projectPath !== activePath || draft.projectId !== project.id || draft.projectKey !== projectKey;
+        const reason = wrong ? 'project-changed' : this.proposalStaleReason(project, draft);
+        if (reason) this.drafts.delete(key);
+        else shot = applyProposalChanges(shot, draft.changes);
+      }
+    }
+    const studio = this.configValue.studio;
+    let env: StudioEnvReport | null = null;
+    let envError: string | null = null;
+    try {
+      env = await probeStudioEnv({
+        baseUrl: studio.baseUrl,
+        installDir: studio.installDir || undefined,
+        modelDir: studio.modelDir || undefined,
+        fetchImpl: this.deps.studioFetch,
+        statfsImpl: this.deps.studioStatfs,
+      });
+    } catch (error) {
+      envError = errorMessage(error);
+    }
+    const modelPlan =
+      env && env.state === 'connected' && env.compatible && env.models
+        ? buildModelPlan({
+            snapshot: env.models,
+            purposes: [PREFLIGHT_MODEL_PURPOSE],
+            precision: this.localPrefs.precision,
+            gpuIndex: this.localPrefs.gpuIndex,
+          })
+        : null;
+    const dir = this.requireProjectDir();
+    const assetFileExists: Record<string, boolean> = {};
+    const ids = new Set<string>([...shot.refs, ...(shot.firstFrame ? [shot.firstFrame] : []), ...(shot.lastFrame ? [shot.lastFrame] : [])]);
+    for (const ch of Object.values(project.characters)) for (const ref of ch.refs) ids.add(ref);
+    for (const id of ids) {
+      const asset = project.assets[id];
+      if (!asset) continue;
+      try {
+        assetFileExists[id] = existsSync(join(dir, asset.file));
+      } catch {
+        assetFileExists[id] = false;
+      }
+    }
+    const manual = shot.prompt.trim();
+    const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
+    const promptMode: 't2v' | 'i2v' = hasImageRef ? 'i2v' : 't2v';
+    const finalPrompt = manual || composeShotPrompt(project, shot, this.customValue.promptTemplates[promptMode], this.customValue.blockTypes);
+    let preview: StudioShotPreview | null = null;
+    let previewError: string | null = null;
+    if (env && env.state === 'connected' && env.compatible && env.ready) {
+      const res = await previewShotOnStudio(
+        studio.baseUrl,
+        {
+          prompt: finalPrompt,
+          promptNeg: shot.negative ?? '',
+          seconds: shot.duration,
+          aspect: project.settings.aspect,
+          mp: this.localPrefs.videoMp,
+          audioMode: this.localPrefs.audioMode,
+        },
+        { fetchImpl: this.deps.studioFetch },
+      );
+      if (res.ok) preview = res.preview;
+      else previewError = res.error;
+    }
+    return composeShotPreflight({
+      project,
+      shot,
+      scene,
+      displayNo,
+      prefs: this.localPrefs,
+      env,
+      envError,
+      modelPlan,
+      preview,
+      previewError,
+      assetFileExists,
+    });
   }
 
   // -------------------------------------------------------------------------
@@ -610,6 +758,16 @@ export class StoryDeskApp {
         const rec = await reconcileDownloadJob(job, { fetchImpl: this.deps.studioFetch });
         if (JSON.stringify(rec.job) !== JSON.stringify(job)) this.persistDownloadJob(rec.job);
         return ok({ job: rec.job, studio: rec.studio });
+      }
+      case 'prefs.get':
+        // round 09: local machine / workflow preferences (never stored in project.json)
+        return ok({ prefs: this.localPrefs });
+      case 'prefs.save':
+        return ok({ prefs: this.saveLocalPrefsFrom(p) });
+      case 'shot.preflight': {
+        // round 09 把「模型齐了」和「这镜能跑」分开: read-only per-shot preflight
+        const preflight = await this.computeShotPreflight(p);
+        return ok({ preflight });
       }
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;

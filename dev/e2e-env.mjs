@@ -270,6 +270,9 @@ check(
 await page.click('[data-open-env]');
 await page.waitForSelector('.view-env [data-env-state="installed-not-running"]', { timeout: 8000 });
 await clickMock('connected');
+// round 09: the per-shot preflight checks models too, so install the simulated first-frame video set
+await page.click('[data-model-mock-preset="video"]');
+await page.waitForFunction(() => (document.querySelector('[data-model-headline]')?.textContent ?? '').includes('都已就绪'), null, { timeout: 8000 });
 await page.click('[data-env-back]');
 await page.waitForSelector('.shot-panel[data-shot-panel-no="1-1"]', { timeout: 8000 });
 await page.waitForTimeout(300);

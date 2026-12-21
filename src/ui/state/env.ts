@@ -12,6 +12,7 @@ import { normalizeDownloadSource } from '../../core/modelDownload';
 import type { DownloadJob, DownloadPreview, DownloadSource } from '../../core/modelDownload';
 import { S } from './state';
 import type { ViewId } from './state';
+import { localPrefs, persistPrefsFields } from './preflight';
 
 export const envReport = signal<StudioEnvReport | null>(null);
 export const envLoading = signal(false);
@@ -52,13 +53,19 @@ export const modelPlan = computed<ModelPlan | null>(() => {
 export function resetModelPlanSelection(): void {
   modelMockPreset.value = 'fresh';
   modelPurposes.value = ['video'];
-  modelPrecision.value = 'auto';
-  modelGpuIndex.value = null;
+  modelPrecision.value = localPrefs.value.precision;
+  modelGpuIndex.value = localPrefs.value.gpuIndex;
   modelOverrides.value = { include: [], exclude: [] };
   downloadSourceChoice.value = null;
   downloadPreview.value = null;
   downloadPreviewError.value = null;
   downloadConfirmError.value = null;
+}
+
+/** Round 09: restore the device preferences saved on this machine (precision / planning GPU). */
+export function applyPrefsToModelState(): void {
+  modelPrecision.value = localPrefs.value.precision;
+  modelGpuIndex.value = localPrefs.value.gpuIndex;
 }
 
 /** 确认变化再下载 (round 08): source choice, change preview, confirm and the persisted job */
@@ -203,10 +210,12 @@ export function toggleModelPurpose(id: ModelPurposeId): void {
 
 export function setModelPrecision(p: ModelPrecisionChoice): void {
   modelPrecision.value = p;
+  persistPrefsFields({ precision: p });
 }
 
 export function setModelGpuIndex(i: number | null): void {
   modelGpuIndex.value = i;
+  persistPrefsFields({ gpuIndex: i });
 }
 
 export function toggleModelCatalogItem(id: string): void {
