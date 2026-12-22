@@ -1,15 +1,27 @@
-// Round 11 先用假 Studio 跑通一镜: durable per-project render ledger + candidate take archive.
+// Round 11/12: durable per-project render ledger + candidate take archive.
 // Jobs and takes live beside project.json in `<project>/.storydesk/` and `<project>/takes/` — their
-// bookkeeping NEVER writes project.json and never auto-selects a candidate. The real adapter talks
-// to Tela Studio's loopback HTTP API (upload → preview-cmd → generate/video → history → archive);
-// the same functions back the dev fake Studio and the unit tests.
+// bookkeeping NEVER writes project.json and never auto-selects a candidate. The ledger is the
+// durable receipt: it persists the input snapshot and the dispatch intent before any Studio call,
+// is shared across processes under a file lock, and distinguishes three problem states:
+//   - unknown: the generate request was sent but no task id came back → reconcile only, never resend
+//   - failed: Studio definitely rejected / the task failed / preview failed → 生成失败
+//   - archive_failed: the video exists in Studio but saving it failed → retry archive only
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import type { Asset } from '../core/types';
 import { isActiveRenderStage, renderElapsedMs, renderInputView } from '../core/render';
-import type { RenderInputStored, RenderInputView, RenderJobView, RenderStage, RenderTakeView } from '../core/render';
-import { ensureDir, readJson, writeJsonAtomic } from './env';
+import type {
+  RenderInputStored,
+  RenderInputView,
+  RenderJobView,
+  RenderQueueTaskView,
+  RenderQueueView,
+  RenderStage,
+  RenderTakeView,
+} from '../core/render';
+import { ApiError, ensureDir, readJson, writeJsonAtomic } from './env';
+import { withFileLock } from './fileLock';
 import { probeVideoMeta } from './assets';
 import { describeFetchError, parseLoopbackUrl } from './studioEnv';
 
@@ -19,9 +31,14 @@ const TAKES_DIR = 'takes';
 const RENDER_FETCH_TIMEOUT_MS = 15_000;
 const RENDER_UPLOAD_TIMEOUT_MS = 30_000;
 const RENDER_DOWNLOAD_TIMEOUT_MS = 120_000;
+/** a dispatch intent older than this without a task id is treated as 发送结果未知 after a crash */
+export const DISPATCH_GRACE_MS = 30_000;
+
+export type RenderSubmissionState = 'none' | 'dispatching' | 'unknown' | 'accepted' | 'rejected' | 'linked';
 
 export interface StoredRenderJob {
   id: string;
+  submissionId: string;
   projectId: string;
   episodeId: string;
   sceneId: string;
@@ -29,12 +46,25 @@ export interface StoredRenderJob {
   displayNo: string;
   prepareId: string;
   stage: RenderStage;
+  /** durable receipt of what happened at the Studio order step (never auto-retried) */
+  submissionState: RenderSubmissionState;
+  dispatchedAt: string | null;
   taskId: string | null;
   taskIds: string[];
   seed: number | null;
   takeId: string | null;
   input: RenderInputStored;
   error: string | null;
+  /** last reconcile lookup of the task id (not_found/unreachable never turns into failed) */
+  lookupState: 'ok' | 'not_found' | 'unreachable' | null;
+  lookupNote: string | null;
+  lookupAt: string | null;
+  /** Studio output address kept so an archive retry never re-renders */
+  resultUrl: string | null;
+  outputRel: string | null;
+  archiveAttempts: number;
+  needsReview: boolean;
+  reviewNote: string | null;
   studioBaseUrl: string;
   createdAt: string;
   updatedAt: string;
@@ -57,6 +87,8 @@ export interface StoredRenderTake {
   seed: number | null;
   modelLabel: string;
   input: RenderInputStored;
+  needsReview: boolean;
+  reviewNote: string | null;
   createdAt: string;
   archivedAt: string;
 }
@@ -81,8 +113,12 @@ export function newRenderPrepareId(): string {
   return `prep_${randomBytes(12).toString('hex')}`;
 }
 
+export function newSubmissionId(): string {
+  return `sub_${randomBytes(8).toString('hex')}`;
+}
+
 // ---------------------------------------------------------------------------
-// Per-project async lock (round 12 hardens this across processes; one server owns a project here)
+// Per-project lock: in-process queue + cross-process directory lock
 // ---------------------------------------------------------------------------
 
 const locks = new Map<string, Promise<unknown>>();
@@ -98,7 +134,9 @@ export async function withRenderLock<T>(projectDir: string, fn: () => T | Promis
   locks.set(key, tail);
   await prev.catch(() => undefined);
   try {
-    return await fn();
+    const lockDir = join(projectDir, RENDER_DIR, 'render.lock');
+    ensureDir(join(projectDir, RENDER_DIR));
+    return await withFileLock(lockDir, fn);
   } finally {
     release();
     if (locks.get(key) === tail) locks.delete(key);
@@ -111,6 +149,8 @@ export async function withRenderLock<T>(projectDir: string, fn: () => T | Promis
 
 const str = (v: unknown, fallback = ''): string => (typeof v === 'string' ? v : fallback);
 const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
+const bool = (v: unknown): boolean => v === true;
+const SUBMISSION_STATES: RenderSubmissionState[] = ['none', 'dispatching', 'unknown', 'accepted', 'rejected', 'linked'];
 
 export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
   const data = readJson<{ jobs?: unknown }>(renderJobsFile(projectDir));
@@ -121,10 +161,21 @@ export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
     const j = raw as Record<string, unknown>;
     if (typeof j.id !== 'string' || typeof j.shotId !== 'string' || typeof j.input !== 'object' || !j.input) continue;
     const stage = str(j.stage) as RenderStage;
-    if (!['checking', 'queued', 'generating', 'saving', 'ready', 'failed'].includes(stage)) continue;
+    if (!['checking', 'queued', 'generating', 'saving', 'ready', 'failed', 'unknown', 'archive_failed'].includes(stage)) continue;
     const input = j.input as RenderInputStored;
+    const rawSub = str(j.submissionState) as RenderSubmissionState;
+    const submissionState: RenderSubmissionState = SUBMISSION_STATES.includes(rawSub)
+      ? rawSub
+      : typeof j.taskId === 'string'
+        ? 'accepted'
+        : stage === 'unknown'
+          ? 'unknown'
+          : 'none';
+    const rawLookup = str(j.lookupState);
+    const lookupState = rawLookup === 'ok' || rawLookup === 'not_found' || rawLookup === 'unreachable' ? rawLookup : null;
     out.push({
       id: j.id,
+      submissionId: str(j.submissionId, j.id),
       projectId: str(j.projectId, input.projectId),
       episodeId: str(j.episodeId, input.episodeId),
       sceneId: str(j.sceneId, input.sceneId),
@@ -132,12 +183,22 @@ export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
       displayNo: str(j.displayNo, input.displayNo),
       prepareId: str(j.prepareId),
       stage,
+      submissionState,
+      dispatchedAt: typeof j.dispatchedAt === 'string' ? j.dispatchedAt : null,
       taskId: typeof j.taskId === 'string' ? j.taskId : null,
       taskIds: Array.isArray(j.taskIds) ? j.taskIds.filter((x): x is string => typeof x === 'string') : [],
       seed: numOrNull(j.seed),
       takeId: typeof j.takeId === 'string' ? j.takeId : null,
       input,
       error: typeof j.error === 'string' ? j.error : null,
+      lookupState,
+      lookupNote: typeof j.lookupNote === 'string' ? j.lookupNote : null,
+      lookupAt: typeof j.lookupAt === 'string' ? j.lookupAt : null,
+      resultUrl: typeof j.resultUrl === 'string' ? j.resultUrl : null,
+      outputRel: typeof j.outputRel === 'string' ? j.outputRel : null,
+      archiveAttempts: Math.max(0, Math.round(typeof j.archiveAttempts === 'number' ? j.archiveAttempts : 0)),
+      needsReview: bool(j.needsReview),
+      reviewNote: typeof j.reviewNote === 'string' ? j.reviewNote : null,
       studioBaseUrl: str(j.studioBaseUrl),
       createdAt: str(j.createdAt, new Date().toISOString()),
       updatedAt: str(j.updatedAt, str(j.createdAt, new Date().toISOString())),
@@ -151,7 +212,7 @@ export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
 
 export function saveRenderJobs(projectDir: string, jobs: StoredRenderJob[]): void {
   ensureDir(join(projectDir, RENDER_DIR));
-  writeJsonAtomic(renderJobsFile(projectDir), { version: 1, jobs });
+  writeJsonAtomic(renderJobsFile(projectDir), { version: 2, jobs });
 }
 
 export function loadRenderTakes(projectDir: string): StoredRenderTake[] {
@@ -178,6 +239,8 @@ export function loadRenderTakes(projectDir: string): StoredRenderTake[] {
       seed: numOrNull(t.seed),
       modelLabel: str(t.modelLabel, input.model?.label || 'Studio 默认模型'),
       input,
+      needsReview: bool(t.needsReview),
+      reviewNote: typeof t.reviewNote === 'string' ? t.reviewNote : null,
       createdAt: str(t.createdAt, str(t.archivedAt, new Date().toISOString())),
       archivedAt: str(t.archivedAt, new Date().toISOString()),
     });
@@ -187,7 +250,7 @@ export function loadRenderTakes(projectDir: string): StoredRenderTake[] {
 
 export function saveRenderTakes(projectDir: string, takes: StoredRenderTake[]): void {
   ensureDir(join(projectDir, RENDER_DIR));
-  writeJsonAtomic(renderTakesFile(projectDir), { version: 1, takes });
+  writeJsonAtomic(renderTakesFile(projectDir), { version: 2, takes });
 }
 
 /** Run a mutation against the project's job + take ledgers under the render lock. */
@@ -204,6 +267,30 @@ export async function updateRenderLedger<T>(
     if (JSON.stringify(takes) !== beforeTakes) saveRenderTakes(projectDir, takes);
     if (JSON.stringify(jobs) !== beforeJobs) saveRenderJobs(projectDir, jobs);
     return { result, jobs, takes };
+  });
+}
+
+/** Round 12: splitting a shot leaves the first half's results in place but flags them for review. */
+export async function markRenderSplitReview(projectDir: string, splits: Record<string, string>): Promise<void> {
+  const ids = Object.keys(splits);
+  if (!ids.length) return;
+  await updateRenderLedger(projectDir, (jobs, takes) => {
+    const note = '镜头已拆分：这版按拆分前的内容生成，需要复核（拆分出的后半镜不继承这版）。';
+    for (const id of ids) {
+      for (const job of jobs) {
+        if (job.shotId === id) {
+          job.needsReview = true;
+          job.reviewNote = note;
+          job.updatedAt = new Date().toISOString();
+        }
+      }
+      for (const take of takes) {
+        if (take.shotId === id) {
+          take.needsReview = true;
+          take.reviewNote = note;
+        }
+      }
+    }
   });
 }
 
@@ -252,8 +339,17 @@ export function renderJobView(job: StoredRenderJob, now = Date.now()): RenderJob
     updatedAt: job.updatedAt,
     active,
   };
+  const problem =
+    job.stage === 'unknown'
+      ? 'submission_unknown'
+      : job.lookupState === 'not_found'
+        ? 'task_not_found'
+        : job.lookupState === 'unreachable'
+          ? 'studio_unreachable'
+          : null;
   return {
     id: job.id,
+    submissionId: job.submissionId,
     shotId: job.shotId,
     sceneId: job.sceneId,
     episodeId: job.episodeId,
@@ -264,6 +360,14 @@ export function renderJobView(job: StoredRenderJob, now = Date.now()): RenderJob
     takeId: job.takeId,
     input: renderInputView(job.input),
     error: job.error,
+    problem,
+    problemNote: job.stage === 'unknown' ? job.error : job.lookupNote,
+    inputStale: false,
+    inputDiff: [],
+    orphan: false,
+    needsReview: job.needsReview,
+    reviewNote: job.reviewNote,
+    archiveAttempts: job.archiveAttempts,
     createdAt: job.createdAt,
     submittedAt: job.submittedAt,
     updatedAt: job.updatedAt,
@@ -289,11 +393,16 @@ export function renderTakeView(take: StoredRenderTake): RenderTakeView {
     modelLabel: take.modelLabel,
     input: renderInputView(take.input),
     file: take.file,
+    inputStale: false,
+    inputDiff: [],
+    orphan: false,
+    needsReview: take.needsReview,
+    reviewNote: take.reviewNote,
   };
 }
 
 // ---------------------------------------------------------------------------
-// Studio loopback HTTP (upload / generate / history / output download)
+// Studio loopback HTTP (upload / generate / history / queue / output download)
 // ---------------------------------------------------------------------------
 
 export function safeStudioMessage(raw: unknown): string {
@@ -372,14 +481,17 @@ export interface StudioGenerateTask {
   status: string;
 }
 
-export type StudioGenerateResult = { ok: true; tasks: StudioGenerateTask[] } | { ok: false; error: string };
+export type StudioGenerateResult =
+  | { ok: true; tasks: StudioGenerateTask[] }
+  /** rejected = Studio definitely did not queue anything; ambiguous = the request may have created a task */
+  | { ok: false; kind: 'rejected' | 'ambiguous'; error: string };
 
 export async function requestStudioGenerate(
   baseUrl: string,
   params: Record<string, unknown>,
   opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
 ): Promise<StudioGenerateResult> {
-  if (!parseLoopbackUrl(baseUrl)) return { ok: false, error: 'Studio 地址必须是本机回环地址' };
+  if (!parseLoopbackUrl(baseUrl)) return { ok: false, kind: 'rejected', error: 'Studio 地址必须是本机回环地址' };
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
     const res = await fetchWithTimeout(
@@ -390,23 +502,38 @@ export async function requestStudioGenerate(
     );
     const text = await res.text();
     let body: Record<string, unknown> = {};
+    let parsed = false;
     try {
       body = objOf(JSON.parse(text));
+      parsed = true;
     } catch {
       body = {};
     }
-    if (res.status !== 200 || body.ok === false) {
+    if (res.status >= 400) {
       const detail = safeStudioMessage(body.detail ?? body.error ?? body.message);
-      return { ok: false, error: `Studio 拒绝了这次提交（HTTP ${res.status}）${detail ? `：${detail}` : ''}` };
+      const why = `HTTP ${res.status}${detail ? `：${detail}` : ''}`;
+      if (res.status >= 500) {
+        return { ok: false, kind: 'ambiguous', error: `Studio 服务器出错（${why}）；请求可能已经被受理` };
+      }
+      return { ok: false, kind: 'rejected', error: `Studio 拒绝了这次提交（${why}）` };
+    }
+    if (!parsed) {
+      return { ok: false, kind: 'ambiguous', error: 'Studio 的响应不是合法 JSON；不确定任务是否已经建立' };
+    }
+    if (body.ok === false) {
+      const detail = safeStudioMessage(body.detail ?? body.error ?? body.message);
+      return { ok: false, kind: 'rejected', error: `Studio 拒绝了这次提交${detail ? `：${detail}` : ''}` };
     }
     const tasks = (Array.isArray(body.tasks) ? body.tasks : [])
       .map((t) => objOf(t))
       .filter((t) => typeof t.id === 'string' && t.id.trim())
       .map((t) => ({ id: String(t.id), seed: numOrNull(t.seed), status: str(t.status) }));
-    if (!tasks.length) return { ok: false, error: 'Studio 没有返回任务编号（没有启动新任务）' };
+    if (!tasks.length) {
+      return { ok: false, kind: 'ambiguous', error: 'Studio 返回成功但没有给出任务编号；不确定任务是否已经建立' };
+    }
     return { ok: true, tasks };
   } catch (error) {
-    return { ok: false, error: `提交时连接 Studio 失败：${safeStudioMessage(describeFetchError(error))}` };
+    return { ok: false, kind: 'ambiguous', error: `提交时连接 Studio 失败：${safeStudioMessage(describeFetchError(error))}` };
   }
 }
 
@@ -422,13 +549,17 @@ export interface StudioRenderTask {
   elapsedSec: number | null;
 }
 
+export type StudioTaskFetchResult =
+  | { ok: true; task: StudioRenderTask }
+  | { ok: false; kind: 'not_found' | 'unreachable'; error: string };
+
 export async function fetchStudioRenderTask(
   baseUrl: string,
   taskId: string,
   opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
-): Promise<{ ok: true; task: StudioRenderTask } | { ok: false; error: string }> {
-  if (!parseLoopbackUrl(baseUrl)) return { ok: false, error: 'Studio 地址必须是本机回环地址' };
-  if (!taskId || taskId.includes('/') || taskId.includes('..')) return { ok: false, error: '任务编号无效' };
+): Promise<StudioTaskFetchResult> {
+  if (!parseLoopbackUrl(baseUrl)) return { ok: false, kind: 'unreachable', error: 'Studio 地址必须是本机回环地址' };
+  if (!taskId || taskId.includes('/') || taskId.includes('..')) return { ok: false, kind: 'not_found', error: '任务编号无效' };
   const fetchImpl = opts.fetchImpl ?? fetch;
   try {
     const res = await fetchWithTimeout(
@@ -444,7 +575,8 @@ export async function fetchStudioRenderTask(
     } catch {
       body = {};
     }
-    if (res.status !== 200 || !body.task) return { ok: false, error: `查询任务失败（HTTP ${res.status}）` };
+    if (res.status === 404) return { ok: false, kind: 'not_found', error: 'Studio 历史里找不到这个任务编号' };
+    if (res.status !== 200 || !body.task) return { ok: false, kind: 'unreachable', error: `查询任务失败（HTTP ${res.status}）` };
     const task = objOf(body.task);
     const raw = str(task.status).toLowerCase();
     const status: StudioTaskStatus = raw === 'queued' || raw === 'running' || raw === 'done' || raw === 'failed' || raw === 'canceled' ? raw : 'unknown';
@@ -461,8 +593,58 @@ export async function fetchStudioRenderTask(
       },
     };
   } catch (error) {
-    return { ok: false, error: `查询任务时连接 Studio 失败：${safeStudioMessage(describeFetchError(error))}` };
+    return { ok: false, kind: 'unreachable', error: `查询任务时连接 Studio 失败：${safeStudioMessage(describeFetchError(error))}` };
   }
+}
+
+/** Read-only Studio queue snapshot: ids, status and a prompt excerpt only (never paths/secrets). */
+export async function fetchStudioQueue(baseUrl: string, opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {}): Promise<RenderQueueView> {
+  const empty = (message: string): RenderQueueView => ({ reachable: false, message, activeId: null, pendingCount: 0, tasks: [] });
+  if (!parseLoopbackUrl(baseUrl)) return empty('Studio 地址必须是本机回环地址');
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const readSnapshot = async (): Promise<Record<string, unknown> | null> => {
+    for (const path of ['/api/queue', '/api/task']) {
+      try {
+        const res = await fetchWithTimeout(fetchImpl, `${baseUrl}${path}`, { method: 'GET', headers: { accept: 'application/json' } }, opts.timeoutMs ?? 6000);
+        if (res.status !== 200) continue;
+        const body = objOf(JSON.parse(await res.text()));
+        const queue = path === '/api/queue' ? body : objOf(body.queue);
+        if (queue && (Array.isArray(queue.pending) || queue.active)) return queue;
+      } catch {
+        continue;
+      }
+    }
+    return null;
+  };
+  const queue = await readSnapshot();
+  if (!queue) return empty('暂时读不到 Studio 队列（连接失败或 Studio 未响应）');
+  const tasks: RenderQueueTaskView[] = [];
+  const seen = new Set<string>();
+  const pushTask = (raw: unknown, fallbackStatus: string) => {
+    const t = objOf(raw);
+    const id = str(t.id).trim();
+    if (!id || seen.has(id)) return;
+    seen.add(id);
+    const prompt = safeStudioMessage(str(t.prompt) || str(objOf(t.params).prompt));
+    tasks.push({
+      id,
+      status: str(t.status) || fallbackStatus,
+      kind: str(t.kind, 'video'),
+      title: safeStudioMessage(str(t.title)) || '未命名任务',
+      promptExcerpt: prompt.length > 64 ? `${prompt.slice(0, 64)}…` : prompt,
+      createdAt: typeof t.created_at === 'string' && t.created_at ? t.created_at : null,
+    });
+  };
+  const active = objOf(queue.active);
+  if (active.id) pushTask(active, 'running');
+  for (const item of Array.isArray(queue.pending) ? queue.pending : []) pushTask(item, 'queued');
+  return {
+    reachable: true,
+    message: null,
+    activeId: active.id ? String(active.id) : null,
+    pendingCount: Array.isArray(queue.pending) ? queue.pending.length : 0,
+    tasks,
+  };
 }
 
 function looksLikeMp4(bytes: Buffer): boolean {
@@ -519,15 +701,19 @@ function failJob(job: StoredRenderJob, message: string, at: string): void {
   job.updatedAt = at;
 }
 
-async function archiveFinishedTask(
+export type RenderWriteFile = (path: string, bytes: Buffer) => void;
+
+function archiveBytes(
   projectDir: string,
   takes: StoredRenderTake[],
   job: StoredRenderJob,
-  task: StudioRenderTask,
-  fetchImpl: typeof fetch,
-  nowFn: () => number,
-): Promise<void> {
-  const at = nowIso(nowFn);
+  bytes: Buffer,
+  taskSeed: number | null,
+  resultUrl: string,
+  outputRel: string,
+  writeFileImpl: RenderWriteFile,
+  at: string,
+): void {
   const existing = takes.find((t) => t.jobId === job.id || (job.taskId && t.taskId === job.taskId));
   if (existing) {
     job.takeId = existing.id;
@@ -535,20 +721,6 @@ async function archiveFinishedTask(
     job.error = null;
     job.archivedAt = existing.archivedAt;
     job.finishedAt = job.finishedAt || existing.archivedAt;
-    job.updatedAt = at;
-    return;
-  }
-  const resultUrl = task.resultUrl || (task.outputRel ? `/outputs/videos/${task.outputRel}` : '');
-  if (!resultUrl) {
-    job.error = '视频已生成，但归档失败：Studio 没有返回可用的输出地址';
-    job.stage = 'failed';
-    job.updatedAt = at;
-    return;
-  }
-  const dl = await downloadStudioOutput(job.studioBaseUrl, resultUrl, fetchImpl);
-  if (!dl.ok) {
-    job.error = `视频已生成，但归档失败：${dl.error}`;
-    job.stage = 'failed';
     job.updatedAt = at;
     return;
   }
@@ -560,7 +732,7 @@ async function archiveFinishedTask(
   try {
     ensureDir(folder);
     if (!existsSync(abs)) {
-      writeFileSync(temp, dl.bytes);
+      writeFileImpl(temp, bytes);
       renameSync(temp, abs);
     }
   } catch {
@@ -569,20 +741,26 @@ async function archiveFinishedTask(
     } catch {
       /* best effort */
     }
-    job.error = '视频已生成，但归档失败：保存到工程目录时出错';
-    job.stage = 'failed';
+    job.resultUrl = resultUrl || job.resultUrl;
+    job.outputRel = outputRel || job.outputRel;
+    job.archiveAttempts += 1;
+    job.error = '视频已生成，但归档失败：保存到工程目录时出错（可能是磁盘空间不足或写入被中断）；可以只重试归档';
+    job.stage = 'archive_failed';
     job.updatedAt = at;
     return;
   }
-  let bytes = 0;
+  let bytesOnDisk = 0;
   try {
-    bytes = statSync(abs).size;
+    bytesOnDisk = statSync(abs).size;
   } catch {
-    bytes = 0;
+    bytesOnDisk = 0;
   }
-  if (!bytes) {
-    job.error = '视频已生成，但归档失败：保存后的文件为空';
-    job.stage = 'failed';
+  if (!bytesOnDisk) {
+    job.resultUrl = resultUrl || job.resultUrl;
+    job.outputRel = outputRel || job.outputRel;
+    job.archiveAttempts += 1;
+    job.error = '视频已生成，但归档失败：保存后的文件为空；可以只重试归档';
+    job.stage = 'archive_failed';
     job.updatedAt = at;
     return;
   }
@@ -594,20 +772,26 @@ async function archiveFinishedTask(
     shotId: job.shotId,
     projectId: job.projectId,
     file: `${TAKES_DIR}/${takeId}.mp4`,
-    bytes,
+    bytes: bytesOnDisk,
     ...(meta.width ? { width: meta.width } : {}),
     ...(meta.height ? { height: meta.height } : {}),
     duration: meta.duration ?? job.input.duration,
-    seed: task.seed ?? job.seed ?? null,
+    seed: taskSeed ?? job.seed ?? null,
     modelLabel: job.input.model?.label || 'Studio 默认模型',
     input: job.input,
+    needsReview: job.needsReview,
+    reviewNote: job.reviewNote,
     createdAt: job.createdAt,
     archivedAt: at,
   };
   takes.push(take);
+  job.resultUrl = resultUrl || job.resultUrl;
+  job.outputRel = outputRel || job.outputRel;
   job.takeId = take.id;
   job.stage = 'ready';
   job.error = null;
+  job.lookupState = 'ok';
+  job.lookupNote = null;
   job.archivedAt = take.archivedAt;
   job.finishedAt = job.finishedAt || take.archivedAt;
   job.updatedAt = at;
@@ -617,30 +801,104 @@ export interface ReconcileRenderOptions {
   baseUrl?: string;
   fetchImpl?: typeof fetch;
   now?: () => number;
+  /** test seam: lets a test simulate a full disk / interrupted copy */
+  writeFile?: RenderWriteFile;
 }
+
+const NOT_FOUND_NOTE =
+  'Studio 历史里找不到这个任务编号（可能还没写入、被清理或 Studio 重启过）。这不代表失败：插件不会重发，仍按原编号继续查询，也可以去 Studio 历史核对。';
 
 /**
  * Poll every active job that has a Studio task id. Stage transitions are persisted so the panel
  * sees 检查中 → 排队 → 生成 → 正在保存 → 待选用; archiving is idempotent by job/task id.
+ * Round 12: network calls/downloads happen outside the lock; applying results re-reads the ledger
+ * under the cross-process lock, so two processes never clobber or double-archive.
  */
 export async function reconcileRenderJobs(
   projectDir: string,
   opts: ReconcileRenderOptions = {},
 ): Promise<{ jobs: StoredRenderJob[]; takes: StoredRenderTake[] }> {
-  return withRenderLock(projectDir, async () => {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const nowFn = opts.now ?? (() => Date.now());
+  const writeFileImpl: RenderWriteFile = opts.writeFile ?? ((path, bytes) => writeFileSync(path, bytes));
+
+  // phase 1: snapshot the active jobs and query Studio outside the lock
+  const snapshot = await withRenderLock(projectDir, () => ({
+    jobs: loadRenderJobs(projectDir).map((j) => ({ ...j })),
+    takes: loadRenderTakes(projectDir).map((t) => ({ ...t })),
+  }));
+
+  interface Plan {
+    jobId: string;
+    taskId: string;
+    at: string;
+    result: StudioTaskFetchResult;
+    download?: { ok: true; bytes: Buffer } | { ok: false; error: string };
+    resultUrl: string;
+    outputRel: string;
+  }
+  const plans: Plan[] = [];
+  for (const job of snapshot.jobs) {
+    if (!isActiveRenderStage(job.stage) || !job.taskId) continue;
+    const baseUrl = job.studioBaseUrl || opts.baseUrl || '';
+    const result = await fetchStudioRenderTask(baseUrl, job.taskId, { fetchImpl, timeoutMs: 6000 });
+    let download: Plan['download'];
+    let resultUrl = '';
+    let outputRel = '';
+    if (result.ok && result.task.status === 'done') {
+      resultUrl = result.task.resultUrl || (result.task.outputRel ? `/outputs/videos/${result.task.outputRel}` : '');
+      outputRel = result.task.outputRel;
+      const existing = snapshot.takes.find((t) => t.jobId === job.id || (job.taskId && t.taskId === job.taskId));
+      // archive only on the poll after 正在保存 was persisted, and only if no take exists yet
+      if (!existing && job.stage === 'saving') {
+        download = resultUrl
+          ? await downloadStudioOutput(baseUrl, resultUrl, fetchImpl)
+          : { ok: false, error: 'Studio 没有返回可用的输出地址' };
+      }
+    }
+    plans.push({ jobId: job.id, taskId: job.taskId, at: nowIso(nowFn), result, download, resultUrl, outputRel });
+  }
+
+  // phase 2: apply results under the lock against a fresh ledger read
+  return withRenderLock(projectDir, () => {
     const jobs = loadRenderJobs(projectDir);
     const takes = loadRenderTakes(projectDir);
     const beforeJobs = JSON.stringify(jobs);
     const beforeTakes = JSON.stringify(takes);
-    const fetchImpl = opts.fetchImpl ?? fetch;
-    const nowFn = opts.now ?? (() => Date.now());
+    // a process that died after persisting the dispatch intent but before getting a task id:
+    // never resend — turn the stale intent into 提交待核对 so the user can reconcile/link it
+    const nowMs = nowFn();
     for (const job of jobs) {
-      if (!isActiveRenderStage(job.stage) || !job.taskId) continue;
-      const baseUrl = job.studioBaseUrl || opts.baseUrl || '';
-      const res = await fetchStudioRenderTask(baseUrl, job.taskId, { fetchImpl, timeoutMs: 6000 });
-      if (!res.ok) continue;
-      const task = res.task;
-      const at = nowIso(nowFn);
+      if (job.stage !== 'checking' || job.submissionState !== 'dispatching' || job.taskId) continue;
+      const at = Date.parse(job.dispatchedAt || job.updatedAt || job.createdAt);
+      if (Number.isFinite(at) && nowMs - at > DISPATCH_GRACE_MS) {
+        job.stage = 'unknown';
+        job.submissionState = 'unknown';
+        job.error = '发送结果未知：上次提交在拿到任务编号前中断了。不会自动重发；请查看 Studio 队列并人工关联任务编号。';
+        job.updatedAt = nowIso(nowFn);
+      }
+    }
+    for (const plan of plans) {
+      const job = jobs.find((j) => j.id === plan.jobId);
+      if (!job || !isActiveRenderStage(job.stage) || job.taskId !== plan.taskId) continue;
+      const at = plan.at;
+      if (!plan.result.ok) {
+        const note = plan.result.kind === 'not_found' ? NOT_FOUND_NOTE : `暂时连不上 Studio（${plan.result.error}）。任务保留，不判定失败，稍后自动重查。`;
+        if (job.lookupState !== plan.result.kind || job.lookupNote !== note) {
+          job.lookupState = plan.result.kind;
+          job.lookupNote = note;
+          job.lookupAt = at;
+          job.updatedAt = at;
+        }
+        continue;
+      }
+      const task = plan.result.task;
+      if (job.lookupState !== 'ok' || job.lookupNote !== null) {
+        job.lookupState = 'ok';
+        job.lookupNote = null;
+        job.lookupAt = at;
+        job.updatedAt = at;
+      }
       if (task.seed != null) job.seed = task.seed;
       if (task.status === 'queued') {
         if (job.stage !== 'queued') {
@@ -660,32 +918,172 @@ export async function reconcileRenderJobs(
         failJob(job, task.error || (task.status === 'canceled' ? '任务已取消' : '生成失败'), at);
         continue;
       }
-      if (task.status === 'done') {
-        const existing = takes.find((t) => t.jobId === job.id || (job.taskId && t.taskId === job.taskId));
-        if (existing) {
-          // a duplicate completion message / re-poll finds the archived take and never adds a copy
-          job.takeId = existing.id;
-          job.stage = 'ready';
-          job.error = null;
-          job.archivedAt = existing.archivedAt;
-          job.finishedAt = job.finishedAt || existing.archivedAt;
-          job.updatedAt = at;
-          continue;
-        }
-        if (job.stage !== 'saving') {
-          // first poll that sees done: persist 正在保存, archive on the next poll
-          job.stage = 'saving';
-          job.finishedAt = job.finishedAt || at;
-          job.updatedAt = at;
-          continue;
-        }
-        await archiveFinishedTask(projectDir, takes, job, task, fetchImpl, nowFn);
+      if (task.status !== 'done') continue;
+      const existing = takes.find((t) => t.jobId === job.id || (job.taskId && t.taskId === job.taskId));
+      if (existing) {
+        // a duplicate completion message / re-poll finds the archived take and never adds a copy
+        job.takeId = existing.id;
+        job.stage = 'ready';
+        job.error = null;
+        job.lookupState = 'ok';
+        job.lookupNote = null;
+        job.archivedAt = existing.archivedAt;
+        job.finishedAt = job.finishedAt || existing.archivedAt;
+        job.updatedAt = at;
         continue;
       }
+      if (job.stage !== 'saving') {
+        // first poll that sees done: persist 正在保存, archive on the next poll
+        job.stage = 'saving';
+        job.finishedAt = job.finishedAt || at;
+        job.resultUrl = plan.resultUrl || job.resultUrl;
+        job.outputRel = plan.outputRel || job.outputRel;
+        job.updatedAt = at;
+        continue;
+      }
+      job.resultUrl = plan.resultUrl || job.resultUrl;
+      job.outputRel = plan.outputRel || job.outputRel;
+      if (!plan.download || !plan.download.ok) {
+        job.archiveAttempts += 1;
+        job.error = `视频已生成，但归档失败：${plan.download?.error ?? '下载成片失败'}；可以只重试归档`;
+        job.stage = 'archive_failed';
+        job.finishedAt = job.finishedAt || at;
+        job.updatedAt = at;
+        continue;
+      }
+      archiveBytes(projectDir, takes, job, plan.download.bytes, task.seed, plan.resultUrl, plan.outputRel, writeFileImpl, at);
     }
     if (JSON.stringify(takes) !== beforeTakes) saveRenderTakes(projectDir, takes);
     if (JSON.stringify(jobs) !== beforeJobs) saveRenderJobs(projectDir, jobs);
     return { jobs, takes };
+  });
+}
+
+/** Round 12: retry ONLY the archive step of an archive_failed job (never uploads/generates). */
+export async function retryRenderArchive(
+  projectDir: string,
+  jobId: string,
+  opts: ReconcileRenderOptions = {},
+): Promise<{ jobs: StoredRenderJob[]; takes: StoredRenderTake[] }> {
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const nowFn = opts.now ?? (() => Date.now());
+  const writeFileImpl: RenderWriteFile = opts.writeFile ?? ((path, bytes) => writeFileSync(path, bytes));
+
+  const snapshot = await withRenderLock(projectDir, () => ({
+    job: loadRenderJobs(projectDir).find((j) => j.id === jobId) ?? null,
+    takes: loadRenderTakes(projectDir).map((t) => ({ ...t })),
+  }));
+  const job = snapshot.job;
+  if (!job) throw new ApiError('not_found', `找不到出片任务 ${jobId}`);
+  const already = snapshot.takes.find((t) => t.jobId === job.id || (job.taskId && t.taskId === job.taskId));
+  if (already) {
+    return updateRenderLedger(projectDir, (jobs, takes) => {
+      const j = jobs.find((x) => x.id === jobId);
+      if (j && j.stage !== 'ready') {
+        const t = takes.find((x) => x.id === already.id);
+        j.takeId = already.id;
+        j.stage = 'ready';
+        j.error = null;
+        j.archivedAt = t?.archivedAt ?? already.archivedAt;
+        j.finishedAt = j.finishedAt || j.archivedAt;
+        j.updatedAt = nowIso(nowFn);
+      }
+      return undefined;
+    });
+  }
+  if (job.stage !== 'archive_failed') {
+    throw new ApiError('params', '这个任务目前不需要重试归档（只有「视频已生成但归档失败」的任务可以只重存）');
+  }
+  const baseUrl = job.studioBaseUrl || opts.baseUrl || '';
+  let resultUrl = job.resultUrl || '';
+  let outputRel = job.outputRel || '';
+  let taskSeed = job.seed;
+  if (!resultUrl && job.taskId) {
+    const fetched = await fetchStudioRenderTask(baseUrl, job.taskId, { fetchImpl, timeoutMs: 6000 });
+    if (fetched.ok) {
+      resultUrl = fetched.task.resultUrl || (fetched.task.outputRel ? `/outputs/videos/${fetched.task.outputRel}` : '');
+      outputRel = fetched.task.outputRel || outputRel;
+      if (fetched.task.seed != null) taskSeed = fetched.task.seed;
+    }
+  }
+  const download = resultUrl
+    ? await downloadStudioOutput(baseUrl, resultUrl, fetchImpl)
+    : ({ ok: false, error: 'Studio 没有返回可用的输出地址' } as const);
+  return withRenderLock(projectDir, () => {
+    const jobs = loadRenderJobs(projectDir);
+    const takes = loadRenderTakes(projectDir);
+    const j = jobs.find((x) => x.id === jobId);
+    if (!j) throw new ApiError('not_found', `找不到出片任务 ${jobId}`);
+    const at = nowIso(nowFn);
+    if (download.ok) {
+      archiveBytes(projectDir, takes, j, download.bytes, taskSeed, resultUrl, outputRel, writeFileImpl, at);
+    } else {
+      j.resultUrl = resultUrl || j.resultUrl;
+      j.outputRel = outputRel || j.outputRel;
+      j.archiveAttempts += 1;
+      j.error = `视频已生成，但归档失败：${download.error}；可以只重试归档`;
+      j.stage = 'archive_failed';
+      j.finishedAt = j.finishedAt || at;
+      j.updatedAt = at;
+    }
+    saveRenderTakes(projectDir, takes);
+    saveRenderJobs(projectDir, jobs);
+    return { jobs, takes };
+  });
+}
+
+/** Round 12: manually bind an unknown-submission job to a task id the user picked from Studio's queue. */
+export async function linkRenderJobToTask(
+  projectDir: string,
+  jobId: string,
+  taskId: string,
+  opts: { baseUrl?: string; fetchImpl?: typeof fetch; now?: () => number } = {},
+): Promise<{ jobs: StoredRenderJob[]; takes: StoredRenderTake[] }> {
+  const id = taskId.trim();
+  if (!id || id.includes('/') || id.includes('..') || id.length > 120) throw new ApiError('params', '任务编号无效');
+  const fetchImpl = opts.fetchImpl ?? fetch;
+  const nowFn = opts.now ?? (() => Date.now());
+  const snapshot = await withRenderLock(projectDir, () => ({
+    job: loadRenderJobs(projectDir).find((j) => j.id === jobId) ?? null,
+    takes: loadRenderTakes(projectDir),
+  }));
+  if (!snapshot.job) throw new ApiError('not_found', `找不到出片任务 ${jobId}`);
+  if (snapshot.job.taskId === id) return { jobs: loadRenderJobs(projectDir), takes: snapshot.takes };
+  if (snapshot.job.taskId) throw new ApiError('params', '这个任务已经有任务编号；不能改绑到另一个任务');
+  if (snapshot.job.stage !== 'unknown') {
+    throw new ApiError('params', '只有「提交待核对」的任务才需要人工关联任务编号');
+  }
+  const baseUrl = snapshot.job.studioBaseUrl || opts.baseUrl || '';
+  const fetched = await fetchStudioRenderTask(baseUrl, id, { fetchImpl, timeoutMs: 6000 });
+  if (!fetched.ok) throw new ApiError('not_found', 'Studio 里找不到这个任务编号；请确认编号后重试，或到 Studio 队列里核对');
+  const task = fetched.task;
+  const at = nowIso(nowFn);
+  return updateRenderLedger(projectDir, (jobs) => {
+    const j = jobs.find((x) => x.id === jobId);
+    if (!j) throw new ApiError('not_found', `找不到出片任务 ${jobId}`);
+    if (j.taskId && j.taskId !== id) throw new ApiError('params', '这个任务已经有任务编号；不能改绑到另一个任务');
+    j.taskId = id;
+    j.taskIds = [id];
+    j.submissionState = 'linked';
+    j.dispatchedAt = j.dispatchedAt || at;
+    j.submittedAt = j.submittedAt || at;
+    j.lookupState = 'ok';
+    j.lookupNote = null;
+    j.lookupAt = at;
+    if (task.seed != null) j.seed = task.seed;
+    if (task.status === 'failed' || task.status === 'canceled') {
+      failJob(j, task.error || (task.status === 'canceled' ? '任务已取消' : '生成失败'), at);
+    } else if (task.status === 'done') {
+      j.stage = 'saving';
+      j.error = null;
+      j.finishedAt = j.finishedAt || at;
+      j.updatedAt = at;
+    } else {
+      j.stage = task.status === 'running' ? 'generating' : 'queued';
+      j.error = null;
+      j.updatedAt = at;
+    }
+    return undefined;
   });
 }
 

@@ -15,6 +15,8 @@ import { fmtSeconds } from '../lib/format';
 import { useFullUrl } from '../state/assets';
 import { AssetPreview, formatBytes } from '../nodes/AssetNode';
 import { VideoPlayer } from '../components/VideoPlayer';
+import { orphanTakes } from '../state/render';
+import type { RenderTakeView } from '../../core/render';
 
 const KINDS: AssetKind[] = ['image', 'video', 'audio', 'text'];
 const ACCEPT = 'image/*,video/*,audio/*,.md,.txt,.json,.csv,.srt';
@@ -122,6 +124,61 @@ function AssetDetail({ id, usage, onClose }: { id: string; usage: Record<string,
   );
 }
 
+function orphanAsset(take: RenderTakeView): Asset {
+  return {
+    id: take.id,
+    file: take.file,
+    name: `${take.id}.mp4`,
+    kind: 'video',
+    label: `候选视频 ${take.id}`,
+    tags: [],
+    bytes: take.bytes,
+    ...(take.width != null ? { width: take.width } : {}),
+    ...(take.height != null ? { height: take.height } : {}),
+    ...(take.duration != null ? { duration: take.duration } : {}),
+  };
+}
+
+/** Round 12: candidates whose shot was deleted stay here for claiming (never auto-assigned). */
+function OrphanTakes() {
+  const takes = orphanTakes();
+  if (!takes.length) return null;
+  return (
+    <div class="card render-orphans" data-orphan-takes>
+      <div class="card-body">
+        <div class="render-takes-head">
+          <span class="shot-panel-label">待认领候选</span>
+          <span class="small muted">{takes.length} 个 · 原镜头已删除</span>
+        </div>
+        <p class="small muted render-takes-note">
+          这些候选的原镜头已被删除，先留在这里待认领；不会自动归到别的镜头，也不会写进别的工程。原视频仍保存在本工程目录里。
+        </p>
+        <div class="render-orphan-grid">
+          {takes.map((take) => (
+            <div key={take.id} class="render-take" data-orphan-take={take.id} data-orphan-take-shot={take.shotId}>
+              <div class="render-take-head">
+                <span class="render-take-title" title={take.id}>
+                  候选 {take.id.replace(/^tk_/, '').slice(0, 8)}
+                </span>
+                <span class="badge warn" data-orphan-badge>
+                  待认领
+                </span>
+                {take.needsReview && <span class="badge warn">需复核</span>}
+              </div>
+              <VideoPlayer asset={orphanAsset(take)} mediaKind="take" />
+              <div class="render-take-meta small muted">
+                <span>原镜头 {take.shotId}</span>
+                <span class="num">时长 {take.duration != null ? `${take.duration} 秒` : '—'}</span>
+                <span class="num">种子 {take.seed != null ? take.seed : '—'}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function AssetsView() {
   const project = S.project.value;
   const [query, setQuery] = useState('');
@@ -219,6 +276,7 @@ export function AssetsView() {
     >
       {head}
       {dragging && <div class="drop-overlay">松手，把文件导入这个项目</div>}
+      <OrphanTakes />
       {Object.keys(project.assets).length === 0 ? (
         <div class="card">
           <div class="card-body">

@@ -88,8 +88,11 @@ export function describeFetchError(err: unknown): string {
   if (code === 'ECONNRESET') return '连接被重置';
   if (code === 'ENOTFOUND') return '地址解析失败';
   if (code === 'EACCES') return '没有权限访问该端口';
-  const msg = e?.cause?.message ?? e?.message ?? '';
-  return (msg || '请求失败').split('\n')[0].slice(0, 160);
+  const msg = (e?.cause?.message ?? e?.message ?? '').split('\n')[0];
+  if (code === 'UND_ERR_SOCKET' || code === 'UND_ERR_CLOSED' || /other side closed|terminated|socket/i.test(msg)) {
+    return '连接被中断（没有收到完整响应）';
+  }
+  return (msg || '请求失败').slice(0, 160);
 }
 
 type StatusFetch =

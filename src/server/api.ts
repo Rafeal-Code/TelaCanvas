@@ -45,28 +45,33 @@ import type { StudioEnvReport } from '../core/studioEnv';
 import { composeShotPrompt } from '../core/prompts';
 import { buildShotPreflight as composeShotPreflight, describeEffectiveModel, mergeLocalPrefs, PREFLIGHT_MODEL_PURPOSE, videoSizeFor, VIDEO_MP_TIERS } from '../core/shotPreflight';
 import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../core/shotPreflight';
-import { RENDER_VERSION_COUNT, renderInputView } from '../core/render';
-import type { RenderInputStored, RenderJobView, RenderPrepareView, RenderTakeView } from '../core/render';
+import { diffRenderInputs, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
+import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderQueueView, RenderTakeView } from '../core/render';
 import { loadLocalPrefs, saveLocalPrefs } from './prefs';
 import { previewShotOnStudio, requestStudioShotPreview } from './shotPreview';
 import {
+  fetchStudioQueue,
   findRenderTake,
+  linkRenderJobToTask,
   loadRenderJobs,
   loadRenderTakes,
+  markRenderSplitReview,
   newRenderJobId,
   newRenderPrepareId,
+  newSubmissionId,
   RENDER_PREPARE_TTL_MS,
   reconcileRenderJobs,
   renderJobView,
   renderTakeView,
   requestStudioGenerate,
   resolveTakeSource,
+  retryRenderArchive,
   safeStudioMessage,
   takeAsAsset,
   updateRenderLedger,
   uploadFirstFrame,
 } from './render';
-import type { StoredRenderJob } from './render';
+import type { RenderSubmissionState, RenderWriteFile, StoredRenderJob } from './render';
 import { executeStudioInstall, planStudioInstall } from './studioInstall';
 import type { StudioInstallSource } from '../core/studioInstall';
 import { buildDownloadChangeList, parseDownloadRequest } from '../core/modelDownload';
@@ -327,6 +332,8 @@ export interface StoryDeskDeps {
   mediaRun?: MediaRun;
   mediaFfmpeg?: string;
   mediaNow?: () => number;
+  /** round 12: test seam for simulating a full disk / interrupted archive write */
+  renderWriteFile?: RenderWriteFile;
 }
 
 /** Wires the stores together and answers every RPC method. One instance per server process. */
@@ -852,6 +859,7 @@ export class StoryDeskApp {
     const nowIso = new Date().toISOString();
     const intent: StoredRenderJob = {
       id: jobId,
+      submissionId: newSubmissionId(),
       projectId: project.id,
       episodeId: rec.input.episodeId,
       sceneId: rec.input.sceneId,
@@ -859,12 +867,22 @@ export class StoryDeskApp {
       displayNo: rec.input.displayNo,
       prepareId,
       stage: 'checking',
+      submissionState: 'none',
+      dispatchedAt: null,
       taskId: null,
       taskIds: [],
       seed: null,
       takeId: null,
       input: rec.input,
       error: null,
+      lookupState: null,
+      lookupNote: null,
+      lookupAt: null,
+      resultUrl: null,
+      outputRel: null,
+      archiveAttempts: 0,
+      needsReview: false,
+      reviewNote: null,
       studioBaseUrl: rec.studioBaseUrl,
       createdAt: nowIso,
       updatedAt: nowIso,
@@ -884,7 +902,7 @@ export class StoryDeskApp {
       if (existing) return { job: renderJobView(existing), takes: loadRenderTakes(projectDir).map(renderTakeView) };
     }
 
-    const finishFail = async (message: string): Promise<Record<string, unknown>> => {
+    const finishFail = async (message: string, state: RenderSubmissionState = 'none'): Promise<Record<string, unknown>> => {
       const at = new Date().toISOString();
       const { jobs } = await updateRenderLedger(projectDir, (js) => {
         const j = js.find((x) => x.id === jobId);
@@ -893,6 +911,7 @@ export class StoryDeskApp {
           j.error = message;
           j.finishedAt = j.finishedAt || at;
           j.updatedAt = at;
+          if (state !== 'none') j.submissionState = state;
         }
       });
       return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
@@ -934,7 +953,18 @@ export class StoryDeskApp {
       return finishFail(`Studio 预检未通过：${safeStudioMessage(why)}`);
     }
 
-    // 3. order the video: batch_count 1, frozen prompt / duration / aspect / audio / mp
+    // 3. persist the dispatch receipt BEFORE calling Studio (so a crash/timeout is 发送结果未知, not lost)
+    const dispatchedAt = new Date().toISOString();
+    await updateRenderLedger(projectDir, (js) => {
+      const j = js.find((x) => x.id === jobId);
+      if (j) {
+        j.submissionState = 'dispatching';
+        j.dispatchedAt = dispatchedAt;
+        j.updatedAt = dispatchedAt;
+      }
+    });
+
+    // 4. order the video: batch_count 1, frozen prompt / duration / aspect / audio / mp
     const gen = await requestStudioGenerate(
       baseUrl,
       {
@@ -951,7 +981,21 @@ export class StoryDeskApp {
       },
       { fetchImpl: this.deps.studioFetch },
     );
-    if (!gen.ok) return finishFail(gen.error);
+    if (!gen.ok) {
+      if (gen.kind === 'rejected') return finishFail(gen.error, 'rejected');
+      // ambiguous: the request may have created a task — never auto-resend; mark 提交待核对
+      const at = new Date().toISOString();
+      const { jobs } = await updateRenderLedger(projectDir, (js) => {
+        const j = js.find((x) => x.id === jobId);
+        if (j) {
+          j.stage = 'unknown';
+          j.submissionState = 'unknown';
+          j.error = `发送结果未知：${gen.error}。请求已经发出但没有拿到任务编号，不会自动重发；请查看 Studio 队列并人工关联任务编号。`;
+          j.updatedAt = at;
+        }
+      });
+      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+    }
     const primary = gen.tasks[0];
     const at = new Date().toISOString();
     const { jobs } = await updateRenderLedger(projectDir, (js) => {
@@ -961,10 +1005,99 @@ export class StoryDeskApp {
       j.taskIds = gen.tasks.map((t) => t.id);
       if (primary.seed != null) j.seed = primary.seed;
       j.stage = primary.status === 'running' ? 'generating' : primary.status === 'done' ? 'saving' : 'queued';
+      j.submissionState = 'accepted';
+      j.dispatchedAt = j.dispatchedAt || dispatchedAt;
       j.submittedAt = at;
+      j.lookupState = 'ok';
+      j.lookupNote = null;
+      j.lookupAt = at;
       j.updatedAt = at;
     });
     return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+  }
+
+  /** Round 12: the shot's current input (for「按旧输入生成」diff, 旧输入 = the frozen job/take snapshot). */
+  private currentShotDiffInput(project: Project, projectDir: string, shotId: string, template: RenderJobView['input']): RenderDiffCurrent | null {
+    const shot = project.shots[shotId];
+    if (!shot) return null;
+    let prompt = shot.prompt.trim();
+    if (!prompt) {
+      const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
+      const mode: 't2v' | 'i2v' = hasImageRef ? 'i2v' : 't2v';
+      prompt = composeShotPrompt(project, shot, this.customValue.promptTemplates[mode], this.customValue.blockTypes);
+    }
+    let firstFrame: RenderDiffCurrent['firstFrame'] = null;
+    const frameId = (shot.firstFrame ?? '').trim();
+    const asset = frameId ? project.assets[frameId] : undefined;
+    if (asset && asset.kind === 'image') {
+      const source = resolveAssetSource(projectDir, asset);
+      let sha256: string | undefined;
+      if (source && existsSync(source)) {
+        try {
+          sha256 = createHash('sha256').update(readFileSync(source)).digest('hex');
+        } catch {
+          sha256 = undefined;
+        }
+      }
+      firstFrame = { assetId: asset.id, name: asset.name || asset.label || asset.id, ...(sha256 ? { sha256 } : {}) };
+    }
+    const aspect = project.settings.aspect;
+    const mp = this.localPrefs.videoMp;
+    return {
+      prompt,
+      promptNeg: shot.negative ?? '',
+      duration: shot.duration,
+      aspect,
+      audioMode: this.localPrefs.audioMode,
+      mp,
+      // size/model stay as the snapshot's (this poll does not re-probe Studio's effective values);
+      // aspect/mp changes are already diffed on their own
+      size: template.size,
+      model: template.model ? { checkpoint: template.model.checkpoint, lora: template.model.lora, label: template.model.label } : null,
+      firstFrame,
+    };
+  }
+
+  /** Add current-shot facts to views: orphan (shot deleted), moved display no, input diff, stale flag. */
+  private annotateRenders(
+    project: Project,
+    projectDir: string,
+    jobs: StoredRenderJob[],
+    takes: ReturnType<typeof loadRenderTakes>,
+    now = Date.now(),
+  ): { jobs: RenderJobView[]; takes: RenderTakeView[] } {
+    const shotNo = new Map<string, string>();
+    for (const ep of project.episodes) {
+      ep.scenes.forEach((sceneId, si) => {
+        const scene = project.scenes[sceneId];
+        if (!scene) return;
+        scene.shots.forEach((id, ii) => shotNo.set(id, `${si + 1}-${ii + 1}`));
+      });
+    }
+    const diffCache = new Map<string, RenderDiffCurrent | null>();
+    const currentFor = (shotId: string, template: RenderJobView['input']): RenderDiffCurrent | null => {
+      if (!diffCache.has(shotId)) diffCache.set(shotId, this.currentShotDiffInput(project, projectDir, shotId, template));
+      return diffCache.get(shotId) ?? null;
+    };
+    const jobsView = jobs.map((j) => {
+      const view = renderJobView(j, now);
+      const orphan = !project.shots[j.shotId];
+      const diff = orphan ? [] : diffRenderInputs(j.input, currentFor(j.shotId, view.input));
+      return {
+        ...view,
+        displayNo: orphan ? view.displayNo : shotNo.get(j.shotId) ?? view.displayNo,
+        orphan,
+        inputStale: diff.length > 0,
+        inputDiff: diff,
+      };
+    });
+    const takesView = takes.map((t) => {
+      const view = renderTakeView(t);
+      const orphan = !project.shots[t.shotId];
+      const diff = orphan ? [] : diffRenderInputs(t.input, currentFor(t.shotId, view.input));
+      return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
+    });
+    return { jobs: jobsView, takes: takesView };
   }
 
   private async renderJobs(): Promise<{ jobs: RenderJobView[]; takes: RenderTakeView[] }> {
@@ -975,9 +1108,57 @@ export class StoryDeskApp {
     const res = await reconcileRenderJobs(projectDir, {
       baseUrl: this.configValue.studio.baseUrl,
       fetchImpl: this.deps.studioFetch,
+      writeFile: this.deps.renderWriteFile,
     });
-    const now = Date.now();
-    return { jobs: res.jobs.map((j) => renderJobView(j, now)), takes: res.takes.map(renderTakeView) };
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    return this.annotateRenders(project, projectDir, res.jobs, res.takes);
+  }
+
+  /** Round 12: read-only Studio queue snapshot for reconciling an unknown submission / cancel guidance. */
+  private async renderQueue(p: Record<string, unknown>): Promise<{ queue: RenderQueueView }> {
+    if (!this.store.activePath || !this.store.activeProject) throw new ApiError('no-project', '请先打开一个项目');
+    const projectDir = this.requireProjectDir();
+    const jobId = str(p.jobId).trim();
+    let baseUrl = this.configValue.studio.baseUrl;
+    if (jobId) {
+      const job = loadRenderJobs(projectDir).find((j) => j.id === jobId);
+      if (job?.studioBaseUrl) baseUrl = job.studioBaseUrl;
+    }
+    const queue = await fetchStudioQueue(baseUrl, { fetchImpl: this.deps.studioFetch });
+    return { queue };
+  }
+
+  /** Round 12: manually link an unknown-submission job to a Studio task id (after reading the queue). */
+  private async linkRender(p: Record<string, unknown>): Promise<{ jobs: RenderJobView[]; takes: RenderTakeView[] }> {
+    if (!this.store.activePath || !this.store.activeProject) throw new ApiError('no-project', '请先打开一个项目');
+    const projectDir = this.requireProjectDir();
+    const jobId = str(p.jobId).trim();
+    const taskId = str(p.taskId).trim();
+    if (!jobId || !taskId) throw new ApiError('params', '缺少任务（jobId）或 Studio 任务编号（taskId）');
+    const res = await linkRenderJobToTask(projectDir, jobId, taskId, {
+      baseUrl: this.configValue.studio.baseUrl,
+      fetchImpl: this.deps.studioFetch,
+    });
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    return this.annotateRenders(project, projectDir, res.jobs, res.takes);
+  }
+
+  /** Round 12: retry only the archive/save step of a 视频已生成但归档失败 job (never re-renders). */
+  private async retryArchive(p: Record<string, unknown>): Promise<{ jobs: RenderJobView[]; takes: RenderTakeView[] }> {
+    if (!this.store.activePath || !this.store.activeProject) throw new ApiError('no-project', '请先打开一个项目');
+    const projectDir = this.requireProjectDir();
+    const jobId = str(p.jobId).trim();
+    if (!jobId) throw new ApiError('params', '缺少任务（jobId）');
+    const res = await retryRenderArchive(projectDir, jobId, {
+      baseUrl: this.configValue.studio.baseUrl,
+      fetchImpl: this.deps.studioFetch,
+      writeFile: this.deps.renderWriteFile,
+    });
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    return this.annotateRenders(project, projectDir, res.jobs, res.takes);
   }
 
   /** Resolve a media target: a project asset (assetId) or an archived candidate take (takeId). */
@@ -1232,13 +1413,39 @@ export class StoryDeskApp {
         return ok(await this.submitRender(p));
       }
       case 'render.jobs': {
-        // round 11: active stage progress + archived candidates; polls Studio only for running jobs
+        // round 11/12: active stage progress + archived candidates; polls Studio only for running jobs
         return ok(await this.renderJobs());
+      }
+      case 'render.queue': {
+        // round 12: read-only Studio queue snapshot for 提交待核对 / 人工关联 / 取消指引
+        return ok(await this.renderQueue(p));
+      }
+      case 'render.link': {
+        // round 12: manually bind a 提交待核对 job to a task id chosen from the Studio queue
+        return ok(await this.linkRender(p));
+      }
+      case 'render.retryArchive': {
+        // round 12: retry ONLY saving the finished video to the project (never re-render)
+        return ok(await this.retryArchive(p));
       }
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;
         if (!ops) throw new ApiError('params', '缺少操作列表（ops 必须是数组）');
-        return ok(this.store.commit(ops, { remap: p.remap === true }));
+        let expectedRevision: number | undefined;
+        if (p.expectedRevision !== undefined && p.expectedRevision !== null) {
+          const n = Number(p.expectedRevision);
+          if (!Number.isFinite(n)) throw new ApiError('params', 'expectedRevision 无效');
+          expectedRevision = n;
+        }
+        const committed = this.store.commit(ops, { remap: p.remap === true, ...(expectedRevision !== undefined ? { expectedRevision } : {}) });
+        if (committed.splits && Object.keys(committed.splits).length && this.store.activePath) {
+          try {
+            await markRenderSplitReview(this.requireProjectDir(), committed.splits);
+          } catch {
+            /* split itself is saved; ledger review marking is best effort */
+          }
+        }
+        return ok(committed);
       }
       case 'project.replace': {
         if (!p.project || typeof p.project !== 'object') throw new ApiError('params', '缺少完整的工程对象（project）');

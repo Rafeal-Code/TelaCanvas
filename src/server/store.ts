@@ -12,6 +12,7 @@ import type { Asset, Custom, Episode, Project, Scene } from '../core/types';
 import type { Paths } from './env';
 import { ApiError, asciiSlug, displayPath, ensureDir, readJson, stamp, writeJsonAtomic } from './env';
 import { assetAbsolutePath } from './assets';
+import { withFileLockSync } from './fileLock';
 
 export interface ProjectListItem {
   name: string;
@@ -53,12 +54,13 @@ const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const strList = (v: unknown): string[] => arr(v).map((x) => str(x)).filter(Boolean);
 const optStr = (v: unknown): string | undefined => (v == null ? undefined : str(v));
 const optNum = (v: unknown): number | undefined => (v == null ? undefined : num(v));
-/** mtime of a file in ms, 0 when it cannot be read. */
-function fileStamp(file: string): number {
+/** mtime + size stamp of a file; empty when it cannot be read. */
+function fileStamp(file: string): string {
   try {
-    return statSync(file).mtimeMs;
+    const st = statSync(file);
+    return `${st.mtimeMs}:${st.size}`;
   } catch {
-    return 0;
+    return '';
   }
 }
 
@@ -250,7 +252,7 @@ export class ProjectStore {
   private activePathValue: string | null = null;
   private activeProjectValue: Project | null = null;
   /** mtime of project.json as this process last wrote it; anything newer on disk came from another process */
-  private diskStamp = 0;
+  private diskStamp = '';
   /** ids the agent invented for the active project → the real ids they were saved under */
   private idAliases = new Map<string, string>();
 
@@ -358,40 +360,60 @@ export class ProjectStore {
    */
   replace(value: unknown, expectedRevision?: number): OpenResult {
     if (!this.activePathValue) throw new ApiError('no-project', '请先打开一个项目');
-    this.refreshIfStale();
-    const current = this.activeProjectValue!;
-    if (expectedRevision !== undefined && Math.round(num(expectedRevision, -1)) !== current.revision) {
-      throw new ApiError('conflict', `版本冲突：面板持有第 ${expectedRevision} 版，服务器已是第 ${current.revision} 版，请刷新后重试`);
-    }
-    const project = normalizeProject(value);
-    project.revision = current.revision + 1;
-    project.updatedAt = new Date().toISOString();
-    this.setActive(project, this.activePathValue);
-    return { project, path: this.activePathValue };
+    const file = this.activePathValue;
+    return withFileLockSync(`${file}.lock`, () => {
+      this.refreshFromDisk(file);
+      const current = this.activeProjectValue!;
+      if (expectedRevision !== undefined && Math.round(num(expectedRevision, -1)) !== current.revision) {
+        throw new ApiError(
+          'conflict',
+          `版本冲突：另一个窗口/进程已经保存到第 ${current.revision} 版（你基于第 ${expectedRevision} 版）。这一步没有写入，也没有覆盖对方，请核对最新内容后再改。`,
+        );
+      }
+      const project = normalizeProject(value);
+      project.revision = current.revision + 1;
+      project.updatedAt = new Date().toISOString();
+      this.setActive(project, file);
+      return { project, path: file };
+    });
   }
 
   /** Apply operations to the active project and persist. `remap` rewrites AI-invented ids first. */
-  commit(ops: unknown[], opts: { remap?: boolean } = {}): CommitResult {
+  commit(ops: unknown[], opts: { remap?: boolean; expectedRevision?: number } = {}): CommitResult {
     if (!this.activePathValue || !this.activeProjectValue) {
       throw new ApiError('no-project', '请先打开一个项目（open_board）；还没有工程时，请让用户在面板里点「新建工程」');
     }
     if (!Array.isArray(ops)) throw new OpError('操作列表必须是数组', -1);
-    this.refreshIfStale();
-    const custom = this.getCustom();
-    let prepared = ops;
-    let ids: Record<string, string> | undefined;
-    if (opts.remap) {
-      const remapped = remapUnknownIdsWithMap(this.activeProjectValue, applyIdAliases(ops, this.idAliases));
-      prepared = remapped.ops;
-      ids = remapped.ids;
-      for (const [invented, real] of Object.entries(ids)) this.idAliases.set(invented, real);
-    }
-    const { project, changes, warnings, splits } = applyOps(this.activeProjectValue, prepared, {
-      blockTypes: custom.blockTypes,
-      presets: custom.presets,
+    const file = this.activePathValue;
+    return withFileLockSync(`${file}.lock`, () => {
+      // inside the lock the on-disk copy is authoritative: re-read before validating/applying
+      this.refreshFromDisk(file);
+      const current = this.activeProjectValue!;
+      if (opts.expectedRevision !== undefined) {
+        const expected = Math.round(num(opts.expectedRevision, -1));
+        if (expected !== current.revision) {
+          throw new ApiError(
+            'conflict',
+            `版本冲突：另一个窗口/进程已经保存到第 ${current.revision} 版（你基于第 ${expected} 版）。这一步没有写入，也没有覆盖对方，请核对最新内容后再改。`,
+          );
+        }
+      }
+      const custom = this.getCustom();
+      let prepared = ops;
+      let ids: Record<string, string> | undefined;
+      if (opts.remap) {
+        const remapped = remapUnknownIdsWithMap(current, applyIdAliases(ops, this.idAliases));
+        prepared = remapped.ops;
+        ids = remapped.ids;
+        for (const [invented, real] of Object.entries(ids)) this.idAliases.set(invented, real);
+      }
+      const { project, changes, warnings, splits } = applyOps(current, prepared, {
+        blockTypes: custom.blockTypes,
+        presets: custom.presets,
+      });
+      this.setActive(project, file);
+      return { project, path: file, changes, warnings, ...(ids ? { ids } : {}), ...(splits ? { splits } : {}) };
     });
-    this.setActive(project, this.activePathValue);
-    return { project, path: this.activePathValue, changes, warnings, ...(ids ? { ids } : {}), ...(splits ? { splits } : {}) };
   }
 
   /** Assets have no op (their bytes live on disk); the record is added directly and saved. */
@@ -403,13 +425,16 @@ export class ProjectStore {
   addAssets(assets: Asset[]): OpenResult {
     if (!this.activePathValue || !this.activeProjectValue) throw new ApiError('no-project', '请先打开一个项目');
     if (!assets.length) return { project: this.activeProjectValue, path: this.activePathValue };
-    this.refreshIfStale();
-    const project = structuredClone(this.activeProjectValue);
-    for (const asset of assets) project.assets[asset.id] = asset;
-    project.updatedAt = new Date().toISOString();
-    project.revision += 1;
-    this.setActive(project, this.activePathValue);
-    return { project, path: this.activePathValue };
+    const file = this.activePathValue;
+    return withFileLockSync(`${file}.lock`, () => {
+      this.refreshFromDisk(file);
+      const project = structuredClone(this.activeProjectValue!);
+      for (const asset of assets) project.assets[asset.id] = asset;
+      project.updatedAt = new Date().toISOString();
+      project.revision += 1;
+      this.setActive(project, file);
+      return { project, path: file };
+    });
   }
 
   /** Drop the active project without writing (used when its folder is deleted). */
@@ -442,12 +467,23 @@ export class ProjectStore {
   refreshIfStale(): boolean {
     if (!this.activePathValue || !this.activeProjectValue) return false;
     const stamp = fileStamp(this.activePathValue);
-    if (stamp === 0 || stamp === this.diskStamp) return false;
+    if (!stamp || stamp === this.diskStamp) return false;
     const disk = readJson<unknown>(this.activePathValue);
     if (!disk) return false;
     this.activeProjectValue = normalizeProject(disk);
     this.diskStamp = fileStamp(this.activePathValue);
     return true;
+  }
+
+  /** Round 12: re-read the project file unconditionally (call only while holding the file lock). */
+  private refreshFromDisk(file: string): void {
+    const disk = readJson<unknown>(file);
+    if (!disk) {
+      this.diskStamp = fileStamp(file);
+      return;
+    }
+    this.activeProjectValue = normalizeProject(disk);
+    this.diskStamp = fileStamp(file);
   }
 
   /** Regenerate the human-readable script.md mirror next to project.json. */
@@ -513,10 +549,14 @@ export class ProjectStore {
     const file = join(this.snapshotsDir(), `${safe}.json`);
     const data = readJson<Record<string, unknown>>(file);
     if (!data) throw new ApiError('not_found', `找不到快照：${id}`);
-    const project = normalizeProject(data.project);
-    project.revision = this.activeProjectValue!.revision + 1;
-    project.updatedAt = new Date().toISOString();
-    this.setActive(project, this.activePathValue);
-    return { project, path: this.activePathValue };
+    const activeFile = this.activePathValue;
+    return withFileLockSync(`${activeFile}.lock`, () => {
+      this.refreshFromDisk(activeFile);
+      const project = normalizeProject(data.project);
+      project.revision = this.activeProjectValue!.revision + 1;
+      project.updatedAt = new Date().toISOString();
+      this.setActive(project, activeFile);
+      return { project, path: activeFile };
+    });
   }
 }

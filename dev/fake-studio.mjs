@@ -101,6 +101,14 @@ export async function createFakeStudio(opts = {}) {
     tasks: new Map(),
     taskSeq: 0,
     stepMs,
+    // round 12 fault injection (also reachable over POST /__fake/admin for multi-process tests)
+    faults: {
+      dropNextGenerateResponse: false,
+      cutNextOutput: false,
+      failNextOutput: false,
+      hideTaskIds: new Set(),
+    },
+    statusOverrides: new Map(),
   };
   const statusBody = () => ({
     version: '0.5.0',
@@ -155,6 +163,7 @@ export async function createFakeStudio(opts = {}) {
     let status = 'queued';
     if (age >= state.stepMs * 2) status = 'done';
     else if (age >= state.stepMs) status = 'running';
+    if (state.statusOverrides.has(task.id)) status = state.statusOverrides.get(task.id);
     const out = {
       id: task.id,
       kind: 'video',
@@ -177,7 +186,7 @@ export async function createFakeStudio(opts = {}) {
       output_name: '',
       output_rel: '',
       output_path: '',
-      error: '',
+      error: status === 'failed' ? '模拟生成失败' : '',
     };
     if (status === 'done') {
       out.result_url = `/outputs/videos/${task.id}.mp4`;
@@ -187,6 +196,22 @@ export async function createFakeStudio(opts = {}) {
       out.result = { kind: 'video', url: out.result_url, output_rel: out.output_rel, output_name: out.output_name, seed: task.seed };
     }
     return out;
+  };
+
+  const queueSnapshot = () => {
+    const views = [...state.tasks.values()].map((t) => taskView(t));
+    const active = views.find((v) => v.status === 'running') ?? null;
+    const pending = views.filter((v) => v.status === 'queued');
+    return {
+      paused: false,
+      system_busy: !!active,
+      system_title: active ? active.title : '',
+      active,
+      pending,
+      pending_count: pending.length,
+      total_queued: (active ? 1 : 0) + pending.length,
+      history_count: views.filter((v) => v.status === 'done' || v.status === 'failed' || v.status === 'canceled').length,
+    };
   };
 
   const server = createServer(async (req, res) => {
@@ -203,6 +228,61 @@ export async function createFakeStudio(opts = {}) {
         json(200, statusBody());
         return;
       }
+      if (method === 'GET' && url === '/api/queue') {
+        json(200, queueSnapshot());
+        return;
+      }
+      if (method === 'GET' && url === '/api/task') {
+        const queue = queueSnapshot();
+        json(200, {
+          ok: true,
+          running: !!queue.active,
+          task_type: queue.active ? 'video' : '',
+          title: queue.active ? queue.active.title : '',
+          progress_text: '',
+          elapsed_sec: 0,
+          elapsed_text: '',
+          last_error: '',
+          last_result: null,
+          download_items: [],
+          queue,
+        });
+        return;
+      }
+      if (method === 'POST' && url === '/__fake/admin') {
+        const raw = await readRaw(req);
+        const body = JSON.parse(raw.toString('utf8') || '{}');
+        if (body.action === 'fault') {
+          const name = String(body.name ?? '');
+          const value = body.value === undefined ? true : body.value;
+          if (name === 'hideTask') {
+            const id = String(body.taskId ?? '');
+            if (value) state.faults.hideTaskIds.add(id);
+            else state.faults.hideTaskIds.delete(id);
+          } else if (Object.prototype.hasOwnProperty.call(state.faults, name) && name !== 'hideTaskIds') {
+            state.faults[name] = value;
+          }
+        } else if (body.action === 'clearFaults') {
+          state.faults.dropNextGenerateResponse = false;
+          state.faults.cutNextOutput = false;
+          state.faults.failNextOutput = false;
+          state.faults.hideTaskIds.clear();
+          state.statusOverrides.clear();
+          state.failNextGenerate = false;
+        } else if (body.action === 'setStatus') {
+          state.statusOverrides.set(String(body.taskId ?? ''), String(body.status ?? 'queued'));
+        }
+        json(200, {
+          ok: true,
+          faults: {
+            dropNextGenerateResponse: state.faults.dropNextGenerateResponse,
+            cutNextOutput: state.faults.cutNextOutput,
+            failNextOutput: state.faults.failNextOutput,
+            hidden: [...state.faults.hideTaskIds],
+          },
+        });
+        return;
+      }
       if (method === 'GET' && url === '/__fake/state') {
         json(200, {
           uploadCalls: state.uploadCalls,
@@ -212,8 +292,15 @@ export async function createFakeStudio(opts = {}) {
           outputCalls: state.outputCalls,
           lastPreview: state.lastPreview,
           lastGenerate: state.lastGenerate,
+          faults: {
+            dropNextGenerateResponse: state.faults.dropNextGenerateResponse,
+            cutNextOutput: state.faults.cutNextOutput,
+            failNextOutput: state.faults.failNextOutput,
+            hidden: [...state.faults.hideTaskIds],
+          },
           tasks: [...state.tasks.values()].map((t) => ({ id: t.id, seed: t.seed, params: t.params, status: taskView(t).status })),
-          requests: state.requests.slice(-30),
+          queue: queueSnapshot(),
+          requests: state.requests.slice(-40),
         });
         return;
       }
@@ -294,6 +381,12 @@ export async function createFakeStudio(opts = {}) {
         const seed = 424200 + state.taskSeq;
         const task = { id, seed, prompt: String(params.prompt), params, createdAtMs: Date.now() };
         state.tasks.set(id, task);
+        if (state.faults.dropNextGenerateResponse) {
+          // the task WAS created, but the response is lost — this is the 提交待核对 scenario
+          state.faults.dropNextGenerateResponse = false;
+          req.socket.destroy();
+          return;
+        }
         const view = taskView(task);
         json(200, { ok: true, queued: 1, tasks: [view], queue: { active: null, pending: [view] } });
         return;
@@ -302,7 +395,7 @@ export async function createFakeStudio(opts = {}) {
         state.historyCalls++;
         const id = decodeURIComponent(url.slice('/api/history/'.length));
         const task = state.tasks.get(id);
-        if (!task) {
+        if (!task || state.faults.hideTaskIds.has(id)) {
           json(404, { detail: '找不到指定任务记录' });
           return;
         }
@@ -315,6 +408,19 @@ export async function createFakeStudio(opts = {}) {
         const id = name.replace(/\.mp4$/i, '');
         if (!state.tasks.has(id) || !clipBytes) {
           json(404, { detail: '找不到输出文件' });
+          return;
+        }
+        if (state.faults.failNextOutput) {
+          state.faults.failNextOutput = false;
+          json(500, { detail: '模拟输出读取失败' });
+          return;
+        }
+        if (state.faults.cutNextOutput) {
+          // copy interrupted midway: headers promise the full length, then the socket dies
+          state.faults.cutNextOutput = false;
+          res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': clipBytes.length, 'accept-ranges': 'bytes' });
+          res.write(clipBytes.subarray(0, Math.min(1800, clipBytes.length)));
+          res.destroy();
           return;
         }
         res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': clipBytes.length, 'accept-ranges': 'bytes' });

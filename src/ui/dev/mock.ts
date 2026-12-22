@@ -6,8 +6,8 @@ import { createSampleProject } from '../../core/sample';
 import { composeShotPrompt } from '../../core/prompts';
 import { applyProposalChanges, formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
-import { isActiveRenderStage, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT } from '../../core/render';
-import type { RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView } from '../../core/render';
+import { diffRenderInputs, isActiveRenderStage, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT } from '../../core/render';
+import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView } from '../../core/render';
 import {
   buildShotPreflight,
   describeEffectiveModel,
@@ -718,6 +718,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     };
     return {
       id: job.id,
+      submissionId: job.id,
       shotId: job.shotId,
       sceneId: job.sceneId,
       episodeId: job.episodeId,
@@ -728,6 +729,14 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       takeId: job.takeId,
       input: renderInputView(job.input),
       error: job.error,
+      problem: job.stage === 'unknown' ? 'submission_unknown' : null,
+      problemNote: job.stage === 'unknown' ? job.error : null,
+      inputStale: false,
+      inputDiff: [],
+      orphan: false,
+      needsReview: false,
+      reviewNote: null,
+      archiveAttempts: 0,
       createdAt: job.createdAt,
       submittedAt: job.submittedAt,
       updatedAt: job.updatedAt,
@@ -752,7 +761,50 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     modelLabel: take.modelLabel,
     input: renderInputView(take.input),
     file: take.file,
+    inputStale: false,
+    inputDiff: [],
+    orphan: false,
+    needsReview: false,
+    reviewNote: null,
   });
+
+  /** Round 12 mock: current-shot diff + orphan flag (mirrors server annotations). */
+  const mockCurrentDiff = (shotId: string, input: RenderJobView['input']): RenderDiffCurrent | null => {
+    const shot = project.shots[shotId];
+    if (!shot) return null;
+    let prompt = shot.prompt.trim();
+    if (!prompt) {
+      const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
+      prompt = composeShotPrompt(project, shot, custom.promptTemplates[hasImageRef ? 'i2v' : 't2v'], custom.blockTypes);
+    }
+    const ffId = (shot.firstFrame ?? '').trim();
+    const asset = ffId ? project.assets[ffId] : undefined;
+    return {
+      prompt,
+      promptNeg: shot.negative ?? '',
+      duration: shot.duration,
+      aspect: project.settings.aspect,
+      audioMode: mockPrefs.audioMode,
+      mp: mockPrefs.videoMp,
+      size: input.size,
+      model: input.model ? { checkpoint: input.model.checkpoint, lora: input.model.lora, label: input.model.label } : null,
+      firstFrame: asset && asset.kind === 'image' ? { assetId: asset.id, name: asset.name || asset.label || asset.id } : null,
+    };
+  };
+  const mockAnnotatedJobs = (): RenderJobView[] =>
+    mockRenderJobs.map((j) => {
+      const view = mockRenderJobView(j);
+      const orphan = !project.shots[j.shotId];
+      const diff = orphan ? [] : diffRenderInputs(j.input, mockCurrentDiff(j.shotId, view.input));
+      return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
+    });
+  const mockAnnotatedTakes = (): RenderTakeView[] =>
+    mockRenderTakes.map((t) => {
+      const view = mockTakeView(t);
+      const orphan = !project.shots[t.shotId];
+      const diff = orphan ? [] : diffRenderInputs(t.input, mockCurrentDiff(t.shotId, view.input));
+      return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
+    });
 
   const resetMockRender = (): void => {
     mockRenderJobs.length = 0;
@@ -1434,8 +1486,32 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       }
       case 'render.jobs': {
         advanceMockRenderJobs(Date.now());
-        return ok({ jobs: mockRenderJobs.map((j) => mockRenderJobView(j)), takes: mockRenderTakes.map(mockTakeView) });
+        return ok({ jobs: mockAnnotatedJobs(), takes: mockAnnotatedTakes() });
       }
+      case 'render.queue': {
+        // round 12 mock: read-only Studio queue (no real Studio in ?mock=1)
+        return ok({
+          queue: {
+            reachable: true,
+            message: null,
+            activeId: null,
+            pendingCount: 0,
+            tasks: mockRenderJobs
+              .filter((j) => j.taskId)
+              .map((j) => ({
+                id: j.taskId!,
+                status: j.stage === 'queued' ? 'queued' : j.stage === 'generating' ? 'running' : 'done',
+                kind: 'video',
+                title: `fake ${j.taskId}`,
+                promptExcerpt: j.input.prompt.slice(0, 64),
+                createdAt: j.createdAt,
+              })),
+          },
+        });
+      }
+      case 'render.link':
+      case 'render.retryArchive':
+        return bad('params', '模拟模式没有可关联或可重试的任务');
       case 'env.probe':
         await delay(160);
         return ok({ report: mockEnvNow() });

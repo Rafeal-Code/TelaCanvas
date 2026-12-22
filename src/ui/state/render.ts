@@ -4,7 +4,7 @@
 import { effect, signal } from '@preact/signals';
 import { errorMessage, toast } from '../chrome/Toast';
 import { call } from '../lib/transport';
-import type { RenderJobView, RenderJobsResult, RenderPrepareView, RenderTakeView } from '../../core/render';
+import type { RenderJobView, RenderJobsResult, RenderPrepareView, RenderQueueView, RenderTakeView } from '../../core/render';
 import { S } from './state';
 import { draft } from './proposalSync';
 import { localPrefs, preflight } from './preflight';
@@ -22,6 +22,15 @@ export const renderSubmitting = signal(false);
 export const renderRefreshNonce = signal(0);
 /** live clock while a job is active: elapsed seconds tick without fake percentages */
 export const renderClock = signal(Date.now());
+/** round 12: read-only Studio queue snapshot (for 提交待核对 → 人工关联) */
+export const renderQueueView = signal<RenderQueueView | null>(null);
+export const renderQueueLoading = signal(false);
+export const renderQueueError = signal<string | null>(null);
+export const renderQueueJobId = signal<string | null>(null);
+/** round 12: job id whose archive retry is running */
+export const renderRetryingArchive = signal<string | null>(null);
+/** round 12: job id currently being linked to a Studio task */
+export const renderLinkingJob = signal<string | null>(null);
 
 function applyJobs(jobs: RenderJobView[], takes: RenderTakeView[]): void {
   renderJobs.value = jobs;
@@ -161,6 +170,71 @@ export function jobsForShot(shotId: string): RenderJobView[] {
   return renderJobs.value.filter((j) => j.shotId === shotId);
 }
 
+/** Round 12: candidates whose original shot was deleted — kept for claiming, never auto-assigned. */
+export function orphanTakes(): RenderTakeView[] {
+  return renderTakes.value.filter((t) => t.orphan);
+}
+
+/** Read-only Studio queue snapshot (never cancels/changes anything in Studio). */
+export async function loadRenderQueue(jobId?: string): Promise<RenderQueueView | null> {
+  renderQueueLoading.value = true;
+  renderQueueError.value = null;
+  renderQueueJobId.value = jobId ?? null;
+  try {
+    const res = await call<{ queue: RenderQueueView }>('render.queue', jobId ? { jobId } : {});
+    renderQueueView.value = res.queue;
+    return res.queue;
+  } catch (e) {
+    renderQueueError.value = errorMessage(e);
+    return null;
+  } finally {
+    renderQueueLoading.value = false;
+  }
+}
+
+export function clearRenderQueue(): void {
+  renderQueueView.value = null;
+  renderQueueError.value = null;
+  renderQueueJobId.value = null;
+}
+
+/** Round 12: manually bind a 提交待核对 job to the task id the user picked from Studio's queue. */
+export async function linkRenderJob(jobId: string, taskId: string): Promise<boolean> {
+  if (!taskId.trim() || renderLinkingJob.value) return false;
+  renderLinkingJob.value = jobId;
+  try {
+    const res = await call<RenderJobsResult>('render.link', { jobId, taskId: taskId.trim() });
+    applyJobs(res.jobs ?? [], res.takes ?? []);
+    clearRenderQueue();
+    toast('已关联到 Studio 任务，接下来按这个任务编号继续查进度');
+    return true;
+  } catch (e) {
+    toast(errorMessage(e), 'err');
+    return false;
+  } finally {
+    renderLinkingJob.value = null;
+  }
+}
+
+/** Round 12: retry only saving the already-generated video (never re-renders). */
+export async function retryRenderArchive(jobId: string): Promise<boolean> {
+  if (renderRetryingArchive.value) return false;
+  renderRetryingArchive.value = jobId;
+  try {
+    const res = await call<RenderJobsResult>('render.retryArchive', { jobId });
+    applyJobs(res.jobs ?? [], res.takes ?? []);
+    const job = (res.jobs ?? []).find((j) => j.id === jobId);
+    if (job?.stage === 'ready') toast('已重新保存到候选（没有重新生成视频）');
+    else if (job?.stage === 'archive_failed') toast('还是没能保存到工程目录，请检查磁盘空间后再试；视频仍在 Studio', 'err');
+    return job?.stage === 'ready';
+  } catch (e) {
+    toast(errorMessage(e), 'err');
+    return false;
+  } finally {
+    renderRetryingArchive.value = null;
+  }
+}
+
 let syncStarted = false;
 
 /** Called once from store.start: prepares the review when a ready shot is selected, polls active jobs. */
@@ -215,7 +289,25 @@ export function startRenderSync(): void {
     renderJobs.value = [];
     renderTakes.value = [];
     renderPreview.value = null;
+    renderQueueView.value = null;
     if (path && project) void refreshRenderJobs();
+  });
+
+  // keep current-shot annotations fresh (orphans after deleting a shot, 「按旧输入生成」 after edits)
+  let revTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastRevKey = '';
+  effect(() => {
+    const path = S.projectPath.value;
+    const rev = S.project.value?.revision ?? 0;
+    if (!path) return;
+    const key = `${path}|${rev}`;
+    if (key === lastRevKey) return;
+    lastRevKey = key;
+    if (revTimer) clearTimeout(revTimer);
+    revTimer = setTimeout(() => {
+      revTimer = null;
+      void refreshRenderJobs();
+    }, 220);
   });
 
   setInterval(() => {

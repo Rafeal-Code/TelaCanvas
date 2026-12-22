@@ -1,7 +1,9 @@
-// Round 11 先用假 Studio 跑通一镜: the per-shot 出片 section inside 制作面板.
+// Round 11/12: the per-shot 出片 section inside 制作面板.
 // Before submitting it shows the exact frozen input (actual first frame, final prompt, duration,
 // aspect, audio, model, version count). One click submits once; stages + elapsed are shown in
 // place (no invented percentages) and finished clips land below as 待选用 candidates.
+// Round 12 adds the fault states: 提交待核对 (unknown, with read-only Studio queue + manual link),
+// 归档失败 (retry archive only, never re-render), 「按旧输入生成」 diffs and 需复核 markers.
 import { useRef, useState } from 'preact/hooks';
 import type { Asset } from '../../core/types';
 import { AUDIO_MODE_LABELS, formatSizeDims } from '../../core/shotPreflight';
@@ -11,21 +13,31 @@ import {
   formatRenderElapsed,
   renderElapsedMs,
 } from '../../core/render';
-import type { RenderJobView, RenderTakeView } from '../../core/render';
+import type { RenderInputDiff, RenderJobView, RenderTakeView } from '../../core/render';
 import { Btn, Spinner } from '../chrome/fields';
 import { Icon } from '../chrome/icons';
 import { errorMessage, toast } from '../chrome/Toast';
-import { S } from '../state/store';
+import { S, whenSaved } from '../state/store';
 import { selectedShot } from '../state/shotSelection';
 import { openEnvView, probeEnv } from '../state/env';
 import { preflight, refreshPreflight } from '../state/preflight';
 import {
+  clearRenderQueue,
   jobsForShot,
+  linkRenderJob,
+  loadRenderQueue,
   renderClock,
+  renderLinkingJob,
   renderPreview,
   renderPreviewError,
   renderPreviewLoading,
+  renderQueueJobId,
+  renderQueueLoading,
+  renderQueueView,
+  renderQueueError,
+  renderRetryingArchive,
   renderSubmitting,
+  retryRenderArchive,
   submitRender,
   takesForShot,
   refreshRenderPreview,
@@ -47,6 +59,30 @@ function takeAsset(take: RenderTakeView): Asset {
     ...(take.height != null ? { height: take.height } : {}),
     ...(take.duration != null ? { duration: take.duration } : {}),
   };
+}
+
+function InputDiff({ diff, takeId }: { diff: RenderInputDiff[]; takeId?: string }) {
+  if (!diff.length) return null;
+  return (
+    <div class="render-diff" data-take-input-diff={takeId}>
+      <div class="small render-diff-head">
+        <b>按旧输入生成：</b>这一版保留提交时的内容；镜头后来改动过，下面是对比。
+      </div>
+      {diff.map((d) => (
+        <div key={d.field} class="render-diff-row" data-diff-field={d.field}>
+          <span class="render-diff-field">{d.label}</span>
+          <div class="render-diff-values">
+            <div class="render-diff-before" data-diff-before>
+              <span class="muted">当时</span> {d.before}
+            </div>
+            <div class="render-diff-after" data-diff-after>
+              <span class="muted">现在</span> {d.after}
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 function StageSteps({ job }: { job: RenderJobView }) {
@@ -75,10 +111,96 @@ function StageSteps({ job }: { job: RenderJobView }) {
   );
 }
 
+function QueueLinker({ job }: { job: RenderJobView }) {
+  const mine = renderQueueJobId.value === job.id;
+  const queue = mine ? renderQueueView.value : null;
+  const loading = mine && renderQueueLoading.value;
+  const queueErr = mine ? renderQueueError.value : null;
+  const linking = renderLinkingJob.value === job.id;
+  const [manualId, setManualId] = useState('');
+  const link = (taskId: string) => {
+    if (!taskId.trim() || linking) return;
+    void linkRenderJob(job.id, taskId);
+  };
+  return (
+    <div class="render-unknown-actions">
+      <div class="row wrap render-unknown-buttons">
+        <Btn sm kind="outline" icon="refresh" data-render-queue-open onClick={() => void loadRenderQueue(job.id)} disabled={loading}>
+          {loading ? '正在读 Studio 队列…' : '查看 Studio 队列（只读）'}
+        </Btn>
+        {queue && (
+          <Btn sm kind="ghost" data-render-queue-close onClick={() => clearRenderQueue()}>
+            收起队列
+          </Btn>
+        )}
+      </div>
+      {queueErr && <div class="callout danger small">{queueErr}</div>}
+      {queue && (
+        <div class="render-queue" data-render-queue-list>
+          {!queue.reachable ? (
+            <div class="callout warn small">{queue.message ?? '暂时读不到 Studio 队列'}</div>
+          ) : (
+            <>
+              <div class="small muted render-queue-summary">
+                Studio 队列：活动 {queue.activeId ? 1 : 0} 个，等待 {queue.pendingCount} 个。插件不会改队列、不会重发；请找到对应的任务再点「关联这个任务」。
+              </div>
+              {queue.tasks.length === 0 ? (
+                <div class="callout warn small" data-render-queue-empty>
+                  Studio 队列现在是空的。任务可能已经进入历史记录（去 Studio 历史里对照编号/文案），或者当时根本没被受理；无论如何插件都不会自动重发。
+                </div>
+              ) : (
+                <ul class="render-queue-tasks">
+                  {queue.tasks.map((t) => (
+                    <li key={t.id} class="render-queue-task" data-queue-task={t.id}>
+                      <div class="render-queue-task-main">
+                        <span class="render-queue-id num">{t.id}</span>
+                        <span class="badge neutral">{t.status}</span>
+                        <span class="small muted">{t.kind}</span>
+                      </div>
+                      {t.promptExcerpt && <div class="small render-queue-prompt">{t.promptExcerpt}</div>}
+                      <Btn
+                        sm
+                        kind="outline"
+                        data-render-queue-link={t.id}
+                        disabled={linking}
+                        onClick={() => link(t.id)}
+                      >
+                        {linking ? '正在关联…' : '关联这个任务'}
+                      </Btn>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+          <div class="render-queue-manual">
+            <input
+              class="input"
+              data-render-link-input
+              placeholder="也可以手动输入 Studio 任务编号…"
+              value={manualId}
+              onInput={(e) => setManualId((e.currentTarget as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') link(manualId);
+              }}
+            />
+            <Btn sm kind="primary" data-render-link-submit disabled={linking || !manualId.trim()} onClick={() => link(manualId)}>
+              人工关联
+            </Btn>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function JobCard({ job }: { job: RenderJobView }) {
   // reading the clock signal re-renders active cards once a second (elapsed only)
   const now = renderClock.value;
   const elapsed = renderElapsedMs(job, now);
+  const retrying = renderRetryingArchive.value === job.id;
+  const lookupNote = job.problem === 'task_not_found' || job.problem === 'studio_unreachable' ? job.problemNote : null;
+  const badgeClass = job.stage === 'ready' ? 'ok' : job.stage === 'failed' || job.stage === 'unknown' || job.stage === 'archive_failed' ? 'bad' : 'neutral';
   return (
     <div
       class={`render-job is-${job.stage}`}
@@ -86,32 +208,94 @@ function JobCard({ job }: { job: RenderJobView }) {
       data-render-job-shot={job.shotId}
       data-render-stage={job.stage}
       data-render-active={job.active ? '1' : '0'}
+      data-render-problem={job.problem ?? ''}
       aria-live="polite"
     >
       <div class="render-job-head">
         <span class="render-job-title">
-          {job.active ? <Spinner size={12} /> : <Icon name={job.stage === 'failed' ? 'alert' : 'check'} size={13} />}
+          {job.active ? <Spinner size={12} /> : <Icon name={job.stage === 'failed' || job.stage === 'unknown' || job.stage === 'archive_failed' ? 'alert' : 'check'} size={13} />}
           <span>镜头 {job.displayNo} · 出片任务</span>
-          <span class={`badge ${job.stage === 'failed' ? 'bad' : job.stage === 'ready' ? 'ok' : 'neutral'}`} data-render-stage-label>
+          <span class={`badge ${badgeClass}`} data-render-stage-label>
             {RENDER_STAGE_LABEL[job.stage]}
           </span>
+          {job.needsReview && (
+            <span class="badge warn" data-job-review-badge>
+              需复核
+            </span>
+          )}
+          {job.inputStale && job.stage === 'ready' && (
+            <span class="badge warn" data-job-stale-badge>
+              按旧输入生成
+            </span>
+          )}
         </span>
         <span class="small muted num" data-render-elapsed>
           已用 {formatRenderElapsed(elapsed)}
         </span>
       </div>
-      <StageSteps job={job} />
+
+      {(job.stage === 'checking' || job.stage === 'queued' || job.stage === 'generating' || job.stage === 'saving' || job.stage === 'ready') && <StageSteps job={job} />}
+
+      {job.stage === 'unknown' && (
+        <>
+          <div class="callout warn render-job-error" role="alert" data-render-unknown data-render-error>
+            {job.error ?? '发送结果未知：请求已经发出，但没拿到任务编号；不会自动重发。'}
+          </div>
+          <p class="small muted render-job-note">
+            这一步只允许核对：可以看 Studio 队列，找到对应任务后人工关联任务编号；插件不会在后台重发，也不会去停别人的任务。
+          </p>
+          <QueueLinker job={job} />
+        </>
+      )}
+
+      {job.stage === 'archive_failed' && (
+        <>
+          <div class="callout danger render-job-error" role="alert" data-render-error data-render-archive-failed>
+            {job.error ?? '视频已生成，但归档失败'}
+          </div>
+          <p class="small muted render-job-note">
+            视频已经在 Studio 里生成好了，只是保存进工程目录没成功（比如复制中断或磁盘空间不足）。这里只重试保存，不会重新生成视频。
+            {job.archiveAttempts > 0 ? `（已尝试保存 ${job.archiveAttempts} 次）` : ''}
+          </p>
+          <div class="row wrap render-unknown-buttons">
+            <Btn sm kind="primary" icon="refresh" data-render-retry-archive disabled={retrying} onClick={() => void retryRenderArchive(job.id)}>
+              {retrying ? '正在重新保存…' : '只重试归档（不重新生成）'}
+            </Btn>
+          </div>
+        </>
+      )}
+
       {job.stage === 'failed' && (
         <div class="callout danger render-job-error" role="alert" data-render-error>
-          {job.error ?? '任务失败'}
+          {job.error ?? '生成失败'}
         </div>
       )}
+
+      {lookupNote && job.active && (
+        <div class="callout warn small render-lookup-note" data-render-lookup-note>
+          {lookupNote}
+        </div>
+      )}
+
       {job.stage === 'ready' && (
-        <p class="small muted render-job-note" data-render-ready-note>
-          已归档到候选（不会自动替换已选版本）；可以在下面查看或播放。
+        <>
+          <p class="small muted render-job-note" data-render-ready-note>
+            已归档到候选（不会自动替换已选版本）；可以在下面查看或播放。
+          </p>
+          {job.needsReview && job.reviewNote && (
+            <div class="callout warn small" data-job-review-note>
+              {job.reviewNote}
+            </div>
+          )}
+          {job.inputStale && <InputDiff diff={job.inputDiff} />}
+        </>
+      )}
+
+      {job.active && (
+        <p class="small muted render-job-note">
+          只显示阶段和耗时，不报虚假百分比。切到别的镜继续写不会打断它。取消任务请到 Tela Studio 的任务队列里操作——插件不会代你取消，避免队列切换瞬间停错任务。
         </p>
       )}
-      {job.active && <p class="small muted render-job-note">只显示阶段和耗时，不报虚假百分比。切到别的镜继续写不会打断它。</p>}
     </div>
   );
 }
@@ -121,12 +305,22 @@ function TakeCard({ take, index }: { take: RenderTakeView; index: number }) {
   const when = take.archivedAt ? new Date(take.archivedAt) : null;
   const timeText = when && !Number.isNaN(when.getTime()) ? `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` : '';
   return (
-    <div class="render-take" data-take-card={take.id} data-take-shot={take.shotId}>
+    <div class="render-take" data-take-card={take.id} data-take-shot={take.shotId} data-take-stale={take.inputStale ? '1' : '0'}>
       <div class="render-take-head">
         <span class="render-take-title">候选 {index + 1}</span>
         <span class="badge ok" data-take-badge>
           待选用
         </span>
+        {take.inputStale && (
+          <span class="badge warn" data-take-stale-badge>
+            按旧输入生成
+          </span>
+        )}
+        {take.needsReview && (
+          <span class="badge warn" data-take-review-badge>
+            需复核
+          </span>
+        )}
         <span class="small muted render-take-time num">{timeText}</span>
       </div>
       <VideoPlayer asset={asset} mediaKind="take" />
@@ -137,6 +331,12 @@ function TakeCard({ take, index }: { take: RenderTakeView; index: number }) {
           {take.modelLabel}
         </span>
       </div>
+      {take.needsReview && take.reviewNote && (
+        <div class="callout warn small" data-take-review-note>
+          {take.reviewNote}
+        </div>
+      )}
+      {take.inputStale && <InputDiff diff={take.inputDiff} takeId={take.id} />}
     </div>
   );
 }
@@ -153,11 +353,20 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
   const jobs = jobsForShot(shotId);
   const activeJobs = jobs.filter((j) => j.active);
   const activeJob = activeJobs[0] ?? null;
+  const unknownJobs = jobs.filter((j) => j.stage === 'unknown');
+  const unknownJob = unknownJobs[0] ?? null;
+  const unresolvedJobs = jobs.filter((j) => j.stage === 'unknown' || j.stage === 'archive_failed');
   const latestTerminal = jobs
-    .filter((j) => !j.active)
+    .filter((j) => !j.active && j.stage !== 'unknown' && j.stage !== 'archive_failed')
     .slice()
     .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  const shownJobs = activeJob ? activeJobs : latestTerminal ? [latestTerminal] : [];
+  const shownJobs = activeJob
+    ? [...activeJobs, ...unresolvedJobs.filter((j) => !activeJobs.some((a) => a.id === j.id))]
+    : unresolvedJobs.length
+      ? unresolvedJobs
+      : latestTerminal
+        ? [latestTerminal]
+        : [];
   const takes = takesForShot(shotId).slice().sort((a, b) => a.archivedAt.localeCompare(b.archivedAt));
   const frameAsset = preview?.input.firstFrame ? project?.assets[preview.input.firstFrame.assetId] : undefined;
   const { url: frameUrl } = useThumb(frameAsset && frameAsset.kind === 'image' ? frameAsset : undefined);
@@ -166,10 +375,12 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
   const previewForShot = preview && preview.shotId === shotId;
 
   const onGenerate = async () => {
-    if (clickRef.current || submitting || activeJob || !sel || !project) return;
+    if (clickRef.current || submitting || activeJob || unknownJob || !sel || !project) return;
     clickRef.current = true;
     setBusy(true);
     try {
+      // round 12: finish saving the last keystrokes first, then re-check the frozen input
+      await whenSaved();
       const report = await probeEnv();
       if (!report || !report.ready) {
         openEnvView({ fromShotNo: shotNo });
@@ -197,9 +408,8 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         scrollToPreflight();
         return;
       }
-      // the review must exist before anything is submitted: it shows the exact frozen input
-      let readyPreview = renderPreview.value;
-      if (!readyPreview || readyPreview.shotId !== shotId) readyPreview = await refreshRenderPreview(shotId);
+      // the review must exist before anything is submitted: always re-freeze after the wait above
+      const readyPreview = await refreshRenderPreview(shotId);
       if (!readyPreview || readyPreview.shotId !== shotId) {
         toast('本次送出的内容还没核对完，请稍候再点生成', 'err');
         return;
@@ -215,8 +425,8 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
   };
 
   if (!shot || !project) return null;
-  const buttonLabel = busy ? '正在提交…' : activeJob ? '正在出片…' : '生成视频';
-  const disabled = busy || submitting || !!activeJob;
+  const buttonLabel = busy ? '正在提交…' : activeJob ? '正在出片…' : unknownJob ? '待核对提交' : '生成视频';
+  const disabled = busy || submitting || !!activeJob || !!unknownJob;
 
   return (
     <div class="render-panel" data-render-panel={shotId}>
@@ -340,10 +550,12 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         >
           {buttonLabel}
         </Btn>
-        <span class="small muted">
+        <span class="small muted" data-render-generate-hint>
           {activeJob
             ? '这一镜的 1 个任务在跑；可以切到别的镜继续写，不会打断它。'
-            : '点「生成视频」只提交一次；提交前请先核对上面的本次将送出。'}
+            : unknownJob
+              ? '有一条提交待核对：请先看 Studio 队列并人工关联，避免重复下单；插件不会自动重发。'
+              : '点「生成视频」只提交一次；会先等当前修改保存完、再核对本次将送出。'}
         </span>
       </div>
 

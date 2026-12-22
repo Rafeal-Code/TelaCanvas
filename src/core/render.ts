@@ -1,11 +1,22 @@
-// Round 11 先用假 Studio 跑通一镜: pure types + labels shared by the server render adapter, the
-// browser mock and the panel. A submission freezes its exact input, advances through explicit
-// stages (never fake percentages), and lands as a candidate take that never auto-selects itself.
+// Round 11/12: pure types + labels shared by the server render adapter, the browser mock and the
+// panel. A submission freezes its exact input, advances through explicit stages (never fake
+// percentages), and lands as a candidate take that never auto-selects itself. Round 12 adds the
+// fault distinctions: 发送结果未知 (unknown), 生成失败 (failed) and 视频已生成但归档失败
+// (archive_failed), plus input diffs and orphan/review markers.
+import { AUDIO_MODE_LABELS } from './shotPreflight';
 import type { AudioMode } from './shotPreflight';
 
-export type RenderStage = 'checking' | 'queued' | 'generating' | 'saving' | 'ready' | 'failed';
+export type RenderStage =
+  | 'checking'
+  | 'queued'
+  | 'generating'
+  | 'saving'
+  | 'ready'
+  | 'failed'
+  | 'unknown'
+  | 'archive_failed';
 
-/** The five user-visible stages in order; `failed` is a terminal error state, not a step. */
+/** The five user-visible stages in order; the others are explicit problem states, not steps. */
 export const RENDER_STAGES: RenderStage[] = ['checking', 'queued', 'generating', 'saving', 'ready'];
 
 export const RENDER_STAGE_LABEL: Record<RenderStage, string> = {
@@ -14,13 +25,20 @@ export const RENDER_STAGE_LABEL: Record<RenderStage, string> = {
   generating: '生成',
   saving: '正在保存',
   ready: '待选用',
-  failed: '失败',
+  failed: '生成失败',
+  unknown: '提交待核对',
+  archive_failed: '归档失败',
 };
 
 export const RENDER_VERSION_COUNT = 1;
 
 export function isActiveRenderStage(stage: RenderStage): boolean {
   return stage === 'checking' || stage === 'queued' || stage === 'generating' || stage === 'saving';
+}
+
+/** A problem state that needs the user's eyes (never counted as a running task). */
+export function isProblemRenderStage(stage: RenderStage): boolean {
+  return stage === 'failed' || stage === 'unknown' || stage === 'archive_failed';
 }
 
 export type RenderPromptSource = 'manual' | 'template';
@@ -99,6 +117,80 @@ export function renderInputView(input: RenderInputView | RenderInputStored): Ren
   };
 }
 
+// ---------------------------------------------------------------------------
+// Round 12: input diff (what changed between the frozen snapshot and the shot now)
+// ---------------------------------------------------------------------------
+
+export interface RenderDiffCurrent {
+  prompt: string;
+  promptNeg: string;
+  duration: number;
+  aspect: string;
+  audioMode: AudioMode;
+  mp: string;
+  size: string | null;
+  model: { checkpoint: string; lora: string; label: string } | null;
+  firstFrame: { assetId: string; name: string; sha256?: string } | null;
+}
+
+export interface RenderInputDiff {
+  field: 'prompt' | 'promptNeg' | 'firstFrame' | 'duration' | 'aspect' | 'audioMode' | 'mp' | 'size' | 'model';
+  label: string;
+  before: string;
+  after: string;
+}
+
+/** Compare the frozen snapshot with the shot as it is now; empty means identical. */
+export function diffRenderInputs(
+  snapshot: RenderInputView | RenderInputStored,
+  current: RenderDiffCurrent | null | undefined,
+): RenderInputDiff[] {
+  if (!current) return [];
+  const out: RenderInputDiff[] = [];
+  const add = (field: RenderInputDiff['field'], label: string, before: string, after: string) => {
+    if (before !== after) out.push({ field, label, before, after });
+  };
+  add('prompt', '最终文案', snapshot.prompt, current.prompt);
+  add('promptNeg', '负向文案', snapshot.promptNeg || '（无）', current.promptNeg || '（无）');
+
+  const a = snapshot.firstFrame;
+  const b = current.firstFrame;
+  if (!a && b) out.push({ field: 'firstFrame', label: '首帧', before: '（当时没有首帧）', after: b.name });
+  else if (a && !b) out.push({ field: 'firstFrame', label: '首帧', before: a.name, after: '（现在没有首帧）' });
+  else if (a && b) {
+    const curSha = b.sha256;
+    const snapSha = 'sha256' in a ? a.sha256 : '';
+    const same = (curSha ?? '') && snapSha ? curSha === snapSha : b.assetId === a.assetId;
+    if (!same) {
+      const sameName = a.name === b.name;
+      out.push({
+        field: 'firstFrame',
+        label: '首帧',
+        before: sameName ? `${a.name}（原图）` : a.name,
+        after: sameName ? `${b.name}（内容已换）` : b.name,
+      });
+    }
+  }
+
+  add('duration', '时长', `${snapshot.duration} 秒`, `${current.duration} 秒`);
+  add('aspect', '画幅', snapshot.aspect, current.aspect);
+  add('audioMode', '声音', AUDIO_MODE_LABELS[snapshot.audioMode] ?? snapshot.audioMode, AUDIO_MODE_LABELS[current.audioMode] ?? current.audioMode);
+  add('mp', '分辨率档位', `${snapshot.mp} MP`, `${current.mp} MP`);
+  add('size', '分辨率', snapshot.size ?? '—', current.size ?? '—');
+  const modelBefore = snapshot.model?.label ?? 'Studio 默认模型';
+  const modelAfter = current.model?.label ?? 'Studio 默认模型';
+  const modelSame =
+    modelBefore === modelAfter &&
+    (snapshot.model?.checkpoint ?? '') === (current.model?.checkpoint ?? '') &&
+    (snapshot.model?.lora ?? '') === (current.model?.lora ?? '');
+  if (!modelSame) out.push({ field: 'model', label: '模型', before: modelBefore, after: modelAfter });
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// Views
+// ---------------------------------------------------------------------------
+
 export interface RenderPrepareView {
   prepareId: string;
   shotId: string;
@@ -110,8 +202,11 @@ export interface RenderPrepareView {
   input: RenderInputView;
 }
 
+export type RenderProblem = 'submission_unknown' | 'task_not_found' | 'studio_unreachable' | null;
+
 export interface RenderJobView {
   id: string;
+  submissionId: string;
   shotId: string;
   sceneId: string;
   episodeId: string;
@@ -122,6 +217,14 @@ export interface RenderJobView {
   takeId: string | null;
   input: RenderInputView;
   error: string | null;
+  problem: RenderProblem;
+  problemNote: string | null;
+  inputStale: boolean;
+  inputDiff: RenderInputDiff[];
+  orphan: boolean;
+  needsReview: boolean;
+  reviewNote: string | null;
+  archiveAttempts: number;
   createdAt: string;
   submittedAt: string | null;
   updatedAt: string;
@@ -146,11 +249,34 @@ export interface RenderTakeView {
   input: RenderInputView;
   /** project-relative media path (takes/<id>.mp4) */
   file: string;
+  inputStale: boolean;
+  inputDiff: RenderInputDiff[];
+  orphan: boolean;
+  needsReview: boolean;
+  reviewNote: string | null;
 }
 
 export interface RenderJobsResult {
   jobs: RenderJobView[];
   takes: RenderTakeView[];
+}
+
+/** Read-only Studio queue summary used by 提交待核对 (never exposes local paths/secrets). */
+export interface RenderQueueTaskView {
+  id: string;
+  status: string;
+  kind: string;
+  title: string;
+  promptExcerpt: string;
+  createdAt: string | null;
+}
+
+export interface RenderQueueView {
+  reachable: boolean;
+  message: string | null;
+  activeId: string | null;
+  pendingCount: number;
+  tasks: RenderQueueTaskView[];
 }
 
 /** Stage + elapsed only: no invented progress percentage. */
