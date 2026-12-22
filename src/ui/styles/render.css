@@ -1,0 +1,308 @@
+/* ---------- Round 11 出片：本次将送出 / 任务阶段 / 候选版本 ---------- */
+
+.render-panel {
+  display: grid;
+  gap: 10px;
+  margin-top: 10px;
+}
+
+.render-review-hint,
+.render-review-loading {
+  margin: 0;
+}
+
+.render-review-loading {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.render-review {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+}
+
+.render-review-head,
+.render-takes-head,
+.render-job-head,
+.render-take-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.render-frame {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  min-width: 0;
+}
+
+.render-frame-thumb {
+  width: 104px;
+  height: 66px;
+  flex: none;
+  border-radius: 8px;
+  overflow: hidden;
+  background: var(--input);
+  border: 1px solid var(--line);
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+}
+
+.render-frame-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.render-frame-info {
+  min-width: 0;
+  display: grid;
+  gap: 1px;
+}
+
+.render-frame-name {
+  font-size: var(--text-aux);
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.render-facts {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 10px;
+  padding: 8px;
+  border-radius: 8px;
+  background: var(--input);
+}
+
+.render-fact {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  min-width: 0;
+  font-size: var(--text-aux);
+  line-height: 1.45;
+}
+
+.render-fact > span {
+  color: var(--muted);
+  flex: none;
+}
+
+.render-fact > b {
+  font-weight: 600;
+  text-align: right;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.render-fact-wide {
+  grid-column: 1 / -1;
+}
+
+.render-prompt-label {
+  margin-bottom: 4px;
+}
+
+.render-prompt {
+  margin: 0;
+  padding: 8px 10px;
+  max-height: 128px;
+  overflow: auto;
+  border-radius: 8px;
+  background: var(--input);
+  border: 1px solid var(--line);
+  font-size: var(--text-aux);
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.render-review-note,
+.render-job-note,
+.render-takes-note {
+  margin: 0;
+}
+
+.render-generate-row {
+  margin-top: 0;
+}
+
+.render-jobs,
+.render-takes {
+  display: grid;
+  gap: 8px;
+}
+
+.render-job {
+  display: grid;
+  gap: 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+}
+
+.render-job.is-failed {
+  border-color: color-mix(in srgb, var(--danger) 35%, var(--line));
+}
+
+.render-job-head {
+  flex-wrap: wrap;
+}
+
+.render-job-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: var(--text-aux);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.render-steps {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.render-step {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 4px 2px;
+  border-radius: 6px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
+  background: var(--input);
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+}
+
+.render-step-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.45;
+  flex: none;
+}
+
+.render-step.is-done {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 9%, transparent);
+}
+
+.render-step.is-done .render-step-dot {
+  opacity: 1;
+}
+
+.render-step.is-current {
+  color: var(--key);
+  background: var(--accent-soft);
+  font-weight: 600;
+}
+
+.render-step.is-current .render-step-dot {
+  opacity: 1;
+  background: var(--key);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--key) 25%, transparent);
+}
+
+.render-step.is-ready {
+  color: var(--success);
+  background: color-mix(in srgb, var(--success) 12%, transparent);
+  font-weight: 600;
+}
+
+.render-step.is-ready .render-step-dot {
+  opacity: 1;
+}
+
+.render-step.is-todo {
+  opacity: 0.7;
+}
+
+.render-job-error {
+  margin: 0;
+}
+
+.render-takes-head {
+  flex-wrap: wrap;
+}
+
+.render-take {
+  display: grid;
+  gap: 6px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+}
+
+.render-take-head {
+  justify-content: flex-start;
+}
+
+.render-take-title {
+  font-size: var(--text-aux);
+  font-weight: 600;
+}
+
+.render-take-time {
+  margin-left: auto;
+}
+
+.render-take .video-player {
+  width: 100%;
+  height: auto;
+  border-radius: 8px;
+}
+
+.render-take-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.render-take-meta .ellipsis {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.tb-render {
+  color: var(--key);
+}
+
+.tb-render-label {
+  white-space: nowrap;
+}
+
+@media (max-width: 480px) {
+  .render-facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .render-step {
+    font-size: 10px;
+  }
+}

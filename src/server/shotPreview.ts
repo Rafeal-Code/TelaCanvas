@@ -27,6 +27,8 @@ export interface StudioPreviewInput {
   aspect: string;
   mp: string;
   audioMode: AudioMode;
+  /** first-frame path returned by /api/upload; defaults to the placeholder used by read-only preflight */
+  firstFrame?: string;
 }
 
 export type StudioPreviewResult = { ok: true; preview: StudioShotPreview } | { ok: false; error: string };
@@ -128,7 +130,7 @@ export async function requestStudioShotPreview(baseUrl: string, input: StudioPre
         task: 'video',
         params: {
           video_submode: 'fl2va',
-          first_frame: '<first_frame>',
+          first_frame: input.firstFrame || '<first_frame>',
           prompt: input.prompt,
           prompt_neg: input.promptNeg,
           seconds: input.seconds,

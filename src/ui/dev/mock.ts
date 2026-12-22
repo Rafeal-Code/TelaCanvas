@@ -3,10 +3,14 @@
 import { createProject, defaultCustom } from '../../core/defaults';
 import { applyOps } from '../../core/ops';
 import { createSampleProject } from '../../core/sample';
+import { composeShotPrompt } from '../../core/prompts';
 import { applyProposalChanges, formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
+import { isActiveRenderStage, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT } from '../../core/render';
+import type { RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView } from '../../core/render';
 import {
   buildShotPreflight,
+  describeEffectiveModel,
   mergeLocalPrefs,
   normalizeLocalPrefs,
   PREFLIGHT_MODEL_PURPOSE,
@@ -559,6 +563,337 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     syncProposalMirror();
   };
 
+  // -------------------------------------------------------------------------
+  // Round 11: simulated fake-Studio render flow for ?mock=1
+  // -------------------------------------------------------------------------
+  interface MockRenderJob {
+    id: string;
+    projectId: string;
+    episodeId: string;
+    sceneId: string;
+    shotId: string;
+    displayNo: string;
+    prepareId: string;
+    stage: RenderStage;
+    taskId: string | null;
+    takeId: string | null;
+    input: RenderInputStored;
+    error: string | null;
+    createdAtMs: number;
+    createdAt: string;
+    submittedAt: string | null;
+    finishedAt: string | null;
+    archivedAt: string | null;
+    updatedAt: string;
+    seed: number | null;
+  }
+  interface MockRenderTake {
+    id: string;
+    jobId: string;
+    taskId: string | null;
+    shotId: string;
+    file: string;
+    bytes: number;
+    width: number;
+    height: number;
+    duration: number;
+    seed: number | null;
+    modelLabel: string;
+    input: RenderInputStored;
+    createdAt: string;
+    archivedAt: string;
+  }
+  interface MockRenderPrepare {
+    id: string;
+    shotId: string;
+    viewId: string;
+    digest: string;
+    input: RenderInputStored;
+    createdAtMs: number;
+    expiresAtMs: number;
+    consumedBy?: string;
+  }
+  // generous windows so every stage is visible to a human and to browser tests polling at 500 ms
+  const MOCK_RENDER_STAGE_MS = { queued: 1500, generating: 3000, saving: 5200, ready: 7200 };
+  const mockRenderJobs: MockRenderJob[] = [];
+  const mockRenderTakes: MockRenderTake[] = [];
+  const mockPrepares = new Map<string, MockRenderPrepare>();
+  let mockPrepareSeq = 0;
+  let mockJobSeq = 0;
+  const renderMirror = {
+    prepareCalls: 0,
+    submitCalls: 0,
+    submitRpcCalls: 0,
+    archiveCalls: 0,
+    duplicateDoneCalls: 0,
+    lastPrepareId: null as string | null,
+    lastJobId: null as string | null,
+    speed: 1,
+    history: [] as { jobId: string; stage: string }[],
+    stagesFor(jobId?: string): string[] {
+      const id = jobId ?? renderMirror.lastJobId;
+      return renderMirror.history.filter((h) => h.jobId === id).map((h) => h.stage);
+    },
+    duplicateDone(jobId?: string): number {
+      const job = mockRenderJobs.find((j) => (jobId ? j.id === jobId : j.stage === 'ready'));
+      if (!job) return mockRenderTakes.length;
+      renderMirror.duplicateDoneCalls++;
+      return archiveMockTake(job, Date.now());
+    },
+  };
+  (globalThis as unknown as { __storydeskMockRender?: typeof renderMirror }).__storydeskMockRender = renderMirror;
+
+  const recordMockStage = (job: MockRenderJob, stage: RenderStage): void => {
+    renderMirror.history.push({ jobId: job.id, stage });
+  };
+
+  function archiveMockTake(job: MockRenderJob, nowMs: number): number {
+    if (mockRenderTakes.some((t) => t.jobId === job.id)) return mockRenderTakes.length;
+    const takeId = `tk_${job.id.replace(/^job_/, '')}`;
+    const archivedAt = new Date(nowMs).toISOString();
+    const take: MockRenderTake = {
+      id: takeId,
+      jobId: job.id,
+      taskId: job.taskId,
+      shotId: job.shotId,
+      file: `takes/${takeId}.mp4`,
+      bytes: MOCK_VIDEO_BYTES,
+      width: 160,
+      height: 90,
+      duration: 1.5,
+      seed: job.seed,
+      modelLabel: job.input.model?.label ?? '首帧视频 FL2VA',
+      input: job.input,
+      createdAt: job.createdAt,
+      archivedAt,
+    };
+    mockRenderTakes.push(take);
+    renderMirror.archiveCalls++;
+    job.takeId = takeId;
+    job.stage = 'ready';
+    job.error = null;
+    job.archivedAt = archivedAt;
+    job.finishedAt = job.finishedAt || archivedAt;
+    job.updatedAt = archivedAt;
+    recordMockStage(job, 'ready');
+    return mockRenderTakes.length;
+  }
+
+  function advanceMockRenderJobs(nowMs: number): void {
+    const k = renderMirror.speed > 0 ? renderMirror.speed : 1;
+    const at = (v: number) => v / k;
+    for (const job of mockRenderJobs) {
+      if (!isActiveRenderStage(job.stage)) continue;
+      const t = nowMs - job.createdAtMs;
+      if (t >= at(MOCK_RENDER_STAGE_MS.queued) && job.stage === 'checking') {
+        job.stage = 'queued';
+        job.updatedAt = new Date(job.createdAtMs + at(MOCK_RENDER_STAGE_MS.queued)).toISOString();
+        recordMockStage(job, 'queued');
+      }
+      if (t >= at(MOCK_RENDER_STAGE_MS.generating) && job.stage === 'queued') {
+        job.stage = 'generating';
+        job.updatedAt = new Date(job.createdAtMs + at(MOCK_RENDER_STAGE_MS.generating)).toISOString();
+        recordMockStage(job, 'generating');
+      }
+      if (t >= at(MOCK_RENDER_STAGE_MS.saving) && job.stage === 'generating') {
+        job.stage = 'saving';
+        job.finishedAt = new Date(job.createdAtMs + at(MOCK_RENDER_STAGE_MS.saving)).toISOString();
+        job.updatedAt = job.finishedAt;
+        recordMockStage(job, 'saving');
+      }
+      if (t >= at(MOCK_RENDER_STAGE_MS.ready) && job.stage === 'saving') {
+        archiveMockTake(job, job.createdAtMs + at(MOCK_RENDER_STAGE_MS.ready));
+      }
+    }
+  }
+
+  const mockRenderJobView = (job: MockRenderJob, now = Date.now()): RenderJobView => {
+    const active = isActiveRenderStage(job.stage);
+    const base = {
+      createdAt: job.createdAt,
+      finishedAt: job.finishedAt,
+      archivedAt: job.archivedAt,
+      updatedAt: job.updatedAt,
+      active,
+    };
+    return {
+      id: job.id,
+      shotId: job.shotId,
+      sceneId: job.sceneId,
+      episodeId: job.episodeId,
+      displayNo: job.displayNo,
+      stage: job.stage,
+      active,
+      taskId: job.taskId,
+      takeId: job.takeId,
+      input: renderInputView(job.input),
+      error: job.error,
+      createdAt: job.createdAt,
+      submittedAt: job.submittedAt,
+      updatedAt: job.updatedAt,
+      finishedAt: job.finishedAt,
+      archivedAt: job.archivedAt,
+      elapsedMs: renderElapsedMs(base, now),
+    };
+  };
+
+  const mockTakeView = (take: MockRenderTake): RenderTakeView => ({
+    id: take.id,
+    shotId: take.shotId,
+    jobId: take.jobId,
+    taskId: take.taskId,
+    createdAt: take.createdAt,
+    archivedAt: take.archivedAt,
+    bytes: take.bytes,
+    width: take.width,
+    height: take.height,
+    duration: take.duration,
+    seed: take.seed,
+    modelLabel: take.modelLabel,
+    input: renderInputView(take.input),
+    file: take.file,
+  });
+
+  const resetMockRender = (): void => {
+    mockRenderJobs.length = 0;
+    mockRenderTakes.length = 0;
+    mockPrepares.clear();
+    renderMirror.prepareCalls = 0;
+    renderMirror.submitCalls = 0;
+    renderMirror.submitRpcCalls = 0;
+    renderMirror.archiveCalls = 0;
+    renderMirror.duplicateDoneCalls = 0;
+    renderMirror.lastPrepareId = null;
+    renderMirror.lastJobId = null;
+    renderMirror.history.length = 0;
+  };
+
+  const mockShotPreflight = (shotId: string, viewId: string, simulateVram: boolean) => {
+    const t = shotTarget(shotId);
+    if (!t) return { error: `找不到镜头 ${shotId}` } as const;
+    let shot = t.shot;
+    if (viewId) {
+      const key = `${viewId}::${shotId}`;
+      const d = drafts.get(key);
+      if (d) {
+        const stale = proposalStale(d);
+        if (stale) {
+          drafts.delete(key);
+          syncProposalMirror();
+        } else {
+          shot = applyProposalChanges(t.shot, d.changes);
+        }
+      }
+    }
+    const sceneNo = t.ep.scenes.indexOf(t.scene.id) + 1;
+    const shotNo = t.scene.shots.indexOf(shotId) + 1;
+    const displayNo = `${sceneNo}-${shotNo}`;
+    const env = mockEnvNow();
+    const snap = env.models;
+    const modelPlan =
+      env.state === 'connected' && snap
+        ? buildModelPlan({ snapshot: snap, purposes: [PREFLIGHT_MODEL_PURPOSE], precision: mockPrefs.precision, gpuIndex: mockPrefs.gpuIndex })
+        : null;
+    let preview: StudioShotPreview | null = null;
+    if (env.state === 'connected' && env.compatible && env.ready && snap) {
+      const device = snap.devices.find((d) => d.index === (mockPrefs.gpuIndex ?? snap.activeDevice)) ?? snap.devices[0] ?? null;
+      const common = { device, modelPlan, aspect: project.settings.aspect, seconds: shot.duration, audioMode: mockPrefs.audioMode };
+      preview = simulateShotPreview({ ...common, mp: mockPrefs.videoMp, simulateVram });
+      const v = preview.vram;
+      if (v && (v.level !== 'ok' || v.streamFloorTight || v.commitTight) && !v.commitTight) {
+        const sug = simulateSuggestedMp({ ...common, currentMp: mockPrefs.videoMp, simulateVram });
+        if (sug) {
+          preview.suggestedMp = sug.mp;
+          preview.suggestedSize = sug.size;
+        }
+      }
+    }
+    const preflight: ShotPreflight = buildShotPreflight({
+      project,
+      shot,
+      scene: t.scene,
+      displayNo,
+      prefs: { ...mockPrefs },
+      env,
+      envError: null,
+      modelPlan,
+      preview,
+      previewError: null,
+      assetFileExists: null,
+      simulated: true,
+    });
+    return { t, shot, scene: t.scene, ep: t.ep, displayNo, preflight };
+  };
+
+  const buildMockRenderInput = (
+    ctx: { t: NonNullable<ReturnType<typeof shotTarget>>; shot: typeof project.shots[string]; scene: typeof project.scenes[string]; ep: typeof project.episodes[number]; displayNo: string; preflight: ShotPreflight },
+  ): { input: RenderInputStored; digest: string } => {
+    const shot = ctx.shot;
+    const frameId = (shot.firstFrame ?? '').trim();
+    const asset = frameId ? project.assets[frameId] : undefined;
+    if (!asset || asset.kind !== 'image') throw new Error('这一镜还没有可用的图片首帧');
+    const manual = shot.prompt.trim();
+    const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
+    const promptMode: 't2v' | 'i2v' = hasImageRef ? 'i2v' : 't2v';
+    const prompt = manual || composeShotPrompt(project, shot, custom.promptTemplates[promptMode], custom.blockTypes);
+    if (!prompt.trim()) throw new Error('这一镜还没有最终提示词，请先补全文案');
+    const aspect = project.settings.aspect;
+    const mp = mockPrefs.videoMp;
+    const size = ctx.preflight.params.actualSize ?? ctx.preflight.params.size ?? null;
+    const frames = ctx.preflight.params.frames;
+    const checkpoint = ctx.preflight.params.actualCheckpoint ?? '';
+    const lora = ctx.preflight.params.actualLora ?? '';
+    const modelLabel =
+      checkpoint || lora
+        ? describeEffectiveModel({ checkpoint: checkpoint || 'Studio 默认', lora, size: size ?? '', frames, gpuDevice: null })
+        : null;
+    const model = { checkpoint, lora, label: modelLabel ?? (checkpoint || lora || 'Studio 默认模型'), size, frames };
+    const firstFrame = {
+      assetId: asset.id,
+      name: asset.name || asset.label || asset.id,
+      bytes: asset.bytes || DEMO_FRAME_SVG.length,
+      ...(asset.width != null ? { width: asset.width } : {}),
+      ...(asset.height != null ? { height: asset.height } : {}),
+      file: asset.file,
+      sha256: `mock-${asset.id}`,
+    };
+    const input: RenderInputStored = {
+      shotId: shot.id,
+      sceneId: ctx.scene.id,
+      episodeId: ctx.ep.id,
+      displayNo: ctx.displayNo,
+      projectId: project.id,
+      prompt,
+      promptNeg: shot.negative ?? '',
+      promptSource: manual ? 'manual' : 'template',
+      duration: shot.duration,
+      aspect,
+      audioMode: mockPrefs.audioMode,
+      mp,
+      size,
+      frames,
+      model,
+      firstFrame,
+      versionCount: RENDER_VERSION_COUNT,
+    };
+    const digest = JSON.stringify({
+      projectId: input.projectId,
+      shotId: input.shotId,
+      prompt: input.prompt,
+      promptNeg: input.promptNeg,
+      duration: input.duration,
+      aspect: input.aspect,
+      audioMode: input.audioMode,
+      mp: input.mp,
+      size: input.size,
+      frames: input.frames,
+      model: { checkpoint: model.checkpoint, lora: model.lora },
+      firstFrame: { assetId: firstFrame.assetId, sha256: firstFrame.sha256 },
+      versionCount: input.versionCount,
+    });
+    return { input, digest };
+  };
+
   const handle = async (method: string, p: Record<string, any> = {}): Promise<Envelope> => {
     switch (method) {
       case 'bootstrap':
@@ -775,6 +1110,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         mockPrepared.clear();
         mockGrants.clear();
         clearProposals();
+        resetMockRender();
         return ok({ project, path });
       case 'assets.upload.begin': {
         const uploadId = `u${uploads.size + 1}`;
@@ -805,22 +1141,27 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         return ok({ asset, dataBase64: (blobs.get(p.id) ?? '').split(',')[1] ?? '' });
       }
       case 'media.prepare': {
-        const asset = project.assets[String(p.assetId ?? '')];
-        if (!asset) return bad('not_found', `找不到素材 ${String(p.assetId ?? '')}`);
-        if (asset.kind !== 'video') return bad('params', '只有视频素材需要播放预览');
+        const takeId = String(p.takeId ?? '').trim();
+        const take = takeId ? mockRenderTakes.find((t) => t.id === takeId) : null;
+        if (takeId && !take) return bad('not_found', `找不到候选 ${takeId}`);
+        const asset = take ? null : project.assets[String(p.assetId ?? '')];
+        if (!take && !asset) return bad('not_found', `找不到素材 ${String(p.assetId ?? '')}`);
+        const targetId = take ? take.id : asset!.id;
+        const targetKind = take ? 'video' : asset!.kind;
+        if (targetKind !== 'video') return bad('params', '只有视频素材需要播放预览');
         const kinds = (Array.isArray(p.kinds) ? p.kinds.map(String) : ['poster']).filter((k) => k === 'poster' || k === 'proxy');
         const unique = [...new Set(kinds)];
         if (!unique.length) return bad('params', 'kinds 只能是 poster 或 proxy');
         const rebuild = p.rebuild === true;
         mediaMirror.prepareCalls++;
         if (rebuild) mediaMirror.rebuildCalls++;
-        mediaMirror.lastPrepare = { assetId: asset.id, kinds: unique, rebuild };
+        mediaMirror.lastPrepare = { assetId: targetId, kinds: unique, rebuild };
         if (mediaMirror.fail) {
           const failed = { ok: false, cached: false, code: 'ffmpeg_failed', error: '视频解码失败，没能生成预览（原片没有改动）' };
-          return ok({ preview: { assetId: asset.id, ...(unique.includes('poster') ? { poster: failed } : {}), ...(unique.includes('proxy') ? { proxy: failed } : {}) } });
+          return ok({ preview: { assetId: targetId, ...(take ? { takeId: targetId } : {}), ...(unique.includes('poster') ? { poster: failed } : {}), ...(unique.includes('proxy') ? { proxy: failed } : {}) } });
         }
-        const done = mockPrepared.get(asset.id) ?? new Set<string>();
-        const preview: Record<string, unknown> = { assetId: asset.id };
+        const done = mockPrepared.get(targetId) ?? new Set<string>();
+        const preview: Record<string, unknown> = { assetId: targetId, ...(take ? { takeId: targetId } : {}) };
         for (const kind of unique) {
           const cached = done.has(kind) && !rebuild;
           preview[kind] = kind === 'poster'
@@ -828,31 +1169,43 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
             : { ok: true, cached, bytes: MOCK_VIDEO_BYTES };
           done.add(kind);
         }
-        mockPrepared.set(asset.id, done);
+        mockPrepared.set(targetId, done);
         return ok({ preview });
       }
       case 'media.grant': {
-        const asset = project.assets[String(p.assetId ?? '')];
-        if (!asset) return bad('not_found', `找不到素材 ${String(p.assetId ?? '')}`);
+        const takeId = String(p.takeId ?? '').trim();
+        const take = takeId ? mockRenderTakes.find((t) => t.id === takeId) : null;
+        if (takeId && !take) return bad('not_found', `找不到候选 ${takeId}`);
+        const asset = take ? null : project.assets[String(p.assetId ?? '')];
+        if (!take && !asset) return bad('not_found', `找不到素材 ${String(p.assetId ?? '')}`);
+        const targetId = take ? take.id : asset!.id;
         const variant = String(p.variant ?? '');
         if (variant !== 'poster' && variant !== 'proxy' && variant !== 'original') return bad('params', 'variant 只能是 poster、proxy 或 original');
-        if (asset.kind !== 'video') return bad('params', '只有视频素材有媒体地址');
+        if (!take && asset!.kind !== 'video') return bad('params', '只有视频素材有媒体地址');
         if (mediaMirror.fail) return bad('preview_failed', '预览播放失败（原片已保存）');
-        const payload = variant === 'poster' ? `data:image/jpeg;base64,${MOCK_POSTER_BASE64}` : variant === 'proxy' ? `data:video/mp4;base64,${MOCK_VIDEO_BASE64}` : blobs.get(asset.id) ?? '';
+        const payload =
+          variant === 'poster'
+            ? `data:image/jpeg;base64,${MOCK_POSTER_BASE64}`
+            : variant === 'proxy'
+              ? `data:video/mp4;base64,${MOCK_VIDEO_BASE64}`
+              : take
+                ? `data:video/mp4;base64,${MOCK_VIDEO_BASE64}`
+                : blobs.get(targetId) ?? '';
         if (!payload) return bad('preview_missing', variant === 'original' ? '原片文件已不在工程目录里' : '预览还没生成，请先生成预览');
         const token = `mock-media-${++mockGrantSeq}`;
-        mockGrants.set(token, { assetId: asset.id, variant });
+        mockGrants.set(token, { assetId: targetId, variant });
         mediaMirror.grantCalls++;
-        mediaMirror.lastGrant = { assetId: asset.id, variant };
-        return ok({ url: payload, token, expiresAt: Date.now() + 600_000, variant, bytes: variant === 'poster' ? MOCK_POSTER_BYTES : MOCK_VIDEO_BYTES });
+        mediaMirror.lastGrant = { assetId: targetId, variant };
+        return ok({ url: payload, token, expiresAt: Date.now() + 600_000, variant, bytes: variant === 'poster' ? MOCK_POSTER_BYTES : MOCK_VIDEO_BYTES, ...(take ? { takeId: targetId } : {}) });
       }
       case 'media.readChunk': {
         const grant = mockGrants.get(String(p.token ?? ''));
         if (!grant) return bad('unauthorized', '媒体凭据无效或已过期，请重新打开播放器');
         if (grant.variant === 'original') return bad('forbidden', '原片不能整段传给面板，请改用媒体地址或打开原片');
         mediaMirror.chunkReads++;
-        const asset = project.assets[grant.assetId];
-        if (!asset) return bad('not_found', '找不到素材');
+        const take = mockRenderTakes.find((t) => t.id === grant.assetId);
+        const asset = take ? null : project.assets[grant.assetId];
+        if (!take && !asset) return bad('not_found', '找不到素材');
         const payload = grant.variant === 'poster' ? MOCK_POSTER_BASE64 : MOCK_VIDEO_BASE64;
         const raw = atob(payload);
         const start = Math.max(0, Number(p.offset) || 0);
@@ -983,63 +1336,105 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         const shotId = String(p.shotId ?? '').trim();
         prefsMirror.preflightCalls++;
         prefsMirror.lastPreflightShot = shotId || null;
-        const t = shotTarget(shotId);
-        if (!t) return bad('not_found', `找不到镜头 ${shotId}`);
-        let shot = t.shot;
-        const viewId = String(p.viewId ?? '').trim();
-        if (viewId) {
-          const key = `${viewId}::${shotId}`;
-          const d = drafts.get(key);
-          if (d) {
-            const stale = proposalStale(d);
-            if (stale) {
-              drafts.delete(key);
-              syncProposalMirror();
-            } else {
-              shot = applyProposalChanges(t.shot, d.changes);
-            }
-          }
-        }
-        const sceneNo = t.ep.scenes.indexOf(t.scene.id) + 1;
-        const shotNo = t.scene.shots.indexOf(shotId) + 1;
-        const displayNo = `${sceneNo}-${shotNo}`;
-        const env = mockEnvNow();
-        const snap = env.models;
-        const modelPlan =
-          env.state === 'connected' && snap
-            ? buildModelPlan({ snapshot: snap, purposes: [PREFLIGHT_MODEL_PURPOSE], precision: mockPrefs.precision, gpuIndex: mockPrefs.gpuIndex })
-            : null;
-        let preview: StudioShotPreview | null = null;
-        const simVram = p.simulateVram === true;
-        if (env.state === 'connected' && env.compatible && env.ready && snap) {
-          const device = snap.devices.find((d) => d.index === (mockPrefs.gpuIndex ?? snap.activeDevice)) ?? snap.devices[0] ?? null;
-          const common = { device, modelPlan, aspect: project.settings.aspect, seconds: shot.duration, audioMode: mockPrefs.audioMode };
-          preview = simulateShotPreview({ ...common, mp: mockPrefs.videoMp, simulateVram: simVram });
-          const v = preview.vram;
-          if (v && (v.level !== 'ok' || v.streamFloorTight || v.commitTight) && !v.commitTight) {
-            const sug = simulateSuggestedMp({ ...common, currentMp: mockPrefs.videoMp, simulateVram: simVram });
-            if (sug) {
-              preview.suggestedMp = sug.mp;
-              preview.suggestedSize = sug.size;
-            }
-          }
-        }
-        const preflight: ShotPreflight = buildShotPreflight({
-          project,
-          shot,
-          scene: t.scene,
-          displayNo,
-          prefs: { ...mockPrefs },
-          env,
-          envError: null,
-          modelPlan,
-          preview,
-          previewError: null,
-          assetFileExists: null,
-          simulated: true,
-        });
+        const ctx = mockShotPreflight(shotId, String(p.viewId ?? '').trim(), p.simulateVram === true);
+        if ('error' in ctx) return bad('not_found', String(ctx.error ?? '找不到镜头'));
         await delay(110);
-        return ok({ preflight });
+        return ok({ preflight: ctx.preflight });
+      }
+      case 'render.prepare': {
+        // round 11: freeze the exact input for review (mock fake Studio)
+        const shotId = String(p.shotId ?? '').trim();
+        const view = String(p.viewId ?? '').trim();
+        renderMirror.prepareCalls++;
+        await delay(80);
+        const ctx = mockShotPreflight(shotId, view, false);
+        if ('error' in ctx) return bad('not_found', String(ctx.error ?? '找不到镜头'));
+        if (!ctx.preflight.ready) return bad('not_ready', `这一镜还不能跑：${ctx.preflight.headline.replace(/^还不能跑：/, '')}`);
+        let built: { input: RenderInputStored; digest: string };
+        try {
+          built = buildMockRenderInput(ctx);
+        } catch (e) {
+          return bad('not_ready', (e as Error).message);
+        }
+        const now = Date.now();
+        const id = `prep_mock_${++mockPrepareSeq}_${Math.random().toString(36).slice(2, 6)}`;
+        mockPrepares.set(id, { id, shotId: ctx.shot.id, viewId: view, digest: built.digest, input: built.input, createdAtMs: now, expiresAtMs: now + 10 * 60 * 1000 });
+        renderMirror.lastPrepareId = id;
+        const prepare: RenderPrepareView = {
+          prepareId: id,
+          shotId: ctx.shot.id,
+          displayNo: ctx.displayNo,
+          projectId: project.id,
+          revision: project.revision,
+          expiresAt: new Date(now + 10 * 60 * 1000).toISOString(),
+          digest: built.digest,
+          input: renderInputView(built.input),
+        };
+        return ok({ prepare });
+      }
+      case 'render.submit': {
+        // round 11: single-use prepare; the same prepareId returns the same job (no duplicate task)
+        renderMirror.submitRpcCalls++;
+        const prepareId = String(p.prepareId ?? '').trim();
+        const rec = mockPrepares.get(prepareId);
+        if (!rec) return bad('stale', '这次核对已过期，请重新核对后再点生成');
+        if (Date.now() > rec.expiresAtMs) {
+          mockPrepares.delete(prepareId);
+          return bad('stale', '这次核对已过期，请重新核对后再点生成');
+        }
+        if (rec.consumedBy) {
+          advanceMockRenderJobs(Date.now());
+          const existing = mockRenderJobs.find((j) => j.id === rec.consumedBy);
+          if (existing) return ok({ job: mockRenderJobView(existing), takes: mockRenderTakes.map(mockTakeView) });
+          return bad('stale', '这次核对已过期，请重新核对后再点生成');
+        }
+        const ctx = mockShotPreflight(rec.shotId, rec.viewId, false);
+        if ('error' in ctx) return bad('stale', '这一镜已变化，请重新核对后再点生成');
+        let built: { input: RenderInputStored; digest: string };
+        try {
+          built = buildMockRenderInput(ctx);
+        } catch {
+          return bad('stale', '首帧或文案已变化，请重新核对后再点生成');
+        }
+        if (built.digest !== rec.digest) return bad('stale', '输入有变化，请重新核对后再点生成');
+        const now = Date.now();
+        const nowIso = new Date(now).toISOString();
+        const id = `job_mock_${++mockJobSeq}`;
+        const seed = 400000 + Math.floor(Math.random() * 99999);
+        const job: MockRenderJob = {
+          id,
+          projectId: project.id,
+          episodeId: rec.input.episodeId,
+          sceneId: rec.input.sceneId,
+          shotId: rec.shotId,
+          displayNo: rec.input.displayNo,
+          prepareId,
+          stage: 'checking',
+          taskId: `task_mock_${mockJobSeq}`,
+          takeId: null,
+          input: rec.input,
+          error: null,
+          createdAtMs: now,
+          createdAt: nowIso,
+          submittedAt: nowIso,
+          finishedAt: null,
+          archivedAt: null,
+          updatedAt: nowIso,
+          seed,
+        };
+        rec.consumedBy = id;
+        mockRenderJobs.push(job);
+        renderMirror.submitCalls++;
+        renderMirror.lastJobId = id;
+        renderMirror.history.push({ jobId: id, stage: 'checking' });
+        prefsMirror.generateCalls++;
+        await delay(120);
+        advanceMockRenderJobs(Date.now());
+        return ok({ job: mockRenderJobView(job), takes: mockRenderTakes.map(mockTakeView) });
+      }
+      case 'render.jobs': {
+        advanceMockRenderJobs(Date.now());
+        return ok({ jobs: mockRenderJobs.map((j) => mockRenderJobView(j)), takes: mockRenderTakes.map(mockTakeView) });
       }
       case 'env.probe':
         await delay(160);

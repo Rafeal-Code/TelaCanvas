@@ -1,0 +1,227 @@
+// Round 11 先用假 Studio 跑通一镜: panel state for per-shot submission review, the single submit
+// action, stage/elapsed polling and archived candidate takes. Polling only ever updates these
+// signals — it never changes the selected shot, the project or pops dialogs.
+import { effect, signal } from '@preact/signals';
+import { errorMessage, toast } from '../chrome/Toast';
+import { call } from '../lib/transport';
+import type { RenderJobView, RenderJobsResult, RenderPrepareView, RenderTakeView } from '../../core/render';
+import { S } from './state';
+import { draft } from './proposalSync';
+import { localPrefs, preflight } from './preflight';
+import { viewId } from './selectionSync';
+import { locateShot } from './shotSelection';
+
+export const renderJobs = signal<RenderJobView[]>([]);
+export const renderTakes = signal<RenderTakeView[]>([]);
+/** review of the exact input the next click will submit (only when preflight is ready) */
+export const renderPreview = signal<RenderPrepareView | null>(null);
+export const renderPreviewLoading = signal(false);
+export const renderPreviewError = signal<string | null>(null);
+export const renderSubmitting = signal(false);
+/** bumped after a submit so the review re-prepares (a prepare record is single-use) */
+export const renderRefreshNonce = signal(0);
+/** live clock while a job is active: elapsed seconds tick without fake percentages */
+export const renderClock = signal(Date.now());
+
+function applyJobs(jobs: RenderJobView[], takes: RenderTakeView[]): void {
+  renderJobs.value = jobs;
+  renderTakes.value = takes;
+  renderClock.value = Date.now();
+}
+
+let jobsSeq = 0;
+
+/** Ask the server for job stages + candidates. Never touches selection or opens a dialog. */
+export async function refreshRenderJobs(): Promise<RenderJobsResult | null> {
+  const path = S.projectPath.value;
+  if (!path) return null;
+  const my = ++jobsSeq;
+  try {
+    const res = await call<RenderJobsResult>('render.jobs', {});
+    if (my !== jobsSeq || S.projectPath.value !== path) return null;
+    applyJobs(res.jobs ?? [], res.takes ?? []);
+    return res;
+  } catch {
+    return null;
+  }
+}
+
+let prepSeq = 0;
+
+/** Refresh the pre-submit review (server freezes the input and re-checks with Studio read-only). */
+export async function refreshRenderPreview(shotIdArg?: string): Promise<RenderPrepareView | null> {
+  const shotId = shotIdArg ?? S.selectedShotId.value;
+  if (!shotId || !S.project.value) {
+    renderPreview.value = null;
+    renderPreviewLoading.value = false;
+    return null;
+  }
+  const path = S.projectPath.value;
+  const my = ++prepSeq;
+  renderPreviewLoading.value = true;
+  renderPreviewError.value = null;
+  try {
+    const res = await call<{ prepare: RenderPrepareView }>('render.prepare', { shotId, viewId: viewId() });
+    const current = S.projectPath.value === path && S.selectedShotId.value === shotId;
+    if (my === prepSeq && current) {
+      renderPreview.value = res.prepare;
+      renderPreviewLoading.value = false;
+    }
+    return current ? res.prepare : null;
+  } catch (e) {
+    const code = (e as { code?: string })?.code;
+    if (my === prepSeq) {
+      renderPreviewLoading.value = false;
+      const current = S.projectPath.value === path && S.selectedShotId.value === shotId;
+      if (current) {
+        renderPreview.value = null;
+        // not_ready is the normal "preflight still has fixes" case; the preflight card already explains it
+        renderPreviewError.value = code === 'not_ready' ? null : errorMessage(e);
+      }
+    }
+    return null;
+  }
+}
+
+let submitPromise: Promise<boolean> | null = null;
+
+/**
+ * Submit exactly once. Double clicks share the in-flight promise, and the server's single-use
+ * prepare record returns the same job if a second request still arrives.
+ */
+export function submitRender(shotId: string): Promise<boolean> {
+  if (submitPromise) return submitPromise;
+  submitPromise = (async () => {
+    renderSubmitting.value = true;
+    try {
+      let preview = renderPreview.value;
+      if (!preview || preview.shotId !== shotId) preview = await refreshRenderPreview(shotId);
+      if (!preview || preview.shotId !== shotId) {
+        toast('本次送出的内容还没核对完，请稍候再点生成', 'err');
+        return false;
+      }
+      try {
+        // while the server uploads the frame / asks Studio to queue the task, poll the job ledger so
+        // the in-place stage can already show 检查中 instead of only a disabled button
+        const submitCall = call<{ job: RenderJobView; takes: RenderTakeView[] }>('render.submit', { prepareId: preview.prepareId });
+        const kick = setTimeout(() => void refreshRenderJobs(), 60);
+        const poll = setInterval(() => void refreshRenderJobs(), 300);
+        let res: { job: RenderJobView; takes: RenderTakeView[] };
+        try {
+          res = await submitCall;
+        } finally {
+          clearTimeout(kick);
+          clearInterval(poll);
+        }
+        const nextJobs = renderJobs.value.filter((j) => j.id !== res.job.id);
+        nextJobs.push(res.job);
+        applyJobs(nextJobs, res.takes ?? renderTakes.value);
+        renderPreview.value = null;
+        renderPreviewLoading.value = false;
+        renderRefreshNonce.value++;
+        return true;
+      } catch (e) {
+        const code = (e as { code?: string })?.code;
+        if (code === 'stale') {
+          renderPreview.value = null;
+          renderRefreshNonce.value++;
+          toast('输入有变化，已刷新本次核对内容；请再核对后点一次生成');
+          return false;
+        }
+        toast(errorMessage(e), 'err');
+        return false;
+      }
+    } finally {
+      renderSubmitting.value = false;
+      submitPromise = null;
+    }
+  })();
+  return submitPromise;
+}
+
+/** Top bar chip click: go to the shot of the first active job (explicit user navigation only). */
+export function locateActiveRender(): { ok: boolean; count: number } {
+  const active = renderJobs.value.filter((j) => j.active);
+  if (!active.length) return { ok: false, count: 0 };
+  const project = S.project.value;
+  const target = active.find((j) => !!project?.shots[j.shotId]);
+  if (!target) {
+    toast('活动任务对应的镜头已经不在工程里');
+    return { ok: false, count: active.length };
+  }
+  locateShot(target.shotId);
+  return { ok: true, count: active.length };
+}
+
+export function takesForShot(shotId: string): RenderTakeView[] {
+  return renderTakes.value.filter((t) => t.shotId === shotId);
+}
+
+export function jobsForShot(shotId: string): RenderJobView[] {
+  return renderJobs.value.filter((j) => j.shotId === shotId);
+}
+
+let syncStarted = false;
+
+/** Called once from store.start: prepares the review when a ready shot is selected, polls active jobs. */
+export function startRenderSync(): void {
+  if (syncStarted) return;
+  syncStarted = true;
+
+  let prepTimer: ReturnType<typeof setTimeout> | null = null;
+  let lastKey = '';
+  effect(() => {
+    const project = S.project.value;
+    const path = S.projectPath.value;
+    const shotId = S.selectedShotId.value;
+    const view = S.view.value;
+    const rev = project?.revision ?? 0;
+    const draftId = draft.value?.id ?? '';
+    const prefs = localPrefs.value;
+    const pf = preflight.value;
+    const nonce = renderRefreshNonce.value;
+    const ready = !!pf && pf.shotId === shotId && pf.ready;
+    const key =
+      project && path && shotId && view === 'canvas' && ready
+        ? `${path}|${shotId}|${rev}|${draftId}|${prefs.videoMp}|${prefs.audioMode}|${prefs.precision}|${prefs.gpuIndex}|${nonce}`
+        : '';
+    if (key === lastKey) return;
+    lastKey = key;
+    if (prepTimer) {
+      clearTimeout(prepTimer);
+      prepTimer = null;
+    }
+    if (!key) {
+      renderPreview.value = null;
+      renderPreviewError.value = null;
+      renderPreviewLoading.value = false;
+      return;
+    }
+    if (renderPreview.value && renderPreview.value.shotId !== shotId) renderPreview.value = null;
+    renderPreviewLoading.value = true;
+    const sid = shotId ?? undefined;
+    prepTimer = setTimeout(() => {
+      prepTimer = null;
+      void refreshRenderPreview(sid);
+    }, 180);
+  });
+
+  let lastPath = '';
+  effect(() => {
+    const path = S.projectPath.value;
+    const project = S.project.value;
+    if ((path ?? '') === lastPath) return;
+    lastPath = path ?? '';
+    renderJobs.value = [];
+    renderTakes.value = [];
+    renderPreview.value = null;
+    if (path && project) void refreshRenderJobs();
+  });
+
+  setInterval(() => {
+    if (!S.projectPath.value || document.visibilityState === 'hidden') return;
+    if (!renderJobs.value.some((j) => j.active)) return;
+    renderClock.value = Date.now();
+    void refreshRenderJobs();
+  }, 500);
+}

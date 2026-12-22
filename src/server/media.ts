@@ -13,6 +13,8 @@ import { probeImageSize } from './assets';
 
 export type MediaVariant = 'poster' | 'proxy' | 'original';
 export type MediaPrepareKind = 'poster' | 'proxy';
+/** Round 11: media lookups accept a project asset or an archived candidate take (both project-local). */
+export type MediaTargetKind = 'asset' | 'take';
 
 export const MEDIA_GRANT_TTL_MS = 10 * 60 * 1000;
 export const MEDIA_CHUNK_MAX = 512 * 1024;
@@ -38,6 +40,7 @@ export interface MediaPrepareResult {
 export interface MediaGrant {
   token: string;
   assetId: string;
+  kind: MediaTargetKind;
   variant: MediaVariant;
   projectPath: string;
   expiresAt: number;
@@ -341,7 +344,7 @@ export class MediaGrants {
     }
   }
 
-  issue(assetId: string, variant: MediaVariant, projectPath: string): MediaGrant {
+  issue(assetId: string, variant: MediaVariant, projectPath: string, kind: MediaTargetKind = 'asset'): MediaGrant {
     this.prune();
     // keep the map bounded even under rapid grant churn
     if (this.grants.size > 512) {
@@ -349,7 +352,7 @@ export class MediaGrants {
       if (first) this.grants.delete(first);
     }
     const token = randomBytes(24).toString('base64url');
-    const grant: MediaGrant = { token, assetId, variant, projectPath, expiresAt: this.now() + this.ttl };
+    const grant: MediaGrant = { token, assetId, kind, variant, projectPath, expiresAt: this.now() + this.ttl };
     this.grants.set(token, grant);
     return grant;
   }

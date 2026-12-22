@@ -16,9 +16,8 @@ import { STATUS_CUE } from './ShotTable';
 import { S, adoptServerWrite, commit, episode, sceneNo, whenSaved } from '../state/store';
 import { locateShot, selectShot, selectedShot } from '../state/shotSelection';
 import { proposal, draft, pollProposalNow } from '../state/proposalSync';
-import { openEnvView, probeEnv } from '../state/env';
-import { refreshPreflight } from '../state/preflight';
-import { PreflightCard, scrollToPreflight } from './PreflightCard';
+import { PreflightCard } from './PreflightCard';
+import { RenderPanel } from './RenderPanel';
 import { viewId } from '../state/selectionSync';
 import { hostReserve } from '../state/canvasPrefs';
 import { fmtSeconds } from '../lib/format';
@@ -46,7 +45,6 @@ export function ShotPanel() {
   const accepted = draft.value;
   const [scope, setScope] = useState<'once' | 'write'>('once');
   const [busy, setBusy] = useState(false);
-  const [genBusy, setGenBusy] = useState(false);
 
   // a new proposal always starts on the safe default: 仅本次
   const pendingId = pending?.id ?? '';
@@ -151,45 +149,6 @@ export function ShotPanel() {
       await pollProposalNow();
     } catch (e) {
       toast(errorMessage(e), 'err');
-    }
-  };
-
-  // round 05: the first 生成 click checks the environment; not ready → the 环境与模型 page.
-  // Nothing here submits a task or starts a model — real generation arrives in later rounds.
-  const checkBeforeGenerate = async () => {
-    if (genBusy) return;
-    setGenBusy(true);
-    try {
-      const report = await probeEnv();
-      if (!report || !report.ready) {
-        openEnvView({ fromShotNo: sel.no });
-        return;
-      }
-      if (!shot.firstFrame) {
-        toast('环境已就绪；这一镜还没有首帧，请先选择首帧');
-        void refreshPreflight(shot.id);
-        scrollToPreflight();
-        return;
-      }
-      const pf = await refreshPreflight(shot.id);
-      if (!pf) {
-        toast('这一镜的预检没有完成，请在预检卡片里重新预检');
-        scrollToPreflight();
-        return;
-      }
-      if (!pf.ready) {
-        const kind = pf.nextStep.action?.kind;
-        if (kind === 'open-env' || kind === 'open-model-plan') {
-          openEnvView({ fromShotNo: sel.no });
-          return;
-        }
-        toast(`环境已就绪；这一镜还不能跑：${pf.headline.replace(/^还不能跑：/, '')}`);
-        scrollToPreflight();
-        return;
-      }
-      toast('环境已就绪；真正的出片流程会在后续步骤接入，现在不会启动任务');
-    } finally {
-      setGenBusy(false);
     }
   };
 
@@ -360,12 +319,7 @@ export function ShotPanel() {
         <section class="shot-panel-section shot-generate" data-shot-generate-section>
           <PreflightCard shotId={shot.id} />
           <div class="shot-panel-label shot-generate-label">出片</div>
-          <div class="shot-generate-row">
-            <Btn kind="primary" icon={genBusy ? undefined : 'video'} data-shot-generate disabled={genBusy} onClick={() => void checkBeforeGenerate()}>
-              {genBusy ? '检查预检…' : '生成视频'}
-            </Btn>
-            <span class="small muted">点「生成视频」会先跑上面的预检；现在不会启动任务或显卡，缺项会指向可点的修复。</span>
-          </div>
+          <RenderPanel shotId={shot.id} shotNo={sel.no} />
         </section>
 
         <section class="shot-panel-section">

@@ -23,6 +23,7 @@ export interface MediaPrepareItem {
 
 export interface MediaPrepareResult {
   assetId: string;
+  takeId?: string;
   poster?: MediaPrepareItem;
   proxy?: MediaPrepareItem;
 }
@@ -33,7 +34,11 @@ export interface MediaGrant {
   expiresAt: number;
   variant: string;
   bytes: number;
+  takeId?: string;
 }
+
+/** Round 11: video playback also covers archived candidate takes, not only project assets. */
+export type MediaTargetKind = 'asset' | 'take';
 
 export interface MediaErrorInfo {
   code: string;
@@ -149,13 +154,19 @@ export function mediaErrorFrom(e: unknown): MediaErrorInfo {
 // RPC helpers
 // ---------------------------------------------------------------------------
 
-async function prepare(assetId: string, kinds: ('poster' | 'proxy')[], rebuild = false): Promise<MediaPrepareResult> {
-  const res = await call<{ preview: MediaPrepareResult }>('media.prepare', { assetId, kinds, rebuild });
+async function prepare(targetId: string, kinds: ('poster' | 'proxy')[], rebuild = false, kind: MediaTargetKind = 'asset'): Promise<MediaPrepareResult> {
+  const ref = kind === 'take' ? { takeId: targetId } : { assetId: targetId };
+  const res = await call<{ preview: MediaPrepareResult }>('media.prepare', { ...ref, kinds, rebuild });
   return res.preview;
 }
 
-async function grant(assetId: string, variant: 'poster' | 'proxy' | 'original'): Promise<MediaGrant> {
-  return call<MediaGrant>('media.grant', { assetId, variant });
+async function grant(targetId: string, variant: 'poster' | 'proxy' | 'original', kind: MediaTargetKind = 'asset'): Promise<MediaGrant> {
+  const ref = kind === 'take' ? { takeId: targetId } : { assetId: targetId };
+  return call<MediaGrant>('media.grant', { ...ref, variant });
+}
+
+function targetCacheKey(kind: MediaTargetKind, assetId: string): string {
+  return `${kind}:${assetId}`;
 }
 
 function bytesFromBase64(b64: string): Uint8Array {
@@ -253,18 +264,18 @@ function dropPoster(assetId: string): void {
   if (at >= 0) posterOrder.splice(at, 1);
 }
 
-async function loadPoster(asset: Asset): Promise<PosterState> {
+async function loadPoster(asset: Asset, kind: MediaTargetKind = 'asset'): Promise<PosterState> {
   try {
-    const prepared = await prepare(asset.id, ['poster']);
+    const prepared = await prepare(asset.id, ['poster'], false, kind);
     if (!prepared.poster?.ok) {
       return { status: 'failed', error: describeMediaError(prepared.poster?.code, prepared.poster?.error) };
     }
-    const g = await grant(asset.id, 'poster');
+    const g = await grant(asset.id, 'poster', kind);
     const width = prepared.poster.width;
     const height = prepared.poster.height;
     if (await probeDirect(g.url)) return { status: 'ready', url: g.url, width, height };
     const blob = await fetchBlobChunks(g.token, 'image/jpeg');
-    const entry = posterCache.get(asset.id);
+    const entry = posterCache.get(targetCacheKey(kind, asset.id));
     if (entry) entry.blobUrl = blob.url;
     return { status: 'ready', url: blob.url, width, height };
   } catch (e) {
@@ -272,29 +283,30 @@ async function loadPoster(asset: Asset): Promise<PosterState> {
   }
 }
 
-export function useVideoPoster(asset: Asset | undefined): PosterState {
+export function useVideoPoster(asset: Asset | undefined, kind: MediaTargetKind = 'asset'): PosterState {
   const rev = mediaRevision.value;
   const [state, setState] = useState<PosterState>({ status: 'loading' });
   const id = asset?.id ?? '';
   const file = asset?.file ?? '';
+  const cacheKey = targetCacheKey(kind, id);
   useEffect(() => {
     if (!asset) return;
     let alive = true;
     setState({ status: 'loading' });
-    const key = `${asset.id}|${asset.file}|${rev}`;
-    let entry = posterCache.get(asset.id);
+    const key = `${cacheKey}|${asset.file}|${rev}`;
+    let entry = posterCache.get(cacheKey);
     if (!entry || entry.key !== key) {
-      dropPoster(asset.id);
-      entry = { key, promise: loadPoster(asset) };
-      posterCache.set(asset.id, entry);
-      touchPoster(asset.id);
+      dropPoster(cacheKey);
+      entry = { key, promise: loadPoster(asset, kind) };
+      posterCache.set(cacheKey, entry);
+      touchPoster(cacheKey);
     }
     entry.promise.then(
       (s) => {
         if (!alive) return;
         // attach the blob URL (if any) to the cache entry for later revocation
         if (s.status === 'ready' && s.url.startsWith('blob:')) {
-          const cached = posterCache.get(asset.id);
+          const cached = posterCache.get(cacheKey);
           if (cached) cached.blobUrl = s.url;
         }
         setState(s);
@@ -305,7 +317,7 @@ export function useVideoPoster(asset: Asset | undefined): PosterState {
       alive = false;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [id, file, rev]);
+  }, [cacheKey, id, file, rev, kind]);
   return state;
 }
 
@@ -319,19 +331,19 @@ export interface LoadVideoOptions {
   onProgress?: (loaded: number, total: number) => void;
 }
 
-export async function loadVideoSource(asset: Asset, opts: LoadVideoOptions = {}): Promise<LoadVideoResult> {
+export async function loadVideoSource(asset: Asset, opts: LoadVideoOptions = {}, kind: MediaTargetKind = 'asset'): Promise<LoadVideoResult> {
   try {
     if (!opts.forceProxy) {
-      const original = await grant(asset.id, 'original');
+      const original = await grant(asset.id, 'original', kind);
       if (await probeDirect(original.url)) {
         return { ok: true, source: { url: original.url, variant: 'original', release: () => undefined } };
       }
     }
-    const prepared = await prepare(asset.id, ['proxy']);
+    const prepared = await prepare(asset.id, ['proxy'], false, kind);
     if (!prepared.proxy?.ok) {
       return { ok: false, error: describeMediaError(prepared.proxy?.code, prepared.proxy?.error) };
     }
-    const g = await grant(asset.id, 'proxy');
+    const g = await grant(asset.id, 'proxy', kind);
     if (isDirectUrl(g.url)) {
       return { ok: true, source: { url: g.url, variant: 'proxy', release: () => undefined } };
     }
@@ -342,15 +354,15 @@ export async function loadVideoSource(asset: Asset, opts: LoadVideoOptions = {})
   }
 }
 
-export async function openOriginalMedia(asset: Asset): Promise<void> {
-  const original = await grant(asset.id, 'original');
+export async function openOriginalMedia(asset: Asset, kind: MediaTargetKind = 'asset'): Promise<void> {
+  const original = await grant(asset.id, 'original', kind);
   if (!S.transport) throw new Error('面板还没连上服务');
   await S.transport.openLink(original.url);
 }
 
-export async function rebuildMediaPreview(asset: Asset, kinds: ('poster' | 'proxy')[] = ['poster', 'proxy']): Promise<MediaPrepareResult> {
-  const preview = await prepare(asset.id, kinds, true);
-  dropPoster(asset.id);
+export async function rebuildMediaPreview(asset: Asset, kinds: ('poster' | 'proxy')[] = ['poster', 'proxy'], kind: MediaTargetKind = 'asset'): Promise<MediaPrepareResult> {
+  const preview = await prepare(asset.id, kinds, true, kind);
+  dropPoster(targetCacheKey(kind, asset.id));
   mediaRevision.value++;
   return preview;
 }

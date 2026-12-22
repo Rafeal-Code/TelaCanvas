@@ -3,7 +3,7 @@
 // (transports turn that into { ok:false, error:{ code, message, detail? } }).
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fountainOps, parseFountain, toFountain } from '../core/fountain';
 import { createSampleProject } from '../core/sample';
 import { runLint } from '../core/lint';
@@ -32,8 +32,9 @@ import type { ProposalChange, ProposalDraftView, ProposalField, ProposalValue, P
 import type { ProviderCfg } from './config';
 import { chatCompletion, testProvider } from './ai';
 import { readAssetBase64, storeFile, trashAssetFile, UploadManager } from './assets';
-import { clearAssetPreviews, MediaGrants, prepareAssetMedia, readMediaChunk, resolveMediaFile } from './media';
-import type { MediaFileInfo, MediaPrepareKind, MediaRun, MediaVariant } from './media';
+import { clearAssetPreviews, MediaGrants, prepareAssetMedia, readMediaChunk, resolveAssetSource, resolveMediaFile } from './media';
+import type { MediaFileInfo, MediaPrepareKind, MediaRun, MediaTargetKind, MediaVariant } from './media';
+import { mimeOfExt } from '../core/mime';
 import { applyConfigPatch, loadConfig, loadCustom, publicConfig, providerById, saveConfig, saveCustom } from './config';
 import type { Config, PublicConfig } from './config';
 import { ApiError, asciiSlug, displayPath, resolvePaths, VERSION } from './env';
@@ -42,10 +43,30 @@ import { buildSkillPrompt, parseSkillOutput, skillKnowledge, validateSkillOps } 
 import { looksLikeStudioInstall, normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv } from './studioEnv';
 import type { StudioEnvReport } from '../core/studioEnv';
 import { composeShotPrompt } from '../core/prompts';
-import { buildShotPreflight as composeShotPreflight, mergeLocalPrefs, PREFLIGHT_MODEL_PURPOSE, VIDEO_MP_TIERS } from '../core/shotPreflight';
+import { buildShotPreflight as composeShotPreflight, describeEffectiveModel, mergeLocalPrefs, PREFLIGHT_MODEL_PURPOSE, videoSizeFor, VIDEO_MP_TIERS } from '../core/shotPreflight';
 import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../core/shotPreflight';
+import { RENDER_VERSION_COUNT, renderInputView } from '../core/render';
+import type { RenderInputStored, RenderJobView, RenderPrepareView, RenderTakeView } from '../core/render';
 import { loadLocalPrefs, saveLocalPrefs } from './prefs';
-import { previewShotOnStudio } from './shotPreview';
+import { previewShotOnStudio, requestStudioShotPreview } from './shotPreview';
+import {
+  findRenderTake,
+  loadRenderJobs,
+  loadRenderTakes,
+  newRenderJobId,
+  newRenderPrepareId,
+  RENDER_PREPARE_TTL_MS,
+  reconcileRenderJobs,
+  renderJobView,
+  renderTakeView,
+  requestStudioGenerate,
+  resolveTakeSource,
+  safeStudioMessage,
+  takeAsAsset,
+  updateRenderLedger,
+  uploadFirstFrame,
+} from './render';
+import type { StoredRenderJob } from './render';
 import { executeStudioInstall, planStudioInstall } from './studioInstall';
 import type { StudioInstallSource } from '../core/studioInstall';
 import { buildDownloadChangeList, parseDownloadRequest } from '../core/modelDownload';
@@ -170,6 +191,22 @@ export interface ShotDraftRecord {
   changes: ProposalChange[];
   acceptedAt: string;
   expiresAt: number;
+}
+
+/** Round 11: one-time prepared submission bound to project + shot + frozen input + Studio origin. */
+interface RenderPrepareRecord {
+  id: string;
+  projectPath: string;
+  projectKey: string;
+  projectId: string;
+  viewId: string;
+  shotId: string;
+  digest: string;
+  input: RenderInputStored;
+  studioBaseUrl: string;
+  createdAt: number;
+  expiresAt: number;
+  consumedBy?: string;
 }
 
 /** One panel view's pick. Only in memory for the life of this server process. */
@@ -314,6 +351,8 @@ export class StoryDeskApp {
   private localPrefs: LocalPrefs;
   /** round 10: short-lived media grants for the controlled /media endpoint */
   private readonly mediaGrants: MediaGrants;
+  /** round 11: one-time prepared submissions (in memory; the job ledger itself is persisted per project) */
+  private readonly renderPrepares = new Map<string, RenderPrepareRecord>();
 
   constructor(paths?: Paths, deps: StoryDeskDeps = {}) {
     this.paths = paths ?? resolvePaths();
@@ -335,6 +374,7 @@ export class StoryDeskApp {
           this.proposals.clear();
           this.drafts.clear();
           this.mediaGrants.clear();
+          this.renderPrepares.clear();
         }
         this.configValue.lastProject = path ?? undefined;
         saveConfig(this.paths, this.configValue);
@@ -362,18 +402,27 @@ export class StoryDeskApp {
     return this.webUrlValue;
   }
 
-  /** Round 10: resolve a short-lived media grant for the web /media endpoint. */
-  resolveMediaToken(token: string): { file: MediaFileInfo; variant: MediaVariant; assetId: string } | { code: 'unauthorized' | 'not_found' | 'missing' } {
+  /** Round 10/11: resolve a short-lived media grant (asset or candidate take) for /media. */
+  resolveMediaToken(token: string): { file: MediaFileInfo; variant: MediaVariant; assetId: string; kind: MediaTargetKind } | { code: 'unauthorized' | 'not_found' | 'missing' } {
     const grant = this.mediaGrants.resolve(token);
     if (!grant) return { code: 'unauthorized' };
     if (!this.store.activePath || this.store.activePath !== grant.projectPath) return { code: 'not_found' };
     const project = this.store.activeProject;
-    const asset = project?.assets[grant.assetId];
     const dir = this.store.projectDir();
-    if (!project || !asset || !dir) return { code: 'not_found' };
+    if (!project || !dir) return { code: 'not_found' };
+    let asset;
+    if (grant.kind === 'take') {
+      const take = findRenderTake(dir, grant.assetId);
+      if (!take) return { code: 'not_found' };
+      if (!resolveTakeSource(dir, take)) return { code: 'missing' };
+      asset = takeAsAsset(take);
+    } else {
+      asset = project.assets[grant.assetId];
+    }
+    if (!asset) return { code: 'not_found' };
     const file = resolveMediaFile(dir, asset, grant.variant);
     if (!file) return { code: 'missing' };
-    return { file, variant: grant.variant, assetId: grant.assetId };
+    return { file, variant: grant.variant, assetId: grant.assetId, kind: grant.kind };
   }
 
   publicConfig(): PublicConfig {
@@ -464,7 +513,16 @@ export class StoryDeskApp {
    * file checks, a fresh env probe, the model plan for first-frame video and Studio's preview-cmd.
    * Never writes the project, never changes prefs, never submits generation or downloads.
    */
-  private async computeShotPreflight(p: Record<string, unknown>): Promise<ShotPreflight> {
+  /** Resolve the shot (applying the accepting view's 仅本次 draft) shared by preflight and submit. */
+  private resolveShotContext(p: Record<string, unknown>): {
+    project: Project;
+    activePath: string;
+    shot: Shot;
+    scene: Scene;
+    episode: Episode;
+    displayNo: string;
+    viewId: string;
+  } {
     const shotId = str(p.shotId).trim();
     if (!shotId) throw new ApiError('params', '缺少镜头（shotId）');
     this.store.refreshIfStale();
@@ -492,6 +550,11 @@ export class StoryDeskApp {
         else shot = applyProposalChanges(shot, draft.changes);
       }
     }
+    return { project, activePath, shot, scene, episode, displayNo, viewId };
+  }
+
+  private async computeShotPreflight(p: Record<string, unknown>): Promise<ShotPreflight> {
+    const { project, shot, scene, displayNo } = this.resolveShotContext(p);
     const studio = this.configValue.studio;
     let env: StudioEnvReport | null = null;
     let envError: string | null = null;
@@ -563,6 +626,373 @@ export class StoryDeskApp {
       previewError,
       assetFileExists,
     });
+  }
+
+  // -------------------------------------------------------------------------
+  // Round 11: 先用假 Studio 跑通一镜 — prepare → submit once → stages → candidate take
+  // -------------------------------------------------------------------------
+
+  private computeRenderBasics(ctx: {
+    project: Project;
+    activePath: string;
+    shot: Shot;
+    scene: Scene;
+    episode: Episode;
+    displayNo: string;
+  }): {
+    prompt: string;
+    promptNeg: string;
+    promptSource: 'manual' | 'template';
+    firstFrame: NonNullable<RenderInputStored['firstFrame']>;
+  } {
+    const { project, shot } = ctx;
+    const dir = this.requireProjectDir();
+    const frameId = (shot.firstFrame ?? '').trim();
+    const asset = frameId ? project.assets[frameId] : undefined;
+    if (!asset || asset.kind !== 'image') throw new ApiError('not_ready', '这一镜还没有可用的图片首帧');
+    const source = resolveAssetSource(dir, asset);
+    if (!source || !existsSync(source)) throw new ApiError('not_ready', '首帧图片文件已不在工程目录里');
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(source);
+    } catch {
+      throw new ApiError('not_ready', '读不到首帧图片文件');
+    }
+    if (!bytes.length) throw new ApiError('not_ready', '首帧图片文件是空的');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const manual = shot.prompt.trim();
+    const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
+    const promptMode: 't2v' | 'i2v' = hasImageRef ? 'i2v' : 't2v';
+    const prompt = manual || composeShotPrompt(project, shot, this.customValue.promptTemplates[promptMode], this.customValue.blockTypes);
+    if (!prompt.trim()) throw new ApiError('not_ready', '这一镜还没有最终提示词，请先补全文案');
+    return {
+      prompt,
+      promptNeg: shot.negative ?? '',
+      promptSource: manual ? 'manual' : 'template',
+      firstFrame: {
+        assetId: asset.id,
+        name: asset.name || asset.label || asset.id,
+        bytes: bytes.length,
+        ...(asset.width != null ? { width: asset.width } : {}),
+        ...(asset.height != null ? { height: asset.height } : {}),
+        file: asset.file,
+        sha256,
+      },
+    };
+  }
+
+  private buildRenderInput(
+    ctx: { project: Project; activePath: string; shot: Shot; scene: Scene; episode: Episode; displayNo: string },
+    preflight: ShotPreflight,
+  ): { input: RenderInputStored; digest: string } {
+    const basics = this.computeRenderBasics(ctx);
+    const aspect = ctx.project.settings.aspect;
+    const mp = this.localPrefs.videoMp;
+    const size = preflight.params.actualSize ?? preflight.params.size ?? videoSizeFor(aspect, mp);
+    const frames = preflight.params.frames;
+    const checkpoint = preflight.params.actualCheckpoint ?? '';
+    const lora = preflight.params.actualLora ?? '';
+    const modelLabel = checkpoint || lora
+      ? describeEffectiveModel({ checkpoint: checkpoint || 'Studio 默认', lora, size: size ?? '', frames, gpuDevice: null })
+      : null;
+    const label = modelLabel ?? (checkpoint || lora || 'Studio 默认模型');
+    const model = { checkpoint, lora, label, size, frames };
+    const input: RenderInputStored = {
+      shotId: ctx.shot.id,
+      sceneId: ctx.scene.id,
+      episodeId: ctx.episode.id,
+      displayNo: ctx.displayNo,
+      projectId: ctx.project.id,
+      prompt: basics.prompt,
+      promptNeg: basics.promptNeg,
+      promptSource: basics.promptSource,
+      duration: ctx.shot.duration,
+      aspect,
+      audioMode: this.localPrefs.audioMode,
+      mp,
+      size,
+      frames,
+      model,
+      firstFrame: basics.firstFrame,
+      versionCount: RENDER_VERSION_COUNT,
+    };
+    const digest = createHash('sha256')
+      .update(
+        JSON.stringify({
+          projectId: input.projectId,
+          shotId: input.shotId,
+          prompt: input.prompt,
+          promptNeg: input.promptNeg,
+          duration: input.duration,
+          aspect: input.aspect,
+          audioMode: input.audioMode,
+          mp: input.mp,
+          size: input.size,
+          frames: input.frames,
+          model: { checkpoint: model.checkpoint, lora: model.lora },
+          firstFrame: { assetId: basics.firstFrame.assetId, sha256: basics.firstFrame.sha256 },
+          versionCount: input.versionCount,
+        }),
+      )
+      .digest('hex');
+    return { input, digest };
+  }
+
+  private pruneRenderPrepares(now: number): void {
+    for (const [id, rec] of this.renderPrepares) {
+      if (rec.expiresAt <= now || (rec.consumedBy && now - rec.createdAt > RENDER_PREPARE_TTL_MS)) this.renderPrepares.delete(id);
+    }
+    while (this.renderPrepares.size > 120) {
+      const first = this.renderPrepares.keys().next().value;
+      if (!first) break;
+      this.renderPrepares.delete(first);
+    }
+  }
+
+  /** A prepared submission is only valid for the exact same input; anything changed → stale. */
+  private assertPreparedInputCurrent(rec: RenderPrepareRecord): void {
+    let ctx: ReturnType<StoryDeskApp['resolveShotContext']>;
+    try {
+      ctx = this.resolveShotContext({ shotId: rec.shotId, viewId: rec.viewId });
+    } catch {
+      throw new ApiError('stale', '这一镜已变化，请重新核对后再点生成');
+    }
+    if (ctx.project.id !== rec.projectId || ctx.activePath !== rec.projectPath) {
+      throw new ApiError('stale', '工程已切换，请重新核对后再点生成');
+    }
+    let basics: ReturnType<StoryDeskApp['computeRenderBasics']>;
+    try {
+      basics = this.computeRenderBasics(ctx);
+    } catch {
+      throw new ApiError('stale', '首帧或文案已变化，请重新核对后再点生成');
+    }
+    const inp = rec.input;
+    const ff = inp.firstFrame;
+    const changed =
+      basics.prompt !== inp.prompt ||
+      basics.promptNeg !== inp.promptNeg ||
+      ctx.shot.duration !== inp.duration ||
+      ctx.project.settings.aspect !== inp.aspect ||
+      this.localPrefs.audioMode !== inp.audioMode ||
+      this.localPrefs.videoMp !== inp.mp ||
+      !ff ||
+      basics.firstFrame.assetId !== ff.assetId ||
+      basics.firstFrame.sha256 !== ff.sha256 ||
+      inp.versionCount !== RENDER_VERSION_COUNT;
+    if (changed) throw new ApiError('stale', '输入有变化，请重新核对后再点生成');
+  }
+
+  private async prepareRender(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const ctx = this.resolveShotContext(p);
+    const preflight = await this.computeShotPreflight(p);
+    if (!preflight.ready) {
+      throw new ApiError('not_ready', `这一镜还不能跑：${preflight.headline.replace(/^还不能跑：/, '')}`);
+    }
+    const { input, digest } = this.buildRenderInput(ctx, preflight);
+    const now = Date.now();
+    this.pruneRenderPrepares(now);
+    const id = newRenderPrepareId();
+    const rec: RenderPrepareRecord = {
+      id,
+      projectPath: ctx.activePath,
+      projectKey: this.projectKey(ctx.activePath),
+      projectId: ctx.project.id,
+      viewId: ctx.viewId,
+      shotId: ctx.shot.id,
+      digest,
+      input,
+      studioBaseUrl: this.configValue.studio.baseUrl,
+      createdAt: now,
+      expiresAt: now + RENDER_PREPARE_TTL_MS,
+    };
+    this.renderPrepares.set(id, rec);
+    const prepare: RenderPrepareView = {
+      prepareId: id,
+      shotId: ctx.shot.id,
+      displayNo: ctx.displayNo,
+      projectId: ctx.project.id,
+      revision: ctx.project.revision,
+      expiresAt: new Date(rec.expiresAt).toISOString(),
+      digest,
+      input: renderInputView(input),
+    };
+    return { prepare };
+  }
+
+  private async submitRender(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const prepareId = str(p.prepareId).trim();
+    if (!prepareId) throw new ApiError('params', '缺少核对记录（prepareId）');
+    const rec = this.renderPrepares.get(prepareId);
+    if (!rec) throw new ApiError('stale', '这次核对已过期，请重新核对后再点生成');
+    const activePath = this.store.activePath;
+    const project = this.requireActive();
+    if (!activePath || activePath !== rec.projectPath || project.id !== rec.projectId) {
+      throw new ApiError('stale', '工程已切换，请重新核对后再点生成');
+    }
+    if (Date.now() > rec.expiresAt) {
+      this.renderPrepares.delete(prepareId);
+      throw new ApiError('stale', '这次核对已过期，请重新核对后再点生成');
+    }
+    const projectDir = this.requireProjectDir();
+    const baseUrl = this.configValue.studio.baseUrl;
+
+    // idempotent: the same prepared click (double click / retry) never creates a second task
+    if (rec.consumedBy) {
+      const existing = loadRenderJobs(projectDir).find((j) => j.id === rec.consumedBy);
+      if (existing) {
+        return { job: renderJobView(existing), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+      }
+      throw new ApiError('stale', '这次核对已过期，请重新核对后再点生成');
+    }
+    this.assertPreparedInputCurrent(rec);
+    if (baseUrl !== rec.studioBaseUrl) throw new ApiError('stale', 'Studio 连接已变化，请重新核对后再点生成');
+
+    const jobId = newRenderJobId();
+    rec.consumedBy = jobId;
+    const nowIso = new Date().toISOString();
+    const intent: StoredRenderJob = {
+      id: jobId,
+      projectId: project.id,
+      episodeId: rec.input.episodeId,
+      sceneId: rec.input.sceneId,
+      shotId: rec.shotId,
+      displayNo: rec.input.displayNo,
+      prepareId,
+      stage: 'checking',
+      taskId: null,
+      taskIds: [],
+      seed: null,
+      takeId: null,
+      input: rec.input,
+      error: null,
+      studioBaseUrl: rec.studioBaseUrl,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      submittedAt: null,
+      finishedAt: null,
+      archivedAt: null,
+    };
+    // write the intent BEFORE calling Studio; a racing second submit returns this same job
+    const { result: racedJobId } = await updateRenderLedger(projectDir, (jobs) => {
+      const already = jobs.find((j) => j.prepareId === prepareId);
+      if (already) return already.id;
+      jobs.push(intent);
+      return null as string | null;
+    });
+    if (racedJobId) {
+      const existing = loadRenderJobs(projectDir).find((j) => j.id === racedJobId);
+      if (existing) return { job: renderJobView(existing), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+    }
+
+    const finishFail = async (message: string): Promise<Record<string, unknown>> => {
+      const at = new Date().toISOString();
+      const { jobs } = await updateRenderLedger(projectDir, (js) => {
+        const j = js.find((x) => x.id === jobId);
+        if (j) {
+          j.stage = 'failed';
+          j.error = message;
+          j.finishedAt = j.finishedAt || at;
+          j.updatedAt = at;
+        }
+      });
+      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+    };
+
+    // 1. upload the frozen first frame (only the project's own image asset bytes)
+    const frame = rec.input.firstFrame!;
+    const rootAbs = resolve(projectDir);
+    const frameAbs = resolve(rootAbs, frame.file);
+    if (frameAbs !== rootAbs && !frameAbs.startsWith(rootAbs + sep())) return finishFail('首帧文件路径无效');
+    const mime = mimeOfExt(extname(frame.file).slice(1).toLowerCase()) ?? 'application/octet-stream';
+    const upload = await uploadFirstFrame({
+      baseUrl,
+      filePath: frameAbs,
+      fileName: frame.name || basename(frame.file),
+      mime,
+      fetchImpl: this.deps.studioFetch,
+    });
+    if (!upload.ok || !upload.path) return finishFail(upload.error || '上传首帧失败');
+
+    // 2. final read-only preview with the actual uploaded path
+    const previewRes = await requestStudioShotPreview(
+      baseUrl,
+      {
+        prompt: rec.input.prompt,
+        promptNeg: rec.input.promptNeg,
+        seconds: rec.input.duration,
+        aspect: rec.input.aspect,
+        mp: rec.input.mp,
+        audioMode: rec.input.audioMode,
+        firstFrame: upload.path,
+      },
+      { fetchImpl: this.deps.studioFetch },
+    );
+    if (!previewRes.ok) return finishFail(`Studio 预检失败：${previewRes.error}`);
+    if (!previewRes.preview.ready || previewRes.preview.conflicts.some((c) => c.severity === 'error')) {
+      const why =
+        previewRes.preview.reasons[0] ?? previewRes.preview.conflicts.find((c) => c.severity === 'error')?.message ?? '预检未通过';
+      return finishFail(`Studio 预检未通过：${safeStudioMessage(why)}`);
+    }
+
+    // 3. order the video: batch_count 1, frozen prompt / duration / aspect / audio / mp
+    const gen = await requestStudioGenerate(
+      baseUrl,
+      {
+        video_submode: 'fl2va',
+        first_frame: upload.path,
+        prompt: rec.input.prompt,
+        prompt_neg: rec.input.promptNeg,
+        seconds: rec.input.duration,
+        aspect: rec.input.aspect,
+        mp: rec.input.mp,
+        audio_mode: rec.input.audioMode,
+        batch_count: 1,
+        seed: -1,
+      },
+      { fetchImpl: this.deps.studioFetch },
+    );
+    if (!gen.ok) return finishFail(gen.error);
+    const primary = gen.tasks[0];
+    const at = new Date().toISOString();
+    const { jobs } = await updateRenderLedger(projectDir, (js) => {
+      const j = js.find((x) => x.id === jobId);
+      if (!j) return;
+      j.taskId = primary.id;
+      j.taskIds = gen.tasks.map((t) => t.id);
+      if (primary.seed != null) j.seed = primary.seed;
+      j.stage = primary.status === 'running' ? 'generating' : primary.status === 'done' ? 'saving' : 'queued';
+      j.submittedAt = at;
+      j.updatedAt = at;
+    });
+    return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+  }
+
+  private async renderJobs(): Promise<{ jobs: RenderJobView[]; takes: RenderTakeView[] }> {
+    if (!this.store.activePath || !this.store.activeProject) return { jobs: [], takes: [] };
+    this.store.refreshIfStale();
+    this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const res = await reconcileRenderJobs(projectDir, {
+      baseUrl: this.configValue.studio.baseUrl,
+      fetchImpl: this.deps.studioFetch,
+    });
+    const now = Date.now();
+    return { jobs: res.jobs.map((j) => renderJobView(j, now)), takes: res.takes.map(renderTakeView) };
+  }
+
+  /** Resolve a media target: a project asset (assetId) or an archived candidate take (takeId). */
+  private mediaTarget(project: Project, projectDir: string, p: Record<string, unknown>): { kind: MediaTargetKind; id: string; asset: Asset } {
+    const takeId = str(p.takeId).trim();
+    if (takeId) {
+      const take = findRenderTake(projectDir, takeId);
+      if (!take) throw new ApiError('not_found', `找不到候选 ${takeId}`);
+      if (!resolveTakeSource(projectDir, take)) throw new ApiError('preview_missing', '候选文件已不在工程目录里');
+      return { kind: 'take', id: take.id, asset: takeAsAsset(take) };
+    }
+    const id = str(p.assetId).trim();
+    const asset = project.assets[id];
+    if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
+    return { kind: 'asset', id, asset };
   }
 
   // -------------------------------------------------------------------------
@@ -793,6 +1223,18 @@ export class StoryDeskApp {
         const preflight = await this.computeShotPreflight(p);
         return ok({ preflight });
       }
+      case 'render.prepare': {
+        // round 11: freeze the exact input for review before submitting (read-only, creates 1 prepare record)
+        return ok(await this.prepareRender(p));
+      }
+      case 'render.submit': {
+        // round 11: single-use prepare bound to project + shot + input; double clicks return the same job
+        return ok(await this.submitRender(p));
+      }
+      case 'render.jobs': {
+        // round 11: active stage progress + archived candidates; polls Studio only for running jobs
+        return ok(await this.renderJobs());
+      }
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;
         if (!ops) throw new ApiError('params', '缺少操作列表（ops 必须是数组）');
@@ -868,40 +1310,45 @@ export class StoryDeskApp {
         return ok({ project: saved.project, path: saved.path, changes: saved.changes });
       }
       case 'media.prepare': {
-        // round 10: cached poster / low-bitrate proxy built from a video asset; never touches the original
+        // round 10/11: cached poster / low-bitrate proxy built from a video asset or archived take
         const project = this.requireActive();
-        const id = str(p.assetId);
-        const asset = project.assets[id];
-        if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
-        if (asset.kind !== 'video') throw new ApiError('params', '只有视频素材需要播放预览');
+        const projectDir = this.requireProjectDir();
+        const target = this.mediaTarget(project, projectDir, p);
+        if (target.asset.kind !== 'video') throw new ApiError('params', '只有视频素材需要播放预览');
         const rawKinds = Array.isArray(p.kinds) ? p.kinds.map((x) => str(x)) : ['poster'];
         const kinds = [...new Set(rawKinds.filter((k): k is MediaPrepareKind => k === 'poster' || k === 'proxy'))];
         if (!kinds.length) throw new ApiError('params', 'kinds 只能是 poster 或 proxy');
-        const preview = await prepareAssetMedia(this.requireProjectDir(), asset, kinds, {
+        const preview = await prepareAssetMedia(projectDir, target.asset, kinds, {
           rebuild: p.rebuild === true,
           deps: { run: this.deps.mediaRun, ffmpeg: this.deps.mediaFfmpeg, now: this.deps.mediaNow },
         });
-        return ok({ preview });
+        return ok({ preview: target.kind === 'take' ? { ...preview, takeId: target.id } : preview });
       }
       case 'media.grant': {
-        // round 10: short-lived URL token for /media/<token>; the long-lived service key stays out of URLs
+        // round 10/11: short-lived URL token for /media/<token>; the long-lived service key stays out of URLs
         const project = this.requireActive();
-        const id = str(p.assetId);
-        const asset = project.assets[id];
-        if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
+        const projectDir = this.requireProjectDir();
+        const target = this.mediaTarget(project, projectDir, p);
         const variant = str(p.variant) as MediaVariant;
         if (variant !== 'poster' && variant !== 'proxy' && variant !== 'original') {
           throw new ApiError('params', 'variant 只能是 poster、proxy 或 original');
         }
-        if (asset.kind !== 'video') throw new ApiError('params', '只有视频素材有媒体地址');
+        if (target.asset.kind !== 'video') throw new ApiError('params', '只有视频素材有媒体地址');
         if (!this.webUrlValue || !this.store.activePath) throw new ApiError('no_web', '本机媒体服务还没启动');
-        const file = resolveMediaFile(this.requireProjectDir(), asset, variant);
+        const file = resolveMediaFile(projectDir, target.asset, variant);
         if (!file) {
           throw new ApiError('preview_missing', variant === 'original' ? '原片文件已不在工程目录里' : '预览还没生成，请先生成预览');
         }
-        const grant = this.mediaGrants.issue(id, variant, this.store.activePath);
+        const grant = this.mediaGrants.issue(target.id, variant, this.store.activePath, target.kind);
         const origin = new URL(this.webUrlValue).origin;
-        return ok({ url: `${origin}/media/${grant.token}`, token: grant.token, expiresAt: grant.expiresAt, variant, bytes: file.size });
+        return ok({
+          url: `${origin}/media/${grant.token}`,
+          token: grant.token,
+          expiresAt: grant.expiresAt,
+          variant,
+          bytes: file.size,
+          ...(target.kind === 'take' ? { takeId: target.id } : {}),
+        });
       }
       case 'media.readChunk': {
         // round 10 surface fallback: bounded base64 slices of poster / proxy only — never the original
@@ -911,9 +1358,16 @@ export class StoryDeskApp {
         if (!this.store.activePath || this.store.activePath !== grant.projectPath) throw new ApiError('not_found', '媒体不属于当前工程');
         if (grant.variant === 'original') throw new ApiError('forbidden', '原片不能整段传给面板，请改用媒体地址或打开原片');
         const project = this.requireActive();
-        const asset = project.assets[grant.assetId];
+        const projectDir = this.requireProjectDir();
+        let asset: Asset | undefined;
+        if (grant.kind === 'take') {
+          const take = findRenderTake(projectDir, grant.assetId);
+          if (take && resolveTakeSource(projectDir, take)) asset = takeAsAsset(take);
+        } else {
+          asset = project.assets[grant.assetId];
+        }
         if (!asset) throw new ApiError('not_found', '找不到素材');
-        const chunk = readMediaChunk(this.requireProjectDir(), asset, grant.variant, Number(p.offset) || 0, Number(p.length) || undefined);
+        const chunk = readMediaChunk(projectDir, asset, grant.variant, Number(p.offset) || 0, Number(p.length) || undefined);
         if (!chunk.ok) throw new ApiError('preview_missing', chunk.error ?? '预览文件还没生成');
         return ok({ dataBase64: chunk.dataBase64, total: chunk.total, nextOffset: chunk.nextOffset, eof: chunk.eof });
       }

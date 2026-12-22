@@ -19,13 +19,23 @@ import {
   formatMediaTime,
   useVideoPoster,
 } from '../state/media';
-import type { MediaErrorInfo, VideoSource } from '../state/media';
+import type { MediaErrorInfo, MediaTargetKind, VideoSource } from '../state/media';
 import { S } from '../state/state';
 
 let playerSeq = 0;
 
-export function VideoPlayer({ asset, compact = false, large = false }: { asset: Asset; compact?: boolean; large?: boolean }) {
-  const poster = useVideoPoster(asset.kind === 'video' ? asset : undefined);
+export function VideoPlayer({
+  asset,
+  compact = false,
+  large = false,
+  mediaKind = 'asset',
+}: {
+  asset: Asset;
+  compact?: boolean;
+  large?: boolean;
+  mediaKind?: MediaTargetKind;
+}) {
+  const poster = useVideoPoster(asset.kind === 'video' ? asset : undefined, mediaKind);
   const [phase, setPhase] = useState<'poster' | 'preparing' | 'playing' | 'error'>('poster');
   const [source, setSource] = useState<VideoSource | null>(null);
   const [error, setError] = useState<MediaErrorInfo | null>(null);
@@ -197,12 +207,16 @@ export function VideoPlayer({ asset, compact = false, large = false }: { asset: 
     setPhase('preparing');
     let res: Awaited<ReturnType<typeof loadVideoSource>>;
     try {
-      res = await loadVideoSource(asset, {
-        forceProxy,
-        onProgress: (loaded, total) => {
-          if (runRef.current === run) setProgress({ loaded, total });
+      res = await loadVideoSource(
+        asset,
+        {
+          forceProxy,
+          onProgress: (loaded, total) => {
+            if (runRef.current === run) setProgress({ loaded, total });
+          },
         },
-      });
+        mediaKind,
+      );
     } catch (e) {
       res = { ok: false, error: mediaErrorFrom(e) };
     }
@@ -260,7 +274,7 @@ export function VideoPlayer({ asset, compact = false, large = false }: { asset: 
 
   const openOriginal = async () => {
     try {
-      await openOriginalMedia(asset);
+      await openOriginalMedia(asset, mediaKind);
     } catch (e) {
       toast(errorMessage(e), 'err');
     }
@@ -273,7 +287,7 @@ export function VideoPlayer({ asset, compact = false, large = false }: { asset: 
     try {
       // a poster-only failure only needs a new poster; a playback failure also rebuilds the proxy
       const kinds: ('poster' | 'proxy')[] = phase === 'error' ? ['poster', 'proxy'] : ['poster'];
-      const preview = await rebuildMediaPreview(asset, kinds);
+      const preview = await rebuildMediaPreview(asset, kinds, mediaKind);
       const failedItem = kinds.map((k) => preview[k]).find((item) => !item?.ok);
       if (failedItem) {
         if (phase === 'error') {

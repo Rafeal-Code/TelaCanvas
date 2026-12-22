@@ -5,6 +5,8 @@ import { Popover, confirmDialog } from './Modal';
 import { Bar, Spinner } from './fields';
 import { S, addEpisode, commit, episode, loadSample, openProject, settings, totals } from '../state/store';
 import { downloadJob, closeEnvView, openEnvView } from '../state/env';
+import { locateActiveRender, renderJobs } from '../state/render';
+import { RENDER_STAGE_LABEL } from '../../core/render';
 import { downloadProgress } from '../../core/modelDownload';
 import type { ProjectListItem } from '../lib/types';
 import { call } from '../lib/transport';
@@ -45,6 +47,12 @@ export function TopBar() {
       scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
     }, 160);
   };
+  const activeJobs = renderJobs.value.filter((j) => j.active);
+  const activeCount = activeJobs.length;
+  const activeSummary = activeJobs
+    .map((j) => `镜头 ${j.displayNo} · ${RENDER_STAGE_LABEL[j.stage]}`)
+    .slice(0, 3)
+    .join('；');
 
   return (
     <header class="topbar">
@@ -106,6 +114,18 @@ export function TopBar() {
         {saveText}
       </span>
       <span class="sep" />
+      {activeCount > 0 && (
+        <button
+          class="tb-btn tb-render"
+          title={`活动出片任务 ${activeCount} 个：${activeSummary}${activeCount > 3 ? '…' : ''}。点一下定位到对应镜头`}
+          data-render-chip
+          data-render-count={activeCount}
+          onClick={() => locateActiveRender()}
+        >
+          <Spinner size={13} />
+          <span class="tb-render-label">出片 {activeCount} 项</span>
+        </button>
+      )}
       {showJobChip && job && (
         <button
           class={`tb-btn tb-download is-${job.status}`}

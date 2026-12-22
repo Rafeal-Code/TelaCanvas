@@ -784,7 +784,7 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
     headline = '可以跑：预检通过';
     nextStep = {
       title: '这一镜可以跑，预检通过',
-      detail: '文件、角色、时长、画幅、模型和显存都通过。真正的提交会在后续步骤接入，现在不会启动任务或显卡。',
+      detail: '文件、角色、时长、画幅、模型和显存都通过。预检本身不会启动任务或显卡；核对「本次将送出」后点「生成视频」才会提交。',
     };
   }
 

@@ -1,0 +1,357 @@
+// Minimal fake Tela Studio 0.5.x for Round 11 ("先用假 Studio 跑通一镜").
+// Implements only the loopback endpoints the StoryDesk render adapter uses:
+//   GET  /api/status                  (same shape probeStudioEnv expects, with fake secrets to test leak checks)
+//   POST /api/preview-cmd             (read-only readiness / effective model / VRAM ok)
+//   POST /api/upload                  (multipart field "file" → fake absolute upload path)
+//   POST /api/generate/video          (creates one queued task; batch_count must be 1)
+//   GET  /api/history/:id             (queued → running → done over stepMs; done returns /outputs/videos/<id>.mp4)
+//   GET  /outputs/videos/<file>       (serves the test clip)
+//   GET  /__fake/state                (counts + last requests for e2e assertions)
+// Usage: node dev/fake-studio.mjs [port=17861] [--step=600] [--clip=path.mp4]
+import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const VIDEO_IDS = ['qwen3vl_int4', 'video_vae_int8', 'audio_vae_fp32', 'image_vae_2d', 'dit_fl2va_int4', 'lora_lightx2v_fl2va_8step'];
+
+const CATALOG = [
+  { id: 'qwen3vl_int4', name: 'Qwen3-VL INT4', category: 'text_encoders', filename: 'qwen3vl_32b_minimax_h3_int4.safetensors', size_gb: 14.73, group: 'core', precision: 'int4', role: 'text_encoder' },
+  { id: 'video_vae_int8', name: 'Video VAE INT8', category: 'vae', filename: 'minimax_h3_video_vae_int8_convrot.safetensors', size_gb: 2.4, group: 'core' },
+  { id: 'audio_vae_fp32', name: 'Audio VAE FP32', category: 'vae', filename: 'minimax_h3_audio_vae_fp32.safetensors', size_gb: 0.5, group: 'core' },
+  { id: 'image_vae_2d', name: 'Image VAE 2D', category: 'vae', filename: 'ostris_h3_image_vae_fp16.safetensors', size_gb: 1.11, group: 'core' },
+  { id: 'dit_fl2va_int4', name: 'FL2VA INT4', category: 'diffusion_models', filename: 'minimax-h3-fl2va-int4.safetensors', size_gb: 11.78, group: 'dit_int4', precision: 'int4', role: 'fl2va' },
+  { id: 'lora_lightx2v_fl2va_8step', name: 'LightX2V LoRA', category: 'loras', filename: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors', size_gb: 1.96, group: 'lora' },
+];
+
+const SIZE_16_9 = { '0.38': '832x480', '0.4': '832x480', '0.5': '928x544', '0.57': '1024x576', '0.7': '1120x640', '0.98': '1312x736', '1.5': '1632x928', '2.0': '1888x1056' };
+
+function fakeSize(aspect, mp) {
+  const a = String(aspect || '16:9').replace(/\s+/g, '');
+  const m = SIZE_16_9[String(mp)] || SIZE_16_9['0.98'];
+  if (a === '16:9') return m;
+  const [w, h] = m.split('x').map(Number);
+  if (a === '9:16') return `${h}x${w}`;
+  return m;
+}
+
+function h3Frames(seconds) {
+  const s = Math.max(0.5, Number.isFinite(Number(seconds)) ? Number(seconds) : 5);
+  const k = Math.max(1, Math.round((s * 24 - 5) / 17));
+  return 17 * k + 5;
+}
+
+/** Generate a small real MP4 clip for the fake Studio output (used by CLI / e2e). */
+export function makeTinyClip(dest) {
+  execFileSync(
+    'ffmpeg',
+    [
+      '-v', 'error', '-nostdin', '-y', '-threads', '1',
+      '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=1.5',
+      '-f', 'lavfi', '-i', 'sine=frequency=440:duration=1.5',
+      '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-pix_fmt', 'yuv420p',
+      '-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart', dest,
+    ],
+    { stdio: 'pipe' },
+  );
+  return dest;
+}
+
+function parseMultipartFile(body, contentType) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType || '');
+  const boundary = m ? m[1] || m[2] : '';
+  if (!boundary) return { filename: 'upload.bin', data: body };
+  const sep = Buffer.from(`--${boundary}`);
+  const start = body.indexOf(sep);
+  const scanFrom = start >= 0 ? start + sep.length : 0;
+  const headerEnd = body.indexOf(Buffer.from('\r\n\r\n'), scanFrom);
+  if (headerEnd < 0) return { filename: 'upload.bin', data: body };
+  const headerText = body.subarray(scanFrom, headerEnd).toString('utf8');
+  const fn = /filename="([^"]*)"/i.exec(headerText);
+  const next = body.indexOf(sep, headerEnd + 4);
+  const end = next >= 0 ? next : body.length;
+  let data = body.subarray(headerEnd + 4, end);
+  if (data.length >= 2 && data[data.length - 2] === 13 && data[data.length - 1] === 10) data = data.subarray(0, data.length - 2);
+  return { filename: fn ? fn[1] : 'upload.bin', data };
+}
+
+export async function createFakeStudio(opts = {}) {
+  const stepMs = Number.isFinite(opts.stepMs) ? opts.stepMs : 600;
+  let clipPath = opts.clipPath || '';
+  let clipBytes = clipPath && existsSync(clipPath) ? readFileSync(clipPath) : null;
+  if (!clipBytes) {
+    const dir = mkdtempSync(join(tmpdir(), 'fake-studio-'));
+    clipPath = makeTinyClip(join(dir, 'fake_clip.mp4'));
+    clipBytes = readFileSync(clipPath);
+  }
+
+  const state = {
+    requests: [],
+    uploadCalls: 0,
+    previewCalls: 0,
+    generateCalls: 0,
+    historyCalls: 0,
+    outputCalls: 0,
+    failNextGenerate: false,
+    lastPreview: null,
+    lastGenerate: null,
+    uploads: new Map(),
+    tasks: new Map(),
+    taskSeq: 0,
+    stepMs,
+  };
+  const statusBody = () => ({
+    version: '0.5.0',
+    config: {
+      models_dir: 'C:\\fake\\models',
+      model_download_source: 'auto',
+      extra_models_dirs: [],
+      llm_api_key: 'sk-secret-must-not-leak',
+      mcp_lan_token: 'lan-secret-must-not-leak',
+    },
+    env: {
+      root_dir: 'C:\\fake\\tela',
+      ram_total_gb: 32,
+      active_gpu_device: 0,
+      gpus: [{ index: 0, name: 'NVIDIA GeForce RTX 4070', driver_version: '566.36', vram_total_gb: 12, vram_free_gb: 10.4, gpu_cc: 89 }],
+      doctor: {
+        tela_exists: true,
+        tela_version: '0.5.21',
+        gpu_name: 'NVIDIA GeForce RTX 4070',
+        vram_total_gb: 12,
+        vram_free_gb: 10.4,
+        ram_total_gb: 32,
+        cuda_runtime_version: 12080,
+        cuda_driver_version: 12080,
+        cuda_toolkit: 'cu12',
+      },
+      cublas_ok: true,
+      cuda_toolkit: 'cu12',
+      ffmpeg_ok: true,
+      ffmpeg_version: 'ffmpeg version 9.0.2-full_build',
+      ffmpeg_path: 'C:\\ffmpeg\\bin\\ffmpeg.exe',
+      driver: { driver_version: '566.36', driver_ok: true },
+      drives: [],
+    },
+    models: {
+      catalog: CATALOG.map((c) => ({ ...c, installed: VIDEO_IDS.includes(c.id) })),
+      incompatible_dit: [],
+      extra_roots_summary: [],
+    },
+  });
+
+  const readRaw = (req) =>
+    new Promise((resolveRead, rejectRead) => {
+      const chunks = [];
+      req.on('data', (c) => chunks.push(c));
+      req.on('end', () => resolveRead(Buffer.concat(chunks)));
+      req.on('error', rejectRead);
+    });
+
+  const taskView = (task, now = Date.now()) => {
+    const age = now - task.createdAtMs;
+    let status = 'queued';
+    if (age >= state.stepMs * 2) status = 'done';
+    else if (age >= state.stepMs) status = 'running';
+    const out = {
+      id: task.id,
+      kind: 'video',
+      title: `fake ${task.id}`,
+      status,
+      source: 'webui',
+      prompt: task.prompt,
+      seed: task.seed,
+      seed_mode: 'random',
+      params: task.params,
+      created_at: new Date(task.createdAtMs).toISOString(),
+      started_at: status === 'queued' ? '' : new Date(task.createdAtMs + state.stepMs).toISOString(),
+      finished_at: status === 'done' ? new Date(task.createdAtMs + state.stepMs * 2).toISOString() : '',
+      elapsed_sec: status === 'done' ? (state.stepMs * 2) / 1000 : 0,
+      elapsed_text: status === 'done' ? `${(state.stepMs * 2) / 1000} 秒` : '',
+      progress_text: status === 'queued' ? '排队等待中...' : status === 'running' ? '生成中...' : '总耗时',
+      result: null,
+      result_url: '',
+      orig_url: '',
+      output_name: '',
+      output_rel: '',
+      output_path: '',
+      error: '',
+    };
+    if (status === 'done') {
+      out.result_url = `/outputs/videos/${task.id}.mp4`;
+      out.output_rel = `${task.id}.mp4`;
+      out.output_name = `${task.id}.mp4`;
+      out.output_path = `C:\\fake\\studio\\outputs\\videos\\${task.id}.mp4`;
+      out.result = { kind: 'video', url: out.result_url, output_rel: out.output_rel, output_name: out.output_name, seed: task.seed };
+    }
+    return out;
+  };
+
+  const server = createServer(async (req, res) => {
+    const url = req.url ?? '';
+    const method = req.method ?? '';
+    state.requests.push({ method, url });
+    const json = (status, body) => {
+      const text = JSON.stringify(body);
+      res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) });
+      res.end(text);
+    };
+    try {
+      if (method === 'GET' && url === '/api/status') {
+        json(200, statusBody());
+        return;
+      }
+      if (method === 'GET' && url === '/__fake/state') {
+        json(200, {
+          uploadCalls: state.uploadCalls,
+          previewCalls: state.previewCalls,
+          generateCalls: state.generateCalls,
+          historyCalls: state.historyCalls,
+          outputCalls: state.outputCalls,
+          lastPreview: state.lastPreview,
+          lastGenerate: state.lastGenerate,
+          tasks: [...state.tasks.values()].map((t) => ({ id: t.id, seed: t.seed, params: t.params, status: taskView(t).status })),
+          requests: state.requests.slice(-30),
+        });
+        return;
+      }
+      if (method === 'POST' && url === '/api/preview-cmd') {
+        const raw = await readRaw(req);
+        const body = JSON.parse(raw.toString('utf8') || '{}');
+        const params = body.params ?? {};
+        state.previewCalls++;
+        state.lastPreview = { task: body.task, params };
+        const mp = String(params.mp ?? '0.98');
+        const seconds = Number(params.seconds ?? 5);
+        const aspect = String(params.aspect ?? '16:9');
+        json(200, {
+          ok: true,
+          cmd_display: 'tela.exe --secret-command-line-should-not-leak',
+          effective: {
+            checkpoint: 'minimax-h3-fl2va-int4.safetensors',
+            ckpt_precision: 'int4',
+            lora: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors',
+            size: fakeSize(aspect, mp),
+            frames: h3Frames(seconds),
+            gpu_device: 0,
+            prompt: 'raw effective echo should not be copied',
+          },
+          vram_plan: {
+            level: 'ok',
+            summary: '按块流式护航 (推荐安全)：12G 显存 · 预算 9gb · 提交 39G · 单次整段直出。',
+            vram_total_gb: 12,
+            vram_free_gb: 10.4,
+            safe_budget_gb: 9.6,
+            est_active_gb: 15.7,
+            est_stream_floor_gb: 5.1,
+            stream_floor_tight: false,
+            commit_tight: false,
+            commit_avail_gb: 39,
+            need_commit_gb: 29,
+            vram_budget: '9gb',
+          },
+          conflicts: [],
+          model_conflicts: [],
+          readiness: { ready: true, reasons: [] },
+        });
+        return;
+      }
+      if (method === 'POST' && url === '/api/upload') {
+        const raw = await readRaw(req);
+        const parsed = parseMultipartFile(raw, req.headers['content-type']);
+        state.uploadCalls++;
+        const n = state.uploadCalls;
+        const outPath = `C:\\fake\\studio\\outputs\\uploads\\upload_${n}_${parsed.filename.replace(/[^A-Za-z0-9._-]/g, '_')}`;
+        state.uploads.set(outPath, { bytes: parsed.data.length, name: parsed.filename });
+        json(200, { ok: true, path: outPath, url: `/outputs/uploads/${n}`, filename: `${n}`, orig_name: parsed.filename, media_type: 'image', meta: {}, deduplicated: false, sha256: 'fake' });
+        return;
+      }
+      if (method === 'POST' && url === '/api/generate/video') {
+        const raw = await readRaw(req);
+        const params = JSON.parse(raw.toString('utf8') || '{}');
+        state.generateCalls++;
+        state.lastGenerate = params;
+        if (state.failNextGenerate) {
+          state.failNextGenerate = false;
+          json(400, { detail: '模型目录配置错误：C:\\fake\\models\\secret-command-line sk-secret-must-not-leak' });
+          return;
+        }
+        if (!params.prompt || !String(params.prompt).trim()) {
+          json(400, { detail: '缺少提示词' });
+          return;
+        }
+        if (!params.first_frame || !state.uploads.has(String(params.first_frame))) {
+          json(400, { detail: '首帧文件不存在（请先上传）' });
+          return;
+        }
+        if (Number(params.batch_count ?? 1) !== 1) {
+          json(400, { detail: '本轮只接受 batch_count=1' });
+          return;
+        }
+        const id = `task_${String(++state.taskSeq).padStart(4, '0')}`;
+        const seed = 424200 + state.taskSeq;
+        const task = { id, seed, prompt: String(params.prompt), params, createdAtMs: Date.now() };
+        state.tasks.set(id, task);
+        const view = taskView(task);
+        json(200, { ok: true, queued: 1, tasks: [view], queue: { active: null, pending: [view] } });
+        return;
+      }
+      if (method === 'GET' && url.startsWith('/api/history/')) {
+        state.historyCalls++;
+        const id = decodeURIComponent(url.slice('/api/history/'.length));
+        const task = state.tasks.get(id);
+        if (!task) {
+          json(404, { detail: '找不到指定任务记录' });
+          return;
+        }
+        json(200, { ok: true, task: taskView(task) });
+        return;
+      }
+      if (method === 'GET' && url.startsWith('/outputs/videos/')) {
+        state.outputCalls++;
+        const name = decodeURIComponent(url.slice('/outputs/videos/'.length));
+        const id = name.replace(/\.mp4$/i, '');
+        if (!state.tasks.has(id) || !clipBytes) {
+          json(404, { detail: '找不到输出文件' });
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': clipBytes.length, 'accept-ranges': 'bytes' });
+        res.end(clipBytes);
+        return;
+      }
+      json(404, { detail: 'not found' });
+    } catch (error) {
+      json(500, { detail: String(error?.message ?? error) });
+    }
+  });
+
+  await new Promise((resolveListen) => server.listen(opts.port ?? 0, '127.0.0.1', resolveListen));
+  const address = server.address();
+  const port = typeof address === 'object' && address ? address.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}`,
+    port,
+    state,
+    clipPath,
+    close: () => new Promise((resolveClose) => server.close(() => resolveClose())),
+  };
+}
+
+const isCli = process.argv[1] && resolve(process.argv[1]) === resolve(fileURLToPath(import.meta.url));
+if (isCli) {
+  const args = process.argv.slice(2);
+  const portArg = args.find((a) => /^\d+$/.test(a));
+  const stepArg = args.find((a) => a.startsWith('--step='));
+  const clipArg = args.find((a) => a.startsWith('--clip='));
+  const port = portArg ? Number(portArg) : 17861;
+  const stepMs = stepArg ? Number(stepArg.slice('--step='.length)) : 900;
+  const clipPath = clipArg ? resolve(clipArg.slice('--clip='.length)) : '';
+  const fake = await createFakeStudio({ port, stepMs, clipPath });
+  console.log(`fake studio listening at ${fake.url} (stepMs=${stepMs}, clip=${fake.clipPath})`);
+  if (!clipArg) {
+    // keep the generated temp clip path visible for manual inspection
+    console.log(`generated clip: ${fake.clipPath} (${statSync(fake.clipPath).size} bytes)`);
+  }
+}

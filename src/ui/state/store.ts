@@ -14,6 +14,7 @@ import { commit } from './queue';
 import { pollProposalNow, startProposalSync } from './proposalSync';
 import { startPreflightSync, loadLocalPrefs } from './preflight';
 import { startMediaSync } from './media';
+import { refreshRenderJobs, renderJobs, renderPreview, renderPreviewLoading, renderTakes, startRenderSync } from './render';
 import { applyPrefsToModelState } from './env';
 import { startSelectionSync } from './selectionSync';
 import { S, VIEWS, withDefaults } from './state';
@@ -70,6 +71,7 @@ export async function start(transport: Transport): Promise<void> {
   startProposalSync();
   startPreflightSync();
   startMediaSync();
+  startRenderSync();
   await loadLocalPrefs();
   applyPrefsToModelState();
   const boot = await call<Bootstrap>('bootstrap');
@@ -101,6 +103,11 @@ function adopt(res: Loaded) {
   S.lint.value = null;
   resetHistory();
   resetPipeline();
+  renderJobs.value = [];
+  renderTakes.value = [];
+  renderPreview.value = null;
+  renderPreviewLoading.value = false;
+  if (res.path) void refreshRenderJobs();
   updateHistoryFlags();
   S.saveState.value = 'saved';
 }

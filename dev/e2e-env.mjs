@@ -275,25 +275,34 @@ await page.click('[data-model-mock-preset="video"]');
 await page.waitForFunction(() => (document.querySelector('[data-model-headline]')?.textContent ?? '').includes('都已就绪'), null, { timeout: 8000 });
 await page.click('[data-env-back]');
 await page.waitForSelector('.shot-panel[data-shot-panel-no="1-1"]', { timeout: 8000 });
-await page.waitForTimeout(300);
+// round 11: once the preflight + review are ready, 生成视频 submits one fake-Studio task
+await page.waitForSelector('[data-preflight][data-preflight-ready="true"]', { timeout: 10000 });
+await page.waitForSelector('[data-render-review]', { timeout: 10000 });
+await page.waitForFunction(() => !(document.querySelector('[data-render-generate]')?.disabled ?? true), null, { timeout: 8000 });
 await page.click('[data-shot-generate]');
-await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => (t.textContent ?? '').includes('环境已就绪')), null, { timeout: 8000 });
+await page.waitForSelector('[data-render-job]', { timeout: 8000 });
+await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => (t.textContent ?? '').includes('已提交 1 个任务')), null, { timeout: 8000 });
 const readyClick = await page.evaluate(() => ({
   env: !!document.querySelector('.view-env'),
   panel: document.querySelector('.shot-panel')?.getAttribute('data-shot-panel-no') ?? null,
   proposalId: document.querySelector('.proposal-card[data-proposal-id]')?.getAttribute('data-proposal-id') ?? '',
   toasts: [...document.querySelectorAll('.toast')].map((t) => t.textContent ?? ''),
   pending: globalThis.__storydeskMockProposals?.pending ?? -1,
+  jobStage: document.querySelector('[data-render-job]')?.getAttribute('data-render-stage') ?? '',
+  submits: globalThis.__storydeskMockRender?.submitCalls ?? -1,
+  chip: document.querySelector('[data-render-chip]')?.textContent?.trim() ?? '',
 }));
 check(
-  '点生成环境已就绪: stays on the shot, says generation is not wired yet, no task started, proposal untouched',
+  '点生成环境已就绪: stays on the shot, submits exactly one fake-Studio task (round 11), proposal untouched',
   readyClick.env === false &&
     readyClick.panel === '1-1' &&
     readyClick.proposalId === beforeGen.proposalId &&
     readyClick.pending === 1 &&
-    readyClick.toasts.some((t) => t.includes('真正的出片流程会在后续步骤接入')) &&
-    readyClick.toasts.some((t) => t.includes('现在不会启动任务')),
-  { env: readyClick.env, panel: readyClick.panel, toasts: readyClick.toasts, pending: readyClick.pending },
+    readyClick.toasts.some((t) => t.includes('已提交 1 个任务')) &&
+    readyClick.jobStage === 'checking' &&
+    readyClick.submits === 1 &&
+    /出片 1 项/.test(readyClick.chip),
+  { env: readyClick.env, panel: readyClick.panel, toasts: readyClick.toasts, pending: readyClick.pending, jobStage: readyClick.jobStage, submits: readyClick.submits, chip: readyClick.chip },
 );
 
 // 8. ready but no first frame: says to pick one first
