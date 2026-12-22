@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { StoryDeskApp } from './api';
 import { MOCK_VIDEO_BASE64 } from '../ui/dev/mockMedia';
 import { h3Frames, videoSizeFor } from '../core/shotPreflight';
+import { diffRenderInputsBetween } from '../core/render';
 import type { RenderJobView, RenderJobsResult, RenderPrepareView, RenderTakeView } from '../core/render';
 import type { Asset, Project } from '../core/types';
 
@@ -304,6 +305,32 @@ const submitOf = async (app: StoryDeskApp, prepareId: string): Promise<{ job: Re
 };
 
 const FORBIDDEN = ['sk-secret', 'lan-secret', 'llm_api_key', 'mcp_lan_token', 'secret-command-line', 'C:\\\\fake', 'raw effective echo'];
+
+async function archiveNextTake(
+  bench: Bench,
+  fake: FakeStudio,
+  opts: { taskId: string; seed?: number; prompt?: string; reuseTakeId?: string },
+): Promise<{ take: RenderTakeView; job: RenderJobView; prepare: RenderPrepareView }> {
+  if (opts.prompt !== undefined) {
+    await bench.app.handle('project.commit', { ops: [{ op: 'update_shot', id: bench.shotWithFrame, patch: { prompt: opts.prompt } }] });
+  }
+  fake.taskId = opts.taskId;
+  fake.taskStatus = 'queued';
+  if (opts.seed !== undefined) fake.taskSeed = opts.seed;
+  const prepare = await prepareOf(bench.app, bench.shotWithFrame, opts.reuseTakeId ? { reuseTakeId: opts.reuseTakeId } : {});
+  const sub = await submitOf(bench.app, prepare.prepareId);
+  assert.equal(sub.job.taskId, opts.taskId);
+  fake.taskStatus = 'done';
+  const saving = await jobsOf(bench.app);
+  assert.equal(saving.jobs.find((j) => j.id === sub.job.id)?.stage, 'saving');
+  const ready = await jobsOf(bench.app);
+  const job = ready.jobs.find((j) => j.id === sub.job.id)!;
+  assert.equal(job.stage, 'ready');
+  const take = ready.takes.find((t) => t.jobId === sub.job.id)!;
+  assert.ok(take, 'archived take is listed once ready');
+  assert.equal(take.available, true);
+  return { take, job, prepare };
+}
 
 test('render.prepare: shows the exact frozen input once, read-only, without leaking paths or secrets', async () => {
   const fake = await fakeRenderStudio();
@@ -762,5 +789,216 @@ test('Round 13: archived take only shows 待选用 after archive and stays playa
     }
   } finally {
     if (!closed) await fake.close();
+  }
+});
+
+test('Round 14: select_take is validated against this shot archived take + file; undo/reopen keeps V1 and V2 stays', async () => {
+  const fake = await fakeRenderStudio();
+  try {
+    const bench = await makeBench(fake.baseUrl);
+    const v1 = await archiveNextTake(bench, fake, { taskId: 'task_v1', seed: 111 });
+    assert.equal(v1.take.shotId, bench.shotWithFrame);
+    let loaded = (await bench.app.handle('project.load', {})) as { ok: true; project: Project };
+    assert.equal(loaded.project.shots[bench.shotWithFrame].selectedTakeId, undefined, 'archiving never auto-selects');
+
+    // invalid selections are rejected before writing anything
+    const revBefore = loaded.project.revision;
+    await assert.rejects(
+      () => bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotNoFrame, takeId: v1.take.id }] }),
+      (e: { code?: string; message?: string }) => e.code === 'params' && /不属于当前镜头/.test(e.message ?? ''),
+    );
+    await assert.rejects(
+      () => bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: 'tk_missing01' }] }),
+      (e: { code?: string; message?: string }) => e.code === 'params' && /找不到候选/.test(e.message ?? ''),
+    );
+    loaded = (await bench.app.handle('project.load', {})) as { ok: true; project: Project };
+    assert.equal(loaded.project.revision, revBefore, 'rejected selections write nothing');
+
+    // select V1 through the project op; selecting never calls Studio / submits
+    const callsBefore = fake.generateCalls;
+    const selected = (await bench.app.handle('project.commit', {
+      ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: v1.take.id }],
+      expectedRevision: revBefore,
+    })) as { ok: true; project: Project };
+    assert.equal(selected.project.shots[bench.shotWithFrame].selectedTakeId, v1.take.id);
+    assert.equal(fake.generateCalls, callsBefore, 'selecting never submits');
+    assert.equal(readFileSync(bench.projectFile, 'utf8').includes(v1.take.id), true, 'selection is saved in project.json');
+
+    // V2 archives after V1 is selected: V1 stays selected, V2 is only a new candidate
+    const v2 = await archiveNextTake(bench, fake, { taskId: 'task_v2', seed: 222, prompt: '第二版镜头文案，和第一版不同' });
+    let snap = await jobsOf(bench.app);
+    assert.equal(snap.takes.length, 2);
+    assert.equal(snap.jobs.filter((j) => j.stage === 'ready').length, 2);
+    loaded = (await bench.app.handle('project.load', {})) as { ok: true; project: Project };
+    assert.equal(loaded.project.shots[bench.shotWithFrame].selectedTakeId, v1.take.id, 'V2 does not steal selection');
+    assert.equal(v2.take.input.prompt, '第二版镜头文案，和第一版不同');
+    const v1Now = snap.takes.find((t) => t.id === v1.take.id)!;
+    assert.equal(v1Now.inputStale, true);
+    assert.ok(v1Now.inputDiff.some((d) => d.field === 'prompt'));
+
+    // select V2, then undo the selection (whole-project replace) -> V1 restored; files stay
+    const withV2 = (await bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: v2.take.id }] })) as { ok: true; project: Project };
+    assert.equal(withV2.project.shots[bench.shotWithFrame].selectedTakeId, v2.take.id);
+    const undone = (await bench.app.handle('project.replace', { project: structuredClone(selected.project) })) as { ok: true; project: Project };
+    assert.equal(undone.project.shots[bench.shotWithFrame].selectedTakeId, v1.take.id, 'undo restores V1');
+    assert.ok(existsSync(join(bench.projectDir, v1.take.file)));
+    assert.ok(existsSync(join(bench.projectDir, v2.take.file)));
+    const reopened = (await bench.app.handle('projects.open', { path: bench.projectFile })) as { ok: true; project: Project };
+    assert.equal(reopened.project.shots[bench.shotWithFrame].selectedTakeId, v1.take.id);
+    snap = await jobsOf(bench.app);
+    assert.deepEqual(snap.takes.map((t) => t.id).sort(), [v1.take.id, v2.take.id].sort());
+    assert.equal(fake.generateCalls, 2, 'undo/reopen/selection never re-submit');
+
+    // unselect via op; the original file stays
+    const cleared = (await bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: null }] })) as { ok: true; project: Project };
+    assert.equal(cleared.project.shots[bench.shotWithFrame].selectedTakeId, undefined);
+    assert.ok(existsSync(join(bench.projectDir, v1.take.file)), 'unselecting keeps the original file');
+
+    // broken reference: moving the original away marks available=false and selection refuses
+    const v1Abs = join(bench.projectDir, v1.take.file);
+    const v1Away = `${v1Abs}.away`;
+    renameSync(v1Abs, v1Away);
+    try {
+      snap = await jobsOf(bench.app);
+      assert.equal(snap.takes.find((t) => t.id === v1.take.id)?.available, false);
+      await assert.rejects(
+        () => bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: v1.take.id }] }),
+        (e: { code?: string; message?: string }) => e.code === 'params' && /原片文件已不在工程目录里/.test(e.message ?? ''),
+      );
+    } finally {
+      renameSync(v1Away, v1Abs);
+    }
+
+    // deleting an asset frozen as a take's first frame is refused before trashing
+    await assert.rejects(
+      () => bench.app.handle('assets.remove', { id: bench.frameAsset.id }),
+      (e: { code?: string; message?: string }) => e.code === 'params' && /删除前检查文件引用未通过/.test(e.message ?? ''),
+    );
+    assert.ok(existsSync(join(bench.projectDir, bench.frameAsset.file)), 'first-frame file stays after refused delete');
+
+    // deleting a shot keeps its archived originals; takes become orphan candidates, not deleted files
+    await bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: v2.take.id }] });
+    const deleted = (await bench.app.handle('project.commit', { ops: [{ op: 'remove_shot', id: bench.shotWithFrame }] })) as { ok: true; project: Project };
+    assert.equal(deleted.project.shots[bench.shotWithFrame], undefined);
+    assert.ok(existsSync(join(bench.projectDir, v1.take.file)) && existsSync(join(bench.projectDir, v2.take.file)), 'shot deletion removes no files');
+    const afterDelete = await jobsOf(bench.app);
+    assert.equal(afterDelete.takes.length, 2);
+    assert.ok(afterDelete.takes.every((t) => t.orphan), 'takes are kept as orphans to claim');
+  } finally {
+    await fake.close();
+  }
+});
+
+test('Round 14: reuse V1 params creates V2 with identical input; old snapshot restores without resubmitting or deleting files', async () => {
+  const fake = await fakeRenderStudio();
+  try {
+    const bench = await makeBench(fake.baseUrl);
+    const v1 = await archiveNextTake(bench, fake, { taskId: 'task_r1', seed: 1001 });
+    await bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: v1.take.id }] });
+    const genBefore = fake.generateCalls;
+    const v1Abs = join(bench.projectDir, v1.take.file);
+    const v1Bytes = readFileSync(v1Abs);
+
+    // edit the shot, then reuse V1's frozen params: review shows the diff but the order uses V1's prompt
+    const edited = (await bench.app.handle('project.commit', { ops: [{ op: 'update_shot', id: bench.shotWithFrame, patch: { prompt: '编辑后的当前文案' } }] })) as { ok: true; project: Project };
+    assert.equal(edited.project.shots[bench.shotWithFrame].prompt, '编辑后的当前文案');
+    const v2 = await archiveNextTake(bench, fake, { taskId: 'task_r2', seed: 2002, reuseTakeId: v1.take.id });
+    assert.equal(v2.prepare.reuseTakeId, v1.take.id);
+    assert.equal(v2.prepare.input.prompt, v1.take.input.prompt, 'reused prompt is V1 frozen prompt, not current shot');
+    assert.ok(v2.prepare.reuseDiff.some((d) => d.field === 'prompt'), 'review shows V1 vs current shot diff');
+    const gen = fake.generateBodies.at(-1)!;
+    assert.equal(gen.prompt, v1.take.input.prompt);
+    assert.equal(gen.checkpoint, v1.take.input.model?.checkpoint);
+    assert.equal(gen.lora, v1.take.input.model?.lora);
+    assert.equal(gen.size, v1.take.input.model?.size);
+    assert.equal(v2.take.input.prompt, v1.take.input.prompt);
+    assert.equal(v2.take.seed, 2002);
+    assert.equal(fake.generateCalls, genBefore + 1);
+    let snap = await jobsOf(bench.app);
+    assert.equal(snap.takes.length, 2);
+    const loaded = (await bench.app.handle('project.load', {})) as { ok: true; project: Project };
+    assert.equal(loaded.project.shots[bench.shotWithFrame].selectedTakeId, v1.take.id, 'new V2 stays a candidate only');
+    assert.deepEqual(diffRenderInputsBetween(v1.take.input, v2.take.input), [], 'reused params are identical to V1');
+
+    // reuse refusals: missing take, and a first-frame image whose content changed after V1
+    await assert.rejects(
+      () => bench.app.handle('render.prepare', { shotId: bench.shotWithFrame, reuseTakeId: 'tk_missing99' }),
+      (e: { code?: string; message?: string }) => e.code === 'not_found' && /找不到要复用的候选/.test(e.message ?? ''),
+    );
+    const frameAbs = join(bench.projectDir, bench.frameAsset.file);
+    const frameBytes = readFileSync(frameAbs);
+    writeFileSync(frameAbs, Buffer.concat([frameBytes, Buffer.from([0])]));
+    try {
+      await assert.rejects(
+        () => bench.app.handle('render.prepare', { shotId: bench.shotWithFrame, reuseTakeId: v1.take.id }),
+        (e: { code?: string; message?: string }) => e.code === 'not_ready' && /首帧图片内容后来变过/.test(e.message ?? ''),
+      );
+    } finally {
+      writeFileSync(frameAbs, frameBytes);
+    }
+
+    // snapshot while V1 is selected (V2 exists) carries the take ledger; select V2, restore old snapshot
+    const snapInfo = (await bench.app.handle('snapshot.create', { note: 'V1 selected' })) as { ok: true; snapshot: { id: string } };
+    const snapshotFile = join(bench.projectDir, 'snapshots', `${snapInfo.snapshot.id}.json`);
+    const snapshotJson = JSON.parse(readFileSync(snapshotFile, 'utf8'));
+    assert.equal(snapshotJson.project.shots[bench.shotWithFrame].selectedTakeId, v1.take.id);
+    assert.equal(Array.isArray(snapshotJson.takes), true, 'snapshot carries the take ledger copy');
+    await bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: v2.take.id }] });
+    let now = (await bench.app.handle('project.load', {})) as { ok: true; project: Project };
+    assert.equal(now.project.shots[bench.shotWithFrame].selectedTakeId, v2.take.id);
+    const jobCount = (await jobsOf(bench.app)).jobs.length;
+    const genCalls = fake.generateCalls;
+    const restored = (await bench.app.handle('snapshot.restore', { id: snapInfo.snapshot.id })) as { ok: true; project: Project };
+    assert.equal(restored.project.shots[bench.shotWithFrame].selectedTakeId, v1.take.id, 'old snapshot restores V1 selection');
+    assert.ok(existsSync(v1Abs) && existsSync(join(bench.projectDir, v2.take.file)));
+    assert.deepEqual(readFileSync(v1Abs), v1Bytes);
+    assert.equal(fake.generateCalls, genCalls, 'snapshot restore never submits');
+    assert.equal((await jobsOf(bench.app)).jobs.length, jobCount);
+    assert.equal((await jobsOf(bench.app)).takes.length, 2, 'snapshot restore deletes no candidates');
+
+    // an old Round-13-style snapshot (no selectedTakeId, no takes copy) still restores cleanly
+    const oldProject = structuredClone(loaded.project);
+    for (const s of Object.values(oldProject.shots)) delete s.selectedTakeId;
+    oldProject.title = '旧快照标题';
+    const oldFile = join(bench.projectDir, 'snapshots', 'old-r13-snapshot.json');
+    writeFileSync(oldFile, JSON.stringify({ savedAt: new Date().toISOString(), note: 'old', revision: 1, project: oldProject }));
+    const restoredOld = (await bench.app.handle('snapshot.restore', { id: 'old-r13-snapshot' })) as { ok: true; project: Project };
+    assert.equal(restoredOld.project.title, '旧快照标题');
+    assert.equal(restoredOld.project.shots[bench.shotWithFrame].selectedTakeId, undefined);
+    assert.ok(existsSync(v1Abs) && existsSync(join(bench.projectDir, v2.take.file)), 'old snapshot keeps files');
+    assert.equal(fake.generateCalls, genCalls);
+
+    // a snapshot whose selected original is gone is refused without changing the current project
+    const brokenProject = structuredClone(restoredOld.project);
+    brokenProject.shots[bench.shotWithFrame].selectedTakeId = v1.take.id;
+    const brokenFile = join(bench.projectDir, 'snapshots', 'broken-selection.json');
+    writeFileSync(brokenFile, JSON.stringify({ savedAt: new Date().toISOString(), note: 'broken', revision: 1, project: brokenProject }));
+    const currentBefore = (await bench.app.handle('project.load', {})) as { ok: true; project: Project };
+    renameSync(v1Abs, `${v1Abs}.away`);
+    try {
+      await assert.rejects(
+        () => bench.app.handle('snapshot.restore', { id: 'broken-selection' }),
+        (e: { code?: string; message?: string }) => e.code === 'params' && /恢复前检查文件引用未通过/.test(e.message ?? ''),
+      );
+      const after = (await bench.app.handle('project.load', {})) as { ok: true; project: Project };
+      assert.equal(after.project.revision, currentBefore.project.revision, 'refused restore changes nothing');
+    } finally {
+      renameSync(`${v1Abs}.away`, v1Abs);
+    }
+
+    // snapshot.create also checks references before saving: select V2, move its file away, try to snapshot
+    await bench.app.handle('project.commit', { ops: [{ op: 'select_take', id: bench.shotWithFrame, takeId: v2.take.id }] });
+    const v2Abs = join(bench.projectDir, v2.take.file);
+    renameSync(v2Abs, `${v2Abs}.away`);
+    try {
+      await assert.rejects(
+        () => bench.app.handle('snapshot.create', { note: 'bad' }),
+        (e: { code?: string; message?: string }) => e.code === 'params' && /快照前检查文件引用未通过/.test(e.message ?? ''),
+      );
+    } finally {
+      renameSync(`${v2Abs}.away`, v2Abs);
+    }
+  } finally {
+    await fake.close();
   }
 });

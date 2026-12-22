@@ -315,7 +315,7 @@ try {
       /已用 \d+ 秒/.test(ready.elapsed) &&
       !ready.jobText.includes('%') &&
       ready.takes.length === 1 &&
-      take.badge === '待选用' &&
+      take.badge === '新候选' &&
       /时长 1\.5 秒/.test(take.meta) &&
       /FL2VA/.test(take.meta) &&
       archivedRel === `takes/${takeId}.mp4` &&
@@ -358,7 +358,7 @@ try {
   await fake.close();
   const afterClose = await rpc('render.jobs', {});
   check(
-    'real: after Studio is closed, the archived take is still listed as 待选用 and readable from the project',
+    'real: after Studio is closed, the archived take is still listed as an archived candidate and readable from the project',
     afterClose.ok && afterClose.takes.length === 1 && afterClose.takes[0].id === takeId && afterClose.jobs[0].stage === 'ready' && existsSync(archivedAbs),
     { ok: afterClose.ok, takes: afterClose.takes?.length, jobs: afterClose.jobs?.length },
   );

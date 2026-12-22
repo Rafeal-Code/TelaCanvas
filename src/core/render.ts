@@ -226,6 +226,32 @@ export function diffRenderInputs(
   return out;
 }
 
+/** Round 14: express a frozen input as the "current" side of diffRenderInputs (version vs version). */
+export function renderInputAsDiffCurrent(input: RenderInputView | RenderInputStored): RenderDiffCurrent {
+  const ff = input.firstFrame;
+  return {
+    prompt: input.prompt,
+    promptNeg: input.promptNeg,
+    duration: input.duration,
+    aspect: input.aspect,
+    audioMode: input.audioMode,
+    mp: input.mp,
+    size: input.size,
+    model: input.model ? { checkpoint: input.model.checkpoint, lora: input.model.lora, label: input.model.label } : null,
+    firstFrame: ff
+      ? { assetId: ff.assetId, name: ff.name, ...('sha256' in ff && ff.sha256 ? { sha256: ff.sha256 } : {}) }
+      : null,
+  };
+}
+
+/** Round 14: differences between two frozen inputs (e.g. V2 vs V1); empty means identical. */
+export function diffRenderInputsBetween(
+  base: RenderInputView | RenderInputStored,
+  other: RenderInputView | RenderInputStored,
+): RenderInputDiff[] {
+  return diffRenderInputs(base, renderInputAsDiffCurrent(other));
+}
+
 // ---------------------------------------------------------------------------
 // Views
 // ---------------------------------------------------------------------------
@@ -241,6 +267,10 @@ export interface RenderPrepareView {
   input: RenderInputView;
   /** verified local Tela Studio version frozen with this review (0.5.x) */
   studioVersion: string | null;
+  /** Round 14: when reusing a take's frozen params, that take id (otherwise null) */
+  reuseTakeId: string | null;
+  /** Round 14: differences between the reused take's input and the shot's current input */
+  reuseDiff: RenderInputDiff[];
 }
 
 export type RenderProblem = 'submission_unknown' | 'task_not_found' | 'studio_unreachable' | null;
@@ -293,6 +323,8 @@ export interface RenderTakeView {
   input: RenderInputView;
   /** project-relative media path (takes/<id>.mp4) */
   file: string;
+  /** Round 14: the archived original still exists under takes/ (reference check) */
+  available: boolean;
   inputStale: boolean;
   inputDiff: RenderInputDiff[];
   orphan: boolean;

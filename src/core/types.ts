@@ -96,6 +96,8 @@ export interface Shot {
   /** asset ids for first / last frame (I2V, FL2V) */
   firstFrame?: string;
   lastFrame?: string;
+  /** Round 14: archived render take selected for this shot (only via the select_take op) */
+  selectedTakeId?: string;
   status: ShotStatus;
   notes: string;
 }

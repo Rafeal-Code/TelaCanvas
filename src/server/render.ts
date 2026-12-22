@@ -9,7 +9,7 @@
 import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
-import type { Asset } from '../core/types';
+import type { Asset, Project } from '../core/types';
 import { isActiveRenderStage, renderElapsedMs, renderInputView } from '../core/render';
 import type {
   RenderInputStored,
@@ -318,6 +318,49 @@ export function resolveTakeSource(projectDir: string, take: StoredRenderTake): s
   return abs;
 }
 
+/** Round 14: selectedTakeId may only point to an archived take of the same shot whose original still exists. */
+export interface TakeReferenceProblem {
+  shotId: string;
+  takeId: string;
+  message: string;
+}
+
+export function checkSelectedTakeRefs(
+  project: Project,
+  projectDir: string,
+  takes: StoredRenderTake[] = loadRenderTakes(projectDir),
+): TakeReferenceProblem[] {
+  const byId = new Map(takes.map((t) => [t.id, t]));
+  const out: TakeReferenceProblem[] = [];
+  for (const [shotId, shot] of Object.entries(project.shots)) {
+    const takeId = (shot.selectedTakeId ?? '').trim();
+    if (!takeId) continue;
+    const take = byId.get(takeId);
+    if (!take) {
+      out.push({ shotId, takeId, message: `镜头 ${shotId} 选用的候选 ${takeId} 不在候选账本里` });
+      continue;
+    }
+    if (take.shotId !== shotId) {
+      out.push({ shotId, takeId, message: `镜头 ${shotId} 选用的候选 ${takeId} 属于另一个镜头` });
+      continue;
+    }
+    if (take.projectId && project.id && take.projectId !== project.id) {
+      out.push({ shotId, takeId, message: `镜头 ${shotId} 选用的候选 ${takeId} 属于另一个工程` });
+      continue;
+    }
+    const src = resolveTakeSource(projectDir, take);
+    if (!src || !existsSync(src)) {
+      out.push({ shotId, takeId, message: `镜头 ${shotId} 选用的候选 ${takeId} 的原片文件已不在工程目录里` });
+    }
+  }
+  return out;
+}
+
+/** Round 14: archived takes whose frozen input used this asset as its first frame. */
+export function takesUsingAssetAsFirstFrame(takes: StoredRenderTake[], assetId: string): StoredRenderTake[] {
+  return takes.filter((t) => t.input.firstFrame?.assetId === assetId);
+}
+
 /** Take as a synthetic video Asset so the round-10 media/player layer can play it unchanged. */
 export function takeAsAsset(take: StoredRenderTake): Asset {
   return {
@@ -387,7 +430,8 @@ export function renderJobView(job: StoredRenderJob, now = Date.now()): RenderJob
   };
 }
 
-export function renderTakeView(take: StoredRenderTake): RenderTakeView {
+export function renderTakeView(take: StoredRenderTake, projectDir?: string): RenderTakeView {
+  const src = projectDir ? resolveTakeSource(projectDir, take) : null;
   return {
     id: take.id,
     shotId: take.shotId,
@@ -404,6 +448,7 @@ export function renderTakeView(take: StoredRenderTake): RenderTakeView {
     studioVersion: take.studioVersion,
     input: renderInputView(take.input),
     file: take.file,
+    available: !projectDir || (!!src && existsSync(src)),
     inputStale: false,
     inputDiff: [],
     orphan: false,

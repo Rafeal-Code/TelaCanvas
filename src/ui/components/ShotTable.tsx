@@ -7,13 +7,14 @@ import { newId } from '../../core/ids';
 import { isOverLimit, shotsOf } from '../../core/selectors';
 import { Icon } from '../chrome/icons';
 import { AutoGrow, Btn } from '../chrome/fields';
-import { Popover } from '../chrome/Modal';
+import { confirmDialog, Popover } from '../chrome/Modal';
 import { EntityPicker, RefThumb } from './EntityPicker';
 import { S, commit, commitLive, flushLive, sceneNo } from '../state/store';
 import { selectShot } from '../state/shotSelection';
 import { fmtSeconds } from '../lib/format';
 import { useThumb } from '../state/assets';
 import { scrollRowIntoView } from './shotScroll';
+import { takesForShot } from '../state/render';
 
 export const STATUS_CUE: Record<ShotStatus, string> = {
   draft: 'var(--faint)',
@@ -24,6 +25,21 @@ export const STATUS_CUE: Record<ShotStatus, string> = {
 };
 
 const asStyle = (obj: Record<string, string>) => obj as unknown as JSX.CSSProperties;
+
+/** Round 14: before deleting a shot, check its archived takes — files are kept and never deleted. */
+async function removeShotWithCheck(shot: Shot): Promise<void> {
+  const takes = takesForShot(shot.id);
+  if (takes.length) {
+    const ok = await confirmDialog({
+      title: '删除镜头？',
+      body: `这个镜头有 ${takes.length} 个已归档候选（${takes.map((_, i) => `V${i + 1}`).join('、')}）。删除镜头不会删除原片文件：它们会保留在工程目录，并出现在素材库「待认领候选」里；镜头上的选用记录随镜头移除。`,
+      okLabel: '删除镜头',
+      danger: true,
+    });
+    if (!ok) return;
+  }
+  commit([{ op: 'remove_shot', id: shot.id }]);
+}
 
 function SplitForm({ shot, close }: { shot: Shot; close: () => void }) {
   const max = S.project.value!.settings.maxShotSeconds;
@@ -102,7 +118,7 @@ function RowMore({
             <button
               class="menu-item danger"
               onClick={() => {
-                commit([{ op: 'remove_shot', id: shot.id }]);
+                void removeShotWithCheck(shot);
                 close();
               }}
             >
@@ -280,7 +296,7 @@ export function ShotTable({ scene }: { scene: Scene }) {
                   <button class="icon-btn icon-btn-sm" title="下移" disabled={i === shots.length - 1} onClick={() => move(shot, i, 1)}>
                     <Icon name="arrow-down" size={12} />
                   </button>
-                  <button class="icon-btn icon-btn-sm danger" title="删除镜头" onClick={() => commit([{ op: 'remove_shot', id: shot.id }])}>
+                  <button class="icon-btn icon-btn-sm danger" title="删除镜头" onClick={() => void removeShotWithCheck(shot)}>
                     <Icon name="x" size={12} />
                   </button>
                 </div>

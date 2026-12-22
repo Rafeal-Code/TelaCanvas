@@ -33,7 +33,7 @@ import type {
 import { addEpisode, removeEpisode, updateEpisode } from './episodes';
 import { addBlock, moveBlock, removeBlock, updateBlock } from './blocks';
 import { addScene, moveScene, removeScene, updateScene } from './scenes';
-import { addShot, moveShot, removeShot, splitShot, updateShot } from './shots';
+import { addShot, moveShot, removeShot, selectTake, splitShot, updateShot } from './shots';
 import { removeCharacter, removeLocation, upsertCharacter, upsertLocation } from './bible';
 import { removeAsset, updateAsset } from './assets';
 import { setLayout } from './layout';
@@ -72,6 +72,7 @@ export type Op =
   | { op: 'move_shot'; id: string; toSceneId?: string; afterShotId?: string | null }
   | { op: 'remove_shot'; id: string }
   | { op: 'split_shot'; id: string; atSeconds: number }
+  | { op: 'select_take'; id: string; takeId: string | null }
   | { op: 'upsert_character'; character: CharacterInput }
   | { op: 'remove_character'; id: string }
   | { op: 'upsert_location'; location: LocationInput }
@@ -164,6 +165,7 @@ export function applyOps(project: Project, ops: unknown[], options: ApplyOptions
       case 'move_shot': return moveShot(o, index, ctx);
       case 'remove_shot': return removeShot(o, index, ctx);
       case 'split_shot': return splitShot(o, index, ctx);
+      case 'select_take': return selectTake(o, index, ctx);
       case 'upsert_character': return upsertCharacter(o, index, ctx);
       case 'remove_character': return removeCharacter(o, index, ctx);
       case 'upsert_location': return upsertLocation(o, index, ctx);

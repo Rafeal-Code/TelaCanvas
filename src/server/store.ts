@@ -13,6 +13,7 @@ import type { Paths } from './env';
 import { ApiError, asciiSlug, displayPath, ensureDir, readJson, stamp, writeJsonAtomic } from './env';
 import { assetAbsolutePath } from './assets';
 import { withFileLockSync } from './fileLock';
+import { checkSelectedTakeRefs, loadRenderTakes } from './render';
 
 export interface ProjectListItem {
   name: string;
@@ -153,6 +154,9 @@ export function normalizeProject(value: unknown): Project {
       refs: strList(shot.refs),
       firstFrame: optStr(shot.firstFrame),
       lastFrame: optStr(shot.lastFrame),
+      // Round 14: optional; old projects without it still open. Validity is checked against the
+      // take ledger + original files by ProjectStore (sanitize / snapshot / restore).
+      ...(str(shot.selectedTakeId).trim() ? { selectedTakeId: str(shot.selectedTakeId).trim() } : {}),
       status: SHOT_STATUSES.includes(shot.status as Project['shots'][string]['status'])
         ? (shot.status as Project['shots'][string]['status'])
         : 'draft',
@@ -248,6 +252,20 @@ export function isAbsolutePath(path: string): boolean {
   return isAbsolute(path);
 }
 
+/**
+ * Round 14: drop selectedTakeId values that no longer point to an archived take of the same shot
+ * with an existing original file (e.g. a hand-edited project.json or a take file removed outside).
+ * Returns the dropped `shotId:takeId` entries so callers/tests can report them if needed.
+ */
+export function sanitizeSelectedTakes(project: Project, projectDir: string): string[] {
+  const problems = checkSelectedTakeRefs(project, projectDir);
+  for (const p of problems) {
+    const shot = project.shots[p.shotId];
+    if (shot && shot.selectedTakeId === p.takeId) delete shot.selectedTakeId;
+  }
+  return problems.map((p) => `${p.shotId}:${p.takeId}`);
+}
+
 export class ProjectStore {
   private activePathValue: string | null = null;
   private activeProjectValue: Project | null = null;
@@ -261,6 +279,8 @@ export class ProjectStore {
     private readonly getProjectsRoot: () => string,
     private readonly getCustom: () => Custom,
     private readonly onActive: (path: string | null) => void = () => {},
+    /** Round 14: app-level validation (e.g. select_take must point at this shot's archived take) */
+    private readonly validateOps?: (project: Project, ops: unknown[], projectDir: string) => void,
   ) {}
 
   get activePath(): string | null {
@@ -338,6 +358,7 @@ export class ProjectStore {
     const data = readJson<unknown>(file);
     if (!data) throw new ApiError('not_found', `打不开工程文件：${file}`);
     const project = normalizeProject(data);
+    sanitizeSelectedTakes(project, dirname(file));
     this.setActive(project, file);
     // echo the real (long) active path — a caller may have passed an 8.3 short form
     return { project, path: this.activePathValue! };
@@ -371,6 +392,7 @@ export class ProjectStore {
         );
       }
       const project = normalizeProject(value);
+      sanitizeSelectedTakes(project, dirname(file));
       project.revision = current.revision + 1;
       project.updatedAt = new Date().toISOString();
       this.setActive(project, file);
@@ -407,10 +429,17 @@ export class ProjectStore {
         ids = remapped.ids;
         for (const [invented, real] of Object.entries(ids)) this.idAliases.set(invented, real);
       }
+      this.validateOps?.(current, prepared, dirname(file));
       const { project, changes, warnings, splits } = applyOps(current, prepared, {
         blockTypes: custom.blockTypes,
         presets: custom.presets,
       });
+      // Round 14 safety net for direct store callers: a selection must still resolve to an archived
+      // take of the same shot with an existing original before this commit is persisted.
+      if (Object.values(project.shots).some((s) => !!s.selectedTakeId)) {
+        const problems = checkSelectedTakeRefs(project, dirname(file));
+        if (problems.length) throw new ApiError('params', `选版失败：${problems[0].message}`);
+      }
       this.setActive(project, file);
       return { project, path: file, changes, warnings, ...(ids ? { ids } : {}), ...(splits ? { splits } : {}) };
     });
@@ -482,7 +511,9 @@ export class ProjectStore {
       this.diskStamp = fileStamp(file);
       return;
     }
-    this.activeProjectValue = normalizeProject(disk);
+    const project = normalizeProject(disk);
+    sanitizeSelectedTakes(project, dirname(file));
+    this.activeProjectValue = project;
     this.diskStamp = fileStamp(file);
   }
 
@@ -507,12 +538,20 @@ export class ProjectStore {
   createSnapshot(note?: string): SnapshotInfo {
     if (!this.activePathValue || !this.activeProjectValue) throw new ApiError('no-project', '请先打开一个项目');
     const id = `${stamp()}-${asciiSlug(note ?? '手动快照', 'snapshot')}-${newId('asset').slice(-4)}`;
+    const dir = dirname(this.activePathValue);
+    const takes = loadRenderTakes(dir);
+    // Round 14: check file references before snapshotting; store the take ledger copy with it
+    const problems = checkSelectedTakeRefs(this.activeProjectValue, dir, takes);
+    if (problems.length) {
+      throw new ApiError('params', `快照前检查文件引用未通过：${problems[0].message}；没有创建快照`);
+    }
     const file = join(this.snapshotsDir(), `${id}.json`);
     const payload = {
       savedAt: new Date().toISOString(),
       note: note ?? '',
       revision: this.activeProjectValue.revision,
       project: this.activeProjectValue,
+      takes,
     };
     writeJsonAtomic(file, payload);
     return { id, note: note ?? '', savedAt: payload.savedAt, revision: payload.revision, bytes: statSync(file).size };
@@ -550,10 +589,20 @@ export class ProjectStore {
     const data = readJson<Record<string, unknown>>(file);
     if (!data) throw new ApiError('not_found', `找不到快照：${id}`);
     const activeFile = this.activePathValue;
+    const projectDir = dirname(activeFile);
+    const snapshotProject = normalizeProject(data.project);
+    // Round 14: verify the snapshot's selected-take references before touching anything. A snapshot
+    // from before this field (or an old snapshots/*.json without a takes copy) restores normally;
+    // a snapshot whose selected original is gone is refused without changing or deleting files.
+    const problems = checkSelectedTakeRefs(snapshotProject, projectDir);
+    if (problems.length) {
+      throw new ApiError('params', `恢复前检查文件引用未通过：${problems[0].message}；当前工程没有改动，也没有删除任何文件`);
+    }
     return withFileLockSync(`${activeFile}.lock`, () => {
       this.refreshFromDisk(activeFile);
-      const project = normalizeProject(data.project);
-      project.revision = this.activeProjectValue!.revision + 1;
+      const current = this.activeProjectValue!;
+      const project = structuredClone(snapshotProject);
+      project.revision = current.revision + 1;
       project.updatedAt = new Date().toISOString();
       this.setActive(project, activeFile);
       return { project, path: activeFile };

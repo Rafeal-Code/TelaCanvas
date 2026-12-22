@@ -78,7 +78,7 @@ function selectedShotText(s: SelectionSnapshot): string {
       `首帧：${frameText(shot.firstFrame)}；尾帧：${frameText(shot.lastFrame)}；状态：${shot.statusLabel}；时长 ${shot.duration} 秒；景别 ${shot.size || '—'}；运镜 ${shot.movement || '—'}；机位 ${shot.angle || '—'}。`,
       `画面：${shot.visual || '（空）'}`,
       `台词：${shot.dialogue || '（空）'}`,
-      `已选版本摘要：${s.selectedVersion?.note ?? '以镜头字段为准'}（状态 ${s.selectedVersion?.statusLabel ?? shot.statusLabel}，首帧 ${frameText(shot.firstFrame)}，可用选版 0 个）`,
+      `已选版本摘要：${s.selectedVersion?.note ?? '以镜头字段为准'}（状态 ${s.selectedVersion?.statusLabel ?? shot.statusLabel}，首帧 ${frameText(shot.firstFrame)}，可用选版 ${s.selectedVersion?.availableVersions.length ?? 0} 个${s.selectedVersion?.takeId ? `，当前选用 ${s.selectedVersion.takeId}` : ''}）`,
       ...(s.pendingProposal ? [`面板里有一份待用户核对的提案（${s.pendingProposal.id}）：${s.pendingProposal.summary}。请等用户在面板里点「仅本次 / 写回分镜 / 忽略」，不要重复提案，也不要直接改。`] : []),
       ...(s.acceptedDraft ? [`用户已接受一份「仅本次」提案：${s.acceptedDraft.summary}（原分镜没有改动）。`] : []),
       `（只读读取；没有修改剧本或工程。镜号会随重排变化，后续操作请用 shotId ${shot.id}。）`,

@@ -258,9 +258,9 @@ try {
       /已用 \d+ 秒/.test(ready.elapsed) &&
       !ready.jobText.includes('%') &&
       ready.takes.length === 1 &&
-      ready.takes[0].badge === '待选用' &&
+      ready.takes[0].badge === '新候选' &&
       /不会自动替换已选版本/.test(ready.takesNote) &&
-      ready.takes[0].text.includes('待选用') &&
+      ready.takes[0].text.includes('新候选') &&
       !ready.takes[0].text.includes('%') &&
       ready.modals === 0 &&
       ready.review === true,

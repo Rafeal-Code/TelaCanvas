@@ -10,6 +10,7 @@ import { draft } from './proposalSync';
 import { localPrefs, preflight } from './preflight';
 import { viewId } from './selectionSync';
 import { locateShot } from './shotSelection';
+import { commit } from './queue';
 
 export const renderJobs = signal<RenderJobView[]>([]);
 export const renderTakes = signal<RenderTakeView[]>([]);
@@ -31,6 +32,52 @@ export const renderQueueJobId = signal<string | null>(null);
 export const renderRetryingArchive = signal<string | null>(null);
 /** round 12: job id currently being linked to a Studio task */
 export const renderLinkingJob = signal<string | null>(null);
+/** round 14: candidate whose frozen params are reused for the next review / order */
+export const renderReuse = signal<{ shotId: string; takeId: string } | null>(null);
+
+/** Round 14: reuse one archived take's frozen params ("按这版参数再出一版"); never changes selection. */
+export function setRenderReuse(shotId: string, takeId: string): boolean {
+  const take = renderTakes.value.find((t) => t.id === takeId && t.shotId === shotId);
+  if (!take) {
+    toast('这个候选不属于当前镜头', 'err');
+    return false;
+  }
+  if (!take.available) {
+    toast('候选原片文件已不在工程目录里，不能复用它的参数', 'err');
+    return false;
+  }
+  renderReuse.value = { shotId, takeId };
+  renderPreview.value = null;
+  renderRefreshNonce.value++;
+  return true;
+}
+
+export function clearRenderReuse(): void {
+  if (!renderReuse.value) return;
+  renderReuse.value = null;
+  renderPreview.value = null;
+  renderRefreshNonce.value++;
+}
+
+/** Round 14: select / unselect a take as this shot's chosen version via an undoable project op. */
+export function selectTakeForShot(shotId: string, takeId: string | null): boolean {
+  if (!S.project.value?.shots[shotId]) return false;
+  if (takeId) {
+    const take = renderTakes.value.find((t) => t.id === takeId && t.shotId === shotId);
+    if (!take) {
+      toast('这个候选不属于当前镜头', 'err');
+      return false;
+    }
+    if (!take.available) {
+      toast('候选原片文件已不在工程目录里，不能选用', 'err');
+      return false;
+    }
+  }
+  const changes = commit([{ op: 'select_take', id: shotId, takeId }]);
+  if (!changes) return false;
+  toast(changes[0] ?? (takeId ? '已选用这一版（可以撤销）' : '已取消选用（可以撤销）'));
+  return true;
+}
 
 function applyJobs(jobs: RenderJobView[], takes: RenderTakeView[]): void {
   renderJobs.value = jobs;
@@ -67,10 +114,14 @@ export async function refreshRenderPreview(shotIdArg?: string): Promise<RenderPr
   }
   const path = S.projectPath.value;
   const my = ++prepSeq;
+  const reuseTakeId = renderReuse.value && renderReuse.value.shotId === shotId ? renderReuse.value.takeId : null;
   renderPreviewLoading.value = true;
   renderPreviewError.value = null;
   try {
-    const res = await call<{ prepare: RenderPrepareView }>('render.prepare', { shotId, viewId: viewId() });
+    const res = await call<{ prepare: RenderPrepareView }>(
+      'render.prepare',
+      { shotId, viewId: viewId(), ...(reuseTakeId ? { reuseTakeId } : {}) },
+    );
     const current = S.projectPath.value === path && S.selectedShotId.value === shotId;
     if (my === prepSeq && current) {
       renderPreview.value = res.prepare;
@@ -84,8 +135,9 @@ export async function refreshRenderPreview(shotIdArg?: string): Promise<RenderPr
       const current = S.projectPath.value === path && S.selectedShotId.value === shotId;
       if (current) {
         renderPreview.value = null;
-        // not_ready is the normal "preflight still has fixes" case; the preflight card already explains it
-        renderPreviewError.value = code === 'not_ready' ? null : errorMessage(e);
+        // not_ready is the normal "preflight still has fixes" case; the preflight card already explains it.
+        // When reusing a specific version, the reason (e.g. its first frame changed) must stay visible.
+        renderPreviewError.value = code === 'not_ready' && !reuseTakeId ? null : errorMessage(e);
       }
     }
     return null;
@@ -127,12 +179,14 @@ export function submitRender(shotId: string): Promise<boolean> {
         applyJobs(nextJobs, res.takes ?? renderTakes.value);
         renderPreview.value = null;
         renderPreviewLoading.value = false;
+        renderReuse.value = null;
         renderRefreshNonce.value++;
         return true;
       } catch (e) {
         const code = (e as { code?: string })?.code;
         if (code === 'stale') {
           renderPreview.value = null;
+          renderReuse.value = null;
           renderRefreshNonce.value++;
           toast('输入有变化，已刷新本次核对内容；请再核对后点一次生成');
           return false;
@@ -254,10 +308,11 @@ export function startRenderSync(): void {
     const prefs = localPrefs.value;
     const pf = preflight.value;
     const nonce = renderRefreshNonce.value;
+    const reuse = renderReuse.value && renderReuse.value.shotId === shotId ? renderReuse.value.takeId : '';
     const ready = !!pf && pf.shotId === shotId && pf.ready;
     const key =
       project && path && shotId && view === 'canvas' && ready
-        ? `${path}|${shotId}|${rev}|${draftId}|${prefs.videoMp}|${prefs.audioMode}|${prefs.precision}|${prefs.gpuIndex}|${nonce}`
+        ? `${path}|${shotId}|${rev}|${draftId}|${prefs.videoMp}|${prefs.audioMode}|${prefs.precision}|${prefs.gpuIndex}|${nonce}|${reuse}`
         : '';
     if (key === lastKey) return;
     lastKey = key;
@@ -271,6 +326,9 @@ export function startRenderSync(): void {
       renderPreviewLoading.value = false;
       return;
     }
+    // switching to another shot drops a pending "reuse this version" choice (no accidental reuse)
+    const curReuse = renderReuse.value;
+    if (curReuse && curReuse.shotId !== shotId) renderReuse.value = null;
     if (renderPreview.value && renderPreview.value.shotId !== shotId) renderPreview.value = null;
     renderPreviewLoading.value = true;
     const sid = shotId ?? undefined;
@@ -290,6 +348,7 @@ export function startRenderSync(): void {
     renderTakes.value = [];
     renderPreview.value = null;
     renderQueueView.value = null;
+    renderReuse.value = null;
     if (path && project) void refreshRenderJobs();
   });
 

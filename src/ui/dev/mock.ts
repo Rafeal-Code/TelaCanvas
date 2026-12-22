@@ -6,7 +6,7 @@ import { createSampleProject } from '../../core/sample';
 import { composeShotPrompt } from '../../core/prompts';
 import { applyProposalChanges, formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
-import { diffRenderInputs, isActiveRenderStage, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT } from '../../core/render';
+import { diffRenderInputs, diffRenderInputsBetween, isActiveRenderStage, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT } from '../../core/render';
 import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView } from '../../core/render';
 import {
   buildShotPreflight,
@@ -272,7 +272,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
   let path = 'E:\\small model\\storydesk\\sample';
   let custom: Custom = defaultCustom();
   const uploads = new Map<string, { name: string; chunks: string[] }>();
-  let snapshots: { id: string; note: string; savedAt: string; project: Project }[] = [];
+  let snapshots: { id: string; note: string; savedAt: string; project: Project; takes?: unknown[] }[] = [];
   // the same four seeds the server starts from (src/server/config.ts), so the 「AI 服务」 list looks real
   let providers: { id: string; label: string; baseUrl: string; model: string; apiKey: string; kind: 'openai-compatible' }[] = [
     { id: 'glm', label: '智谱 GLM', baseUrl: 'https://open.bigmodel.cn/api/paas/v4', model: 'glm-4.6', apiKey: opts.noAi ? '' : 'mock-key', kind: 'openai-compatible' },
@@ -609,6 +609,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     viewId: string;
     digest: string;
     input: RenderInputStored;
+    reuseTakeId?: string | null;
     createdAtMs: number;
     expiresAtMs: number;
     consumedBy?: string;
@@ -764,6 +765,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     studioVersion: '0.5.0',
     input: renderInputView(take.input),
     file: take.file,
+    available: true,
     inputStale: false,
     inputDiff: [],
     orphan: false,
@@ -931,7 +933,11 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       firstFrame,
       versionCount: RENDER_VERSION_COUNT,
     };
-    const digest = JSON.stringify({
+    return { input, digest: mockRenderDigest(input) };
+  };
+
+  const mockRenderDigest = (input: RenderInputStored): string =>
+    JSON.stringify({
       projectId: input.projectId,
       shotId: input.shotId,
       prompt: input.prompt,
@@ -942,11 +948,30 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       mp: input.mp,
       size: input.size,
       frames: input.frames,
-      model: { checkpoint: model.checkpoint, lora: model.lora },
-      firstFrame: { assetId: firstFrame.assetId, sha256: firstFrame.sha256 },
+      model: { checkpoint: input.model?.checkpoint ?? '', lora: input.model?.lora ?? '' },
+      firstFrame: { assetId: input.firstFrame?.assetId ?? '', sha256: input.firstFrame?.sha256 ?? '' },
       versionCount: input.versionCount,
     });
-    return { input, digest };
+
+  /** Round 14 mock: reuse an archived take's frozen input for "按这版参数再出一版". */
+  const buildMockReusedInput = (
+    ctx: { t: NonNullable<ReturnType<typeof shotTarget>>; shot: typeof project.shots[string]; scene: typeof project.scenes[string]; ep: typeof project.episodes[number]; displayNo: string; preflight: ShotPreflight },
+    takeId: string,
+  ): { input: RenderInputStored; digest: string; reuseDiff: ReturnType<typeof diffRenderInputsBetween> } => {
+    const take = mockRenderTakes.find((t) => t.id === takeId);
+    if (!take) throw new Error(`找不到要复用的候选 ${takeId}`);
+    if (take.shotId !== ctx.shot.id) throw new Error('只能复用当前镜头自己的候选参数');
+    const current = buildMockRenderInput(ctx).input;
+    const reused: RenderInputStored = {
+      ...structuredClone(take.input),
+      shotId: ctx.shot.id,
+      sceneId: ctx.scene.id,
+      episodeId: ctx.ep.id,
+      displayNo: ctx.displayNo,
+      projectId: project.id,
+      versionCount: RENDER_VERSION_COUNT,
+    };
+    return { input: reused, digest: mockRenderDigest(reused), reuseDiff: diffRenderInputsBetween(reused, current) };
   };
 
   const handle = async (method: string, p: Record<string, any> = {}): Promise<Envelope> => {
@@ -1148,6 +1173,25 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       case 'project.commit':
       case 'edit': {
         try {
+          for (const raw of Array.isArray(p.ops) ? p.ops : []) {
+            if (!raw || typeof raw !== 'object') continue;
+            const op = raw as Record<string, unknown>;
+            if (op.op === 'select_take') {
+              const shotId = String(op.id ?? '');
+              if (!project.shots[shotId]) continue;
+              const takeId = op.takeId == null ? '' : String(op.takeId).trim();
+              if (!takeId) continue;
+              const take = mockRenderTakes.find((t) => t.id === takeId);
+              if (!take) throw new Error(`选版失败：找不到候选 ${takeId}`);
+              if (take.shotId !== shotId) throw new Error('选版失败：这个候选不属于当前镜头');
+            }
+            if (op.op === 'remove_asset') {
+              const id = String(op.id ?? '');
+              if (mockRenderTakes.some((t) => t.input.firstFrame?.assetId === id)) {
+                throw new Error('删除前检查文件引用未通过：这个素材被已归档候选用作首帧；删除会让这些版本无法按原参数再出一版。');
+              }
+            }
+          }
           const r = applyOps(project, p.ops, { blockTypes: custom.blockTypes, presets: custom.presets });
           project = r.project;
           return ok({ project, path, changes: r.changes });
@@ -1340,14 +1384,27 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         return ok({ issues: [] });
       case 'export.run':
         return ok({ files: [], inline: { markdown: `# ${project.title}\n\n（示例导出）` } });
-      case 'snapshot.create':
-        snapshots.unshift({ id: `s${Date.now()}`, note: p.note ?? '', savedAt: new Date().toISOString(), project: structuredClone(project) });
+      case 'snapshot.create': {
+        for (const [shotId, sh] of Object.entries(project.shots)) {
+          const takeId = sh.selectedTakeId;
+          if (!takeId) continue;
+          const take = mockRenderTakes.find((t) => t.id === takeId);
+          if (!take || take.shotId !== shotId) return bad('snapshot', `快照前检查文件引用未通过：镜头 ${shotId} 选用的候选找不到原片；没有创建快照`);
+        }
+        snapshots.unshift({ id: `s${Date.now()}`, note: p.note ?? '', savedAt: new Date().toISOString(), project: structuredClone(project), takes: structuredClone(mockRenderTakes) });
         return ok({ snapshot: snapshots[0] });
+      }
       case 'snapshot.list':
         return ok({ snapshots });
       case 'snapshot.restore': {
         const s = snapshots.find((x) => x.id === p.id);
         if (!s) return bad('snapshot', '快照不存在');
+        for (const [shotId, sh] of Object.entries(s.project.shots)) {
+          const takeId = sh.selectedTakeId;
+          if (!takeId) continue;
+          const take = mockRenderTakes.find((t) => t.id === takeId);
+          if (!take || take.shotId !== shotId) return bad('snapshot', `恢复前检查文件引用未通过：快照里镜头 ${shotId} 选用的候选找不到原片；当前工程没有改动`);
+        }
         project = structuredClone(s.project);
         project.revision++;
         return ok({ project, path });
@@ -1397,23 +1454,24 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         return ok({ preflight: ctx.preflight });
       }
       case 'render.prepare': {
-        // round 11: freeze the exact input for review (mock fake Studio)
+        // round 11/14: freeze the exact input for review (mock fake Studio), optionally reusing a take
         const shotId = String(p.shotId ?? '').trim();
         const view = String(p.viewId ?? '').trim();
+        const reuseTakeId = String(p.reuseTakeId ?? '').trim() || null;
         renderMirror.prepareCalls++;
         await delay(80);
         const ctx = mockShotPreflight(shotId, view, false);
         if ('error' in ctx) return bad('not_found', String(ctx.error ?? '找不到镜头'));
         if (!ctx.preflight.ready) return bad('not_ready', `这一镜还不能跑：${ctx.preflight.headline.replace(/^还不能跑：/, '')}`);
-        let built: { input: RenderInputStored; digest: string };
+        let built: { input: RenderInputStored; digest: string; reuseDiff?: ReturnType<typeof diffRenderInputsBetween> };
         try {
-          built = buildMockRenderInput(ctx);
+          built = reuseTakeId ? buildMockReusedInput(ctx, reuseTakeId) : buildMockRenderInput(ctx);
         } catch (e) {
           return bad('not_ready', (e as Error).message);
         }
         const now = Date.now();
         const id = `prep_mock_${++mockPrepareSeq}_${Math.random().toString(36).slice(2, 6)}`;
-        mockPrepares.set(id, { id, shotId: ctx.shot.id, viewId: view, digest: built.digest, input: built.input, createdAtMs: now, expiresAtMs: now + 10 * 60 * 1000 });
+        mockPrepares.set(id, { id, shotId: ctx.shot.id, viewId: view, digest: built.digest, input: built.input, reuseTakeId, createdAtMs: now, expiresAtMs: now + 10 * 60 * 1000 });
         renderMirror.lastPrepareId = id;
         const prepare: RenderPrepareView = {
           prepareId: id,
@@ -1425,6 +1483,8 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
           digest: built.digest,
           input: renderInputView(built.input),
           studioVersion: '0.5.0',
+          reuseTakeId,
+          reuseDiff: built.reuseDiff ?? [],
         };
         return ok({ prepare });
       }
@@ -1448,7 +1508,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         if ('error' in ctx) return bad('stale', '这一镜已变化，请重新核对后再点生成');
         let built: { input: RenderInputStored; digest: string };
         try {
-          built = buildMockRenderInput(ctx);
+          built = rec.reuseTakeId ? buildMockReusedInput(ctx, rec.reuseTakeId) : buildMockRenderInput(ctx);
         } catch {
           return bad('stale', '首帧或文案已变化，请重新核对后再点生成');
         }

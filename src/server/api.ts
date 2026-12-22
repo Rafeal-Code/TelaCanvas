@@ -45,7 +45,7 @@ import type { StudioEnvReport } from '../core/studioEnv';
 import { composeShotPrompt } from '../core/prompts';
 import { buildShotPreflight as composeShotPreflight, describeEffectiveModel, mergeLocalPrefs, PREFLIGHT_MODEL_PURPOSE, videoSizeFor, VIDEO_MP_TIERS } from '../core/shotPreflight';
 import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../core/shotPreflight';
-import { buildRenderStudioParams, diffRenderInputs, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
+import { buildRenderStudioParams, diffRenderInputs, diffRenderInputsBetween, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
 import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderQueueView, RenderTakeView } from '../core/render';
 import { loadLocalPrefs, saveLocalPrefs } from './prefs';
 import { previewShotOnStudio, requestStudioPreviewParams } from './shotPreview';
@@ -68,6 +68,7 @@ import {
   retryRenderArchive,
   safeStudioMessage,
   takeAsAsset,
+  takesUsingAssetAsFirstFrame,
   updateRenderLedger,
   uploadFirstFrame,
 } from './render';
@@ -210,6 +211,8 @@ interface RenderPrepareRecord {
   input: RenderInputStored;
   studioBaseUrl: string;
   studioVersion: string | null;
+  /** Round 14: frozen take whose input is reused for "按这版参数再出一版" (null = current shot) */
+  reuseTakeId: string | null;
   createdAt: number;
   expiresAt: number;
   consumedBy?: string;
@@ -280,12 +283,12 @@ export interface SelectionSnapshot {
   selection?: { viewId: string; viewKind: string; seq: number; selectedAt: string; selectedRevision: number };
   changedSinceSelected?: boolean;
   selectedVersion?: {
-    basis: 'shot-fields';
+    basis: 'shot-fields' | 'archived-take';
     status: ShotStatus;
     statusLabel: string;
     firstFrame: SelectedShotAssetSummary | null;
     lastFrame: SelectedShotAssetSummary | null;
-    takeId: null;
+    takeId: string | null;
     availableVersions: { id: string; label: string }[];
     note: string;
   };
@@ -387,7 +390,47 @@ export class StoryDeskApp {
         this.configValue.lastProject = path ?? undefined;
         saveConfig(this.paths, this.configValue);
       },
+      (project, ops, projectDir) => this.validateRenderOps(project, ops, projectDir),
     );
+  }
+
+  /** Round 14: validate render-related project ops against the take ledger and files before writing. */
+  private validateRenderOps(project: Project, ops: unknown[], projectDir: string): void {
+    for (const raw of ops) {
+      if (!raw || typeof raw !== 'object') continue;
+      const o = raw as Record<string, unknown>;
+      if (o.op === 'select_take') {
+        const shotId = str(o.id);
+        if (!project.shots[shotId]) continue; // applyOps reports the missing shot
+        const rawTake = o.takeId;
+        if (rawTake === null || rawTake === undefined || rawTake === '') continue;
+        const takeId = str(rawTake).trim();
+        const take = findRenderTake(projectDir, takeId);
+        if (!take) throw new ApiError('params', `选版失败：找不到候选 ${takeId}`);
+        if (take.shotId !== shotId) throw new ApiError('params', '选版失败：这个候选不属于当前镜头');
+        if (take.projectId && take.projectId !== project.id) throw new ApiError('params', '选版失败：这个候选不属于当前工程');
+        const src = resolveTakeSource(projectDir, take);
+        if (!src || !existsSync(src)) throw new ApiError('params', '选版失败：候选原片文件已不在工程目录里');
+      }
+      if (o.op === 'remove_asset') {
+        const assetId = str(o.id);
+        if (project.assets[assetId]) this.assertAssetDeleteSafe(projectDir, project, assetId);
+      }
+    }
+  }
+
+  /** Round 14: deleting an asset must not break archived takes that froze it as their first frame. */
+  private assertAssetDeleteSafe(projectDir: string, project: Project, assetId: string): void {
+    const asset = project.assets[assetId];
+    if (!asset) return;
+    const used = takesUsingAssetAsFirstFrame(loadRenderTakes(projectDir), assetId);
+    if (used.length) {
+      const label = asset.label || asset.name || assetId;
+      throw new ApiError(
+        'params',
+        `删除前检查文件引用未通过：素材「${label}」被 ${used.length} 个已归档候选用作首帧；删除会让这些版本无法按原参数再出一版。请保留这个素材。`,
+      );
+    }
   }
 
   get config(): Config {
@@ -724,7 +767,12 @@ export class StoryDeskApp {
       firstFrame: basics.firstFrame,
       versionCount: RENDER_VERSION_COUNT,
     };
-    const digest = createHash('sha256')
+    return { input, digest: this.digestRenderInput(input) };
+  }
+
+  /** The exact frozen fields that make a prepared submission stale when anything changes. */
+  private digestRenderInput(input: RenderInputStored): string {
+    return createHash('sha256')
       .update(
         JSON.stringify({
           projectId: input.projectId,
@@ -737,13 +785,12 @@ export class StoryDeskApp {
           mp: input.mp,
           size: input.size,
           frames: input.frames,
-          model: { checkpoint: model.checkpoint, lora: model.lora },
-          firstFrame: { assetId: basics.firstFrame.assetId, sha256: basics.firstFrame.sha256 },
+          model: { checkpoint: input.model?.checkpoint ?? '', lora: input.model?.lora ?? '' },
+          firstFrame: { assetId: input.firstFrame?.assetId ?? '', sha256: input.firstFrame?.sha256 ?? '' },
           versionCount: input.versionCount,
         }),
       )
       .digest('hex');
-    return { input, digest };
   }
 
   private pruneRenderPrepares(now: number): void {
@@ -768,6 +815,31 @@ export class StoryDeskApp {
     if (ctx.project.id !== rec.projectId || ctx.activePath !== rec.projectPath) {
       throw new ApiError('stale', '工程已切换，请重新核对后再点生成');
     }
+    if (rec.reuseTakeId) {
+      // reusing a version's frozen params: the shot may change, but the source take, its original
+      // and the frozen first-frame bytes must still be exactly what the review showed
+      const dir = this.requireProjectDir();
+      const take = findRenderTake(dir, rec.reuseTakeId);
+      if (!take || take.shotId !== rec.shotId || (take.projectId && take.projectId !== rec.projectId)) {
+        throw new ApiError('stale', '复用的候选已不在，请重新核对后再点生成');
+      }
+      const src = resolveTakeSource(dir, take);
+      if (!src || !existsSync(src)) throw new ApiError('stale', '复用的候选原片文件已不在工程目录里，请重新核对后再点生成');
+      const ff = rec.input.firstFrame;
+      const asset = ff ? ctx.project.assets[ff.assetId] : undefined;
+      if (!ff || !asset || asset.kind !== 'image') throw new ApiError('stale', '首帧已变化，请重新核对后再点生成');
+      const rootAbs = resolve(dir);
+      const frameAbs = resolve(rootAbs, asset.file);
+      if (frameAbs !== rootAbs && !frameAbs.startsWith(rootAbs + sep())) throw new ApiError('stale', '首帧已变化，请重新核对后再点生成');
+      let sha256 = '';
+      try {
+        sha256 = createHash('sha256').update(readFileSync(frameAbs)).digest('hex');
+      } catch {
+        sha256 = '';
+      }
+      if (sha256 !== ff.sha256) throw new ApiError('stale', '首帧已变化，请重新核对后再点生成');
+      return;
+    }
     let basics: ReturnType<StoryDeskApp['computeRenderBasics']>;
     try {
       basics = this.computeRenderBasics(ctx);
@@ -790,6 +862,61 @@ export class StoryDeskApp {
     if (changed) throw new ApiError('stale', '输入有变化，请重新核对后再点生成');
   }
 
+  /**
+   * Round 14: freeze a copy of an archived take's input for "按这版参数再出一版". The take must
+   * belong to this shot/project, its original must still exist, and its first-frame asset bytes
+   * must still match the frozen hash — parameters are reused verbatim, not re-derived.
+   */
+  private buildReusedRenderInput(
+    ctx: { project: Project; activePath: string; shot: Shot; scene: Scene; episode: Episode; displayNo: string },
+    preflight: ShotPreflight,
+    takeId: string,
+  ): { input: RenderInputStored; digest: string; reuseDiff: ReturnType<typeof diffRenderInputsBetween> } {
+    const dir = this.requireProjectDir();
+    const take = findRenderTake(dir, takeId);
+    if (!take) throw new ApiError('not_found', `找不到要复用的候选 ${takeId}`);
+    if (take.shotId !== ctx.shot.id) throw new ApiError('params', '只能复用当前镜头自己的候选参数');
+    if (take.projectId && take.projectId !== ctx.project.id) throw new ApiError('params', '这个候选不属于当前工程');
+    const src = resolveTakeSource(dir, take);
+    if (!src || !existsSync(src)) throw new ApiError('not_ready', '这版候选的原片文件已不在工程目录里，不能复用它的参数');
+    const ff = take.input.firstFrame;
+    const asset = ff ? ctx.project.assets[ff.assetId] : undefined;
+    if (!ff || !asset || asset.kind !== 'image') throw new ApiError('not_ready', '这版用的首帧素材已不在工程里，不能按原参数再出一版');
+    const rootAbs = resolve(dir);
+    const frameAbs = resolve(rootAbs, asset.file);
+    if (frameAbs !== rootAbs && !frameAbs.startsWith(rootAbs + sep())) throw new ApiError('not_ready', '这版用的首帧路径无效');
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(frameAbs);
+    } catch {
+      throw new ApiError('not_ready', '这版用的首帧图片文件已不在工程目录里，不能按原参数再出一版');
+    }
+    if (!bytes.length) throw new ApiError('not_ready', '这版用的首帧图片文件是空的，不能按原参数再出一版');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    if (sha256 !== ff.sha256) throw new ApiError('not_ready', '这版用的首帧图片内容后来变过，不能原样复用；可以按当前首帧重新出片');
+    // current shot input is only used for the visible diff; the order uses the frozen take input
+    const current = this.buildRenderInput(ctx, preflight).input;
+    const reused: RenderInputStored = {
+      ...structuredClone(take.input),
+      shotId: ctx.shot.id,
+      sceneId: ctx.scene.id,
+      episodeId: ctx.episode.id,
+      displayNo: ctx.displayNo,
+      projectId: ctx.project.id,
+      firstFrame: {
+        ...ff,
+        name: asset.name || asset.label || asset.id,
+        bytes: bytes.length,
+        ...(asset.width != null ? { width: asset.width } : {}),
+        ...(asset.height != null ? { height: asset.height } : {}),
+        file: asset.file,
+        sha256,
+      },
+      versionCount: RENDER_VERSION_COUNT,
+    };
+    return { input: reused, digest: this.digestRenderInput(reused), reuseDiff: diffRenderInputsBetween(reused, current) };
+  }
+
   private async prepareRender(p: Record<string, unknown>): Promise<Record<string, unknown>> {
     const ctx = this.resolveShotContext(p);
     const preflight = await this.computeShotPreflight(p);
@@ -800,7 +927,16 @@ export class StoryDeskApp {
     // incompatible versions never reach the order step.
     const identity = await probeStudioIdentity(this.configValue.studio.baseUrl, { fetchImpl: this.deps.studioFetch });
     if (!identity.ok) throw new ApiError('not_ready', `Studio 没有通过版本核对：${identity.error ?? '未知原因'}`);
-    const { input, digest } = this.buildRenderInput(ctx, preflight);
+    const reuseTakeId = str(p.reuseTakeId).trim() || null;
+    let built: { input: RenderInputStored; digest: string; reuseDiff?: ReturnType<typeof diffRenderInputsBetween> };
+    try {
+      built = reuseTakeId ? this.buildReusedRenderInput(ctx, preflight, reuseTakeId) : this.buildRenderInput(ctx, preflight);
+    } catch (error) {
+      if (error instanceof ApiError) throw error;
+      throw new ApiError('not_ready', errorMessage(error));
+    }
+    const { input, digest } = built;
+    const reuseDiff = built.reuseDiff ?? [];
     const now = Date.now();
     this.pruneRenderPrepares(now);
     const id = newRenderPrepareId();
@@ -815,6 +951,7 @@ export class StoryDeskApp {
       input,
       studioBaseUrl: this.configValue.studio.baseUrl,
       studioVersion: identity.version,
+      reuseTakeId,
       createdAt: now,
       expiresAt: now + RENDER_PREPARE_TTL_MS,
     };
@@ -829,6 +966,8 @@ export class StoryDeskApp {
       digest,
       input: renderInputView(input),
       studioVersion: identity.version,
+      reuseTakeId,
+      reuseDiff,
     };
     return { prepare };
   }
@@ -854,7 +993,7 @@ export class StoryDeskApp {
     if (rec.consumedBy) {
       const existing = loadRenderJobs(projectDir).find((j) => j.id === rec.consumedBy);
       if (existing) {
-        return { job: renderJobView(existing), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+        return { job: renderJobView(existing), takes: loadRenderTakes(projectDir).map((t) => renderTakeView(t, projectDir)) };
       }
       throw new ApiError('stale', '这次核对已过期，请重新核对后再点生成');
     }
@@ -916,7 +1055,7 @@ export class StoryDeskApp {
     });
     if (racedJobId) {
       const existing = loadRenderJobs(projectDir).find((j) => j.id === racedJobId);
-      if (existing) return { job: renderJobView(existing), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+      if (existing) return { job: renderJobView(existing), takes: loadRenderTakes(projectDir).map((t) => renderTakeView(t, projectDir)) };
     }
 
     const finishFail = async (message: string, state: RenderSubmissionState = 'none'): Promise<Record<string, unknown>> => {
@@ -931,7 +1070,7 @@ export class StoryDeskApp {
           if (state !== 'none') j.submissionState = state;
         }
       });
-      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map((t) => renderTakeView(t, projectDir)) };
     };
 
     // 1. upload the frozen first frame (only the project's own image asset bytes)
@@ -986,7 +1125,7 @@ export class StoryDeskApp {
           j.updatedAt = at;
         }
       });
-      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map((t) => renderTakeView(t, projectDir)) };
     }
     const primary = gen.tasks[0];
     const at = new Date().toISOString();
@@ -1005,7 +1144,7 @@ export class StoryDeskApp {
       j.lookupAt = at;
       j.updatedAt = at;
     });
-    return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map(renderTakeView) };
+    return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map((t) => renderTakeView(t, projectDir)) };
   }
 
   /** Round 12: the shot's current input (for「按旧输入生成」diff, 旧输入 = the frozen job/take snapshot). */
@@ -1084,7 +1223,7 @@ export class StoryDeskApp {
       };
     });
     const takesView = takes.map((t) => {
-      const view = renderTakeView(t);
+      const view = renderTakeView(t, projectDir);
       const orphan = !project.shots[t.shotId];
       const diff = orphan ? [] : diffRenderInputs(t.input, currentFor(t.shotId, view.input));
       return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
@@ -1501,8 +1640,11 @@ export class StoryDeskApp {
       }
       case 'assets.remove': {
         const id = str(p.id);
-        const asset = this.requireActive().assets[id];
+        const active = this.requireActive();
+        const asset = active.assets[id];
         if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
+        // Round 14: 删除前检查文件引用 — archived takes may have frozen this file as first frame
+        this.assertAssetDeleteSafe(this.requireProjectDir(), active, id);
         trashAssetFile(this.requireProjectDir(), asset);
         clearAssetPreviews(this.requireProjectDir(), asset.id);
         const saved = this.store.commit([{ op: 'remove_asset', id }]);
@@ -1797,6 +1939,13 @@ export class StoryDeskApp {
     const firstFrame = this.assetSummary(project, shot.firstFrame);
     const lastFrame = this.assetSummary(project, shot.lastFrame);
     const statusLabel = SHOT_STATUS_LABEL[shot.status] ?? shot.status;
+    const shotTakes = loadRenderTakes(dirname(activePath))
+      .filter((t) => t.shotId === shot.id)
+      .slice()
+      .sort((a, b) => a.archivedAt.localeCompare(b.archivedAt) || a.id.localeCompare(b.id));
+    const availableVersions = shotTakes.map((t, i) => ({ id: t.id, label: `V${i + 1}` }));
+    const selectedIdx = shot.selectedTakeId ? shotTakes.findIndex((t) => t.id === shot.selectedTakeId) : -1;
+    const selectedTake = selectedIdx >= 0 ? shotTakes[selectedIdx] : null;
     const refs = shot.refs.map((id): { id: string; kind: 'character' | 'location' | 'asset' | 'unknown'; name: string } => {
       const character = project.characters[id];
       if (character) return { id, kind: 'character', name: character.name };
@@ -1862,14 +2011,18 @@ export class StoryDeskApp {
       },
       changedSinceSelected: rec.selectedRevision !== project.revision,
       selectedVersion: {
-        basis: 'shot-fields',
+        basis: selectedTake ? 'archived-take' : 'shot-fields',
         status: shot.status,
         statusLabel,
         firstFrame,
         lastFrame,
-        takeId: null,
-        availableVersions: [],
-        note: '当前还没有生成候选/选版；已选内容就是这一镜的镜头字段与首/尾帧。',
+        takeId: selectedTake?.id ?? null,
+        availableVersions,
+        note: selectedTake
+          ? `当前选用 V${selectedIdx + 1}（候选 ${selectedTake.id}${selectedTake.needsReview ? '，需复核' : ''}）；共 ${shotTakes.length} 个已归档候选。`
+          : shotTakes.length
+            ? `还没有选用版本；共 ${shotTakes.length} 个已归档候选（${shotTakes.map((_, i) => `V${i + 1}`).join('、')}），可在面板里预览或选用。`
+            : '当前还没有生成候选/选版；已选内容就是这一镜的镜头字段与首/尾帧。',
       },
       ...(pendingProposal ? { pendingProposal } : {}),
       ...(acceptedDraft ? { acceptedDraft } : {}),

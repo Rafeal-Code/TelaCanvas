@@ -42,8 +42,30 @@ export function updateShot(o: Record<string, unknown>, index: number, ctx: OpCon
     }
   }
   if (patch.dialogueBlockId !== undefined) shot.dialogueBlockId = str(patch.dialogueBlockId) || undefined;
+  // Round 14: selectedTakeId is deliberately NOT patchable here — selection goes through select_take,
+  // which the server validates against this shot's archived takes and original files.
   if (patch.status != null && STATUSES.has(str(patch.status))) shot.status = patch.status;
   changes.push(`修改了${shotSceneLabel(shot.sceneId)}的一个镜头（${shot.duration} 秒）`);
+}
+
+/** Round 14: choose (or clear) this shot's archived render take; undoable through the normal op log. */
+export function selectTake(o: Record<string, unknown>, index: number, ctx: OpContext): void {
+  const { p, changes, shotSceneLabel } = ctx;
+  const shot = p.shots[str(o.id)];
+  if (!shot) fail(index, `找不到镜头 ${str(o.id)}`);
+  const raw = o.takeId;
+  if (raw === null || raw === undefined || raw === '') {
+    if (shot.selectedTakeId) {
+      delete shot.selectedTakeId;
+      changes.push(`取消选用了${shotSceneLabel(shot.sceneId)}的一个镜头候选`);
+    }
+    return;
+  }
+  const takeId = str(raw).trim();
+  if (!/^[A-Za-z0-9_-]{1,80}$/.test(takeId)) fail(index, `候选编号无效：${takeId}`);
+  if (shot.selectedTakeId === takeId) return;
+  shot.selectedTakeId = takeId;
+  changes.push(`为${shotSceneLabel(shot.sceneId)}的镜头选用了候选 ${takeId}`);
 }
 
 export function moveShot(o: Record<string, unknown>, index: number, ctx: OpContext): void {
@@ -78,6 +100,8 @@ export function splitShot(o: Record<string, unknown>, index: number, ctx: OpCont
   }
   const rest = round1(shot.duration - at);
   const second: Shot = { ...structuredClone(shot), id: newId('shot'), duration: rest, status: 'draft', dialogueBlockId: undefined, dialogue: '' };
+  // Round 14: the second half does not inherit the first half's selected take
+  delete second.selectedTakeId;
   second.visual = shot.visual ? `（承接上一镜）${shot.visual}` : '';
   shot.duration = round1(at);
   p.shots[second.id] = second;
