@@ -40,15 +40,15 @@ import type { Config, PublicConfig } from './config';
 import { ApiError, asciiSlug, displayPath, resolvePaths, VERSION } from './env';
 import type { Paths } from './env';
 import { buildSkillPrompt, parseSkillOutput, skillKnowledge, validateSkillOps } from './skills';
-import { looksLikeStudioInstall, normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv } from './studioEnv';
+import { looksLikeStudioInstall, normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv, probeStudioIdentity } from './studioEnv';
 import type { StudioEnvReport } from '../core/studioEnv';
 import { composeShotPrompt } from '../core/prompts';
 import { buildShotPreflight as composeShotPreflight, describeEffectiveModel, mergeLocalPrefs, PREFLIGHT_MODEL_PURPOSE, videoSizeFor, VIDEO_MP_TIERS } from '../core/shotPreflight';
 import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../core/shotPreflight';
-import { diffRenderInputs, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
+import { buildRenderStudioParams, diffRenderInputs, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
 import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderQueueView, RenderTakeView } from '../core/render';
 import { loadLocalPrefs, saveLocalPrefs } from './prefs';
-import { previewShotOnStudio, requestStudioShotPreview } from './shotPreview';
+import { previewShotOnStudio, requestStudioPreviewParams } from './shotPreview';
 import {
   fetchStudioQueue,
   findRenderTake,
@@ -209,6 +209,7 @@ interface RenderPrepareRecord {
   digest: string;
   input: RenderInputStored;
   studioBaseUrl: string;
+  studioVersion: string | null;
   createdAt: number;
   expiresAt: number;
   consumedBy?: string;
@@ -795,6 +796,10 @@ export class StoryDeskApp {
     if (!preflight.ready) {
       throw new ApiError('not_ready', `这一镜还不能跑：${preflight.headline.replace(/^还不能跑：/, '')}`);
     }
+    // Round 13: freeze the verified local Studio identity/version with this review; unknown or
+    // incompatible versions never reach the order step.
+    const identity = await probeStudioIdentity(this.configValue.studio.baseUrl, { fetchImpl: this.deps.studioFetch });
+    if (!identity.ok) throw new ApiError('not_ready', `Studio 没有通过版本核对：${identity.error ?? '未知原因'}`);
     const { input, digest } = this.buildRenderInput(ctx, preflight);
     const now = Date.now();
     this.pruneRenderPrepares(now);
@@ -809,6 +814,7 @@ export class StoryDeskApp {
       digest,
       input,
       studioBaseUrl: this.configValue.studio.baseUrl,
+      studioVersion: identity.version,
       createdAt: now,
       expiresAt: now + RENDER_PREPARE_TTL_MS,
     };
@@ -822,6 +828,7 @@ export class StoryDeskApp {
       expiresAt: new Date(rec.expiresAt).toISOString(),
       digest,
       input: renderInputView(input),
+      studioVersion: identity.version,
     };
     return { prepare };
   }
@@ -853,6 +860,15 @@ export class StoryDeskApp {
     }
     this.assertPreparedInputCurrent(rec);
     if (baseUrl !== rec.studioBaseUrl) throw new ApiError('stale', 'Studio 连接已变化，请重新核对后再点生成');
+    // Round 13: re-verify Studio identity/version right before anything is uploaded or ordered.
+    const identityNow = await probeStudioIdentity(baseUrl, { fetchImpl: this.deps.studioFetch });
+    if (!identityNow.ok) throw new ApiError('not_ready', `Studio 没有通过版本核对：${identityNow.error ?? '未知原因'}`);
+    if ((identityNow.version ?? '') !== (rec.studioVersion ?? '')) {
+      throw new ApiError(
+        'stale',
+        `Studio 版本已变化（核对时 v${rec.studioVersion ?? '未知'}，现在 v${identityNow.version ?? '未知'}），请重新核对后再点生成`,
+      );
+    }
 
     const jobId = newRenderJobId();
     rec.consumedBy = jobId;
@@ -884,6 +900,7 @@ export class StoryDeskApp {
       needsReview: false,
       reviewNote: null,
       studioBaseUrl: rec.studioBaseUrl,
+      studioVersion: rec.studioVersion,
       createdAt: nowIso,
       updatedAt: nowIso,
       submittedAt: null,
@@ -932,20 +949,10 @@ export class StoryDeskApp {
     });
     if (!upload.ok || !upload.path) return finishFail(upload.error || '上传首帧失败');
 
-    // 2. final read-only preview with the actual uploaded path
-    const previewRes = await requestStudioShotPreview(
-      baseUrl,
-      {
-        prompt: rec.input.prompt,
-        promptNeg: rec.input.promptNeg,
-        seconds: rec.input.duration,
-        aspect: rec.input.aspect,
-        mp: rec.input.mp,
-        audioMode: rec.input.audioMode,
-        firstFrame: upload.path,
-      },
-      { fetchImpl: this.deps.studioFetch },
-    );
+    // 2. Round 13: one frozen params object for both the final read-only preview and the order,
+    //    including the effective model/size from the review — Studio sees exactly the same plan.
+    const studioParams: Record<string, unknown> = { ...buildRenderStudioParams(rec.input, upload.path) };
+    const previewRes = await requestStudioPreviewParams(baseUrl, studioParams, { fetchImpl: this.deps.studioFetch });
     if (!previewRes.ok) return finishFail(`Studio 预检失败：${previewRes.error}`);
     if (!previewRes.preview.ready || previewRes.preview.conflicts.some((c) => c.severity === 'error')) {
       const why =
@@ -964,23 +971,8 @@ export class StoryDeskApp {
       }
     });
 
-    // 4. order the video: batch_count 1, frozen prompt / duration / aspect / audio / mp
-    const gen = await requestStudioGenerate(
-      baseUrl,
-      {
-        video_submode: 'fl2va',
-        first_frame: upload.path,
-        prompt: rec.input.prompt,
-        prompt_neg: rec.input.promptNeg,
-        seconds: rec.input.duration,
-        aspect: rec.input.aspect,
-        mp: rec.input.mp,
-        audio_mode: rec.input.audioMode,
-        batch_count: 1,
-        seed: -1,
-      },
-      { fetchImpl: this.deps.studioFetch },
-    );
+    // 4. order the video with the exact same frozen params (batch_count 1, seed -1 → Studio picks actual seed)
+    const gen = await requestStudioGenerate(baseUrl, studioParams, { fetchImpl: this.deps.studioFetch });
     if (!gen.ok) {
       if (gen.kind === 'rejected') return finishFail(gen.error, 'rejected');
       // ambiguous: the request may have created a task — never auto-resend; mark 提交待核对

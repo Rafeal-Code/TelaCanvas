@@ -115,8 +115,16 @@ export function sanitizeStudioPreview(raw: unknown): { ok: true; preview: Studio
   return { ok: true, preview: { ready, reasons, conflicts, vram, effective } };
 }
 
-/** One read-only call to Studio's preview-cmd for the FL2VA first-frame plan. */
-export async function requestStudioShotPreview(baseUrl: string, input: StudioPreviewInput, opts: StudioPreviewOptions = {}): Promise<StudioPreviewResult> {
+/**
+ * Round 13: send the exact frozen video params to Studio's read-only preview-cmd. The submit step
+ * passes the same object it will later send to /api/generate/video, so preflight and ordering
+ * cannot drift apart.
+ */
+export async function requestStudioPreviewParams(
+  baseUrl: string,
+  params: Record<string, unknown>,
+  opts: StudioPreviewOptions = {},
+): Promise<StudioPreviewResult> {
   if (!parseLoopbackUrl(baseUrl)) return { ok: false, error: 'Studio 地址必须是本机回环地址' };
   const fetchImpl = opts.fetchImpl ?? fetch;
   const timeoutMs = opts.timeoutMs ?? PREVIEW_TIMEOUT_MS;
@@ -126,20 +134,7 @@ export async function requestStudioShotPreview(baseUrl: string, input: StudioPre
     const res = await fetchImpl(`${baseUrl}/api/preview-cmd`, {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify({
-        task: 'video',
-        params: {
-          video_submode: 'fl2va',
-          first_frame: input.firstFrame || '<first_frame>',
-          prompt: input.prompt,
-          prompt_neg: input.promptNeg,
-          seconds: input.seconds,
-          aspect: input.aspect,
-          mp: input.mp,
-          audio_mode: input.audioMode,
-          batch_count: 1,
-        },
-      }),
+      body: JSON.stringify({ task: 'video', params }),
       signal: controller.signal,
     });
     const text = await res.text();
@@ -156,6 +151,25 @@ export async function requestStudioShotPreview(baseUrl: string, input: StudioPre
   } finally {
     clearTimeout(timer);
   }
+}
+
+/** One read-only call to Studio's preview-cmd for the FL2VA first-frame plan. */
+export async function requestStudioShotPreview(baseUrl: string, input: StudioPreviewInput, opts: StudioPreviewOptions = {}): Promise<StudioPreviewResult> {
+  return requestStudioPreviewParams(
+    baseUrl,
+    {
+      video_submode: 'fl2va',
+      first_frame: input.firstFrame || '<first_frame>',
+      prompt: input.prompt,
+      prompt_neg: input.promptNeg,
+      seconds: input.seconds,
+      aspect: input.aspect,
+      mp: input.mp,
+      audio_mode: input.audioMode,
+      batch_count: 1,
+    },
+    opts,
+  );
 }
 
 export function vramNeedsLowerTier(vram: ShotVramInfo | null | undefined): boolean {

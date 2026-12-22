@@ -36,6 +36,7 @@ interface FakeStudio {
   taskError: string;
   taskId: string;
   taskSeed: number;
+  studioVersion: string;
   failGenerate: boolean;
   failPreviewReady: boolean;
   outputUrl: string;
@@ -57,6 +58,7 @@ async function fakeRenderStudio(): Promise<FakeStudio> {
     taskError: '',
     taskId: 'task_fake_001',
     taskSeed: 424242,
+    studioVersion: '0.5.0',
     failGenerate: false,
     failPreviewReady: false,
     outputUrl: '/outputs/videos/out.mp4',
@@ -64,7 +66,7 @@ async function fakeRenderStudio(): Promise<FakeStudio> {
     close: async () => {},
   };
   const statusBody = () => ({
-    version: '0.5.0',
+    version: fake.studioVersion,
     config: {
       models_dir: 'C:\\fake\\models',
       model_download_source: 'auto',
@@ -364,18 +366,22 @@ test('render.submit + jobs: double submit is one task; 检查中→排队→生�
     const bench = await makeBench(fake.baseUrl);
     const projectBefore = readFileSync(bench.projectFile, 'utf8');
     const prepare = await prepareOf(bench.app, bench.shotWithFrame);
+    assert.equal(prepare.studioVersion, '0.5.0');
     const first = await submitOf(bench.app, prepare.prepareId);
     assert.equal(first.job.stage, 'queued');
     assert.equal(first.job.taskId, fake.taskId);
+    assert.equal(first.job.seed, fake.taskSeed);
+    assert.equal(first.job.studioVersion, '0.5.0');
     assert.equal(first.takes.length, 0);
 
     // upload used the real project first-frame bytes; preview-cmd got the returned upload path;
-    // generate carried exactly the frozen input with batch_count 1
+    // preview and generate carried the exact SAME frozen params object with batch_count 1
     assert.equal(fake.uploadCalls, 1);
     assert.equal(fake.generateCalls, 1);
     assert.equal(fake.previewBodies.length, 2);
     assert.equal(fake.previewBodies[1].first_frame, fake.uploadPaths[0]);
     const gen = fake.generateBodies[0];
+    assert.deepEqual(fake.previewBodies[1], gen);
     assert.equal(gen.video_submode, 'fl2va');
     assert.equal(gen.first_frame, fake.uploadPaths[0]);
     assert.equal(gen.prompt, prepare.input.prompt);
@@ -386,6 +392,12 @@ test('render.submit + jobs: double submit is one task; 检查中→排队→生�
     assert.equal(gen.audio_mode, 'generate');
     assert.equal(gen.batch_count, 1);
     assert.equal(gen.seed, -1);
+    // Round 13: frozen effective model/size are part of the same payload
+    assert.equal(gen.checkpoint, prepare.input.model?.checkpoint);
+    assert.equal(gen.lora, prepare.input.model?.lora);
+    assert.equal(gen.size, prepare.input.model?.size);
+    assert.match(String(gen.checkpoint), /fl2va/i);
+    assert.match(String(gen.lora), /8step/i);
 
     // the same prepareId (double click / retry) returns the SAME job and sends nothing twice
     const again = await submitOf(bench.app, prepare.prepareId);
@@ -417,13 +429,31 @@ test('render.submit + jobs: double submit is one task; 检查中→排队→生�
     assert.equal(snap.jobs[0].takeId, take.id);
     assert.equal(take.shotId, bench.shotWithFrame);
     assert.equal(take.seed, fake.taskSeed);
+    assert.equal(take.taskId, fake.taskId);
+    assert.equal(take.studioVersion, '0.5.0');
     assert.equal(take.input.prompt, prepare.input.prompt);
+    assert.equal(take.input.firstFrame?.assetId, bench.frameAsset.id);
     assert.match(take.modelLabel, /FL2VA/);
     assert.equal(take.bytes, MP4_BYTES.length);
     assert.match(take.file, /^takes\/tk_[a-z0-9]+\.mp4$/);
     assert.equal(existsSync(join(bench.projectDir, take.file)), true);
     // every byte in the archived file is the fake Studio output
     assert.equal(readFileSync(join(bench.projectDir, take.file)).length, MP4_BYTES.length);
+    // ledger persists real task id, actual seed, model, Studio version and output source
+    const jobsLedger = JSON.parse(readFileSync(join(bench.projectDir, '.storydesk', 'render-jobs.json'), 'utf8')) as {
+      jobs: { taskId: string; seed: number; studioVersion: string; modelLabel?: string; input: { model: { checkpoint: string } } }[];
+    };
+    assert.equal(jobsLedger.jobs[0].taskId, fake.taskId);
+    assert.equal(jobsLedger.jobs[0].seed, fake.taskSeed);
+    assert.equal(jobsLedger.jobs[0].studioVersion, '0.5.0');
+    assert.match(jobsLedger.jobs[0].input.model.checkpoint, /fl2va/i);
+    const takesLedger = JSON.parse(readFileSync(join(bench.projectDir, '.storydesk', 'takes.json'), 'utf8')) as {
+      takes: { seed: number; studioVersion: string; outputRel: string; taskId: string }[];
+    };
+    assert.equal(takesLedger.takes[0].seed, fake.taskSeed);
+    assert.equal(takesLedger.takes[0].taskId, fake.taskId);
+    assert.equal(takesLedger.takes[0].studioVersion, '0.5.0');
+    assert.equal(takesLedger.takes[0].outputRel, 'out.mp4');
 
     // duplicate completion messages / repeated polls never add a second take
     for (let i = 0; i < 4; i++) {
@@ -649,5 +679,88 @@ test('render: a job persisted before a restart is reconciled with the same Studi
     assert.equal(dup.takes.length, 1);
   } finally {
     await fake.close();
+  }
+});
+
+test('Round 13: verified Studio version is frozen per review; incompatible or changed versions never submit', async () => {
+  const fake = await fakeRenderStudio();
+  try {
+    const bench = await makeBench(fake.baseUrl);
+
+    // incompatible version: prepare is refused before any upload/preview/generate, nothing is persisted
+    fake.studioVersion = '0.4.9';
+    await assert.rejects(
+      () => bench.app.handle('render.prepare', { shotId: bench.shotWithFrame }),
+      (e: { code?: string; message?: string }) => e.code === 'not_ready' && /0\.4\.9|已核对|版本/.test(e.message ?? ''),
+    );
+    assert.equal(fake.uploadCalls, 0);
+    assert.equal(fake.generateCalls, 0);
+    assert.equal(fake.previewBodies.length, 0);
+    assert.deepEqual(await jobsOf(bench.app), { jobs: [], takes: [] });
+
+    // version changes between review and click → stale, no upload, no order, no job created
+    fake.studioVersion = '0.5.0';
+    const prepare = await prepareOf(bench.app, bench.shotWithFrame);
+    assert.equal(prepare.studioVersion, '0.5.0');
+    fake.studioVersion = '0.5.1';
+    await assert.rejects(
+      () => bench.app.handle('render.submit', { prepareId: prepare.prepareId }),
+      (e: { code?: string; message?: string }) => e.code === 'stale' && /Studio 版本已变化/.test(e.message ?? ''),
+    );
+    assert.equal(fake.uploadCalls, 0);
+    assert.equal(fake.generateCalls, 0);
+    assert.deepEqual(await jobsOf(bench.app), { jobs: [], takes: [] });
+
+    // same verified version after re-review → submits normally
+    fake.studioVersion = '0.5.1';
+    const prepare2 = await prepareOf(bench.app, bench.shotWithFrame);
+    assert.equal(prepare2.studioVersion, '0.5.1');
+    const sub = await submitOf(bench.app, prepare2.prepareId);
+    assert.equal(sub.job.studioVersion, '0.5.1');
+    assert.equal(fake.generateCalls, 1);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('Round 13: archived take only shows 待选用 after archive and stays playable after Studio is gone', async () => {
+  const fake = await fakeRenderStudio();
+  let closed = false;
+  try {
+    const bench = await makeBench(fake.baseUrl);
+    const prepare = await prepareOf(bench.app, bench.shotWithFrame);
+    const sub = await submitOf(bench.app, prepare.prepareId);
+    fake.taskStatus = 'done';
+    const saving = await jobsOf(bench.app);
+    assert.equal(saving.jobs[0].stage, 'saving');
+    assert.equal(saving.takes.length, 0); // 原片归档前绝不出现待选用候选
+    const ready = await jobsOf(bench.app);
+    assert.equal(ready.jobs[0].stage, 'ready');
+    const take = ready.takes[0];
+    assert.equal(take.file, `takes/${take.id}.mp4`);
+
+    // Studio goes away: archive copy and playback live in the project, not in Studio
+    await fake.close();
+    closed = true;
+    const after = await jobsOf(bench.app);
+    assert.equal(after.jobs.find((j) => j.id === sub.job.id)?.stage, 'ready');
+    assert.equal(after.takes.length, 1);
+    assert.equal(after.takes[0].id, take.id);
+    const poster = (await bench.app.handle('media.prepare', { takeId: take.id, kinds: ['poster'] })) as {
+      ok: true;
+      preview: { takeId?: string; poster?: { ok: boolean } };
+    };
+    assert.equal(poster.preview.takeId, take.id);
+    assert.equal(poster.preview.poster?.ok, true);
+    const grant = (await bench.app.handle('media.grant', { takeId: take.id, variant: 'original' })) as { ok: true; token: string };
+    const resolved = bench.app.resolveMediaToken(grant.token);
+    assert.ok(!('code' in resolved));
+    if (!('code' in resolved)) {
+      assert.equal(resolved.kind, 'take');
+      assert.equal(resolved.file.absolute, join(bench.projectDir, take.file));
+      assert.equal(readFileSync(resolved.file.absolute).length, MP4_BYTES.length);
+    }
+  } finally {
+    if (!closed) await fake.close();
   }
 });

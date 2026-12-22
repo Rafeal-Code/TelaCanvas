@@ -159,6 +159,7 @@ try {
       model: el?.querySelector('[data-review-model]')?.textContent?.trim() ?? '',
       count: el?.querySelector('[data-review-count]')?.textContent?.trim() ?? '',
       versions: el?.querySelector('[data-review-versions]')?.textContent?.trim() ?? '',
+      studio: el?.querySelector('[data-review-studio]')?.textContent?.trim() ?? '',
     };
   });
   await scrollToRender('[data-render-review]');
@@ -178,8 +179,9 @@ try {
       /INT4/.test(review.model) &&
       /LightX2V/.test(review.model) &&
       review.count === '1 版' &&
-      review.versions === '1 版',
-    { img: [review.imgW, review.imgH], duration: review.duration, aspect: review.aspect, audio: review.audio, model: review.model, count: review.count },
+      review.versions === '1 版' &&
+      /v0\.5\.0/.test(review.studio),
+    { img: [review.imgW, review.imgH], duration: review.duration, aspect: review.aspect, audio: review.audio, model: review.model, count: review.count, studio: review.studio },
   );
   check(
     'real: review itself uploaded/generated nothing and project.json is untouched',
@@ -194,7 +196,12 @@ try {
   const chip = await page.evaluate(() => ({ text: document.querySelector('[data-render-chip]')?.textContent?.trim() ?? '', count: document.querySelector('[data-render-chip]')?.getAttribute('data-render-count') ?? '' }));
   const jobQueued = await page.evaluate(() => {
     const job = document.querySelector('[data-render-job]');
-    return { stage: job?.getAttribute('data-render-stage') ?? '', text: job?.textContent ?? '' };
+    return {
+      stage: job?.getAttribute('data-render-stage') ?? '',
+      text: job?.textContent ?? '',
+      taskId: job?.querySelector('[data-render-task-id]')?.textContent?.trim() ?? '',
+      studio: job?.querySelector('[data-render-studio-version]')?.textContent?.trim() ?? '',
+    };
   });
   await scrollToRender('[data-render-job]');
   await page.waitForTimeout(150);
@@ -219,6 +226,17 @@ try {
       gen.video_submode === 'fl2va' &&
       gen.seed === -1,
     { firstFrame: gen?.first_frame, seconds: gen?.seconds, batch: gen?.batch_count },
+  );
+  check(
+    'real: submit preview and generate used the exact same frozen params (effective model/size included); job card shows task id + Studio version',
+    gen &&
+      fake.state.previewBodies.some((p) => JSON.stringify(p) === JSON.stringify(gen)) &&
+      /fl2va/i.test(String(gen.checkpoint)) &&
+      /8step/i.test(String(gen.lora)) &&
+      gen.size === '1312x736' &&
+      /^Studio 任务 task_\d+$/.test(jobQueued.taskId) &&
+      /v0\.5\.0/.test(jobQueued.studio),
+    { previews: fake.state.previewBodies, gen, taskId: jobQueued.taskId, studio: jobQueued.studio },
   );
 
   // while it runs: go to 分镜表, edit scene 2 dialogue, undo once, browse nothing else
@@ -262,9 +280,14 @@ try {
       id: el.getAttribute('data-take-card') ?? '',
       badge: el.querySelector('[data-take-badge]')?.textContent?.trim() ?? '',
       meta: el.querySelector('[data-take-meta]')?.textContent?.trim() ?? '',
+      task: el.querySelector('[data-take-task]')?.textContent?.trim() ?? '',
+      studio: el.querySelector('[data-take-studio]')?.textContent?.trim() ?? '',
+      frame: el.querySelector('[data-take-frame]')?.textContent?.trim() ?? '',
+      saved: el.querySelector('[data-take-saved]')?.textContent?.trim() ?? '',
     }));
     return {
       stage: job?.getAttribute('data-render-stage') ?? '',
+      taskId: job?.querySelector('[data-render-task-id]')?.textContent?.trim() ?? '',
       steps,
       elapsed: job?.querySelector('[data-render-elapsed]')?.textContent?.trim() ?? '',
       jobText: job?.textContent ?? '',
@@ -303,6 +326,22 @@ try {
       existsSync(jobsFile),
     { take, ready: { stage: ready.stage, steps: ready.steps, elapsed: ready.elapsed }, archivedRel, posterExists },
   );
+  const takeRecord = takeDisk.takes[0] ?? {};
+  check(
+    'real: take card shows real task id, actual seed, model, Studio version, first-frame source and the absolute save location',
+    /^Studio 任务 task_\d+$/.test(take.task) &&
+      take.studio === 'Studio v0.5.0' &&
+      /种子 \d+/.test(take.meta) &&
+      /首帧 frame_640x360\.png/.test(take.frame) &&
+      take.saved.replace(/\s+/g, '').includes(archivedAbs.replace(/\s+/g, '')) &&
+      ready.taskId === take.task &&
+      typeof takeRecord.taskId === 'string' &&
+      take.task === `Studio 任务 ${takeRecord.taskId}` &&
+      Number.isFinite(takeRecord.seed) &&
+      takeRecord.studioVersion === '0.5.0' &&
+      takeRecord.outputRel === `${takeRecord.taskId}.mp4`,
+    { take, saved: archivedAbs, readyTaskId: ready.taskId, record: { taskId: takeRecord.taskId, seed: takeRecord.seed, studioVersion: takeRecord.studioVersion, outputRel: takeRecord.outputRel } },
+  );
   check(
     'real: archive never writes project.json or selected version (bytes unchanged after the undo; status untouched; media not in assets)',
     readFileSync(projectFile, 'utf8') === projectAfterUndo &&
@@ -315,7 +354,16 @@ try {
   const previews = readdirSync(join(projectDir, '.previews')).filter((f) => f.startsWith(takeId));
   check('real: .previews only holds the take poster/proxy cache (not project.json data)', previews.length >= 1 && previews.some((f) => f.endsWith('-poster.jpg')), { previews });
 
-  // candidate playback over the controlled /media endpoint
+  // Round 13: with Studio closed, the archived take must still be listed and playable from the project
+  await fake.close();
+  const afterClose = await rpc('render.jobs', {});
+  check(
+    'real: after Studio is closed, the archived take is still listed as 待选用 and readable from the project',
+    afterClose.ok && afterClose.takes.length === 1 && afterClose.takes[0].id === takeId && afterClose.jobs[0].stage === 'ready' && existsSync(archivedAbs),
+    { ok: afterClose.ok, takes: afterClose.takes?.length, jobs: afterClose.jobs?.length },
+  );
+
+  // candidate playback over the controlled /media endpoint (Studio is already gone)
   const beforePlay = await page.evaluate(() => ({
     videos: document.querySelectorAll('video').length,
     state: document.querySelector('[data-take-card] [data-video-player]')?.getAttribute('data-video-state') ?? '',
@@ -332,7 +380,7 @@ try {
     return { videos: document.querySelectorAll('video').length, t: v?.currentTime ?? 0, variant: p?.getAttribute('data-video-variant') ?? '', state: p?.getAttribute('data-video-state') ?? '' };
   });
   check(
-    'real: archived candidate poster-first, click plays it in the shared player',
+    'real: with Studio closed, archived candidate poster-first, click plays it in the shared player',
     beforePlay.videos === 0 && beforePlay.state === 'poster' && playing.videos === 1 && playing.state === 'playing' && playing.t >= 0.1 && (playing.variant === 'original' || playing.variant === 'proxy'),
     { beforePlay, playing },
   );

@@ -46,6 +46,15 @@ import { useThumb } from '../state/assets';
 import { VideoPlayer } from './VideoPlayer';
 import { scrollToPreflight } from './PreflightCard';
 
+/** Absolute save location of an archived take, derived from the open project file (Round 13). */
+function takeSavedPath(file: string): string {
+  const projectFile = S.projectPath.value;
+  if (!projectFile) return file;
+  const sep = projectFile.includes('\\') ? '\\' : '/';
+  const dir = projectFile.replace(/[\\/][^\\/]*$/, '');
+  return `${dir}${sep}${file.split('/').join(sep)}`;
+}
+
 function takeAsset(take: RenderTakeView): Asset {
   return {
     id: take.id,
@@ -234,6 +243,16 @@ function JobCard({ job }: { job: RenderJobView }) {
         </span>
       </div>
 
+      {job.taskId && (
+        <div class="small muted render-job-source" data-render-job-source>
+          <span class="num" data-render-task-id>
+            Studio 任务 {job.taskId}
+          </span>
+          {job.studioVersion ? <span data-render-studio-version> · Studio v{job.studioVersion}</span> : null}
+          {job.seed != null ? <span class="num"> · 种子 {job.seed}</span> : null}
+        </div>
+      )}
+
       {(job.stage === 'checking' || job.stage === 'queued' || job.stage === 'generating' || job.stage === 'saving' || job.stage === 'ready') && <StageSteps job={job} />}
 
       {job.stage === 'unknown' && (
@@ -280,7 +299,7 @@ function JobCard({ job }: { job: RenderJobView }) {
       {job.stage === 'ready' && (
         <>
           <p class="small muted render-job-note" data-render-ready-note>
-            已归档到候选（不会自动替换已选版本）；可以在下面查看或播放。
+            原片已归档到候选（不会自动替换已选版本）；可以在下面查看、播放，保存位置见候选卡。
           </p>
           {job.needsReview && job.reviewNote && (
             <div class="callout warn small" data-job-review-note>
@@ -304,6 +323,7 @@ function TakeCard({ take, index }: { take: RenderTakeView; index: number }) {
   const asset = takeAsset(take);
   const when = take.archivedAt ? new Date(take.archivedAt) : null;
   const timeText = when && !Number.isNaN(when.getTime()) ? `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` : '';
+  const savedPath = takeSavedPath(take.file);
   return (
     <div class="render-take" data-take-card={take.id} data-take-shot={take.shotId} data-take-stale={take.inputStale ? '1' : '0'}>
       <div class="render-take-head">
@@ -330,6 +350,22 @@ function TakeCard({ take, index }: { take: RenderTakeView; index: number }) {
         <span class="ellipsis" title={take.modelLabel}>
           {take.modelLabel}
         </span>
+      </div>
+      <div class="render-take-provenance small muted" data-take-provenance>
+        {take.taskId && (
+          <span class="num" data-take-task>
+            Studio 任务 {take.taskId}
+          </span>
+        )}
+        {take.studioVersion && <span data-take-studio>Studio v{take.studioVersion}</span>}
+        {take.input.firstFrame && (
+          <span class="ellipsis" title={take.input.firstFrame.name} data-take-frame>
+            首帧 {take.input.firstFrame.name}
+          </span>
+        )}
+      </div>
+      <div class="render-take-saved small" data-take-saved title={savedPath}>
+        保存位置：<span class="num">{savedPath}</span>
       </div>
       {take.needsReview && take.reviewNote && (
         <div class="callout warn small" data-take-review-note>
@@ -535,7 +571,9 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
               {preview.input.prompt || '（空）'}
             </p>
           </div>
-          <p class="small muted render-review-note">点「生成视频」只提交这 1 个任务；同一个核对记录不会重复下单。</p>
+          <p class="small muted render-review-note" data-render-review-note>
+            <span data-review-studio>已核对本机 Tela Studio{preview.studioVersion ? ` v${preview.studioVersion}` : ''}（版本在已核对范围）</span>；点「生成视频」只提交这 1 个任务，同一个核对记录不会重复下单。
+          </p>
         </section>
       )}
 

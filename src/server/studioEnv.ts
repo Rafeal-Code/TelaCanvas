@@ -132,6 +132,48 @@ async function fetchStudioStatus(baseUrl: string, opts: StudioEnvOptions): Promi
   }
 }
 
+export interface StudioIdentity {
+  /** true only when the endpoint identifies as Tela Studio and its version is in the verified range */
+  ok: boolean;
+  reachable: boolean;
+  version: string | null;
+  compatible: boolean;
+  supported: string;
+  error: string | null;
+}
+
+/**
+ * Round 13: lightweight identity check before freezing / ordering a render. Confirms the loopback
+ * endpoint is Tela Studio and its version is in the verified 0.5.x line. Read-only GET /api/status.
+ */
+export async function probeStudioIdentity(baseUrl: string, opts: StudioEnvOptions = {}): Promise<StudioIdentity> {
+  const fail = (reachable: boolean, error: string): StudioIdentity => ({
+    ok: false,
+    reachable,
+    version: null,
+    compatible: false,
+    supported: STUDIO_SUPPORTED,
+    error,
+  });
+  if (!parseLoopbackUrl(baseUrl)) return fail(false, 'Studio 地址必须是本机回环地址');
+  const probe = await fetchStudioStatus(baseUrl, opts);
+  if (probe.kind === 'down') return fail(false, `连接不上 Studio：${probe.detail}`);
+  if (probe.kind === 'conflict') return fail(true, `这个地址上的服务不像 Tela Studio：${probe.detail}`);
+  const version = str(probe.status.version) || null;
+  const compatible = isCompatibleStudioVersion(version);
+  if (!compatible) {
+    return {
+      ok: false,
+      reachable: true,
+      version,
+      compatible: false,
+      supported: STUDIO_SUPPORTED,
+      error: `Studio 版本${version ? ` v${version}` : '未知'}不在已核对范围（${STUDIO_SUPPORTED}）`,
+    };
+  }
+  return { ok: true, reachable: true, version, compatible: true, supported: STUDIO_SUPPORTED, error: null };
+}
+
 /** 12080 → 12.8 (CUDA driver/runtime versions arrive as integers like 12080). */
 function formatCuda(value: number): string {
   if (value >= 1000) return `${Math.floor(value / 1000)}.${Math.floor((value % 1000) / 10)}`;

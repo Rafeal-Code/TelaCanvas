@@ -66,6 +66,8 @@ export interface StoredRenderJob {
   needsReview: boolean;
   reviewNote: string | null;
   studioBaseUrl: string;
+  /** verified Tela Studio version recorded with the frozen request (Round 13) */
+  studioVersion: string | null;
   createdAt: string;
   updatedAt: string;
   submittedAt: string | null;
@@ -86,6 +88,9 @@ export interface StoredRenderTake {
   duration?: number;
   seed: number | null;
   modelLabel: string;
+  /** verified Tela Studio version that produced this take + its output file name in Studio */
+  studioVersion: string | null;
+  outputRel: string | null;
   input: RenderInputStored;
   needsReview: boolean;
   reviewNote: string | null;
@@ -200,6 +205,7 @@ export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
       needsReview: bool(j.needsReview),
       reviewNote: typeof j.reviewNote === 'string' ? j.reviewNote : null,
       studioBaseUrl: str(j.studioBaseUrl),
+      studioVersion: typeof j.studioVersion === 'string' ? j.studioVersion : null,
       createdAt: str(j.createdAt, new Date().toISOString()),
       updatedAt: str(j.updatedAt, str(j.createdAt, new Date().toISOString())),
       submittedAt: typeof j.submittedAt === 'string' ? j.submittedAt : null,
@@ -238,6 +244,8 @@ export function loadRenderTakes(projectDir: string): StoredRenderTake[] {
       ...(typeof t.duration === 'number' ? { duration: t.duration } : {}),
       seed: numOrNull(t.seed),
       modelLabel: str(t.modelLabel, input.model?.label || 'Studio 默认模型'),
+      studioVersion: typeof t.studioVersion === 'string' ? t.studioVersion : null,
+      outputRel: typeof t.outputRel === 'string' ? t.outputRel : null,
       input,
       needsReview: bool(t.needsReview),
       reviewNote: typeof t.reviewNote === 'string' ? t.reviewNote : null,
@@ -358,6 +366,8 @@ export function renderJobView(job: StoredRenderJob, now = Date.now()): RenderJob
     active,
     taskId: job.taskId,
     takeId: job.takeId,
+    seed: job.seed,
+    studioVersion: job.studioVersion,
     input: renderInputView(job.input),
     error: job.error,
     problem,
@@ -391,6 +401,7 @@ export function renderTakeView(take: StoredRenderTake): RenderTakeView {
     ...(take.duration != null ? { duration: take.duration } : {}),
     seed: take.seed,
     modelLabel: take.modelLabel,
+    studioVersion: take.studioVersion,
     input: renderInputView(take.input),
     file: take.file,
     inputStale: false,
@@ -778,6 +789,8 @@ function archiveBytes(
     duration: meta.duration ?? job.input.duration,
     seed: taskSeed ?? job.seed ?? null,
     modelLabel: job.input.model?.label || 'Studio 默认模型',
+    studioVersion: job.studioVersion ?? null,
+    outputRel: outputRel || job.outputRel || null,
     input: job.input,
     needsReview: job.needsReview,
     reviewNote: job.reviewNote,

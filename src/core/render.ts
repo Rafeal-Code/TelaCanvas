@@ -86,6 +86,45 @@ export interface RenderInputStored extends Omit<RenderInputView, 'firstFrame'> {
   firstFrame: (RenderFirstFrameView & { file: string; sha256: string }) | null;
 }
 
+/**
+ * Round 13: the one frozen Studio request payload shared by the submit-time preview-cmd and the
+ * actual /api/generate/video order. Model and size come from the frozen effective preview values,
+ * so Studio resolves exactly the same plan for both calls (no silent divergence).
+ */
+export interface RenderStudioParams {
+  video_submode: 'fl2va';
+  checkpoint: string;
+  lora: string;
+  prompt: string;
+  prompt_neg: string;
+  seconds: number;
+  aspect: string;
+  mp: string;
+  size: string;
+  audio_mode: AudioMode;
+  first_frame: string;
+  batch_count: 1;
+  seed: -1;
+}
+
+export function buildRenderStudioParams(input: RenderInputView | RenderInputStored, firstFrame: string): RenderStudioParams {
+  return {
+    video_submode: 'fl2va',
+    checkpoint: input.model?.checkpoint || 'auto',
+    lora: input.model?.lora || 'auto',
+    prompt: input.prompt,
+    prompt_neg: input.promptNeg,
+    seconds: input.duration,
+    aspect: input.aspect,
+    mp: input.mp,
+    size: input.size ?? '',
+    audio_mode: input.audioMode,
+    first_frame: firstFrame,
+    batch_count: 1,
+    seed: -1,
+  };
+}
+
 export function renderInputView(input: RenderInputView | RenderInputStored): RenderInputView {
   const ff = input.firstFrame;
   return {
@@ -200,6 +239,8 @@ export interface RenderPrepareView {
   expiresAt: string;
   digest: string;
   input: RenderInputView;
+  /** verified local Tela Studio version frozen with this review (0.5.x) */
+  studioVersion: string | null;
 }
 
 export type RenderProblem = 'submission_unknown' | 'task_not_found' | 'studio_unreachable' | null;
@@ -215,6 +256,8 @@ export interface RenderJobView {
   active: boolean;
   taskId: string | null;
   takeId: string | null;
+  seed: number | null;
+  studioVersion: string | null;
   input: RenderInputView;
   error: string | null;
   problem: RenderProblem;
@@ -246,6 +289,7 @@ export interface RenderTakeView {
   duration?: number;
   seed: number | null;
   modelLabel: string;
+  studioVersion: string | null;
   input: RenderInputView;
   /** project-relative media path (takes/<id>.mp4) */
   file: string;

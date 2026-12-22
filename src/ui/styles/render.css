@@ -437,3 +437,41 @@
 .render-lookup-note {
   margin-top: 6px;
 }
+
+/* Round 13: verified Studio identity, task id / seed / model / first-frame source and save location */
+.render-job-source {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 6px;
+  margin-top: -2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.render-job-source [data-render-task-id],
+.render-take-provenance [data-take-task] {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.render-take-provenance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  min-width: 0;
+}
+
+.render-take-provenance .ellipsis {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.render-take-saved {
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-all;
+}
+
+.render-take-saved .num {
+  color: var(--ink, inherit);
+}

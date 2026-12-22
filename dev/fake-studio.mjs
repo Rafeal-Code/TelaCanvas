@@ -96,7 +96,9 @@ export async function createFakeStudio(opts = {}) {
     outputCalls: 0,
     failNextGenerate: false,
     lastPreview: null,
+    previewBodies: [],
     lastGenerate: null,
+    generateBodies: [],
     uploads: new Map(),
     tasks: new Map(),
     taskSeq: 0,
@@ -310,6 +312,7 @@ export async function createFakeStudio(opts = {}) {
         const params = body.params ?? {};
         state.previewCalls++;
         state.lastPreview = { task: body.task, params };
+        state.previewBodies.push(params);
         const mp = String(params.mp ?? '0.98');
         const seconds = Number(params.seconds ?? 5);
         const aspect = String(params.aspect ?? '16:9');
@@ -360,6 +363,7 @@ export async function createFakeStudio(opts = {}) {
         const params = JSON.parse(raw.toString('utf8') || '{}');
         state.generateCalls++;
         state.lastGenerate = params;
+        state.generateBodies.push(params);
         if (state.failNextGenerate) {
           state.failNextGenerate = false;
           json(400, { detail: '模型目录配置错误：C:\\fake\\models\\secret-command-line sk-secret-must-not-leak' });

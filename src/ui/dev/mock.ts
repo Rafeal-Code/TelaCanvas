@@ -727,6 +727,8 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       active,
       taskId: job.taskId,
       takeId: job.takeId,
+      seed: job.seed,
+      studioVersion: '0.5.0',
       input: renderInputView(job.input),
       error: job.error,
       problem: job.stage === 'unknown' ? 'submission_unknown' : null,
@@ -759,6 +761,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     duration: take.duration,
     seed: take.seed,
     modelLabel: take.modelLabel,
+    studioVersion: '0.5.0',
     input: renderInputView(take.input),
     file: take.file,
     inputStale: false,
@@ -1421,6 +1424,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
           expiresAt: new Date(now + 10 * 60 * 1000).toISOString(),
           digest: built.digest,
           input: renderInputView(built.input),
+          studioVersion: '0.5.0',
         };
         return ok({ prepare });
       }
