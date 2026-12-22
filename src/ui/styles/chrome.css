@@ -1256,3 +1256,38 @@ button.chip:hover {
     display: none;
   }
 }
+
+/* Round 15: seven view buttons — keep the desktop dock clear of the bottom-left zoom pill */
+@media (max-width: 1360px) and (min-width: 761px) {
+  .dock {
+    gap: 2px;
+  }
+  .dock-group {
+    gap: 1px;
+  }
+  .dock .dock-btn {
+    padding: 0 8px;
+    gap: 5px;
+  }
+}
+
+/* very narrow panels: view buttons show only their short labels so all 7 views fit at 420px */
+@media (max-width: 479px) {
+  .dock-group {
+    gap: 0;
+  }
+  .dock-group .dock-btn {
+    padding: 0 7px;
+  }
+  .dock-group .dock-btn .icon {
+    display: none;
+  }
+}
+
+/* narrow dock: give the wrapped flex bar the full available width so rows balance at two lines */
+@media (max-width: 760px) {
+  .dock {
+    width: max-content;
+    max-width: calc(100% - 16px);
+  }
+}

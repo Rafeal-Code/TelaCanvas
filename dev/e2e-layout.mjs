@@ -293,7 +293,7 @@ await dockCheck(560);
 // ---------------------------------------------------------------------------
 // 4. generic sweep across views, settings sections and dialogs (420/560 × light/dark)
 // ---------------------------------------------------------------------------
-const VIEWS_FOR_SWEEP = ['画布', '剧本页', '结构板', '分镜表', '素材', '设定'];
+const VIEWS_FOR_SWEEP = ['画布', '剧本页', '结构板', '分镜表', '审片', '素材', '设定'];
 const SECTIONS = ['AI 服务', '画布', '本项目的时长', '时长预设', '分镜列', '积木类型', '词表', '提示词模板', '结构模板', '存储', '快照', '关于'];
 const sweepFailures = [];
 const sweepState = async (label) => {
@@ -554,7 +554,7 @@ for (const theme of ['light', 'dark']) {
     const suffix = `${width}${theme === 'dark' ? '-dark' : ''}`;
     for (const v of VIEWS_FOR_SWEEP) {
       await switchView(v);
-      await shot(`layout-${({ 画布: 'canvas', 剧本页: 'script', 结构板: 'structure', 分镜表: 'board', 素材: 'assets', 设定: 'bible' })[v]}-${suffix}`);
+      await shot(`layout-${({ 画布: 'canvas', 剧本页: 'script', 结构板: 'structure', 分镜表: 'board', 审片: 'review', 素材: 'assets', 设定: 'bible' })[v]}-${suffix}`);
     }
     await page.click('.topbar button[title="设置与自定义"]');
     await page.waitForSelector('.settings-nav');

@@ -124,6 +124,7 @@ export async function requestStudioPreviewParams(
   baseUrl: string,
   params: Record<string, unknown>,
   opts: StudioPreviewOptions = {},
+  task: 'video' | 'image' = 'video',
 ): Promise<StudioPreviewResult> {
   if (!parseLoopbackUrl(baseUrl)) return { ok: false, error: 'Studio 地址必须是本机回环地址' };
   const fetchImpl = opts.fetchImpl ?? fetch;
@@ -134,7 +135,7 @@ export async function requestStudioPreviewParams(
     const res = await fetchImpl(`${baseUrl}/api/preview-cmd`, {
       method: 'POST',
       headers: { accept: 'application/json', 'content-type': 'application/json' },
-      body: JSON.stringify({ task: 'video', params }),
+      body: JSON.stringify({ task, params }),
       signal: controller.signal,
     });
     const text = await res.text();

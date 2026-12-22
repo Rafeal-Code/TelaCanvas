@@ -73,6 +73,10 @@ import {
   uploadFirstFrame,
 } from './render';
 import type { RenderSubmissionState, RenderWriteFile, StoredRenderJob } from './render';
+import { buildRoughcutPlan, exportRoughcut, RoughcutError } from './roughcut';
+import { FrameGenError, materializeFrameCandidate, readFrameCandidateImage, reconcileFrameJobs, startFrameJob } from './frameGen';
+import { buildFrameStudioParams, FRAME_ASPECTS, FRAME_MEGAPIXELS } from '../core/frameGen';
+import type { FrameInputView } from '../core/frameGen';
 import { executeStudioInstall, planStudioInstall } from './studioInstall';
 import type { StudioInstallSource } from '../core/studioInstall';
 import { buildDownloadChangeList, parseDownloadRequest } from '../core/modelDownload';
@@ -415,6 +419,22 @@ export class StoryDeskApp {
       if (o.op === 'remove_asset') {
         const assetId = str(o.id);
         if (project.assets[assetId]) this.assertAssetDeleteSafe(projectDir, project, assetId);
+      }
+      if (o.op === 'add_asset') {
+        const rawAsset = o.asset;
+        if (!rawAsset || typeof rawAsset !== 'object' || Array.isArray(rawAsset)) throw new ApiError('params', '新增素材失败：缺少素材内容');
+        const a = rawAsset as Record<string, unknown>;
+        const id = str(a.id).trim();
+        if (!/^[A-Za-z0-9_-]{1,80}$/.test(id)) throw new ApiError('params', `新增素材失败：素材编号无效`);
+        if (project.assets[id]) throw new ApiError('params', `新增素材失败：素材 ${id} 已存在`);
+        const file = str(a.file).trim();
+        if (!/^assets\/[A-Za-z0-9._-]+$/.test(file)) throw new ApiError('params', '新增素材失败：素材路径必须是 assets 目录里的英文文件名');
+        const assetsRoot = resolve(projectDir, 'assets');
+        const abs = resolve(projectDir, file);
+        if (abs !== assetsRoot && !abs.startsWith(assetsRoot + sep())) throw new ApiError('params', '新增素材失败：素材路径越出了工程素材目录');
+        if (!existsSync(abs)) throw new ApiError('params', '新增素材失败：素材文件不在工程素材目录里');
+        const kind = str(a.kind);
+        if (kind !== 'image' && kind !== 'video' && kind !== 'audio' && kind !== 'text') throw new ApiError('params', '新增素材失败：素材类型无效');
       }
     }
   }
@@ -1742,6 +1762,18 @@ export class StoryDeskApp {
         return ok({ overview: this.overview() });
       case 'export.run':
         return this.exportRun(p);
+      case 'roughcut.plan':
+        return this.roughcutPlan(p);
+      case 'roughcut.export':
+        return this.roughcutExport(p);
+      case 'frame.generate':
+        return this.frameGenerate(p);
+      case 'frame.jobs':
+        return this.frameJobs();
+      case 'frame.materialize':
+        return this.frameMaterialize(p);
+      case 'frame.read':
+        return this.frameRead(p);
       case 'snapshot.create':
         return ok({ snapshot: this.store.createSnapshot(str(p.note) || undefined) });
       case 'snapshot.list':
@@ -2527,6 +2559,148 @@ export class StoryDeskApp {
     const validation = validateSkillOps(project, parsed.ops, this.customValue);
     if (!validation.ok) throw new ApiError('ai', `模型输出的操作无法应用：${validation.error}`, text);
     return ok({ result: { skill: skill.id, summary: parsed.summary || skill.label, ops: parsed.ops, raw: text } });
+  }
+
+  // -------------------------------------------------------------------------
+  // Round 17 首帧生成: Studio /api/generate/image → separate candidates; bind only on confirm
+  // -------------------------------------------------------------------------
+
+  private async frameGenerate(p: Record<string, unknown>): Promise<unknown> {
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const shotId = str(p.shotId).trim();
+    const shot = project.shots[shotId];
+    if (!shot) throw new ApiError('not_found', `找不到镜头 ${shotId || '(空)'}`);
+    const scene = project.scenes[shot.sceneId];
+    if (!scene) throw new ApiError('not_found', '镜头所属的场次已不存在');
+    const episode = project.episodes.find((e) => e.scenes.includes(scene.id));
+    if (!episode) throw new ApiError('not_found', '镜头所属的集已不存在');
+    const sceneIndex = episode.scenes.indexOf(scene.id);
+    const shotIndex = scene.shots.indexOf(shotId);
+    if (sceneIndex < 0 || shotIndex < 0) throw new ApiError('not_found', '镜头不在场次的顺序里');
+    const displayNo = `${sceneIndex + 1}-${shotIndex + 1}`;
+    const prompt = str(p.prompt).trim();
+    if (!prompt) throw new ApiError('params', '先写一下这一镜的开场画面描述，再生成首帧');
+    if (prompt.length > 4000) throw new ApiError('params', '首帧描述太长了（最多 4000 字），请精简一下');
+    const promptNeg = str(p.promptNeg).trim();
+    if (promptNeg.length > 2000) throw new ApiError('params', '负向描述太长了（最多 2000 字）');
+    const aspectRaw = str(p.aspect).trim() || project.settings.aspect || '16:9';
+    if (!(FRAME_ASPECTS as readonly string[]).includes(aspectRaw)) {
+      throw new ApiError('params', `首帧画幅只能是 ${FRAME_ASPECTS.join(' / ')}`);
+    }
+    const studio = this.configValue.studio;
+    const identity = await probeStudioIdentity(studio.baseUrl, { fetchImpl: this.deps.studioFetch });
+    if (!identity.ok) throw new ApiError('not_ready', `Studio 没有通过版本核对：${identity.error ?? '未知原因'}`);
+    const input: FrameInputView = { prompt, promptNeg, aspect: aspectRaw, megapixels: FRAME_MEGAPIXELS, size: null };
+    const params = buildFrameStudioParams(input);
+    const preview = await requestStudioPreviewParams(studio.baseUrl, params as unknown as Record<string, unknown>, { fetchImpl: this.deps.studioFetch }, 'image');
+    if (!preview.ok) throw new ApiError('not_ready', `生图预检失败：${preview.error}`);
+    if (!preview.preview.ready) {
+      const reasons = preview.preview.reasons.length ? preview.preview.reasons.join('；') : 'Studio 预检没有通过';
+      throw new ApiError('not_ready', `生图暂未就绪：${reasons}`);
+    }
+    const checkpoint = preview.preview.effective?.checkpoint || null;
+    const lora = preview.preview.effective?.lora || null;
+    const effectiveSize = preview.preview.effective?.size || null;
+    if (effectiveSize) input.size = effectiveSize;
+    try {
+      const result = await startFrameJob(
+        projectDir,
+        { shotId, sceneId: scene.id, episodeId: episode.id, displayNo, projectId: project.id },
+        input,
+        studio.baseUrl,
+        {
+          fetchImpl: this.deps.studioFetch,
+          studioVersion: identity.version,
+          checkpoint,
+          lora,
+        },
+      );
+      return ok({ ...result });
+    } catch (e) {
+      if (e instanceof FrameGenError) throw new ApiError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  private async frameJobs(): Promise<unknown> {
+    this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const result = await reconcileFrameJobs(projectDir, { fetchImpl: this.deps.studioFetch });
+    return ok({ ...result });
+  }
+
+  private frameMaterialize(p: Record<string, unknown>): unknown {
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const shotId = str(p.shotId).trim();
+    const id = str(p.id).trim() || str(p.candidateId).trim();
+    if (!shotId || !id) throw new ApiError('params', '缺少镜头或首帧候选编号');
+    try {
+      const asset = materializeFrameCandidate(projectDir, project, shotId, id);
+      return ok({ asset });
+    } catch (e) {
+      if (e instanceof FrameGenError) throw new ApiError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  private frameRead(p: Record<string, unknown>): unknown {
+    this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const id = str(p.id).trim();
+    if (!id) throw new ApiError('params', '缺少首帧候选编号');
+    try {
+      return ok(readFrameCandidateImage(projectDir, id));
+    } catch (e) {
+      if (e instanceof FrameGenError) throw new ApiError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  /** Round 16: read-only roughcut checklist + checks (never writes files or touches Studio). */
+  private roughcutPlan(p: Record<string, unknown>): unknown {
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const dir = this.requireProjectDir();
+    const episodeId = this.roughcutEpisodeId(project, p);
+    const plan = buildRoughcutPlan(project, episodeId, dir, loadRenderTakes(dir), {
+      run: this.deps.mediaRun,
+      ffmpeg: this.deps.mediaFfmpeg,
+      now: this.deps.mediaNow,
+    });
+    return ok({ plan });
+  }
+
+  private roughcutEpisodeId(project: Project, p: Record<string, unknown>): string {
+    const raw = str(p.episodeId).trim();
+    const episodeId = raw || project.episodes[0]?.id || '';
+    if (!episodeId || !project.episodes.some((e) => e.id === episodeId)) throw new ApiError('params', `找不到集 ${episodeId || '(空)'}`);
+    return episodeId;
+  }
+
+  /** Round 16: write the checklist, then copy (single clip) or concatenate (multi) into exports/. */
+  private async roughcutExport(p: Record<string, unknown>): Promise<unknown> {
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const dir = this.requireProjectDir();
+    const episodeId = this.roughcutEpisodeId(project, p);
+    try {
+      const result = await exportRoughcut(
+        project,
+        episodeId,
+        dir,
+        loadRenderTakes(dir),
+        { acknowledgeWarnings: p.acknowledgeWarnings === true },
+        { run: this.deps.mediaRun, ffmpeg: this.deps.mediaFfmpeg, now: this.deps.mediaNow },
+      );
+      return ok(result);
+    } catch (e) {
+      if (e instanceof RoughcutError) throw new ApiError(e.code, e.message);
+      throw e;
+    }
   }
 
   private exportRun(p: Record<string, unknown>): unknown {

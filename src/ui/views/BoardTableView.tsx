@@ -9,6 +9,7 @@ import { S, blockTypes, commit, episode, sceneNo } from '../state/store';
 import { fmtSeconds } from '../lib/format';
 import { openConsoleModal } from '../nodes/ConsoleNode';
 import { openExportDialog } from './dialogs';
+import { openRoughcutDialog } from './RoughcutDialog';
 
 export function BoardTableView() {
   const project = S.project.value;
@@ -36,6 +37,9 @@ export function BoardTableView() {
               AI 拆分镜（还有 {unbroken.length} 场未拆）
             </Btn>
           )}
+          <Btn kind="outline" icon="video" onClick={openRoughcutDialog}>
+            粗剪导出
+          </Btn>
           <Btn kind="primary" icon="download" onClick={openExportDialog}>
             导出
           </Btn>

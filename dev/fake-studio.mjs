@@ -10,7 +10,7 @@
 // Usage: node dev/fake-studio.mjs [port=17861] [--step=600] [--clip=path.mp4]
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
-import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -37,10 +37,37 @@ function fakeSize(aspect, mp) {
   return m;
 }
 
+function fakeImageSize(aspect, megapixels) {
+  const a = String(aspect || '16:9').replace(/\s+/g, '');
+  const mp = String(megapixels || '4mp');
+  const map = {
+    '16:9': { '4mp': '2560x1440', '8mp': '3840x2176', '16mp': '5120x2880' },
+    '9:16': { '4mp': '1536x2720', '8mp': '2144x3808', '16mp': '3072x5440' },
+    '4:3': { '4mp': '2304x1728', '8mp': '3264x2432', '16mp': '4608x3456' },
+    '3:4': { '4mp': '1728x2304', '8mp': '2432x3264', '16mp': '3456x4608' },
+    '1:1': { '4mp': '2048x2048', '8mp': '2816x2816', '16mp': '4096x4096' },
+  };
+  return (map[a] && map[a][mp]) || '2560x1440';
+}
+
 function h3Frames(seconds) {
   const s = Math.max(0.5, Number.isFinite(Number(seconds)) ? Number(seconds) : 5);
   const k = Math.max(1, Math.round((s * 24 - 5) / 17));
   return 17 * k + 5;
+}
+
+/** Generate a small real PNG image for the fake Studio image output. */
+export function makeTinyImage(dest, size = '640x360') {
+  try {
+    execFileSync(
+      'ffmpeg',
+      ['-v', 'error', '-nostdin', '-y', '-threads', '1', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=1:duration=1`, '-frames:v', '1', dest],
+      { stdio: 'pipe' },
+    );
+    return dest;
+  } catch {
+    return '';
+  }
 }
 
 /** Generate a small real MP4 clip for the fake Studio output (used by CLI / e2e). */
@@ -87,18 +114,37 @@ export async function createFakeStudio(opts = {}) {
     clipBytes = readFileSync(clipPath);
   }
 
+  let imagePath = opts.imagePath || '';
+  let imageBytes = imagePath && existsSync(imagePath) ? readFileSync(imagePath) : null;
+  if (!imageBytes) {
+    const imgDir = mkdtempSync(join(tmpdir(), 'fake-studio-img-'));
+    imagePath = makeTinyImage(join(imgDir, 'fake_image.png'));
+    if (imagePath && existsSync(imagePath)) imageBytes = readFileSync(imagePath);
+    if (!imageBytes) {
+      imagePath = join(imgDir, 'fake_image.png');
+      imageBytes = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
+      writeFileSync(imagePath, imageBytes);
+    }
+  }
+
   const state = {
     requests: [],
     uploadCalls: 0,
     previewCalls: 0,
     generateCalls: 0,
+    imageGenerateCalls: 0,
+    imageOutputCalls: 0,
     historyCalls: 0,
     outputCalls: 0,
     failNextGenerate: false,
     lastPreview: null,
     previewBodies: [],
+    lastImagePreview: null,
+    imagePreviewBodies: [],
     lastGenerate: null,
     generateBodies: [],
+    lastImageGenerate: null,
+    imageGenerateBodies: [],
     uploads: new Map(),
     tasks: new Map(),
     taskSeq: 0,
@@ -108,6 +154,7 @@ export async function createFakeStudio(opts = {}) {
       dropNextGenerateResponse: false,
       cutNextOutput: false,
       failNextOutput: false,
+      failNextImageGenerate: false,
       hideTaskIds: new Set(),
     },
     statusOverrides: new Map(),
@@ -166,9 +213,10 @@ export async function createFakeStudio(opts = {}) {
     if (age >= state.stepMs * 2) status = 'done';
     else if (age >= state.stepMs) status = 'running';
     if (state.statusOverrides.has(task.id)) status = state.statusOverrides.get(task.id);
+    const kind = task.kind || 'video';
     const out = {
       id: task.id,
-      kind: 'video',
+      kind,
       title: `fake ${task.id}`,
       status,
       source: 'webui',
@@ -191,11 +239,13 @@ export async function createFakeStudio(opts = {}) {
       error: status === 'failed' ? '模拟生成失败' : '',
     };
     if (status === 'done') {
-      out.result_url = `/outputs/videos/${task.id}.mp4`;
-      out.output_rel = `${task.id}.mp4`;
-      out.output_name = `${task.id}.mp4`;
-      out.output_path = `C:\\fake\\studio\\outputs\\videos\\${task.id}.mp4`;
-      out.result = { kind: 'video', url: out.result_url, output_rel: out.output_rel, output_name: out.output_name, seed: task.seed };
+      const folder = kind === 'image' ? 'images' : 'videos';
+      const ext = kind === 'image' ? 'png' : 'mp4';
+      out.result_url = `/outputs/${folder}/${task.id}.${ext}`;
+      out.output_rel = `${task.id}.${ext}`;
+      out.output_name = `${task.id}.${ext}`;
+      out.output_path = `C:\\fake\\studio\\outputs\\${folder}\\${task.id}.${ext}`;
+      out.result = { kind, url: out.result_url, output_rel: out.output_rel, output_name: out.output_name, seed: task.seed };
     }
     return out;
   };
@@ -271,6 +321,7 @@ export async function createFakeStudio(opts = {}) {
           state.faults.hideTaskIds.clear();
           state.statusOverrides.clear();
           state.failNextGenerate = false;
+          state.faults.failNextImageGenerate = false;
         } else if (body.action === 'setStatus') {
           state.statusOverrides.set(String(body.taskId ?? ''), String(body.status ?? 'queued'));
         }
@@ -290,10 +341,14 @@ export async function createFakeStudio(opts = {}) {
           uploadCalls: state.uploadCalls,
           previewCalls: state.previewCalls,
           generateCalls: state.generateCalls,
+          imageGenerateCalls: state.imageGenerateCalls,
+          imageOutputCalls: state.imageOutputCalls,
           historyCalls: state.historyCalls,
           outputCalls: state.outputCalls,
           lastPreview: state.lastPreview,
           lastGenerate: state.lastGenerate,
+          lastImagePreview: state.lastImagePreview,
+          lastImageGenerate: state.lastImageGenerate,
           faults: {
             dropNextGenerateResponse: state.faults.dropNextGenerateResponse,
             cutNextOutput: state.faults.cutNextOutput,
@@ -311,23 +366,41 @@ export async function createFakeStudio(opts = {}) {
         const body = JSON.parse(raw.toString('utf8') || '{}');
         const params = body.params ?? {};
         state.previewCalls++;
-        state.lastPreview = { task: body.task, params };
-        state.previewBodies.push(params);
+        const isImage = body.task === 'image';
+        if (isImage) {
+          state.lastImagePreview = { task: body.task, params };
+          state.imagePreviewBodies.push(params);
+        } else {
+          state.lastPreview = { task: body.task, params };
+          state.previewBodies.push(params);
+        }
         const mp = String(params.mp ?? '0.98');
         const seconds = Number(params.seconds ?? 5);
         const aspect = String(params.aspect ?? '16:9');
+        const imgMp = String(params.megapixels ?? '4mp');
         json(200, {
           ok: true,
           cmd_display: 'tela.exe --secret-command-line-should-not-leak',
-          effective: {
-            checkpoint: 'minimax-h3-fl2va-int4.safetensors',
-            ckpt_precision: 'int4',
-            lora: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors',
-            size: fakeSize(aspect, mp),
-            frames: h3Frames(seconds),
-            gpu_device: 0,
-            prompt: 'raw effective echo should not be copied',
-          },
+          effective: isImage
+            ? {
+                checkpoint: 'minimax-h3-image-int4.safetensors',
+                ckpt_precision: 'int4',
+                ckpt_role: 'image',
+                lora: 'none',
+                size: fakeImageSize(aspect, imgMp),
+                frames: 1,
+                gpu_device: 0,
+                prompt: 'raw effective echo should not be copied',
+              }
+            : {
+                checkpoint: 'minimax-h3-fl2va-int4.safetensors',
+                ckpt_precision: 'int4',
+                lora: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors',
+                size: fakeSize(aspect, mp),
+                frames: h3Frames(seconds),
+                gpu_device: 0,
+                prompt: 'raw effective echo should not be copied',
+              },
           vram_plan: {
             level: 'ok',
             summary: '按块流式护航 (推荐安全)：12G 显存 · 预算 9gb · 提交 39G · 单次整段直出。',
@@ -383,10 +456,42 @@ export async function createFakeStudio(opts = {}) {
         }
         const id = `task_${String(++state.taskSeq).padStart(4, '0')}`;
         const seed = 424200 + state.taskSeq;
-        const task = { id, seed, prompt: String(params.prompt), params, createdAtMs: Date.now() };
+        const task = { id, kind: 'video', seed, prompt: String(params.prompt), params, createdAtMs: Date.now() };
         state.tasks.set(id, task);
         if (state.faults.dropNextGenerateResponse) {
           // the task WAS created, but the response is lost — this is the 提交待核对 scenario
+          state.faults.dropNextGenerateResponse = false;
+          req.socket.destroy();
+          return;
+        }
+        const view = taskView(task);
+        json(200, { ok: true, queued: 1, tasks: [view], queue: { active: null, pending: [view] } });
+        return;
+      }
+      if (method === 'POST' && url === '/api/generate/image') {
+        const raw = await readRaw(req);
+        const params = JSON.parse(raw.toString('utf8') || '{}');
+        state.imageGenerateCalls++;
+        state.lastImageGenerate = params;
+        state.imageGenerateBodies.push(params);
+        if (state.faults.failNextImageGenerate) {
+          state.faults.failNextImageGenerate = false;
+          json(400, { detail: '模拟生图失败：C:\\fake\\models\\secret-command-line sk-secret-must-not-leak' });
+          return;
+        }
+        if (!params.prompt || !String(params.prompt).trim()) {
+          json(400, { detail: '缺少提示词' });
+          return;
+        }
+        if (Number(params.batch_count ?? 1) !== 1) {
+          json(400, { detail: '本轮只接受 batch_count=1' });
+          return;
+        }
+        const id = `task_${String(++state.taskSeq).padStart(4, '0')}`;
+        const seed = 524200 + state.taskSeq;
+        const task = { id, kind: 'image', seed, prompt: String(params.prompt), params, createdAtMs: Date.now() };
+        state.tasks.set(id, task);
+        if (state.faults.dropNextGenerateResponse) {
           state.faults.dropNextGenerateResponse = false;
           req.socket.destroy();
           return;
@@ -431,6 +536,23 @@ export async function createFakeStudio(opts = {}) {
         res.end(clipBytes);
         return;
       }
+      if (method === 'GET' && url.startsWith('/outputs/images/')) {
+        state.imageOutputCalls++;
+        const name = decodeURIComponent(url.slice('/outputs/images/'.length));
+        const id = name.replace(/\.png$/i, '');
+        if (!state.tasks.has(id) || !imageBytes) {
+          json(404, { detail: '找不到输出图片' });
+          return;
+        }
+        if (state.faults.failNextOutput) {
+          state.faults.failNextOutput = false;
+          json(500, { detail: '模拟输出读取失败' });
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'image/png', 'content-length': imageBytes.length });
+        res.end(imageBytes);
+        return;
+      }
       json(404, { detail: 'not found' });
     } catch (error) {
       json(500, { detail: String(error?.message ?? error) });
@@ -445,6 +567,7 @@ export async function createFakeStudio(opts = {}) {
     port,
     state,
     clipPath,
+    imagePath,
     close: () => new Promise((resolveClose) => server.close(() => resolveClose())),
   };
 }

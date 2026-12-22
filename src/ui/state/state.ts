@@ -9,13 +9,14 @@ import type { IconName } from '../chrome/icons';
 import type { Transport } from '../lib/transport';
 import type { Bootstrap, LintIssue } from '../lib/types';
 
-export type ViewId = 'canvas' | 'script' | 'structure' | 'board' | 'assets' | 'bible' | 'settings' | 'env';
+export type ViewId = 'canvas' | 'script' | 'structure' | 'board' | 'review' | 'assets' | 'bible' | 'settings' | 'env';
 
 export const VIEWS: { id: ViewId; label: string; short: string; icon: IconName }[] = [
   { id: 'canvas', label: '画布', short: '画布', icon: 'layers' },
   { id: 'script', label: '剧本页', short: '剧本', icon: 'script' },
   { id: 'structure', label: '结构板', short: '结构', icon: 'grid' },
   { id: 'board', label: '分镜表', short: '分镜', icon: 'table' },
+  { id: 'review', label: '审片', short: '审片', icon: 'play' },
   { id: 'assets', label: '素材', short: '素材', icon: 'image' },
   { id: 'bible', label: '设定', short: '设定', icon: 'users' },
 ];

@@ -7,6 +7,9 @@ import { composeShotPrompt } from '../../core/prompts';
 import { applyProposalChanges, formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
 import { diffRenderInputs, diffRenderInputsBetween, isActiveRenderStage, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT } from '../../core/render';
+import { buildReviewPlan } from '../../core/review';
+import type { RoughcutClipView, RoughcutExportResult, RoughcutIssue, RoughcutMissingView, RoughcutPlanView } from '../../core/roughcut';
+import type { FrameCandidateView, FrameJobView } from '../../core/frameGen';
 import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView } from '../../core/render';
 import {
   buildShotPreflight,
@@ -825,6 +828,238 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     renderMirror.history.length = 0;
   };
 
+  // -------------------------------------------------------------------------
+  // Round 17 mock: simulated first-frame image candidates (frames + separate bind)
+  // -------------------------------------------------------------------------
+  interface MockFrameJob {
+    id: string;
+    shotId: string;
+    sceneId: string;
+    episodeId: string;
+    displayNo: string;
+    prompt: string;
+    promptNeg: string;
+    aspect: string;
+    megapixels: string;
+    size: string;
+    modelLabel: string;
+    taskId: string;
+    seed: number;
+    stage: 'queued' | 'generating' | 'saving' | 'ready' | 'failed' | 'unknown';
+    createdAtMs: number;
+    createdAt: string;
+    updatedAt: string;
+    finishedAt: string;
+    archivedAt: string;
+    candidateId: string | null;
+    error: string | null;
+  }
+  interface MockFrameCandidate {
+    id: string;
+    jobId: string;
+    taskId: string;
+    shotId: string;
+    sceneId: string;
+    episodeId: string;
+    displayNo: string;
+    prompt: string;
+    promptNeg: string;
+    aspect: string;
+    megapixels: string;
+    size: string;
+    modelLabel: string;
+    seed: number;
+    width: number;
+    height: number;
+    bytes: number;
+    file: string;
+    createdAt: string;
+    archivedAt: string;
+  }
+  const mockFrameJobs: MockFrameJob[] = [];
+  const mockFrameCandidates: MockFrameCandidate[] = [];
+  let mockFrameSeq = 0;
+  const frameMirror = { generateCalls: 0, lastGenerate: null as Record<string, unknown> | null };
+  (globalThis as unknown as { __storydeskMockFrame?: typeof frameMirror }).__storydeskMockFrame = frameMirror;
+  const mockFrameStageMs = { generating: 700, saving: 1400, ready: 1700 };
+  const mockFrameJobView = (job: MockFrameJob): FrameJobView => ({
+    id: job.id,
+    shotId: job.shotId,
+    sceneId: job.sceneId,
+    episodeId: job.episodeId,
+    displayNo: job.displayNo,
+    stage: job.stage,
+    active: job.stage === 'queued' || job.stage === 'generating' || job.stage === 'saving',
+    input: { prompt: job.prompt, promptNeg: job.promptNeg, aspect: job.aspect, megapixels: job.megapixels, size: job.size || null },
+    modelLabel: job.modelLabel,
+    studioVersion: '0.5.0',
+    taskId: job.taskId,
+    candidateId: job.candidateId,
+    error: job.error,
+    createdAt: job.createdAt,
+    updatedAt: job.updatedAt,
+    finishedAt: job.finishedAt || null,
+    archivedAt: job.archivedAt || null,
+  });
+  const mockFrameCandidateView = (c: MockFrameCandidate): FrameCandidateView => ({
+    id: c.id,
+    shotId: c.shotId,
+    sceneId: c.sceneId,
+    episodeId: c.episodeId,
+    displayNo: c.displayNo,
+    prompt: c.prompt,
+    promptNeg: c.promptNeg,
+    aspect: c.aspect,
+    megapixels: c.megapixels,
+    size: c.size || null,
+    modelLabel: c.modelLabel,
+    checkpoint: 'minimax-h3-image-int4.safetensors',
+    lora: 'none',
+    studioVersion: '0.5.0',
+    taskId: c.taskId,
+    seed: c.seed,
+    width: c.width,
+    height: c.height,
+    bytes: c.bytes,
+    file: c.file,
+    available: true,
+    createdAt: c.createdAt,
+    archivedAt: c.archivedAt,
+  });
+  const mockFrameResult = () => ({
+    jobs: mockFrameJobs.map(mockFrameJobView),
+    candidates: mockFrameCandidates.map(mockFrameCandidateView),
+  });
+  const advanceMockFrameJobs = (): void => {
+    const now = Date.now();
+    for (const job of mockFrameJobs) {
+      if (job.stage === 'ready' || job.stage === 'failed' || job.stage === 'unknown') continue;
+      const t = now - job.createdAtMs;
+      const stampIso = (ms: number) => new Date(job.createdAtMs + ms).toISOString();
+      if (t >= mockFrameStageMs.generating && job.stage === 'queued') {
+        job.stage = 'generating';
+        job.updatedAt = stampIso(mockFrameStageMs.generating);
+      }
+      if (t >= mockFrameStageMs.saving && job.stage === 'generating') {
+        job.stage = 'saving';
+        job.updatedAt = stampIso(mockFrameStageMs.saving);
+      }
+      if (t >= mockFrameStageMs.ready && job.stage === 'saving') {
+        const suffix = job.id.replace(/^fj_/, '');
+        const candidateId = 'fc_' + suffix;
+        if (!mockFrameCandidates.some((c) => c.id === candidateId)) {
+          const archivedAt = stampIso(mockFrameStageMs.ready);
+          mockFrameCandidates.push({
+            id: candidateId,
+            jobId: job.id,
+            taskId: job.taskId,
+            shotId: job.shotId,
+            sceneId: job.sceneId,
+            episodeId: job.episodeId,
+            displayNo: job.displayNo,
+            prompt: job.prompt,
+            promptNeg: job.promptNeg,
+            aspect: job.aspect,
+            megapixels: job.megapixels,
+            size: job.size,
+            modelLabel: job.modelLabel,
+            seed: job.seed,
+            width: 160,
+            height: 90,
+            bytes: MOCK_POSTER_BYTES,
+            file: 'frames/' + candidateId + '.jpg',
+            createdAt: job.createdAt,
+            archivedAt,
+          });
+        }
+        job.candidateId = candidateId;
+        job.stage = 'ready';
+        job.error = null;
+        job.archivedAt = stampIso(mockFrameStageMs.ready);
+        job.finishedAt = job.archivedAt;
+        job.updatedAt = job.archivedAt;
+      }
+    }
+  };
+
+  const buildMockRoughcutPlan = (episodeIdRaw: unknown): RoughcutPlanView | null => {
+    const episodeId = String(episodeIdRaw ?? '').trim() || project.episodes[0]?.id || '';
+    const ep = project.episodes.find((e) => e.id === episodeId);
+    if (!ep) return null;
+    const review = buildReviewPlan(project, ep.id, mockAnnotatedTakes());
+    const byId = new Map(mockRenderTakes.map((t) => [t.id, t]));
+    const clips: RoughcutClipView[] = [];
+    const missing: RoughcutMissingView[] = [];
+    for (const item of review.items) {
+      if (item.kind === 'video' && item.take && byId.has(item.take.id)) {
+        const t = byId.get(item.take.id)!;
+        const width = t.width ?? null;
+        const height = t.height ?? null;
+        clips.push({
+          shotId: item.shotId,
+          sceneId: item.sceneId,
+          sceneNo: item.sceneNo,
+          sceneLabel: item.sceneLabel,
+          shotNo: item.shotNo,
+          displayNo: item.displayNo,
+          title: item.title,
+          takeId: t.id,
+          takeLabel: item.takeLabel ?? 'V1',
+          plannedSeconds: item.plannedSeconds,
+          actualSeconds: t.duration,
+          width,
+          height,
+          orientation: width && height ? (height > width ? 'portrait' : width > height ? 'landscape' : 'square') : null,
+          fps: 24,
+          hasAudio: true,
+          videoCodec: 'h264',
+          audioCodec: 'aac',
+          probeOk: true,
+          file: t.file,
+        });
+      } else {
+        missing.push({
+          shotId: item.shotId,
+          sceneId: item.sceneId,
+          sceneNo: item.sceneNo,
+          sceneLabel: item.sceneLabel,
+          shotNo: item.shotNo,
+          displayNo: item.displayNo,
+          title: item.title,
+          plannedSeconds: item.plannedSeconds,
+          reason: item.missingReason ?? 'no_take',
+          message: item.missingMessage ?? '这一镜还没有可用的选用版本',
+        });
+      }
+    }
+    const issues: RoughcutIssue[] = [];
+    if (!clips.length) issues.push({ code: 'empty', severity: 'warn', message: '没有可导出的已选版本：先在出片区为镜头选用已归档候选。', shotIds: [] });
+    if (missing.length) {
+      issues.push({ code: 'missing_shots', severity: 'warn', message: `缺 ${missing.length} 镜：导出时不会包含它们。`, shotIds: missing.map((m) => m.shotId) });
+    }
+    const plannedSeconds = Math.round(review.plannedSeconds * 100) / 100;
+    const actualSeconds = Math.round(clips.reduce((n, c) => n + c.actualSeconds, 0) * 100) / 100;
+    const missingSeconds = Math.round(missing.reduce((n, m) => n + m.plannedSeconds, 0) * 100) / 100;
+    const first = clips[0] ?? null;
+    return {
+      episodeId: ep.id,
+      episodeTitle: ep.title,
+      clips,
+      missing,
+      plannedSeconds,
+      actualSeconds,
+      missingSeconds,
+      targetWidth: first?.width ?? null,
+      targetHeight: first?.height ?? null,
+      targetFps: first?.fps ?? null,
+      targetOrientation: first?.orientation ?? null,
+      issues,
+      hasWarnings: issues.some((i) => i.severity === 'warn'),
+      canExport: clips.length > 0,
+      singleClip: clips.length === 1,
+    };
+  };
+
   const mockShotPreflight = (shotId: string, viewId: string, simulateVram: boolean) => {
     const t = shotTarget(shotId);
     if (!t) return { error: `找不到镜头 ${shotId}` } as const;
@@ -1384,6 +1619,100 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         return ok({ issues: [] });
       case 'export.run':
         return ok({ files: [], inline: { markdown: `# ${project.title}\n\n（示例导出）` } });
+      case 'roughcut.plan': {
+        const plan = buildMockRoughcutPlan(p.episodeId);
+        if (!plan) return bad('params', '找不到这一集');
+        return ok({ plan });
+      }
+      case 'roughcut.export': {
+        const plan = buildMockRoughcutPlan(p.episodeId);
+        if (!plan) return bad('params', '找不到这一集');
+        if (!plan.canExport) return bad('empty', '没有可导出的已选版本：先到审片或出片区为镜头选用已归档候选。');
+        if (plan.hasWarnings && p.acknowledgeWarnings !== true) return bad('needs_confirm', '粗剪清单里有提醒（缺镜或画幅/帧率/音轨不一致），请先确认提醒再导出。');
+        const epIndex = Math.max(0, project.episodes.findIndex((e) => e.id === plan.episodeId));
+        const listName = `mock-ep${epIndex + 1}_roughcut-list.md`;
+        const videoName = `mock-ep${epIndex + 1}_roughcut.mp4`;
+        const result: RoughcutExportResult = {
+          files: [
+            { format: 'roughcut-list', path: `exports/${listName}`, bytes: 1024, name: listName },
+            { format: 'roughcut', path: `exports/${videoName}`, bytes: 4096, name: videoName },
+          ],
+          plan,
+          copied: plan.singleClip,
+        };
+        return ok(result as unknown as Record<string, unknown>);
+      }
+      case 'frame.generate': {
+        const shotId = String(p.shotId ?? '').trim();
+        const target = shotTarget(shotId);
+        if (!target) return bad('not_found', `找不到镜头 ${shotId}`);
+        const prompt = String(p.prompt ?? '').trim();
+        if (!prompt) return bad('params', '先写一下这一镜的开场画面描述，再生成首帧');
+        const aspect = String(p.aspect ?? '').trim() || project.settings.aspect || '16:9';
+        if (!['16:9', '9:16', '1:1', '4:3', '3:4'].includes(aspect)) return bad('params', '首帧画幅只能是 16:9 / 9:16 / 1:1 / 4:3 / 3:4');
+        const now = Date.now();
+        const seq = ++mockFrameSeq;
+        const id = 'fj_mock_' + seq;
+        frameMirror.generateCalls++;
+        frameMirror.lastGenerate = { shotId, prompt, promptNeg: String(p.promptNeg ?? '').trim(), aspect, megapixels: '4mp' };
+        const sceneIdx = Math.max(0, target.ep.scenes.indexOf(target.scene.id));
+        const shotIdx = Math.max(0, target.scene.shots.indexOf(target.shot.id));
+        mockFrameJobs.push({
+          id,
+          shotId: target.shot.id,
+          sceneId: target.scene.id,
+          episodeId: target.ep.id,
+          displayNo: `${sceneIdx + 1}-${shotIdx + 1}`,
+          prompt,
+          promptNeg: String(p.promptNeg ?? '').trim(),
+          aspect,
+          megapixels: '4mp',
+          size: '160x90',
+          modelLabel: 'H3-Image 原生生图 · INT4',
+          taskId: 'task_mock_img_' + seq,
+          seed: 910000 + seq,
+          stage: 'queued',
+          createdAtMs: now,
+          createdAt: new Date(now).toISOString(),
+          updatedAt: new Date(now).toISOString(),
+          finishedAt: '',
+          archivedAt: '',
+          candidateId: null,
+          error: null,
+        });
+        return ok(mockFrameResult());
+      }
+      case 'frame.jobs': {
+        advanceMockFrameJobs();
+        return ok(mockFrameResult());
+      }
+      case 'frame.materialize': {
+        const id = String(p.id ?? '').trim();
+        const shotId = String(p.shotId ?? '').trim();
+        const cand = mockFrameCandidates.find((c) => c.id === id);
+        if (!cand) return bad('not_found', `找不到首帧候选 ${id}`);
+        if (!project.shots[shotId]) return bad('not_found', `找不到镜头 ${shotId}`);
+        if (cand.shotId !== shotId) return bad('params', '这个首帧候选不属于当前镜头');
+        const assetId = 'a_' + cand.id;
+        const asset: Asset = {
+          id: assetId,
+          file: 'assets/' + cand.id + '.jpg',
+          name: cand.id + '.jpg',
+          kind: 'image',
+          label: '首帧 ' + cand.displayNo + ' · ' + cand.id.replace(/^fc_/, '').slice(0, 6),
+          tags: ['首帧候选'],
+          bytes: cand.bytes,
+          width: cand.width,
+          height: cand.height,
+        };
+        blobs.set(assetId, 'data:image/jpeg;base64,' + MOCK_POSTER_BASE64);
+        return ok({ asset });
+      }
+      case 'frame.read': {
+        const id = String(p.id ?? '').trim();
+        if (!mockFrameCandidates.some((c) => c.id === id)) return bad('not_found', `找不到首帧候选 ${id}`);
+        return ok({ dataBase64: MOCK_POSTER_BASE64, mime: 'image/jpeg', bytes: MOCK_POSTER_BYTES });
+      }
       case 'snapshot.create': {
         for (const [shotId, sh] of Object.entries(project.shots)) {
           const takeId = sh.selectedTakeId;

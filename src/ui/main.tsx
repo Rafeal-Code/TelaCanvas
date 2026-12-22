@@ -12,6 +12,7 @@ import { CanvasView } from './canvas/CanvasView';
 import { ScriptPage } from './views/ScriptPage';
 import { StructureBoard } from './views/StructureBoard';
 import { BoardTableView } from './views/BoardTableView';
+import { ReviewView } from './views/ReviewView';
 import { AssetsView } from './views/AssetsView';
 import { BibleView } from './views/BibleView';
 import { SettingsView } from './views/SettingsView';
@@ -148,6 +149,11 @@ function App() {
           {view === 'script' && <ScriptPage />}
           {view === 'structure' && <StructureBoard />}
           {view === 'board' && <BoardTableView />}
+          {view === 'review' && (
+            <main class="view">
+              <ReviewView />
+            </main>
+          )}
           {view === 'assets' && (
             <main class="view">
               <AssetsView />

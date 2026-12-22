@@ -23,6 +23,7 @@ import { hostReserve } from '../state/canvasPrefs';
 import { fmtSeconds } from '../lib/format';
 import { call } from '../lib/transport';
 import { useThumb } from '../state/assets';
+import { FrameCandidatesBlock, openFrameGenDialog } from './FrameGen';
 
 const asStyle = (obj: Record<string, string>) => obj as unknown as JSX.CSSProperties;
 
@@ -344,8 +345,12 @@ export function ShotPanel() {
             >
               {() => <EntityPicker kinds={['asset']} imagesOnly value={shot.firstFrame ?? ''} onChange={pickFrame} />}
             </Popover>
+            <Btn sm kind="outline" icon="sparkle" data-shot-frame-generate onClick={() => openFrameGenDialog(shot.id)}>
+              生成首帧候选
+            </Btn>
             <span class="small muted ellipsis">{asset ? asset.label || asset.name : '从素材里选一张图作为这一镜的开场画面'}</span>
           </div>
+          <FrameCandidatesBlock shotId={shot.id} />
         </section>
 
         <section class="shot-panel-section">

@@ -35,7 +35,7 @@ import { addBlock, moveBlock, removeBlock, updateBlock } from './blocks';
 import { addScene, moveScene, removeScene, updateScene } from './scenes';
 import { addShot, moveShot, removeShot, selectTake, splitShot, updateShot } from './shots';
 import { removeCharacter, removeLocation, upsertCharacter, upsertLocation } from './bible';
-import { removeAsset, updateAsset } from './assets';
+import { addAsset, removeAsset, updateAsset } from './assets';
 import { setLayout } from './layout';
 import { setProject, setSettings } from './project';
 
@@ -77,6 +77,7 @@ export type Op =
   | { op: 'remove_character'; id: string }
   | { op: 'upsert_location'; location: LocationInput }
   | { op: 'remove_location'; id: string }
+  | { op: 'add_asset'; asset: Asset }
   | { op: 'update_asset'; id: string; patch: Partial<Pick<Asset, 'label' | 'tags'>> }
   | { op: 'remove_asset'; id: string }
   | { op: 'set_layout'; episodeId: string; nodes?: Record<string, Partial<NodeBox> | null>; viewport?: Viewport };
@@ -170,6 +171,7 @@ export function applyOps(project: Project, ops: unknown[], options: ApplyOptions
       case 'remove_character': return removeCharacter(o, index, ctx);
       case 'upsert_location': return upsertLocation(o, index, ctx);
       case 'remove_location': return removeLocation(o, index, ctx);
+      case 'add_asset': return addAsset(o, index, ctx);
       case 'update_asset': return updateAsset(o, index, ctx);
       case 'remove_asset': return removeAsset(o, index, ctx);
       case 'set_layout': return setLayout(o, index, ctx);

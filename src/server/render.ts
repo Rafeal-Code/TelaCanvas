@@ -545,14 +545,15 @@ export type StudioGenerateResult =
 export async function requestStudioGenerate(
   baseUrl: string,
   params: Record<string, unknown>,
-  opts: { fetchImpl?: typeof fetch; timeoutMs?: number } = {},
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; task?: 'video' | 'image' } = {},
 ): Promise<StudioGenerateResult> {
   if (!parseLoopbackUrl(baseUrl)) return { ok: false, kind: 'rejected', error: 'Studio 地址必须是本机回环地址' };
   const fetchImpl = opts.fetchImpl ?? fetch;
+  const endpoint = opts.task === 'image' ? '/api/generate/image' : '/api/generate/video';
   try {
     const res = await fetchWithTimeout(
       fetchImpl,
-      `${baseUrl}/api/generate/video`,
+      `${baseUrl}${endpoint}`,
       { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(params) },
       opts.timeoutMs ?? RENDER_FETCH_TIMEOUT_MS,
     );
