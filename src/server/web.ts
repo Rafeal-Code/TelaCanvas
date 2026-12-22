@@ -1,10 +1,12 @@
 // Web mode: serves the panel over plain HTTP on 127.0.0.1 and exposes POST /api/<method>
 // guarded by a per-process token (the panel gets it via the #k= hash). No CORS — the page is same-origin.
+import { createReadStream } from 'node:fs';
 import { createServer } from 'node:http';
 import type { Server } from 'node:http';
 import { OpError } from '../core/ops';
 import { ApiError, StoryDeskApp } from './api';
 import { newToken, readPanel, VERSION } from './env';
+import { parseRangeHeader } from './media';
 
 export interface WebServerInfo {
   server: Server;
@@ -39,6 +41,79 @@ function sendJson(response: import('node:http').ServerResponse, status: number, 
   response.end(body);
 }
 
+const MEDIA_CORS: Record<string, string> = {
+  'access-control-allow-origin': '*',
+  'access-control-allow-methods': 'GET, HEAD, OPTIONS',
+  'access-control-allow-headers': 'Range',
+  'access-control-expose-headers': 'Content-Range, Accept-Ranges, Content-Length, Content-Type',
+  'accept-ranges': 'bytes',
+  'cache-control': 'private, max-age=0, no-store',
+};
+
+/** Controlled media route: short-lived grant token only; never accepts a local path, supports Range/206. */
+function handleMedia(request: import('node:http').IncomingMessage, response: import('node:http').ServerResponse, rawToken: string, app: StoryDeskApp): void {
+  if (request.method === 'OPTIONS') {
+    response.writeHead(204, MEDIA_CORS);
+    response.end();
+    return;
+  }
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    response.writeHead(405, { ...MEDIA_CORS, 'content-type': 'text/plain; charset=utf-8' });
+    response.end('method not allowed');
+    return;
+  }
+  let token = '';
+  try {
+    token = decodeURIComponent(rawToken);
+  } catch {
+    token = '';
+  }
+  if (!token || token.length > 128 || token.includes('/')) {
+    response.writeHead(403, { ...MEDIA_CORS, 'content-type': 'text/plain; charset=utf-8' });
+    response.end('forbidden');
+    return;
+  }
+  const resolved = app.resolveMediaToken(token);
+  if ('code' in resolved) {
+    const status = resolved.code === 'unauthorized' ? 403 : 404;
+    response.writeHead(status, { ...MEDIA_CORS, 'content-type': 'text/plain; charset=utf-8' });
+    response.end(resolved.code === 'unauthorized' ? 'forbidden' : 'not found');
+    return;
+  }
+  const file = resolved.file;
+  const range = parseRangeHeader(request.headers.range, file.size);
+  if (range.kind === 'unsatisfiable') {
+    response.writeHead(416, { ...MEDIA_CORS, 'content-range': `bytes */${file.size}`, 'content-type': 'text/plain; charset=utf-8' });
+    response.end();
+    return;
+  }
+  const start = range.kind === 'range' ? range.start : 0;
+  const end = range.kind === 'range' ? range.end : file.size - 1;
+  const length = end - start + 1;
+  const headers: Record<string, string> = {
+    ...MEDIA_CORS,
+    'content-type': file.mime,
+    'content-length': String(length),
+    'content-disposition': 'inline',
+  };
+  if (range.kind === 'range') headers['content-range'] = `bytes ${start}-${end}/${file.size}`;
+  response.writeHead(range.kind === 'range' ? 206 : 200, headers);
+  if (request.method === 'HEAD') {
+    response.end();
+    return;
+  }
+  const stream = createReadStream(file.absolute, { start, end });
+  stream.on('error', () => {
+    try {
+      response.destroy();
+    } catch {
+      /* already gone */
+    }
+  });
+  response.on('close', () => stream.destroy());
+  stream.pipe(response);
+}
+
 /** Every failure becomes the standard envelope; ApiError/OpError carry their codes. */
 export function errorEnvelope(error: unknown): { ok: false; error: { code: string; message: string; detail?: string } } {
   if (error instanceof ApiError) {
@@ -70,6 +145,10 @@ export function startWeb(app: StoryDeskApp, port = 0): Promise<WebServerInfo> {
         }
         if (request.method === 'GET' && url.pathname === '/healthz') {
           sendJson(response, 200, { ok: true, version: VERSION });
+          return;
+        }
+        if (url.pathname.startsWith('/media/')) {
+          handleMedia(request, response, url.pathname.slice('/media/'.length), app);
           return;
         }
         if (request.method === 'POST' && url.pathname.startsWith('/api/')) {

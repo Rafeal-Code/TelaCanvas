@@ -14,6 +14,7 @@ import { S, commit, commitLive, episode, flushLive, uploadFiles, replaceCall } f
 import { fmtSeconds } from '../lib/format';
 import { useFullUrl } from '../state/assets';
 import { AssetPreview, formatBytes } from '../nodes/AssetNode';
+import { VideoPlayer } from '../components/VideoPlayer';
 
 const KINDS: AssetKind[] = ['image', 'video', 'audio', 'text'];
 const ACCEPT = 'image/*,video/*,audio/*,.md,.txt,.json,.csv,.srt';
@@ -70,7 +71,13 @@ function AssetDetail({ id, usage, onClose }: { id: string; usage: Record<string,
       </div>
       <div class="card-body">
         <div class="detail-preview">
-          {asset.kind === 'image' ? big.url ? <img src={big.url} alt={asset.label || asset.name} /> : <span class="spin" /> : <AssetPreview asset={asset} large />}
+          {asset.kind === 'image' ? (
+            big.url ? <img src={big.url} alt={asset.label || asset.name} /> : <span class="spin" />
+          ) : asset.kind === 'video' ? (
+            <VideoPlayer asset={asset} large />
+          ) : (
+            <AssetPreview asset={asset} large />
+          )}
         </div>
         <div class="field">
           <span class="field-label">名称</span>

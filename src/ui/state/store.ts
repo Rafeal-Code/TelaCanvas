@@ -13,6 +13,7 @@ import { resetPipeline, isBusy, setServerAdopt } from './pipeline';
 import { commit } from './queue';
 import { pollProposalNow, startProposalSync } from './proposalSync';
 import { startPreflightSync, loadLocalPrefs } from './preflight';
+import { startMediaSync } from './media';
 import { applyPrefsToModelState } from './env';
 import { startSelectionSync } from './selectionSync';
 import { S, VIEWS, withDefaults } from './state';
@@ -68,6 +69,7 @@ export async function start(transport: Transport): Promise<void> {
   startSelectionSync();
   startProposalSync();
   startPreflightSync();
+  startMediaSync();
   await loadLocalPrefs();
   applyPrefsToModelState();
   const boot = await call<Bootstrap>('bootstrap');

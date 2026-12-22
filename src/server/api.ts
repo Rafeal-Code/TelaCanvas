@@ -32,6 +32,8 @@ import type { ProposalChange, ProposalDraftView, ProposalField, ProposalValue, P
 import type { ProviderCfg } from './config';
 import { chatCompletion, testProvider } from './ai';
 import { readAssetBase64, storeFile, trashAssetFile, UploadManager } from './assets';
+import { clearAssetPreviews, MediaGrants, prepareAssetMedia, readMediaChunk, resolveMediaFile } from './media';
+import type { MediaFileInfo, MediaPrepareKind, MediaRun, MediaVariant } from './media';
 import { applyConfigPatch, loadConfig, loadCustom, publicConfig, providerById, saveConfig, saveCustom } from './config';
 import type { Config, PublicConfig } from './config';
 import { ApiError, asciiSlug, displayPath, resolvePaths, VERSION } from './env';
@@ -284,6 +286,10 @@ export interface StoryDeskDeps {
   studioFetch?: typeof fetch;
   studioNow?: () => Date;
   studioStatfs?: (path: string) => { freeGb: number; path: string } | null;
+  /** round 10 media previews: test seams for the FFmpeg runner and grant clock */
+  mediaRun?: MediaRun;
+  mediaFfmpeg?: string;
+  mediaNow?: () => number;
 }
 
 /** Wires the stores together and answers every RPC method. One instance per server process. */
@@ -306,6 +312,8 @@ export class StoryDeskApp {
   private downloadJob: DownloadJob | null = null;
   /** round 09: this machine's device / workflow preferences (<dataDir>/prefs.json, never project.json) */
   private localPrefs: LocalPrefs;
+  /** round 10: short-lived media grants for the controlled /media endpoint */
+  private readonly mediaGrants: MediaGrants;
 
   constructor(paths?: Paths, deps: StoryDeskDeps = {}) {
     this.paths = paths ?? resolvePaths();
@@ -314,6 +322,7 @@ export class StoryDeskApp {
     this.customValue = loadCustom(this.paths);
     this.downloadJob = loadDownloadJob(this.paths);
     this.localPrefs = loadLocalPrefs(this.paths);
+    this.mediaGrants = new MediaGrants({ now: deps.mediaNow });
     this.store = new ProjectStore(
       this.paths,
       () => this.projectsRoot(),
@@ -325,6 +334,7 @@ export class StoryDeskApp {
           this.selections.clear();
           this.proposals.clear();
           this.drafts.clear();
+          this.mediaGrants.clear();
         }
         this.configValue.lastProject = path ?? undefined;
         saveConfig(this.paths, this.configValue);
@@ -350,6 +360,20 @@ export class StoryDeskApp {
 
   get webUrl(): string | null {
     return this.webUrlValue;
+  }
+
+  /** Round 10: resolve a short-lived media grant for the web /media endpoint. */
+  resolveMediaToken(token: string): { file: MediaFileInfo; variant: MediaVariant; assetId: string } | { code: 'unauthorized' | 'not_found' | 'missing' } {
+    const grant = this.mediaGrants.resolve(token);
+    if (!grant) return { code: 'unauthorized' };
+    if (!this.store.activePath || this.store.activePath !== grant.projectPath) return { code: 'not_found' };
+    const project = this.store.activeProject;
+    const asset = project?.assets[grant.assetId];
+    const dir = this.store.projectDir();
+    if (!project || !asset || !dir) return { code: 'not_found' };
+    const file = resolveMediaFile(dir, asset, grant.variant);
+    if (!file) return { code: 'missing' };
+    return { file, variant: grant.variant, assetId: grant.assetId };
   }
 
   publicConfig(): PublicConfig {
@@ -839,8 +863,59 @@ export class StoryDeskApp {
         const asset = this.requireActive().assets[id];
         if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
         trashAssetFile(this.requireProjectDir(), asset);
+        clearAssetPreviews(this.requireProjectDir(), asset.id);
         const saved = this.store.commit([{ op: 'remove_asset', id }]);
         return ok({ project: saved.project, path: saved.path, changes: saved.changes });
+      }
+      case 'media.prepare': {
+        // round 10: cached poster / low-bitrate proxy built from a video asset; never touches the original
+        const project = this.requireActive();
+        const id = str(p.assetId);
+        const asset = project.assets[id];
+        if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
+        if (asset.kind !== 'video') throw new ApiError('params', '只有视频素材需要播放预览');
+        const rawKinds = Array.isArray(p.kinds) ? p.kinds.map((x) => str(x)) : ['poster'];
+        const kinds = [...new Set(rawKinds.filter((k): k is MediaPrepareKind => k === 'poster' || k === 'proxy'))];
+        if (!kinds.length) throw new ApiError('params', 'kinds 只能是 poster 或 proxy');
+        const preview = await prepareAssetMedia(this.requireProjectDir(), asset, kinds, {
+          rebuild: p.rebuild === true,
+          deps: { run: this.deps.mediaRun, ffmpeg: this.deps.mediaFfmpeg, now: this.deps.mediaNow },
+        });
+        return ok({ preview });
+      }
+      case 'media.grant': {
+        // round 10: short-lived URL token for /media/<token>; the long-lived service key stays out of URLs
+        const project = this.requireActive();
+        const id = str(p.assetId);
+        const asset = project.assets[id];
+        if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
+        const variant = str(p.variant) as MediaVariant;
+        if (variant !== 'poster' && variant !== 'proxy' && variant !== 'original') {
+          throw new ApiError('params', 'variant 只能是 poster、proxy 或 original');
+        }
+        if (asset.kind !== 'video') throw new ApiError('params', '只有视频素材有媒体地址');
+        if (!this.webUrlValue || !this.store.activePath) throw new ApiError('no_web', '本机媒体服务还没启动');
+        const file = resolveMediaFile(this.requireProjectDir(), asset, variant);
+        if (!file) {
+          throw new ApiError('preview_missing', variant === 'original' ? '原片文件已不在工程目录里' : '预览还没生成，请先生成预览');
+        }
+        const grant = this.mediaGrants.issue(id, variant, this.store.activePath);
+        const origin = new URL(this.webUrlValue).origin;
+        return ok({ url: `${origin}/media/${grant.token}`, token: grant.token, expiresAt: grant.expiresAt, variant, bytes: file.size });
+      }
+      case 'media.readChunk': {
+        // round 10 surface fallback: bounded base64 slices of poster / proxy only — never the original
+        const token = str(p.token);
+        const grant = this.mediaGrants.resolve(token);
+        if (!grant) throw new ApiError('unauthorized', '媒体凭据无效或已过期，请重新打开播放器');
+        if (!this.store.activePath || this.store.activePath !== grant.projectPath) throw new ApiError('not_found', '媒体不属于当前工程');
+        if (grant.variant === 'original') throw new ApiError('forbidden', '原片不能整段传给面板，请改用媒体地址或打开原片');
+        const project = this.requireActive();
+        const asset = project.assets[grant.assetId];
+        if (!asset) throw new ApiError('not_found', '找不到素材');
+        const chunk = readMediaChunk(this.requireProjectDir(), asset, grant.variant, Number(p.offset) || 0, Number(p.length) || undefined);
+        if (!chunk.ok) throw new ApiError('preview_missing', chunk.error ?? '预览文件还没生成');
+        return ok({ dataBase64: chunk.dataBase64, total: chunk.total, nextOffset: chunk.nextOffset, eof: chunk.eof });
       }
       case 'custom.get':
         return ok({ custom: this.customValue });

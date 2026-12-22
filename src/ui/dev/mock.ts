@@ -20,6 +20,7 @@ import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
 import { buildStudioInstallPlan, UPSTREAM_STUDIO } from '../../core/studioInstall';
 import type { StudioInstallPlan, StudioInstallTargetCheck } from '../../core/studioInstall';
 import { createMockModelSnapshot } from './mockModels';
+import { MOCK_POSTER_BASE64, MOCK_POSTER_BYTES, MOCK_VIDEO_BASE64, MOCK_VIDEO_BYTES } from './mockMedia';
 import type { MockModelPreset } from './mockModels';
 import { buildDownloadChangeList, parseDownloadRequest } from '../../core/modelDownload';
 import type { DownloadJob, DownloadPreview, DownloadSource } from '../../core/modelDownload';
@@ -38,6 +39,7 @@ const KIND_BY_EXT: Record<string, AssetKind> = {
 // A demo first-frame picture for the mock sample only (never written to a project on disk), so
 // 「选已有首帧」 can be tried in the browser preview without importing a file first.
 const DEMO_FRAME_ID = 'a_mock_frame';
+const DEMO_CLIP_ID = 'a_mock_clip';
 const DEMO_FRAME_SVG =
   '<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="720" viewBox="0 0 1280 720">' +
   '<defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#0b1626"/><stop offset="1" stop-color="#1e3a5c"/></linearGradient>' +
@@ -228,7 +230,7 @@ function mockEnvReport(
   }
 }
 
-export function createMockTransport(opts: { noAi?: boolean; envState?: string; models?: string } = {}): Transport {
+export function createMockTransport(opts: { noAi?: boolean; envState?: string; models?: string; mediaFail?: boolean } = {}): Transport {
   const blobs = new Map<string, string>();
   const withDemoFrame = (p: Project): Project => {
     p.assets[DEMO_FRAME_ID] = {
@@ -243,6 +245,18 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       height: 720,
     };
     blobs.set(DEMO_FRAME_ID, `data:image/svg+xml;base64,${btoa(DEMO_FRAME_SVG)}`);
+    // round 10: a real tiny MP4 so click-to-play / seek / poster states can be tried without a server
+    p.assets[DEMO_CLIP_ID] = {
+      id: DEMO_CLIP_ID,
+      file: 'assets/a_mock_clip-demo.mp4',
+      name: 'demo_clip.mp4',
+      kind: 'video',
+      label: '示例短片（可试播）',
+      tags: ['示例'],
+      bytes: MOCK_VIDEO_BYTES,
+      duration: 1.5,
+    };
+    blobs.set(DEMO_CLIP_ID, `data:video/mp4;base64,${MOCK_VIDEO_BASE64}`);
     // 1-1 already has a first frame; 1-2 stays empty so 「选已有首帧」 can be tried on it
     const ep = p.episodes[0];
     const firstScene = ep ? p.scenes[ep.scenes[0]] : undefined;
@@ -292,6 +306,20 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     }
     prefsMirror.lastPrefs = { ...mockPrefs };
   };
+  // round 10: dev mirror + in-memory preview/grant bookkeeping for ?mock=1 media playback
+  const mockPrepared = new Map<string, Set<string>>();
+  const mockGrants = new Map<string, { assetId: string; variant: string }>();
+  let mockGrantSeq = 0;
+  const mediaMirror = {
+    fail: opts.mediaFail === true,
+    prepareCalls: 0,
+    rebuildCalls: 0,
+    grantCalls: 0,
+    chunkReads: 0,
+    lastPrepare: null as { assetId: string; kinds: string[]; rebuild: boolean } | null,
+    lastGrant: null as { assetId: string; variant: string } | null,
+  };
+  (globalThis as unknown as { __storydeskMockMedia?: typeof mediaMirror }).__storydeskMockMedia = mediaMirror;
   const mockDownloadedIds = new Set<string>();
   let mockJob: DownloadJob | null = null;
   let mockDownloadTimer: ReturnType<typeof setInterval> | null = null;
@@ -744,6 +772,8 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       case 'sample.load':
         project = withDemoFrame(createSampleProject());
         selection.current = null;
+        mockPrepared.clear();
+        mockGrants.clear();
         clearProposals();
         return ok({ project, path });
       case 'assets.upload.begin': {
@@ -762,7 +792,8 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         const id = `a_${Math.random().toString(36).slice(2, 10)}`;
         const asset: Asset = { id, file: `assets/${id}-${up.name.replace(/[^\w.-]+/g, '-')}`, name: up.name, kind, label: up.name.replace(/\.[^.]+$/, ''), tags: [], bytes: p.size ?? 0 };
         const data = up.chunks.join('');
-        blobs.set(id, `data:${kind === 'image' ? `image/${ext === 'jpg' ? 'jpeg' : ext}` : 'application/octet-stream'};base64,${data}`);
+        const mime = kind === 'image' ? `image/${ext === 'jpg' ? 'jpeg' : ext}` : kind === 'video' ? `video/${ext === 'mov' ? 'quicktime' : ext}` : 'application/octet-stream';
+        blobs.set(id, `data:${mime};base64,${data}`);
         uploads.delete(p.uploadId);
         project.assets[id] = asset;
         touch();
@@ -772,6 +803,64 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         const asset = project.assets[p.id];
         if (!asset) return bad('asset', '素材不存在');
         return ok({ asset, dataBase64: (blobs.get(p.id) ?? '').split(',')[1] ?? '' });
+      }
+      case 'media.prepare': {
+        const asset = project.assets[String(p.assetId ?? '')];
+        if (!asset) return bad('not_found', `找不到素材 ${String(p.assetId ?? '')}`);
+        if (asset.kind !== 'video') return bad('params', '只有视频素材需要播放预览');
+        const kinds = (Array.isArray(p.kinds) ? p.kinds.map(String) : ['poster']).filter((k) => k === 'poster' || k === 'proxy');
+        const unique = [...new Set(kinds)];
+        if (!unique.length) return bad('params', 'kinds 只能是 poster 或 proxy');
+        const rebuild = p.rebuild === true;
+        mediaMirror.prepareCalls++;
+        if (rebuild) mediaMirror.rebuildCalls++;
+        mediaMirror.lastPrepare = { assetId: asset.id, kinds: unique, rebuild };
+        if (mediaMirror.fail) {
+          const failed = { ok: false, cached: false, code: 'ffmpeg_failed', error: '视频解码失败，没能生成预览（原片没有改动）' };
+          return ok({ preview: { assetId: asset.id, ...(unique.includes('poster') ? { poster: failed } : {}), ...(unique.includes('proxy') ? { proxy: failed } : {}) } });
+        }
+        const done = mockPrepared.get(asset.id) ?? new Set<string>();
+        const preview: Record<string, unknown> = { assetId: asset.id };
+        for (const kind of unique) {
+          const cached = done.has(kind) && !rebuild;
+          preview[kind] = kind === 'poster'
+            ? { ok: true, cached, bytes: MOCK_POSTER_BYTES, width: 160, height: 90 }
+            : { ok: true, cached, bytes: MOCK_VIDEO_BYTES };
+          done.add(kind);
+        }
+        mockPrepared.set(asset.id, done);
+        return ok({ preview });
+      }
+      case 'media.grant': {
+        const asset = project.assets[String(p.assetId ?? '')];
+        if (!asset) return bad('not_found', `找不到素材 ${String(p.assetId ?? '')}`);
+        const variant = String(p.variant ?? '');
+        if (variant !== 'poster' && variant !== 'proxy' && variant !== 'original') return bad('params', 'variant 只能是 poster、proxy 或 original');
+        if (asset.kind !== 'video') return bad('params', '只有视频素材有媒体地址');
+        if (mediaMirror.fail) return bad('preview_failed', '预览播放失败（原片已保存）');
+        const payload = variant === 'poster' ? `data:image/jpeg;base64,${MOCK_POSTER_BASE64}` : variant === 'proxy' ? `data:video/mp4;base64,${MOCK_VIDEO_BASE64}` : blobs.get(asset.id) ?? '';
+        if (!payload) return bad('preview_missing', variant === 'original' ? '原片文件已不在工程目录里' : '预览还没生成，请先生成预览');
+        const token = `mock-media-${++mockGrantSeq}`;
+        mockGrants.set(token, { assetId: asset.id, variant });
+        mediaMirror.grantCalls++;
+        mediaMirror.lastGrant = { assetId: asset.id, variant };
+        return ok({ url: payload, token, expiresAt: Date.now() + 600_000, variant, bytes: variant === 'poster' ? MOCK_POSTER_BYTES : MOCK_VIDEO_BYTES });
+      }
+      case 'media.readChunk': {
+        const grant = mockGrants.get(String(p.token ?? ''));
+        if (!grant) return bad('unauthorized', '媒体凭据无效或已过期，请重新打开播放器');
+        if (grant.variant === 'original') return bad('forbidden', '原片不能整段传给面板，请改用媒体地址或打开原片');
+        mediaMirror.chunkReads++;
+        const asset = project.assets[grant.assetId];
+        if (!asset) return bad('not_found', '找不到素材');
+        const payload = grant.variant === 'poster' ? MOCK_POSTER_BASE64 : MOCK_VIDEO_BASE64;
+        const raw = atob(payload);
+        const start = Math.max(0, Number(p.offset) || 0);
+        const want = Math.max(1, Math.min(Number(p.length) || 512 * 1024, 512 * 1024));
+        const count = Math.max(0, Math.min(want, raw.length - start));
+        const slice = raw.slice(start, start + count);
+        const nextOffset = start + count;
+        return ok({ dataBase64: btoa(slice), total: raw.length, nextOffset, eof: nextOffset >= raw.length });
       }
       case 'assets.importPaths':
         return ok({ assets: [] });

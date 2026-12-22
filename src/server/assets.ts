@@ -12,6 +12,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import { basename, extname, join, resolve } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { newId } from '../core/ids';
@@ -135,6 +136,7 @@ export function storeFile(projectDir: string, sourcePath: string, id: string): A
   copyFileSync(sourcePath, target);
   const bytes = statSync(target).size;
   const asset = finishAsset(id, name, file, kind, bytes, () => readSome(target));
+  if (kind === 'video') applyVideoMeta(asset, target);
   return { asset, absolute: target };
 }
 
@@ -145,7 +147,39 @@ export function storeBytes(projectDir: string, originalName: string, bytes: Uint
   const target = join(assetsDir(projectDir), file);
   writeFileSync(target, bytes);
   const asset = finishAsset(id, basename(originalName), file, kind, bytes.length, () => bytes);
+  if (kind === 'video') applyVideoMeta(asset, target);
   return { asset, absolute: target };
+}
+
+/** Video dimensions and duration come from ffprobe (header-only, fast); missing ffprobe just leaves them empty. */
+export function probeVideoMeta(path: string): { width?: number; height?: number; duration?: number } {
+  try {
+    const ffprobe = process.env.STORYDESK_FFPROBE || 'ffprobe';
+    const out = execFileSync(
+      ffprobe,
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', path],
+      { timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const parsed = JSON.parse(String(out)) as { streams?: { width?: unknown; height?: unknown }[]; format?: { duration?: unknown } };
+    const stream = parsed.streams?.[0] ?? {};
+    const width = Number(stream.width);
+    const height = Number(stream.height);
+    const duration = Number(parsed.format?.duration);
+    const meta: { width?: number; height?: number; duration?: number } = {};
+    if (Number.isFinite(width) && width > 0) meta.width = Math.round(width);
+    if (Number.isFinite(height) && height > 0) meta.height = Math.round(height);
+    if (Number.isFinite(duration) && duration > 0) meta.duration = Math.round(duration * 1000) / 1000;
+    return meta;
+  } catch {
+    return {};
+  }
+}
+
+function applyVideoMeta(asset: Asset, path: string): void {
+  const meta = probeVideoMeta(path);
+  if (meta.width) asset.width = meta.width;
+  if (meta.height) asset.height = meta.height;
+  if (meta.duration) asset.duration = meta.duration;
 }
 
 function finishAsset(id: string, name: string, file: string, kind: AssetKind, bytes: number, read: () => Uint8Array): Asset {

@@ -184,6 +184,7 @@ export async function createTransport(version: string): Promise<Transport> {
       noAi: params.get('noai') === '1',
       envState: params.get('env') ?? undefined,
       models: params.get('models') ?? undefined,
+      mediaFail: params.get('media') === 'fail',
     });
   }
   return createHttpTransport();
