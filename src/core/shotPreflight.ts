@@ -544,6 +544,22 @@ function checkModel(input: ShotPreflightInput): CheckDraft {
       action: { kind: 'open-env', label: '去环境与模型' },
     };
   }
+  // Round 13: Studio's preview-cmd compiled the real plan. When Studio reports ready with an
+  // effective model, that is authoritative — e.g. the machine has the INT8 text encoder installed
+  // while the catalog's INT4 recommendation is not downloaded; Studio can already run this shot.
+  if (preview?.ready) {
+    const eff = preview.effective;
+    if (eff && (eff.checkpoint || eff.lora)) {
+      const label = describeEffectiveModel(eff) ?? eff.checkpoint;
+      return {
+        ...base,
+        short: '模型已就绪',
+        state: 'ok',
+        message: `首帧视频模型已就绪（实际解析：${label}）`,
+        detail: [eff.checkpoint, eff.lora].filter(Boolean).join(' + '),
+      };
+    }
+  }
   if (!modelPlan) {
     return { ...base, short: '模型清单未读到', state: 'fix', message: '没有读到模型清单，无法核对模型文件', action: { kind: 'open-model-plan', label: '查看模型方案' } };
   }
@@ -813,8 +829,8 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
     nextStep,
     nextCheckId,
     params,
-    modelMissing: modelPlan?.missingCount ?? 0,
-    modelMissingIds: modelPlan?.missingIds ?? [],
+    modelMissing: model.state === 'ok' ? 0 : modelPlan?.missingCount ?? 0,
+    modelMissingIds: model.state === 'ok' ? [] : modelPlan?.missingIds ?? [],
     vramTight: vramResult.tight,
     simulated: input.simulated || preview?.simulated ? true : undefined,
   };

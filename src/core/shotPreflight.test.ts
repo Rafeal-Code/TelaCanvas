@@ -273,6 +273,18 @@ test('missing model files: model check is a fix pointing at the model plan', () 
   assert.deepEqual(p.modelMissingIds, ['qwen3vl_int4']);
 });
 
+test('Studio preview ready with installed alternative encoder: missing catalog recommendation is not a blocker', () => {
+  // e.g. this machine has the INT8 text encoder installed while the INT4 catalog item is not downloaded
+  const plan = planFor(VIDEO_IDS.filter((id) => id !== 'qwen3vl_int4'));
+  assert.equal(plan.missingCount, 1);
+  const p = run({ modelPlan: plan, preview: okPreview({ ready: true }) });
+  const model = p.checks.find((c) => c.id === 'model')!;
+  assert.equal(model.state, 'ok');
+  assert.match(model.message, /实际解析/);
+  assert.equal(p.ready, true);
+  assert.equal(p.modelMissing, 0);
+});
+
 test('VRAM tight: suggests a lower resolution with its own preview, never applies it', () => {
   const tight: StudioShotPreview = okPreview({
     suggestedMp: '0.5',
