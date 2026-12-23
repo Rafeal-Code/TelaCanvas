@@ -14,7 +14,7 @@ import { S, blockTypes, commit, commitLive, episode, flushLive, sceneNo } from '
 import { fmtSeconds } from '../lib/format';
 import { openConsoleModal } from '../nodes/ConsoleNode';
 import { BlockEditor, CastRow, SceneMeta, SceneTextFields } from '../nodes/SceneParts';
-import { openFountainImport } from './dialogs';
+import { openExportDialog, openFountainImport } from './dialogs';
 
 function flash(el: HTMLElement) {
   el.classList.remove('flash');
@@ -92,6 +92,9 @@ export function ScriptPage() {
             </Btn>
             <Btn kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'architect' })}>
               AI 写整集
+            </Btn>
+            <Btn kind="ghost" icon="download" onClick={openExportDialog}>
+              导出
             </Btn>
           </div>
           <div class="grid-2" style={{ gap: 8 }}>

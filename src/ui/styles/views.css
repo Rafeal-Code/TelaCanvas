@@ -4,12 +4,14 @@
   position: absolute;
   inset: 0;
   overflow: auto;
+  /* 底部 96px 留给 Dock，滚到底正文也不被 Dock 盖住 */
+  padding-bottom: 96px;
 }
 
 .page {
   max-width: 1080px;
   margin: 0 auto;
-  padding: 78px 20px 110px;
+  padding: 78px 20px 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-4);
@@ -136,7 +138,7 @@
 
 @media (max-width: 760px) {
   .page {
-    padding: 72px 12px 100px;
+    padding: 72px 12px 0;
   }
 
   /* narrow heads stack: title + action buttons share the first row, the description

@@ -9,6 +9,8 @@ import { confirmDialog } from '../chrome/Modal';
 import { toneStyle } from '../lib/ink';
 import { fmtSeconds } from '../lib/format';
 import { S, addEpisode, blockTypes, commit, episode, sceneNo } from '../state/store';
+import { openConsoleModal } from '../nodes/ConsoleNode';
+import { openFountainImport } from './dialogs';
 
 function useDragOrder(sceneIds: string[]) {
   const [dragNo, setDragNo] = useState<number | null>(null);
@@ -98,6 +100,12 @@ export function StructureBoard() {
           <button class="chip" title="加一集：新建并切换过去" onClick={addEpisode}>
             <Icon name="plus" size={12} /> 加一集
           </button>
+          <Btn kind="ghost" icon="upload" onClick={openFountainImport}>
+            导入剧本
+          </Btn>
+          <Btn kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'short_drama' })}>
+            AI 写整集
+          </Btn>
         </div>
       </div>
       <div class="card">

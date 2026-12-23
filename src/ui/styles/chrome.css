@@ -172,11 +172,15 @@
   z-index: var(--z-dock);
   display: flex;
   align-items: center;
+  justify-content: center;
   gap: 4px;
-  min-height: var(--dock-h);
-  padding: 4px;
+  height: var(--dock-h);
+  width: 644px;
+  padding: 4px 8px;
   border-radius: var(--radius-xl);
   max-width: calc(100% - var(--space-6));
+  /* 不透明度 ≥0.94，保留毛玻璃，正文不再透出 */
+  background: light-dark(rgba(255, 255, 255, 0.95), rgba(22, 24, 29, 0.95));
 }
 
 .dock-btn {
@@ -250,6 +254,61 @@
   align-items: center;
   gap: 2px;
   padding: 0 2px;
+}
+
+/* 固定槽宽：切换视图或字重变化时按钮都不横移 */
+.dock-group .dock-btn {
+  width: 84px;
+  margin: 0;
+  justify-content: center;
+  padding: 0 8px;
+}
+
+.dock-history {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dock-history .dock-btn {
+  width: 40px;
+  margin: 0;
+  padding: 0;
+  justify-content: center;
+}
+
+/* 画布「添加卡片、整理」独立成组，放在 Dock 上方左侧，不挤进 Dock 也不压 Dock */
+.canvas-tools {
+  position: absolute;
+  left: var(--space-4);
+  bottom: calc(var(--dock-h) + var(--space-4) + 8px);
+  z-index: var(--z-dock);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 194px;
+  height: 48px;
+  padding: 4px 6px;
+  border-radius: var(--radius-xl);
+  background: light-dark(rgba(255, 255, 255, 0.95), rgba(22, 24, 29, 0.95));
+  -webkit-backdrop-filter: var(--bar-blur);
+  backdrop-filter: var(--bar-blur);
+  border: 1px solid var(--hairline);
+  box-shadow: var(--shadow-bar);
+}
+
+.canvas-tools .dock-btn {
+  margin: 0;
+  justify-content: center;
+  height: 38px;
+}
+
+.canvas-tools .dock-btn.is-primary {
+  width: 104px;
+}
+
+.canvas-tools .dock-btn:not(.is-primary) {
+  width: 70px;
 }
 
 .zoom {
@@ -750,7 +809,7 @@ button.chip:hover {
   max-height: min(420px, 60vh);
   overflow: auto;
   padding: 6px;
-  background: var(--glass);
+  background: light-dark(rgba(255, 255, 255, 0.98), rgba(22, 24, 29, 0.98));
   -webkit-backdrop-filter: var(--glass-blur);
   backdrop-filter: var(--glass-blur);
   border: 1px solid var(--hairline);
@@ -862,6 +921,8 @@ button.chip:hover {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  border-radius: 10px;
+  background: light-dark(rgba(255, 255, 255, 0.98), rgba(22, 24, 29, 0.98));
 }
 
 .menu-item {
@@ -1169,11 +1230,12 @@ button.chip:hover {
   }
 
   .dock {
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
     justify-content: center;
     row-gap: 0;
-    max-width: calc(100% - 16px);
-    padding: 3px 4px;
+    width: 436px;
+    max-width: calc(100vw - 24px);
+    padding: 3px 6px;
   }
 
   .dock-btn {
@@ -1181,6 +1243,21 @@ button.chip:hover {
     padding: 0 8px;
     font-size: var(--text-aux);
     gap: 4px;
+  }
+
+  .dock-group .dock-btn {
+    width: 52px;
+    padding: 0 3px;
+    gap: 3px;
+  }
+
+  .dock-history .dock-btn {
+    width: 36px;
+  }
+
+  .canvas-tools {
+    left: var(--space-3);
+    bottom: calc(var(--dock-h) + var(--space-4));
   }
 
   .dock-label {

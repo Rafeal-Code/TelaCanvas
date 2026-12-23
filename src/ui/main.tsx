@@ -125,9 +125,21 @@ function App() {
       ) : (
         <>
           {view === 'canvas' && <CanvasView />}
-          {view === 'script' && <ScriptPage />}
-          {view === 'structure' && <StructureBoard />}
-          {view === 'board' && <BoardTableView />}
+          {view === 'script' && (
+            <main class="view">
+              <ScriptPage />
+            </main>
+          )}
+          {view === 'structure' && (
+            <main class="view">
+              <StructureBoard />
+            </main>
+          )}
+          {view === 'board' && (
+            <main class="view">
+              <BoardTableView />
+            </main>
+          )}
           {view === 'assets' && (
             <main class="view">
               <AssetsView />

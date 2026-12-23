@@ -7,7 +7,7 @@ import { S, addEpisode, commit, episode, loadSample, openProject, settings, tota
 import type { ProjectListItem } from '../lib/types';
 import { call } from '../lib/transport';
 import { fmtSeconds } from '../lib/format';
-import { openProjectDialog, openProjectInfo } from '../views/dialogs';
+import { openLintDialog, openProjectDialog, openProjectInfo } from '../views/dialogs';
 
 const hhmm = (t: number) => {
   const d = new Date(t);
@@ -83,6 +83,11 @@ export function TopBar() {
       <span class={`save-state is-${save}`} title={save === 'error' ? '连接中断，正在重试' : save === 'saving' ? '正在保存…' : '所有改动都已写入项目文件'}>
         {saveText}
       </span>
+      {project && S.view.value !== 'settings' && (
+        <button class="icon-btn" title="剧本体检：时长、空对白、缺参考…" aria-label="剧本体检" onClick={() => openLintDialog()}>
+          <Icon name="activity" size={17} />
+        </button>
+      )}
       <span class="sep" />
       <button class={`icon-btn${S.view.value === 'settings' ? ' is-active' : ''}`} title="设置与自定义" onClick={() => (S.view.value = S.view.value === 'settings' ? 'canvas' : 'settings')}>
         <Icon name="settings" size={17} />
