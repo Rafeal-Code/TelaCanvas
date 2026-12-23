@@ -53,6 +53,21 @@ export interface Block {
   note?: string;
 }
 
+/** Round 19: ordinary reference image slots for multi-reference generation. */
+export type RefSlot = 'character' | 'costume' | 'scene';
+
+export interface ShotRefItem {
+  /** image asset id (must exist in project.assets and be an image) */
+  assetId: string;
+  slot: RefSlot;
+}
+
+/** Round 19: fl2va = exact first/last frame; multiref = ordered ordinary reference images. */
+export type RenderMode = 'fl2va' | 'multiref';
+
+/** Round 21: per-shot output sound mode; absent = follow this machine's StoryDesk preference. */
+export type AudioMode = 'generate' | 'none';
+
 export type ShotStatus = 'draft' | 'ready' | 'generating' | 'done' | 'rework';
 
 export const SHOT_STATUS_LABEL: Record<ShotStatus, string> = {
@@ -93,9 +108,17 @@ export interface Shot {
   negative: string;
   /** asset ids / character ids / location ids used as references */
   refs: string[];
+  /** Round 19: ordered ordinary reference images (multi-reference mode only; never exact frames) */
+  refItems?: ShotRefItem[];
+  /** Round 19: generation mode; absent = 按首帧开始 (fl2va) for old projects */
+  renderMode?: RenderMode;
+  /** Round 21: this shot's sound mode (生成音轨 / 静音); absent = follow the local preference */
+  audioMode?: AudioMode;
   /** asset ids for first / last frame (I2V, FL2V) */
   firstFrame?: string;
   lastFrame?: string;
+  /** Round 14: archived render take selected for this shot (only via the select_take op) */
+  selectedTakeId?: string;
   status: ShotStatus;
   notes: string;
 }
@@ -184,10 +207,10 @@ export const ASSET_KIND_LABEL: Record<AssetKind, string> = {
   text: '文本',
 };
 
-/** A reference file copied into `<project>/assets/`. */
+/** A reference file copied into `<project>/assets/`, or linked in place from its original path. */
 export interface Asset {
   id: string;
-  /** path relative to the project folder, ASCII only, e.g. `assets/a1b2c3d4-rain.png` */
+  /** project-relative path for copied files (e.g. `assets/a1b2c3d4-rain.png`); absolute original path when `linked` is true */
   file: string;
   /** original file name as the user chose it */
   name: string;
@@ -202,6 +225,11 @@ export interface Asset {
   duration?: number;
   /** first lines of a text asset so the agent can read it without opening the file */
   text?: string;
+  /** Round 18: this image came from the tail frame of the source shot's archived take */
+  sourceShotId?: string;
+  sourceTakeId?: string;
+  /** true = read the original file in place (no copy in the project); removing it never deletes the original */
+  linked?: boolean;
 }
 
 export interface ProjectSettings {

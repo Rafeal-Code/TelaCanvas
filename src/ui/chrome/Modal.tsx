@@ -213,7 +213,13 @@ export function ModalHost() {
 function EscCloser() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && stack.value.length) removeModal(stack.value[stack.value.length - 1].id);
+      if (e.key === 'Escape' && stack.value.length) {
+        // consume the key here: closing a dialog with Escape must not also close the shot panel /
+        // clear the canvas selection underneath (listeners registered later on window would still run)
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        removeModal(stack.value[stack.value.length - 1].id);
+      }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);

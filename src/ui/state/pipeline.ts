@@ -72,7 +72,7 @@ async function flush(): Promise<void> {
       try {
         const res = batch.replace
           ? await call<Loaded>('project.replace', { project: batch.replace, expectedRevision: S.serverRevision.value })
-          : await call<Loaded & { changes?: string[] }>('project.commit', { ops: batch.ops });
+          : await call<Loaded & { changes?: string[] }>('project.commit', { ops: batch.ops, expectedRevision: S.serverRevision.value });
         queue.shift();
         S.serverRevision.value = res.project.revision;
         if (batch.seq === seq) adoptServer(res.project);
@@ -82,9 +82,14 @@ async function flush(): Promise<void> {
           setTimeout(() => void flush(), 3000);
           return;
         }
+        const code = (e as { code?: string })?.code;
         queue.splice(0);
         await reloadFromServer().catch(() => undefined);
-        toast(`这一步没有保存成功，已重新载入最新内容：${errorMessage(e)}`, 'err');
+        if (code === 'conflict') {
+          toast('另一个窗口/进程也改了同一处：已重新载入最新内容，你刚才这一步没有覆盖对方。请核对后再改。', 'err');
+        } else {
+          toast(`这一步没有保存成功，已重新载入最新内容：${errorMessage(e)}`, 'err');
+        }
       }
     }
   } finally {

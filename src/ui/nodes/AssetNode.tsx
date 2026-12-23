@@ -8,7 +8,9 @@ import { confirmDialog } from '../chrome/Modal';
 import { MenuItem, NodeFrame } from '../canvas/CanvasView';
 import { S, commitLive, flushLive, replaceCall } from '../state/store';
 import { fmtSeconds } from '../lib/format';
-import { useFullUrl, useThumb } from '../state/assets';
+import { useThumb } from '../state/assets';
+import { useVideoPoster } from '../state/media';
+import { VideoPlayer } from '../components/VideoPlayer';
 
 const KIND_ICON = { image: 'image', video: 'video', audio: 'audio', text: 'file-text' } as const;
 
@@ -21,12 +23,30 @@ export function formatBytes(n: number): string {
 
 export function AssetPreview({ asset, large }: { asset: Asset; large?: boolean }) {
   const image = asset.kind === 'image' ? asset : undefined;
-  const video = asset.kind === 'video' ? asset : undefined;
   const thumb = useThumb(image);
-  const full = useFullUrl(video);
+  // round 10: cards only load the poster; the media itself is requested after a click
+  const poster = useVideoPoster(asset.kind === 'video' ? asset : undefined);
   if (asset.kind === 'image') return thumb.url ? <img src={thumb.url} alt={asset.label || asset.name} /> : thumb.error ? <Icon name="alert" size={28} /> : <span class="spin" />;
   if (asset.kind === 'video') {
-    return full.url ? <video src={full.url} muted loop autoPlay playsInline preload="metadata" title={asset.name} /> : <Icon name="video" size={28} />;
+    return (
+      <span class="asset-video-poster" data-video-card-poster>
+        {poster.status === 'ready' ? (
+          <img src={poster.url} alt={asset.label || asset.name} />
+        ) : (
+          <span class="asset-video-empty">
+            {poster.status === 'failed' ? <Icon name="alert" size={28} /> : <Icon name="video" size={28} />}
+          </span>
+        )}
+        <span class="asset-video-play" aria-hidden="true">
+          <Icon name="play" size={18} />
+        </span>
+        {poster.status === 'failed' && (
+          <span class="asset-video-failed" data-video-card-failed>
+            {poster.error.sourceMissing ? '原片文件丢失' : '预览失败 · 原片已保存'}
+          </span>
+        )}
+      </span>
+    );
   }
   if (asset.kind === 'audio') return <Icon name="audio" size={28} />;
   return (
@@ -48,10 +68,11 @@ export function AssetNode({ id, box }: { id: string; box: NodeBox }) {
   const { url } = useThumb(asset.kind === 'image' ? asset : undefined);
 
   const remove = async () => {
+    const linked = asset.linked === true;
     const ok = await confirmDialog({
-      title: `删除素材「${asset.label || asset.name}」？`,
-      body: '文件会移到项目的回收站（.trash）里，用到它的地方会自动解除引用。',
-      okLabel: '删除素材',
+      title: linked ? `解除引用「${asset.label || asset.name}」？` : `删除素材「${asset.label || asset.name}」？`,
+      body: linked ? '只解除引用，不会删除你磁盘上的原文件；用到它的地方会自动解除引用。' : '文件会移到项目的回收站（.trash）里，用到它的地方会自动解除引用。',
+      okLabel: linked ? '解除引用' : '删除素材',
       danger: true,
     });
     if (!ok) return;
@@ -84,13 +105,13 @@ export function AssetNode({ id, box }: { id: string; box: NodeBox }) {
           </MenuItem>
           <div class="menu-sep" />
           <MenuItem icon="trash" danger onClick={() => void remove()}>
-            删除素材
+            {asset.linked ? '解除引用' : '删除素材'}
           </MenuItem>
         </>
       }
     >
-      <div class="asset-preview">
-        <AssetPreview asset={asset} />
+      <div class={`asset-preview${asset.kind === 'video' ? ' is-video' : ''}`}>
+        {asset.kind === 'video' ? <VideoPlayer asset={asset} compact /> : <AssetPreview asset={asset} />}
         <span class="kind badge picture">{ASSET_KIND_LABEL[asset.kind]}</span>
       </div>
       <div class="asset-meta">

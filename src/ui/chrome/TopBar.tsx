@@ -4,10 +4,15 @@ import { Icon } from './icons';
 import { Popover, confirmDialog } from './Modal';
 import { Bar, Spinner } from './fields';
 import { S, addEpisode, commit, episode, loadSample, openProject, settings, totals } from '../state/store';
+import { downloadJob, closeEnvView, openEnvView } from '../state/env';
+import { locateActiveRender, renderJobs } from '../state/render';
+import { RENDER_STAGE_LABEL } from '../../core/render';
+import { downloadProgress } from '../../core/modelDownload';
 import type { ProjectListItem } from '../lib/types';
 import { call } from '../lib/transport';
 import { fmtSeconds } from '../lib/format';
 import { openLintDialog, openProjectDialog, openProjectInfo } from '../views/dialogs';
+import { openLegacyImportDialog } from '../components/LegacyImportDialog';
 
 const hhmm = (t: number) => {
   const d = new Date(t);
@@ -23,6 +28,32 @@ export function TopBar() {
   const over = !!totalsNow && !!projectSettings?.targetSeconds && totalsNow.seconds > projectSettings.targetSeconds;
   const savedAt = S.lastSavedAt.value;
   const saveText = save === 'saving' ? '保存中…' : save === 'error' ? '未保存' : savedAt ? `已保存 ${hhmm(savedAt)}` : '已保存';
+  const job = downloadJob.value;
+  const jobProg = job ? downloadProgress(job) : null;
+  const showJobChip = !!job && job.status !== 'done';
+  const jobText = job
+    ? job.status === 'running'
+      ? `模型下载 ${jobProg?.installedCount ?? 0}/${jobProg?.totalCount ?? 0}`
+      : job.status === 'partial'
+        ? `下载缺 ${jobProg?.missingCount ?? 0} 项`
+        : '下载未完成'
+    : '';
+  const openDownloadJob = () => {
+    if (S.view.value !== 'env') openEnvView();
+    setTimeout(() => {
+      const el = document.querySelector<HTMLElement>('[data-download-job]');
+      const scroller = document.querySelector<HTMLElement>('.view-env');
+      if (!el || !scroller) return;
+      const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 78;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    }, 160);
+  };
+  const activeJobs = renderJobs.value.filter((j) => j.active);
+  const activeCount = activeJobs.length;
+  const activeSummary = activeJobs
+    .map((j) => `镜头 ${j.displayNo} · ${RENDER_STAGE_LABEL[j.stage]}`)
+    .slice(0, 3)
+    .join('；');
 
   return (
     <header class="topbar">
@@ -89,6 +120,38 @@ export function TopBar() {
         </button>
       )}
       <span class="sep" />
+      {activeCount > 0 && (
+        <button
+          class="tb-btn tb-render"
+          title={`活动出片任务 ${activeCount} 个：${activeSummary}${activeCount > 3 ? '…' : ''}。点一下定位到对应镜头`}
+          data-render-chip
+          data-render-count={activeCount}
+          onClick={() => locateActiveRender()}
+        >
+          <Spinner size={13} />
+          <span class="tb-render-label">出片 {activeCount} 项</span>
+        </button>
+      )}
+      {showJobChip && job && (
+        <button
+          class={`tb-btn tb-download is-${job.status}`}
+          title={job.error ?? (job.status === 'running' ? `模型下载进行中：已下好 ${jobProg?.installedCount ?? 0}/${jobProg?.totalCount ?? 0} 项，点一下查看` : `模型下载未完成：还缺 ${jobProg?.missingCount ?? 0} 项，点一下查看并只重试缺项`)}
+          data-open-download
+          onClick={openDownloadJob}
+        >
+          <Icon name="download" size={14} />
+          <span class="tb-download-label">{jobText}</span>
+        </button>
+      )}
+      <button
+        class={`tb-btn tb-env${S.view.value === 'env' ? ' is-active' : ''}`}
+        title="环境与模型：只读检测本机 Studio 与硬件，不安装不下载"
+        data-open-env
+        onClick={() => (S.view.value === 'env' ? closeEnvView() : openEnvView())}
+      >
+        <Icon name="activity" size={14} />
+        <span class="tb-env-label">环境与模型</span>
+      </button>
       <button class={`icon-btn${S.view.value === 'settings' ? ' is-active' : ''}`} title="设置与自定义" onClick={() => (S.view.value = S.view.value === 'settings' ? 'canvas' : 'settings')}>
         <Icon name="settings" size={17} />
       </button>
@@ -114,6 +177,9 @@ function ProjectMenu({ close }: { close: () => void }) {
       </button>
       <button class="menu-item" onClick={() => (openProjectDialog(), close())}>
         <Icon name="folder" size={14} /> <span class="grow">新建 / 打开项目…</span>
+      </button>
+      <button class="menu-item" data-open-legacy onClick={() => (openLegacyImportDialog(), close())}>
+        <Icon name="download" size={14} /> <span class="grow">旧作迁入…</span>
       </button>
       <div class="menu-sep" />
       <div class="menu-label">最近的项目</div>

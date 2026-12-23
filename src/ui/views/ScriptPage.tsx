@@ -87,13 +87,13 @@ export function ScriptPage() {
               {scenes.length} 场 · {shotsTotal} 镜 · 约 {fmtSeconds(seconds)} 秒
             </span>
             <span class="spacer" />
-            <Btn kind="ghost" icon="upload" onClick={openFountainImport}>
+            <Btn kind="ghost" icon="upload" title="粘贴 Fountain / 分场剧本文本，自动变成积木" onClick={openFountainImport}>
               导入剧本
             </Btn>
-            <Btn kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'architect' })}>
+            <Btn kind="ai" icon="sparkle" title="让 AI 规划结构、写出整集" onClick={() => openConsoleModal({ skill: 'architect' })}>
               AI 写整集
             </Btn>
-            <Btn kind="ghost" icon="download" onClick={openExportDialog}>
+            <Btn kind="ghost" icon="download" title="导出剧本与分镜" onClick={openExportDialog}>
               导出
             </Btn>
           </div>

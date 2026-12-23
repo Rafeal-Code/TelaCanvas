@@ -1,7 +1,7 @@
 // Scene card: heading, cast, blocks, and the footer that leads to the storyboard and the AI console.
 import { NODE_H, boardNode, freeSpot, nodeKey } from '../../core/layout';
 import type { NodeBox } from '../../core/types';
-import { estimateSceneSeconds, isOverLimit, sceneSummary, shotsOf } from '../../core/selectors';
+import { estimateSceneSeconds, isOverLimit, shotsOf } from '../../core/selectors';
 import { Icon } from '../chrome/icons';
 import { IconBtn } from '../chrome/fields';
 import { Popover, confirmDialog, pushModal } from '../chrome/Modal';
@@ -87,7 +87,7 @@ export function SceneNode({ id, box }: { id: string; box: NodeBox }) {
       id={id}
       box={box}
       icon="film"
-      summary={sceneSummary(project, scene)}
+      summary={`${shots.length ? `${shots.length} 镜 · ` : ''}${fmtSeconds(secs)} 秒`}
       title={
         <span class="scene-title">
           <span class="scene-no">第 {no} 场</span>

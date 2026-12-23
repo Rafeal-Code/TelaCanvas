@@ -75,7 +75,7 @@ test('placeNode chains never overlap', () => {
   assertNoOverlap(layout);
 });
 
-test('tidyLayout keeps every node, orders scenes, attaches related cards below', () => {
+test('tidyLayout keeps every node, orders scenes, and advances by the widest card in each column', () => {
   const layout: Layout = { nodes: {
     'scene:s1': { x: 2000, y: 2000, w: 400 },
     'scene:s2': { x: 3000, y: 0, w: 400 },
@@ -90,11 +90,86 @@ test('tidyLayout keeps every node, orders scenes, attaches related cards below',
     'tidy keeps every node',
   );
   assert.deepEqual(layout.nodes['scene:s1'], { x: 60, y: 40, w: 400 });
-  assert.deepEqual(layout.nodes['scene:s2'], { x: 540, y: 40, w: 400 });
-  assert.deepEqual(layout.nodes['scene:s3'], { x: 1020, y: 40, w: 400 });
+  // column 1 is 660 wide (its board), so column 2 starts at 60 + 660 + 80 — not over the board
+  assert.deepEqual(layout.nodes['scene:s2'], { x: 800, y: 40, w: 400 });
+  assert.deepEqual(layout.nodes['scene:s3'], { x: 1280, y: 40, w: 400 });
   assert.deepEqual(layout.nodes['board:s1'], { x: 60, y: 400, w: 660 }); // under s1: 40 + 320 + 40
-  assert.ok(layout.nodes['note:1'].y >= 400, 'leftover cards move below the scene grid');
+  assert.ok(layout.nodes['note:1'].y >= 800, 'leftover cards move below the scene grid');
   assertNoOverlap(layout);
+});
+
+test('tidyLayout uses measured expanded heights instead of fixed defaults', () => {
+  const layout: Layout = { nodes: {
+    'scene:s1': { x: 0, y: 0, w: 400 },
+    'board:s1': { x: 0, y: 0, w: 780 },
+    'scene:s2': { x: 0, y: 0, w: 400 },
+  } };
+  tidyLayout(layout, ['s1', 's2'], { s1: ['board:s1'] }, 2, { 'scene:s1': { w: 400, h: 520 }, 'board:s1': { w: 780, h: 640 } });
+  assert.deepEqual(layout.nodes['scene:s1'], { x: 60, y: 40, w: 400 });
+  assert.deepEqual(layout.nodes['board:s1'], { x: 60, y: 600, w: 780 }, '40 + 520 + 40');
+  assert.deepEqual(layout.nodes['scene:s2'], { x: 920, y: 40, w: 400 }, '60 + 780 + 80');
+  const dimsWithSizes = (id: string) => {
+    const box = layout.nodes[id];
+    const kind = id.slice(0, id.indexOf(':'));
+    return { x: box.x, y: box.y, w: box.w ?? NODE_W[kind] ?? 400, h: box.h ?? (id === 'scene:s1' ? 520 : id === 'board:s1' ? 640 : NODE_H[kind] ?? 320) };
+  };
+  const ids = Object.keys(layout.nodes);
+  for (let i = 0; i < ids.length; i++) {
+    for (let j = i + 1; j < ids.length; j++) {
+      const a = dimsWithSizes(ids[i]);
+      const b = dimsWithSizes(ids[j]);
+      const apart = a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y;
+      assert.ok(apart, `${ids[i]} and ${ids[j]} overlap`);
+    }
+  }
+});
+
+test('tidyLayout places a shared character once, under the first scene that uses it', () => {
+  const layout: Layout = { nodes: {
+    'scene:s1': { x: 0, y: 0, w: 400 },
+    'scene:s2': { x: 0, y: 0, w: 400 },
+    'character:shared': { x: 0, y: 0, w: 300 },
+    'character:only2': { x: 0, y: 0, w: 300 },
+  } };
+  tidyLayout(layout, ['s1', 's2'], { s1: ['character:shared'], s2: ['character:shared', 'character:only2'] }, 2, {
+    'character:shared': { w: 300, h: 260 },
+    'character:only2': { w: 300, h: 300 },
+  });
+  assert.equal(layout.nodes['character:shared'].x, 60, 'shared character stays in column 1');
+  assert.ok(layout.nodes['character:shared'].y > layout.nodes['scene:s1'].y);
+  assert.equal(layout.nodes['character:only2'].x, 540, 'only scene 2 gets its own attached card');
+  assert.equal(layout.nodes['character:only2'].y, layout.nodes['scene:s2'].y + 320 + 40);
+  assertNoOverlap(layout);
+});
+
+test('tidyLayout wraps columns by the widest card and starts leftovers on a new row', () => {
+  const layout: Layout = { nodes: {
+    'scene:s1': { x: 0, y: 0, w: 400 },
+    'board:s1': { x: 0, y: 0, w: 780 },
+    'scene:s2': { x: 0, y: 0, w: 400 },
+    'board:s2': { x: 0, y: 0, w: 780 },
+    'scene:s3': { x: 0, y: 0, w: 400 },
+    'board:s3': { x: 0, y: 0, w: 780 },
+    'console:1': { x: 0, y: 0, w: 420 },
+  } };
+  tidyLayout(
+    layout,
+    ['s1', 's2', 's3'],
+    { s1: ['board:s1'], s2: ['board:s2'], s3: ['board:s3'] },
+    2,
+    {
+      'scene:s1': { h: 300 },
+      'board:s1': { h: 350 },
+      'scene:s2': { h: 300 },
+      'board:s2': { h: 400 },
+      'scene:s3': { h: 300 },
+      'board:s3': { h: 350 },
+    },
+  );
+  assert.deepEqual(layout.nodes['scene:s2'], { x: 920, y: 40, w: 400 });
+  // row 1 is as tall as its tallest column (s2: 300 + 40 + 400 = 740), then + 60 gap
+  assert.deepEqual(layout.nodes['scene:s3'], { x: 60, y: 840, w: 400 });
+  assert.deepEqual(layout.nodes['console:1'], { x: 60, y: 40 + 740 + 60 + (300 + 40 + 350) + 60, w: 420 });
 });
 
 test('freeSpot keeps a free anchor point untouched', () => {

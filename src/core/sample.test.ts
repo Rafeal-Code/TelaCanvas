@@ -106,13 +106,15 @@ test('createSampleProject: the 雨夜灯塔 first-run demo is complete and consi
   assert.ok([s1, s2, s3].every((id) => nodes[`scene:${id}`].y === 40));
   assert.ok([s1, s2, s3].every((id) => nodes[`board:${id}`]), 'a board card per scene');
   assert.equal(nodes['console:1'].x, 1140);
-  assert.equal(nodes['console:1'].y, 1000);
-  assert.equal(nodes[`character:${xiaoman.id}`].y, 1000);
-  assert.equal(nodes[`character:${lao.id}`].y, 1000);
-  assert.equal(nodes[`location:${locations[0].id}`].y, 1000);
-  // boards sit in their own row under the scenes, never on top of them
-  assert.ok([s1, s2, s3].every((id) => nodes[`board:${id}`].y === 570));
-  assert.ok([s1, s2, s3].every((id) => nodes[`board:${id}`].x >= 60 && nodes[`board:${id}`].w === 780));
+  assert.equal(nodes['console:1'].y, 1100);
+  assert.equal(nodes[`character:${xiaoman.id}`].y, 1100);
+  assert.equal(nodes[`character:${lao.id}`].y, 1100);
+  assert.equal(nodes[`location:${locations[0].id}`].y, 1100);
+  // boards sit directly under their own scene column, same 400 px width (no wide 780 px tables
+  // pushing scene 3 off screen anymore) and below the tallest scene card (591px after the extra cast/line blocks)
+  assert.ok([s1, s2, s3].every((id) => nodes[`board:${id}`].y === 680));
+  assert.ok([s1, s2, s3].every((id) => nodes[`board:${id}`].w === 400));
+  assert.deepEqual([nodes[`board:${s1}`].x, nodes[`board:${s2}`].x, nodes[`board:${s3}`].x], [60, 540, 1020]);
 
   // and nothing overlaps (using the same defaults the canvas uses for unwritten heights)
   const dims = (id: string) => {

@@ -15,10 +15,36 @@ export interface ProviderCfg {
   kind: 'openai-compatible';
 }
 
+export interface StudioCfg {
+  /** local Tela Studio address (loopback only); default 127.0.0.1:17860 */
+  baseUrl: string;
+  /** optional install folder; empty = search common locations */
+  installDir: string;
+  /** optional model folder override; empty = Studio's own models_dir when connected */
+  modelDir: string;
+}
+
 export interface Config {
   ai: { providers: ProviderCfg[]; activeProviderId: string };
+  studio: StudioCfg;
   projectsRoot?: string;
   lastProject?: string;
+}
+
+export const DEFAULT_STUDIO_BASE_URL = 'http://127.0.0.1:17860';
+
+export function defaultStudio(): StudioCfg {
+  return { baseUrl: DEFAULT_STUDIO_BASE_URL, installDir: '', modelDir: '' };
+}
+
+function normalizeStudio(raw: unknown): StudioCfg {
+  const value = (raw ?? {}) as Record<string, unknown>;
+  const baseUrl = asStr(value.baseUrl).trim().replace(/\/+$/, '');
+  return {
+    baseUrl: baseUrl || DEFAULT_STUDIO_BASE_URL,
+    installDir: asStr(value.installDir).trim(),
+    modelDir: asStr(value.modelDir).trim(),
+  };
 }
 
 export interface ProviderPublic {
@@ -35,6 +61,8 @@ export interface PublicConfig {
   projectsRoot: string;
   workspace: string;
   ai: { providers: ProviderPublic[]; activeProviderId: string };
+  /** Studio address / install folder / optional model folder — local paths only, no secrets */
+  studio: StudioCfg;
   lastProject?: string;
 }
 
@@ -60,7 +88,7 @@ function normalizeProvider(value: unknown, fallbackId: string): ProviderCfg {
 }
 
 export function defaultConfig(): Config {
-  return { ai: { providers: structuredClone(SEED_PROVIDERS), activeProviderId: 'glm' } };
+  return { ai: { providers: structuredClone(SEED_PROVIDERS), activeProviderId: 'glm' }, studio: defaultStudio() };
 }
 
 /** Stored providers override the seeds by id; unknown stored ids are kept at the end. */
@@ -85,6 +113,7 @@ export function normalizeConfig(value: unknown): Config {
       providers: mergeProviders(ai.providers),
       activeProviderId: asStr(ai.activeProviderId, 'glm'),
     },
+    studio: normalizeStudio(raw.studio),
   };
   if (typeof raw.projectsRoot === 'string' && raw.projectsRoot.trim()) config.projectsRoot = raw.projectsRoot;
   if (typeof raw.lastProject === 'string' && raw.lastProject.trim()) config.lastProject = raw.lastProject;
@@ -105,6 +134,9 @@ export function applyConfigPatch(config: Config, patch: unknown): Config {
   const raw = (patch ?? {}) as Record<string, unknown>;
   const out: Config = structuredClone(config);
   if (typeof raw.projectsRoot === 'string') out.projectsRoot = raw.projectsRoot.trim() || undefined;
+  if (raw.studio && typeof raw.studio === 'object' && !Array.isArray(raw.studio)) {
+    out.studio = normalizeStudio({ ...out.studio, ...(raw.studio as Record<string, unknown>) });
+  }
   const ai = (raw.ai ?? {}) as Record<string, unknown>;
   if (ai.activeProviderId != null) out.ai.activeProviderId = asStr(ai.activeProviderId, out.ai.activeProviderId);
   if (ai.providers !== undefined) {
@@ -154,6 +186,7 @@ export function publicConfig(paths: Paths, config: Config, projectsRoot: string)
       providers: config.ai.providers.map((p) => ({ id: p.id, label: p.label, baseUrl: p.baseUrl, model: p.model, hasKey: !!p.apiKey, kind: p.kind })),
       activeProviderId: config.ai.activeProviderId,
     },
+    studio: { ...config.studio },
     lastProject: config.lastProject,
   };
 }

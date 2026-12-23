@@ -156,7 +156,7 @@ await rpc('sample.load', {});
 await gotoPanel();
 await page.waitForSelector('.canvas');
 await switchView('剧本页');
-await page.click('.dock-btn[title="粘贴 Fountain / 分场剧本文本，自动变成积木"]');
+await page.click('button[title="粘贴 Fountain / 分场剧本文本，自动变成积木"]');
 await page.waitForSelector('.modal textarea');
 await page.fill(
   '.modal textarea',
@@ -250,29 +250,28 @@ await page.waitForTimeout(400);
 const dockCheck = async (width) => {
   await page.setViewportSize({ width, height: 900 });
   await page.waitForTimeout(400);
-  // script view carries 导入剧本 / AI 写整集 / 导出 / 体检, canvas view carries 整理
+  // UI polish 后的入口契约：Dock 只放 7 视图与撤销重做；导入/AI/导出在剧本页头、体检在顶栏、整理在 .canvas-tools 独立组
   await switchView('剧本页');
   const scriptRes = await page.evaluate(() => {
     const want = [
-      { names: ['导入剧本', '导入'], dockTitle: '粘贴 Fountain / 分场剧本文本，自动变成积木' },
-      { names: ['AI 写整集', 'AI 写'], dockTitle: '让 AI 规划结构、写出整集' },
-      { names: ['导出'], dockTitle: '导出剧本与分镜' },
-      { names: ['体检'], dockTitle: '剧本体检：时长、空对白、缺参考…' },
+      { sel: 'button[title="粘贴 Fountain / 分场剧本文本，自动变成积木"]', labelSel: '.btn' },
+      { sel: 'button[title="让 AI 规划结构、写出整集"]', labelSel: '.btn' },
+      { sel: 'button[title="导出剧本与分镜"]', labelSel: '.btn' },
+      { sel: '.topbar button[title="剧本体检：时长、空对白、缺参考…"]', labelSel: 'button' },
     ];
     const vw = innerWidth;
     return want.map((w) => {
-      const btn = document.querySelector(`.dock .dock-btn[title="${w.dockTitle}"]`);
-      if (!btn) return { name: w.names[0], ok: false, why: 'missing' };
+      const btn = document.querySelector(w.sel);
+      if (!btn) return { name: w.sel, ok: false, why: 'missing' };
       const r = btn.getBoundingClientRect();
-      const label = [...btn.querySelectorAll('.dock-label')].find((s) => w.names.includes(s.textContent) && s.offsetWidth > 0 && s.offsetHeight > 0);
-      return { name: w.names[0], ok: r.left >= -1 && r.right <= vw + 1 && !!label, label: label?.textContent ?? '' };
+      return { name: w.sel, ok: r.left >= -1 && r.right <= vw + 1 && r.width > 0, label: btn.textContent?.trim() || btn.getAttribute('aria-label') || '' };
     });
   });
   await switchView('画布');
   const canvasRes = await page.evaluate(() => {
     const vw = innerWidth;
-    const btn = document.querySelector('.dock .dock-btn[title="整理画布：按剧情顺序排好"]');
-    if (!btn) return { name: '整理', ok: false, why: 'missing' };
+    const btn = document.querySelector('.canvas-tools .dock-btn[title="整理画布：按剧情顺序排好"]');
+    if (!btn) return { name: '整理', ok: false, why: 'missing in .canvas-tools' };
     const r = btn.getBoundingClientRect();
     const label = [...btn.querySelectorAll('.dock-label')].find((s) => s.textContent === '整理' && s.offsetWidth > 0);
     return { name: '整理', ok: r.left >= -1 && r.right <= vw + 1 && !!label, label: label?.textContent ?? '' };
@@ -281,11 +280,13 @@ const dockCheck = async (width) => {
     const d = document.querySelector('.dock');
     if (!d) return { ok: false };
     const r = d.getBoundingClientRect();
-    return { ok: r.left >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1, w: Math.round(r.width), h: Math.round(r.height) };
+    const viewBtns = d.querySelectorAll('.dock-group .dock-btn').length;
+    const histBtns = d.querySelectorAll('.dock-history .dock-btn').length;
+    return { ok: r.left >= -1 && r.right <= innerWidth + 1 && r.bottom <= innerHeight + 1 && d.scrollWidth <= d.clientWidth + 1 && viewBtns === 7 && histBtns === 2, w: Math.round(r.width), h: Math.round(r.height) };
   });
   const all = [...scriptRes, canvasRes];
   await shot(`layout-dock-${width}`);
-  check(`dock actions labelled and reachable at ${width}`, all.every((x) => x.ok) && dockRect.ok, { actions: all, dock: dockRect });
+  check(`dock chrome and relocated actions labelled and reachable at ${width}`, all.every((x) => x.ok) && dockRect.ok, { actions: all, dock: dockRect });
 };
 await dockCheck(420);
 await dockCheck(560);
@@ -293,8 +294,8 @@ await dockCheck(560);
 // ---------------------------------------------------------------------------
 // 4. generic sweep across views, settings sections and dialogs (420/560 × light/dark)
 // ---------------------------------------------------------------------------
-const VIEWS_FOR_SWEEP = ['画布', '剧本页', '结构板', '分镜表', '素材', '设定'];
-const SECTIONS = ['AI 服务', '本项目的时长', '时长预设', '分镜列', '积木类型', '词表', '提示词模板', '结构模板', '存储', '快照', '关于'];
+const VIEWS_FOR_SWEEP = ['画布', '剧本页', '结构板', '分镜表', '审片', '素材', '设定'];
+const SECTIONS = ['AI 服务', '画布', '本项目的时长', '时长预设', '分镜列', '积木类型', '词表', '提示词模板', '结构模板', '存储', '快照', '关于'];
 const sweepFailures = [];
 const sweepState = async (label) => {
   const r = await sweepNow();
@@ -323,9 +324,9 @@ for (const theme of ['light', 'dark']) {
     await page.waitForTimeout(400);
     await switchView('剧本页');
     const dialogs = [
-      { open: () => page.click('.dock-btn[title="导出剧本与分镜"]'), name: '导出' },
-      { open: () => page.click('.dock-btn[title="剧本体检：时长、空对白、缺参考…"]'), name: '体检', wait: 900 },
-      { open: () => page.click('.dock-btn[title="粘贴 Fountain / 分场剧本文本，自动变成积木"]'), name: '导入剧本' },
+      { open: () => page.click('button[title="导出剧本与分镜"]'), name: '导出' },
+      { open: () => page.click('.topbar button[title="剧本体检：时长、空对白、缺参考…"]'), name: '体检', wait: 900 },
+      { open: () => page.click('button[title="粘贴 Fountain / 分场剧本文本，自动变成积木"]'), name: '导入剧本' },
       { open: () => page.click('.topbar .tb-btn'), thenMenu: '项目信息', name: '项目信息' },
       { open: () => page.click('.topbar .tb-btn'), thenMenu: '新建 / 打开项目…', name: '项目对话框' },
     ];
@@ -365,7 +366,7 @@ check('加一集 switches to the new episode and toasts', epCountDisk1 === 2 && 
 await shot('layout-episode-added');
 
 // give the new episode real content so the confirm dialog shows meaningful counts
-await page.click('.dock-btn[title="粘贴 Fountain / 分场剧本文本，自动变成积木"]');
+await page.click('button[title="粘贴 Fountain / 分场剧本文本，自动变成积木"]');
 await page.waitForSelector('.modal textarea');
 await page.fill('.modal textarea', '第 1 场　内　仓库　夜\n△ 灯泡在头顶晃。\n工友：谁在那儿？\n\n第 2 场　外　天台　黎明\n△ 城市慢慢亮起来。\n旁白：故事从这里开始。');
 await page.waitForTimeout(400);
@@ -554,7 +555,7 @@ for (const theme of ['light', 'dark']) {
     const suffix = `${width}${theme === 'dark' ? '-dark' : ''}`;
     for (const v of VIEWS_FOR_SWEEP) {
       await switchView(v);
-      await shot(`layout-${({ 画布: 'canvas', 剧本页: 'script', 结构板: 'structure', 分镜表: 'board', 素材: 'assets', 设定: 'bible' })[v]}-${suffix}`);
+      await shot(`layout-${({ 画布: 'canvas', 剧本页: 'script', 结构板: 'structure', 分镜表: 'board', 审片: 'review', 素材: 'assets', 设定: 'bible' })[v]}-${suffix}`);
     }
     await page.click('.topbar button[title="设置与自定义"]');
     await page.waitForSelector('.settings-nav');
@@ -571,29 +572,35 @@ await page.emulateMedia({ colorScheme: 'light' });
 // ---------------------------------------------------------------------------
 await switchView('画布');
 const zoomResults = [];
-for (const w of [380, 420, 560, 760, 1200]) {
+for (const w of [380, 420, 560, 760, 761, 1000, 1200, 1280, 1600]) {
   await page.setViewportSize({ width: w, height: 900 });
   await page.waitForTimeout(400);
   const z = await page.evaluate(() => {
     const pill = document.querySelector('.zoom');
     const fit = document.querySelector('.zoom button[title^="适配画布"]');
+    const dock = document.querySelector('.dock');
     if (!pill || !fit) return null;
     const pr = pill.getBoundingClientRect();
     const fr = fit.getBoundingClientRect();
+    const dr = dock?.getBoundingClientRect();
     const btnH = Math.max(...[...pill.querySelectorAll('button')].map((b) => b.getBoundingClientRect().height));
+    const hit = document.elementFromPoint(fr.left + fr.width / 2, fr.top + fr.height / 2);
     return {
       pill: { left: Math.round(pr.left), right: Math.round(pr.right), top: Math.round(pr.top), h: Math.round(pr.height) },
       fitInsidePill: fr.left >= pr.left - 1 && fr.right <= pr.right + 1 && fr.top >= pr.top - 1 && fr.bottom <= pr.bottom + 1,
       fitInsideViewport: fr.left >= -1 && fr.right <= innerWidth + 1 && fr.top >= -1 && fr.bottom <= innerHeight + 1,
+      dockOverlap: !!dr && pr.left < dr.right && dr.left < pr.right && pr.top < dr.bottom && dr.top < pr.bottom,
+      fitClickable: !!hit && !!hit.closest('.zoom'),
+      bottomLeft: pr.left <= 24 && pr.top > innerHeight / 2,
       snug: pr.height < btnH * 1.6,
       btnH: Math.round(btnH),
     };
   });
-  const ok = !!z && z.fitInsidePill && z.fitInsideViewport && z.snug;
+  const ok = !!z && z.fitInsidePill && z.fitInsideViewport && z.snug && !z.dockOverlap && z.fitClickable && z.bottomLeft;
   zoomResults.push(ok);
-  say(`zoom pill compact at ${w}`, { ok, ...z });
+  say(`zoom pill compact, bottom-left, clear of the dock at ${w}`, { ok, ...z });
 }
-check('zoom control is one compact pill from 380 to 1200', zoomResults.every(Boolean), { zoomResults });
+check('zoom control is one compact clickable pill at bottom-left from 380 to 1600', zoomResults.every(Boolean), { zoomResults });
 
 // ---------------------------------------------------------------------------
 // 12. page heads: at 560 title (+actions) sit on the first row with the description below;

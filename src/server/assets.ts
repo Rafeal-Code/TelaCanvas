@@ -2,23 +2,27 @@
 // dimension probing for common image formats in pure JS, and trash on remove.
 import {
   appendFileSync,
+  closeSync,
   copyFileSync,
   existsSync,
   mkdirSync,
+  openSync,
   readFileSync,
+  readSync,
   renameSync,
   rmSync,
   statSync,
   unlinkSync,
   writeFileSync,
 } from 'node:fs';
-import { basename, extname, join, resolve } from 'node:path';
+import { execFile, execFileSync } from 'node:child_process';
+import { basename, extname, isAbsolute, join, resolve, sep } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import { newId } from '../core/ids';
 import type { Asset, AssetKind } from '../core/types';
 import { asciiSlug } from './env';
 
-export const MAX_READ_BYTES = 8 * 1024 * 1024; // base64 read-back cap
+export const MAX_READ_BYTES = 64 * 1024 * 1024; // base64 read-back cap (large AI images can exceed 8 MB)
 export const MAX_CHUNK_BYTES = 512 * 1024; // panel upload chunk size
 const TEXT_EXCERPT_CHARS = 4000;
 
@@ -135,6 +139,7 @@ export function storeFile(projectDir: string, sourcePath: string, id: string): A
   copyFileSync(sourcePath, target);
   const bytes = statSync(target).size;
   const asset = finishAsset(id, name, file, kind, bytes, () => readSome(target));
+  if (kind === 'video') applyVideoMeta(asset, target);
   return { asset, absolute: target };
 }
 
@@ -145,7 +150,161 @@ export function storeBytes(projectDir: string, originalName: string, bytes: Uint
   const target = join(assetsDir(projectDir), file);
   writeFileSync(target, bytes);
   const asset = finishAsset(id, basename(originalName), file, kind, bytes.length, () => bytes);
+  if (kind === 'video') applyVideoMeta(asset, target);
   return { asset, absolute: target };
+}
+
+/**
+ * Direct reference: record the original file in place (no copy into the project). The original
+ * stays where it is; removing the asset later only drops the reference.
+ */
+export function linkFile(sourcePath: string, id: string): AssetWithFile {
+  const abs = resolve(sourcePath);
+  let st;
+  try {
+    st = statSync(abs);
+  } catch {
+    throw new Error('文件不存在');
+  }
+  if (!st.isFile()) throw new Error('只能引用文件，不能直接引用文件夹');
+  const name = basename(abs);
+  const kind = kindOf(name);
+  if (!kind) throw new Error(unsupportedMessage(name));
+  const asset: Asset = { id, file: abs, name, kind, label: '', tags: [], bytes: st.size, linked: true };
+  if (kind === 'image') {
+    const dims = probeImageSize(readSome(abs));
+    if (dims && dims.width > 0 && dims.height > 0) {
+      asset.width = dims.width;
+      asset.height = dims.height;
+    }
+  }
+  if (kind === 'text') asset.text = textExcerpt(readSome(abs));
+  if (kind === 'video') applyVideoMeta(asset, abs);
+  return { asset, absolute: abs };
+}
+
+/** Copy a linked asset's original into the project's assets folder, returning the copied record. */
+export function copyAssetIntoProject(projectDir: string, asset: Asset): Asset {
+  if (!asset.linked) return asset;
+  const source = assetSourcePath(projectDir, asset);
+  if (!source || !existsSync(source)) throw new Error('原文件已不在，无法复制进工程');
+  const file = assetFileName(asset.id, asset.name || basename(asset.file));
+  const target = join(assetsDir(projectDir), file);
+  copyFileSync(source, target);
+  const bytes = statSync(target).size;
+  if (!bytes) throw new Error('复制进工程失败：目标文件为空');
+  const { linked: _linked, ...rest } = asset;
+  return { ...rest, file: `assets/${file}`, bytes };
+}
+
+/** Resolve a project-local or linked (absolute) asset file to its real path. */
+export function assetSourcePath(projectDir: string, asset: Pick<Asset, 'file' | 'linked'>): string | null {
+  if (!asset.file) return null;
+  if (asset.linked) return isAbsolute(asset.file) ? resolve(asset.file) : null;
+  const root = resolve(projectDir);
+  // normalize Windows separators on POSIX too so '..\\file' can never bypass the confinement check
+  const abs = resolve(root, asset.file.replace(/\\/g, '/'));
+  if (abs !== root && !abs.startsWith(root + sep)) return null;
+  return abs;
+}
+
+export function assetFileAvailable(projectDir: string, asset: Pick<Asset, 'file' | 'linked'>): boolean {
+  const path = assetSourcePath(projectDir, asset);
+  if (!path) return false;
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Resolve a path frozen into a render input/take (relative to project or absolute linked original). */
+export function resolveFrozenSourcePath(projectDir: string, file: string): string | null {
+  if (!file) return null;
+  if (isAbsolute(file)) return resolve(file);
+  const root = resolve(projectDir);
+  const abs = resolve(root, file.replace(/\\/g, '/'));
+  if (abs === root || !abs.startsWith(root + sep)) return null;
+  return abs;
+}
+
+/** Open the Windows native picker (files or one folder) and return the chosen absolute paths. */
+export function pickNativePaths(kind: 'files' | 'folder'): Promise<string[]> {
+  if (process.platform !== 'win32') {
+    return Promise.reject(new Error('当前系统不能打开本机文件选择框，请直接粘贴文件或文件夹路径'));
+  }
+  const script =
+    kind === 'folder'
+      ? [
+          'Add-Type -AssemblyName System.Windows.Forms | Out-Null',
+          '$d = New-Object System.Windows.Forms.FolderBrowserDialog',
+          "$d.Description = '选择要直接引用的素材文件夹（不会复制文件）'",
+          "if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { @($d.SelectedPath) | ConvertTo-Json -Compress }",
+        ].join('; ')
+      : [
+          'Add-Type -AssemblyName System.Windows.Forms | Out-Null',
+          '$d = New-Object System.Windows.Forms.OpenFileDialog',
+          '$d.Multiselect = $true',
+          "$d.Title = '选择要直接引用的素材文件（不会复制文件）'",
+          "$d.Filter = '支持的素材|*.png;*.jpg;*.jpeg;*.webp;*.gif;*.bmp;*.avif;*.mp4;*.mov;*.webm;*.mkv;*.mp3;*.wav;*.ogg;*.flac;*.m4a;*.md;*.txt;*.json;*.csv;*.srt;*.ass|所有文件|*.*'",
+          'if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { @($d.FileNames) | ConvertTo-Json -Compress }',
+        ].join('; ');
+  return new Promise((resolvePaths, rejectPaths) => {
+    execFile(
+      'powershell.exe',
+      ['-NoProfile', '-STA', '-Command', `[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; ${script}`],
+      { timeout: 300_000, windowsHide: false, maxBuffer: 1024 * 1024, encoding: 'utf8' },
+      (error, stdout) => {
+        if (error) {
+          rejectPaths(new Error('没能打开本机文件选择框，请直接粘贴文件或文件夹路径'));
+          return;
+        }
+        const text = String(stdout ?? '').replace(/^\uFEFF/, '').trim();
+        if (!text) {
+          resolvePaths([]);
+          return;
+        }
+        try {
+          const parsed = JSON.parse(text);
+          const list = Array.isArray(parsed) ? parsed : [parsed];
+          resolvePaths(list.filter((x): x is string => typeof x === 'string' && !!x.trim()).map((x) => x.trim()));
+        } catch {
+          resolvePaths(text.split(/\r?\n/).map((s) => s.trim()).filter(Boolean));
+        }
+      },
+    );
+  });
+}
+
+/** Video dimensions and duration come from ffprobe (header-only, fast); missing ffprobe just leaves them empty. */
+export function probeVideoMeta(path: string): { width?: number; height?: number; duration?: number } {
+  try {
+    const ffprobe = process.env.STORYDESK_FFPROBE || 'ffprobe';
+    const out = execFileSync(
+      ffprobe,
+      ['-v', 'error', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'json', path],
+      { timeout: 4000, windowsHide: true, maxBuffer: 256 * 1024, stdio: ['ignore', 'pipe', 'ignore'] },
+    );
+    const parsed = JSON.parse(String(out)) as { streams?: { width?: unknown; height?: unknown }[]; format?: { duration?: unknown } };
+    const stream = parsed.streams?.[0] ?? {};
+    const width = Number(stream.width);
+    const height = Number(stream.height);
+    const duration = Number(parsed.format?.duration);
+    const meta: { width?: number; height?: number; duration?: number } = {};
+    if (Number.isFinite(width) && width > 0) meta.width = Math.round(width);
+    if (Number.isFinite(height) && height > 0) meta.height = Math.round(height);
+    if (Number.isFinite(duration) && duration > 0) meta.duration = Math.round(duration * 1000) / 1000;
+    return meta;
+  } catch {
+    return {};
+  }
+}
+
+function applyVideoMeta(asset: Asset, path: string): void {
+  const meta = probeVideoMeta(path);
+  if (meta.width) asset.width = meta.width;
+  if (meta.height) asset.height = meta.height;
+  if (meta.duration) asset.duration = meta.duration;
 }
 
 function finishAsset(id: string, name: string, file: string, kind: AssetKind, bytes: number, read: () => Uint8Array): Asset {
@@ -163,11 +322,19 @@ function finishAsset(id: string, name: string, file: string, kind: AssetKind, by
   return asset;
 }
 
-/** Header bytes are enough for the dimension probe — never read a whole video into memory. */
+/** Header bytes are enough for the dimension probe — never read a whole file into memory. */
 function readSome(path: string): Uint8Array {
   const size = statSync(path).size;
-  const buffer = readFileSync(path);
-  return new Uint8Array(size > 1024 * 1024 ? buffer.subarray(0, 1024 * 1024) : buffer);
+  const max = 1024 * 1024;
+  if (size <= max) return new Uint8Array(readFileSync(path));
+  const fd = openSync(path, 'r');
+  try {
+    const buf = Buffer.alloc(max);
+    const read = readSync(fd, buf, 0, max, 0);
+    return new Uint8Array(buf.subarray(0, read));
+  } finally {
+    closeSync(fd);
+  }
 }
 
 export function assetsDir(projectDir: string): string {
@@ -182,8 +349,9 @@ export function trashDir(projectDir: string): string {
   return dir;
 }
 
-/** Move the file of an asset into <project>/.trash (never hard-delete user media). */
+/** Move the file of an asset into <project>/.trash (never hard-delete user media; linked assets are left in place). */
 export function trashAssetFile(projectDir: string, asset: Asset): void {
+  if (asset.linked) return;
   const file = resolve(projectDir, asset.file);
   if (!existsSync(file)) return;
   const target = join(trashDir(projectDir), `${Date.now()}-${basename(file)}`);
@@ -201,12 +369,15 @@ export function trashAssetFile(projectDir: string, asset: Asset): void {
 
 /** Absolute path of an asset's file, for agent tools and the pipeline export. */
 export function assetAbsolutePath(projectDir: string, asset: Asset): string {
-  return join(projectDir, asset.file);
+  return assetSourcePath(projectDir, asset) ?? join(projectDir, asset.file);
 }
 
 export function readAssetBase64(projectDir: string, asset: Asset): { dataBase64: string } | { tooLarge: true } {
-  const file = resolve(projectDir, asset.file);
-  if (!existsSync(file)) throw new Error(`素材文件已丢失：${asset.file}`);
+  const file = assetSourcePath(projectDir, asset);
+  if (!file) throw new Error(`素材文件路径无效：${asset.label || asset.name}`);
+  if (!existsSync(file)) {
+    throw new Error(asset.linked ? `原文件已不在：${asset.label || asset.name}（可能被移动或删除）` : `素材文件已丢失：${asset.file}`);
+  }
   const size = statSync(file).size;
   if (size > MAX_READ_BYTES) return { tooLarge: true };
   return { dataBase64: readFileSync(file).toString('base64') };

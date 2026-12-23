@@ -37,6 +37,7 @@ function kitchenSink(): Project {
   shot.negative = '模糊';
   shot.prompt = '提示词';
   shot.dialogueBlockId = block.id;
+  shot.selectedTakeId = 'tk_kitchen01';
   shot.status = 'rework';
   const asset = { id: 'a_frame', file: 'frame.png', name: 'frame.png', kind: 'image' as const, label: '首帧', tags: ['灯塔'], bytes: 12, width: 8, height: 8 };
   project.assets[asset.id] = asset;

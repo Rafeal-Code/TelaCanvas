@@ -2,11 +2,35 @@
 // defaults, speaker names are resolved against the 设定库 and ids-only fields drop unknown values
 // (reported through warn). Used by the scene / block / shot families in this folder.
 import { createBlock, createShot } from '../defaults';
+import { isRefSlot, isRenderMode, normalizeRefItems } from '../refs';
 import { findBlock, round1 } from '../selectors';
 import { MAX_SHOT_SECONDS, MIN_SHOT_SECONDS } from '../types';
-import type { Block, BlockTypeDef, Project, Shot } from '../types';
+import type { Block, BlockTypeDef, Project, Shot, ShotRefItem } from '../types';
 import { clamp, filterIds, isKnownRef, num, SHOT_TEXT_FIELDS, STATUSES, str, usableId } from './shared';
 import type { BlockInput, ShotInput, WarnField } from './shared';
+
+/** Round 19: ordinary reference list sanitizer shared by add_shot / update_shot. */
+export function normalizeShotRefItems(
+  project: Project,
+  raw: unknown,
+  warn?: (field: WarnField, value: string) => void,
+): ShotRefItem[] {
+  if (!Array.isArray(raw)) return [];
+  const kept: ShotRefItem[] = [];
+  for (const entry of raw) {
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+    const o = entry as Record<string, unknown>;
+    const assetId = str(o.assetId).trim();
+    if (!assetId) continue;
+    const asset = project.assets[assetId];
+    if (!asset || asset.kind !== 'image' || !isRefSlot(o.slot)) {
+      warn?.('refItems', assetId);
+      continue;
+    }
+    kept.push({ assetId, slot: o.slot });
+  }
+  return normalizeRefItems(kept);
+}
 
 export function knownType(type: string, blockTypes: BlockTypeDef[]): string {
   return blockTypes.some((t) => t.id === type) ? type : 'action';
@@ -44,6 +68,20 @@ export function normalizeShot(project: Project, sceneId: string, input: ShotInpu
     if (input[key] != null) shot[key] = str(input[key]);
   }
   shot.refs = filterIds('refs', input.refs, (id) => isKnownRef(project, id), warn);
+  if (input.renderMode != null) {
+    if (isRenderMode(input.renderMode)) shot.renderMode = input.renderMode;
+    else if (str(input.renderMode)) warn?.('renderMode', str(input.renderMode));
+  }
+  if (input.refItems !== undefined) {
+    const items = normalizeShotRefItems(project, input.refItems, warn);
+    if (items.length) shot.refItems = items;
+  }
+  // Round 21: per-shot sound mode; absent = follow the local preference
+  if (input.audioMode != null) {
+    const audioMode = str(input.audioMode).trim();
+    if (audioMode === 'generate' || audioMode === 'none') shot.audioMode = audioMode;
+    else if (audioMode) warn?.('audioMode', audioMode);
+  }
   if (input.firstFrame != null) {
     if (project.assets[str(input.firstFrame)]) shot.firstFrame = str(input.firstFrame);
     else if (str(input.firstFrame)) warn?.('firstFrame', str(input.firstFrame));

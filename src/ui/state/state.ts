@@ -4,18 +4,19 @@
 import { computed, signal } from '@preact/signals';
 import { defaultCustom, withCurrentBlockColors } from '../../core/defaults';
 import { episodeTotals } from '../../core/selectors';
-import type { BlockTypeDef, Custom, Project } from '../../core/types';
+import type { BlockTypeDef, Custom, Project, Viewport } from '../../core/types';
 import type { IconName } from '../chrome/icons';
 import type { Transport } from '../lib/transport';
 import type { Bootstrap, LintIssue } from '../lib/types';
 
-export type ViewId = 'canvas' | 'script' | 'structure' | 'board' | 'assets' | 'bible' | 'settings';
+export type ViewId = 'canvas' | 'script' | 'structure' | 'board' | 'review' | 'assets' | 'bible' | 'settings' | 'env';
 
 export const VIEWS: { id: ViewId; label: string; short: string; icon: IconName }[] = [
   { id: 'canvas', label: '画布', short: '画布', icon: 'layers' },
   { id: 'script', label: '剧本页', short: '剧本', icon: 'script' },
   { id: 'structure', label: '结构板', short: '结构', icon: 'grid' },
   { id: 'board', label: '分镜表', short: '分镜', icon: 'table' },
+  { id: 'review', label: '审片', short: '审片', icon: 'play' },
   { id: 'assets', label: '素材', short: '素材', icon: 'image' },
   { id: 'bible', label: '设定', short: '设定', icon: 'users' },
 ];
@@ -43,6 +44,8 @@ export const S = {
   episodeId: signal<string | null>(null),
   /** selected node ids on the canvas */
   selection: signal<string[]>([]),
+  /** the shot picked inside a storyboard card (row / table row / production panel); null = none */
+  selectedShotId: signal<string | null>(null),
   /** what the canvas should scroll to / highlight */
   focus: signal<FocusTarget | null>(null),
   /** bumps every time the project was replaced from outside (agent edit) */
@@ -56,6 +59,9 @@ export const S = {
   /** set by other views to ask the canvas to centre a node */
   canvasCommand: signal<{ type: 'focus'; nodeId: string } | { type: 'fit' } | null>(null),
 };
+
+/** the canvas camera (world → screen); lives here so undo / redo can restore a saved viewport */
+export const vp = signal<Viewport>({ x: 60, y: 40, zoom: 1 });
 
 export const episode = computed(() => {
   const p = S.project.value;

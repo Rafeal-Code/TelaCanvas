@@ -12,9 +12,12 @@ import { CanvasView } from './canvas/CanvasView';
 import { ScriptPage } from './views/ScriptPage';
 import { StructureBoard } from './views/StructureBoard';
 import { BoardTableView } from './views/BoardTableView';
+import { ReviewView } from './views/ReviewView';
 import { AssetsView } from './views/AssetsView';
 import { BibleView } from './views/BibleView';
 import { SettingsView } from './views/SettingsView';
+import { EnvView } from './views/EnvView';
+import { downloadJob, refreshDownloadStatus } from './state/env';
 import { openProjectDialog } from './views/dialogs';
 
 import { VERSION } from '../version';
@@ -43,6 +46,7 @@ function App() {
   const mode = S.mode.value;
   const view = S.view.value;
   const hasProject = !!S.project.value;
+  const isMock = S.transport?.mode === 'mock';
 
   // pick up edits made elsewhere (another panel, the full-page tab). Agent edits in this session
   // arrive at once through the tool-result nudge, so this fallback can stay relaxed.
@@ -50,6 +54,16 @@ function App() {
     const tick = setInterval(() => {
       if (document.visibilityState === 'visible') void syncNow();
     }, 2500);
+    return () => clearInterval(tick);
+  }, []);
+
+  // round 08: model download job (persisted on the server) — load once at boot, then poll while running
+  useEffect(() => {
+    void refreshDownloadStatus();
+    const tick = setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (downloadJob.value?.status === 'running') void refreshDownloadStatus();
+    }, 1200);
     return () => clearInterval(tick);
   }, []);
 
@@ -120,7 +134,14 @@ function App() {
   return (
     <>
       <TopBar />
-      {!hasProject ? (
+      {isMock && (
+        <div class="mock-banner" role="status" title="当前是开发预览(?mock=1)：数据只在内存里，不会写入任何工程文件">
+          示例 · 不保存到工程
+        </div>
+      )}
+      {view === 'env' ? (
+        <EnvView />
+      ) : !hasProject ? (
         <Welcome />
       ) : (
         <>
@@ -140,6 +161,11 @@ function App() {
               <BoardTableView />
             </main>
           )}
+          {view === 'review' && (
+            <main class="view">
+              <ReviewView />
+            </main>
+          )}
           {view === 'assets' && (
             <main class="view">
               <AssetsView />
@@ -157,7 +183,7 @@ function App() {
           )}
         </>
       )}
-      {hasProject && view !== 'settings' && <Dock />}
+      {hasProject && view !== 'settings' && view !== 'env' && <Dock />}
       <ModalHost />
       <ToastHost />
     </>

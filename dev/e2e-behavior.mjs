@@ -334,6 +334,38 @@ await page.click('.dock-btn[title="剧本页"]').catch(() => {});
 await page.waitForSelector('.dock-btn[title="让 AI 规划结构、写出整集"]');
 await page.click('.dock-btn[title="让 AI 规划结构、写出整集"]');
 await page.waitForSelector('.modal');
+// round 04: the console defaults to ZCode 对话 (no Key): it prepares an instruction instead of calling an API
+const nativeMode = await page.evaluate(() => {
+  const el = document.querySelector('.modal .console');
+  const on = el?.querySelector('[data-ai-mode="native"]');
+  const custom = el?.querySelector('[data-ai-mode="custom"]');
+  const copy = el?.querySelector('[data-console-copy]');
+  return {
+    nativeOn: on?.classList.contains('is-on') && on?.getAttribute('aria-checked') === 'true',
+    customOn: custom?.classList.contains('is-on') ?? true,
+    copyLabel: copy?.textContent?.trim() ?? '',
+    genBtn: [...(el?.querySelectorAll('button') ?? [])].some((b) => b.textContent.includes('生成草稿')),
+    badge: el?.querySelector('.console-badge')?.textContent?.trim() ?? '',
+  };
+});
+check('创作台 defaults to ZCode 对话 (no Key): copy-instruction button, no 生成草稿/self-API call', nativeMode.nativeOn && !nativeMode.customOn && nativeMode.copyLabel === '复制指令，去右下角发送' && !nativeMode.genBtn && /ZCode 对话/.test(nativeMode.badge), nativeMode);
+await page.locator('.modal .console textarea').first().fill('先给三场骨架');
+await page.click('.modal [data-console-copy]');
+await page.waitForSelector('.modal [data-console-instruction]');
+const nativeInstruction = await page.locator('.modal [data-console-instruction]').textContent();
+check('native instruction names the skill, target and requirement and asks for a draft first', /storydesk 技能/.test(nativeInstruction ?? '') && /architect/.test(nativeInstruction ?? '') && /第 1 集/.test(nativeInstruction ?? '') && /先给三场骨架/.test(nativeInstruction ?? '') && /先给我草稿或修改提案/.test(nativeInstruction ?? ''), { text: (nativeInstruction ?? '').replace(/\s+/g, ' ').slice(0, 160) });
+// switching to 使用自配 API brings back the configured-provider draft flow
+await page.click('.modal [data-ai-mode="custom"]');
+await page.waitForSelector('.modal .console-badge:has-text("使用自配 API")');
+const customMode = await page.evaluate(() => {
+  const el = document.querySelector('.modal .console');
+  return {
+    customOn: el?.querySelector('[data-ai-mode="custom"]')?.classList.contains('is-on') ?? false,
+    instructionGone: !el?.querySelector('[data-console-instruction]'),
+    genBtn: [...(el?.querySelectorAll('button') ?? [])].some((b) => b.textContent.includes('生成草稿')),
+  };
+});
+check('switching to 使用自配 API shows the self-API badge and the 生成草稿 flow', customMode.customOn && customMode.instructionGone && customMode.genBtn, customMode);
 const genBtn = page.locator('.modal button:has-text("生成草稿")');
 const genEnabled = await genBtn.waitFor({ state: 'visible', timeout: 3000 }).then(async () => {
   for (let i = 0; i < 20 && (await genBtn.isDisabled()); i++) await page.waitForTimeout(250);

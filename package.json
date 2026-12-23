@@ -1,6 +1,6 @@
 {
   "name": "storydesk",
-  "version": "0.1.4",
+  "version": "0.1.6",
   "private": true,
   "description": "StoryDesk (剧本分镜台) — an infinite-canvas screenwriting and storyboard workbench that runs as a ZCode side panel.",
   "license": "MIT",

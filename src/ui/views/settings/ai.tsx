@@ -117,7 +117,11 @@ export function AiSection() {
   };
 
   return (
-    <Section title="AI 服务" actions={<Btn sm icon="plus" onClick={addProvider}>添加自定义接口</Btn>} note="「测试连接」和「使用这个」都会先保存你改过的内容。">
+    <Section
+      title="AI 服务（使用自配 API）"
+      actions={<Btn sm icon="plus" onClick={addProvider}>添加自定义接口</Btn>}
+      note="默认由右下角 ZCode 对话直接给镜头修改提案，不需要在这里填 Key；创作台顶部可随时切换「ZCode 对话（默认）」和「使用自配 API」。这里的接口用于「使用自配 API」模式和 run_skill；「测试连接」和「使用这个」都会先保存你改过的内容。"
+    >
       <Group>
         {shown.map(({ id, draft, saved }) => {
           const isActive = activeId === id;

@@ -28,6 +28,36 @@
   white-space: nowrap;
 }
 
+/* dev preview badge (?mock=1 only): always visible under the top bar so demo data can never be
+   mistaken for a project that is saved to disk. pointer-events: none keeps the canvas usable. */
+.mock-banner {
+  position: absolute;
+  top: calc(var(--topbar-margin) + var(--topbar-h) + var(--space-2));
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: var(--z-topbar);
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  max-width: calc(100% - var(--space-6));
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-full);
+  border: 1px solid color-mix(in srgb, var(--warning) 42%, transparent);
+  background: color-mix(in srgb, var(--warning) 13%, var(--bar-glass));
+  -webkit-backdrop-filter: var(--bar-blur);
+  backdrop-filter: var(--bar-blur);
+  box-shadow: var(--shadow-bar);
+  color: var(--warning);
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  user-select: none;
+}
+
 .brand {
   display: flex;
   align-items: center;
@@ -175,7 +205,7 @@
   justify-content: center;
   gap: 4px;
   height: var(--dock-h);
-  width: 644px;
+  width: 716px;
   padding: 4px 8px;
   border-radius: var(--radius-xl);
   max-width: calc(100% - var(--space-6));
@@ -256,7 +286,7 @@
   padding: 0 2px;
 }
 
-/* 固定槽宽：切换视图或字重变化时按钮都不横移 */
+/* 固定槽宽：7 个视图按钮切换时不横移 */
 .dock-group .dock-btn {
   width: 84px;
   margin: 0;
@@ -277,11 +307,11 @@
   justify-content: center;
 }
 
-/* 画布「添加卡片、整理」独立成组，放在 Dock 上方左侧，不挤进 Dock 也不压 Dock */
+/* 画布「添加卡片、整理」独立成组，放在左下缩放药丸正上方（不与左下 zoom 或右下宿主对话框重叠） */
 .canvas-tools {
   position: absolute;
   left: var(--space-4);
-  bottom: calc(var(--dock-h) + var(--space-4) + 8px);
+  bottom: calc(var(--space-4) + var(--dock-h) + 8px);
   z-index: var(--z-dock);
   display: flex;
   align-items: center;
@@ -311,9 +341,11 @@
   width: 70px;
 }
 
+/* bottom-left: the bottom-right corner belongs to the host chat composer (see 自定义中心 → 画布) */
 .zoom {
   position: absolute;
-  right: var(--space-4);
+  left: var(--space-4);
+  right: auto;
   bottom: var(--space-4);
   z-index: var(--z-dock);
   display: flex;
@@ -340,6 +372,14 @@
 
 .zoom-value:hover {
   background: var(--hover);
+}
+
+/* medium widths: the one-row dock is centred and still wider than the room left of it, so the
+   bottom-left zoom pill stacks just above the dock instead of sliding under it */
+@media (min-width: 761px) and (max-width: 1279px) {
+  .zoom {
+    bottom: calc(var(--space-4) + var(--dock-h) + var(--space-3));
+  }
 }
 
 /* ---------- buttons ---------- */
@@ -1272,11 +1312,12 @@ button.chip:hover {
     display: inline;
   }
 
-  /* narrow panels keep the zoom controls, compact and stacked above the dock on the right;
+  /* narrow panels keep the zoom controls, compact and stacked above the dock on the left;
      height auto: inheriting the two-row dock height (74px) left a tall empty pill with the
      four controls floating in the middle */
   .zoom {
-    right: var(--space-3);
+    left: var(--space-3);
+    right: auto;
     bottom: calc(var(--dock-h) + var(--space-5));
     height: auto;
     padding: 3px;
@@ -1296,5 +1337,93 @@ button.chip:hover {
 @media (max-width: 470px) {
   .budget {
     display: none;
+  }
+}
+
+/* Round 15: seven view buttons — keep the desktop dock clear of the bottom-left zoom pill */
+@media (max-width: 1360px) and (min-width: 761px) {
+  .dock {
+    gap: 2px;
+  }
+  .dock-group {
+    gap: 1px;
+  }
+  .dock .dock-btn {
+    padding: 0 8px;
+    gap: 5px;
+  }
+}
+
+/* very narrow panels: view buttons show only their short labels so all 7 views fit at 420px */
+@media (max-width: 479px) {
+  .dock-group {
+    gap: 0;
+  }
+  .dock-group .dock-btn {
+    padding: 0 7px;
+  }
+  .dock-group .dock-btn .icon {
+    display: none;
+  }
+}
+
+/* narrow dock: give the wrapped flex bar the full available width so rows balance at two lines */
+@media (max-width: 760px) {
+  .dock {
+    width: max-content;
+    max-width: calc(100% - 16px);
+  }
+}
+
+/* 合并打磨：7 视图 Dock 固定宽度与左下工具组 / 缩放药丸避让 */
+@media (min-width: 761px) and (max-width: 1360px) {
+  .dock {
+    width: 668px;
+    gap: 2px;
+  }
+  .dock-group .dock-btn {
+    width: 78px;
+  }
+}
+
+@media (min-width: 761px) and (max-width: 1279px) {
+  .canvas-tools {
+    bottom: calc(var(--space-4) + var(--dock-h) * 2 + var(--space-3) + 8px);
+  }
+}
+
+@media (max-width: 760px) {
+  .dock {
+    width: max-content;
+    max-width: calc(100% - 16px);
+    gap: 2px;
+    padding: 3px 5px;
+  }
+  .dock-group {
+    gap: 0;
+    padding: 0;
+  }
+  .dock-group .dock-btn {
+    width: 42px;
+    padding: 0 2px;
+  }
+  .dock-history {
+    gap: 2px;
+  }
+  .dock-history .dock-btn {
+    width: 28px;
+    padding: 0;
+  }
+  .canvas-tools {
+    left: var(--space-3);
+    bottom: calc(var(--dock-h) + var(--space-5) + 40px);
+    width: auto;
+    max-width: calc(100% - 24px);
+    height: 38px;
+  }
+  .canvas-tools .dock-btn {
+    width: auto !important;
+    height: 30px;
+    padding: 0 10px;
   }
 }

@@ -39,6 +39,8 @@ license: MIT
 | --- | --- | --- |
 | 打开右侧面板 / 切换工程 | `open_board` | `path?`（project.json 或其文件夹）、`episodeIndex?` |
 | 看全貌（集/场/镜头、人物、地点、素材、缺失项、时长设置；每场的 `shots` 带镜头 id） | `get_overview` | — |
+| 读用户当前选中的镜头（只读，不修改剧本） | `get_selected_shot` | `viewId?`（仅 ambiguous 后用户明确指定） |
+| 给当前镜头生成修改提案（默认，不需要 Key） | `propose_shot_change` | `changes`（字段→新值）、`shotId?`、`baseRevision?`、`summary?` |
 | 读剧本 | `read_script` | `episodeIndex?`、`sceneNo?`（都从 1 起） |
 | 改剧本（场、积木块、集、项目信息） | `edit_script` | `ops` |
 | 改分镜（镜头的景别/运镜/画面/时长/台词…） | `edit_storyboard` | `ops` |
@@ -48,6 +50,16 @@ license: MIT
 | 快速体检（19 条规则，按错误/警告/信息分档） | `check_script` | `episodeIndex?` |
 | 导出 | `export_project` | `formats`：`markdown` / `fountain` / `csv` / `xlsx` / `pipeline` |
 | 快照 | `snapshot` / `list_snapshots` / `restore_snapshot` | `note?` / — / `id` |
+
+**当前选中镜头（这一镜）**：用户问「我选的哪镜」「这一镜有首帧吗」等指代画布当前选择的问题时，先调 `get_selected_shot`（只读）。不要用 `read_script` / `get_overview` 猜，也不要把「能读剧本」当作「能读到选中镜头」。它返回工程、集、场、镜头 ID、显示镜号、修订号、镜头字段、首帧/尾帧摘要和已选版本摘要；`selected:false` 时请用户先在分镜卡点选一镜，`ambiguous:true` 时让用户明确要哪一个，多个 ZCode 任务各有自己的会话与选中镜头。此工具不改剧本。
+
+**给这一镜提修改提案（默认路径，不需要自配 API Key）**：用户说「改成慢推，再出一版」「这一镜时长改成 3 秒」「换某某当首帧」等针对当前镜头的要求时：
+
+1. 先 `get_selected_shot` 读取最新内容、`revision` 和 `shotId`（用户没选镜就请用户先点选，不要猜）。
+2. 调用 `propose_shot_change`：`shotId` 用刚读到的，`baseRevision` 传刚读到的 `revision`，`changes` 只写确实要改的字段（`movement` / `size` / `angle` / `duration` / `visual` / `dialogue` / `sfx` / `music` / `transition` / `prompt` / `negative` / `notes` / `firstFrame` / `lastFrame` / `refs`），再给一句 `summary`。
+3. 工具只生成会话里的结构化提案并显示在面板，不改工程、不写回分镜、不启动生成/GPU、不需要任何 Key；**不要同时用 `edit_storyboard` 直接改这一镜，也不要调用 `run_skill`**。
+4. 告诉用户提案已显示在右侧「当前镜头」面板：可核对「旧值 → 新值」和本次送出的首帧、时长、画幅、最终提示词；默认「仅本次」（不改原分镜），也可切「写回分镜」（可撤销）或「忽略」。等用户自己点，不要替用户点。
+5. 「再出一版」目前只做到提案：不启动生成、不改原稿；如果用户要的是调整画面/运镜/提示词，把相应字段放进 `changes`（例如运镜 `缓慢推近`、必要时重写 `prompt`）。若工具返回 `stale`（你读取后镜头或工程被改动），重新 `get_selected_shot` 后按最新值再提案，**不要沿用旧值**。
 
 **id 从哪来、怎么用**：`read_script` 的返回里有集 / 场 / 块的 id（`<!--ep_…-->`、`<!--sc_…-->`、`<!--b_…-->`）；人物 / 地点 / 素材的 id 在 `get_overview` 里，**每个场的 `shots` 数组也带镜头的 `id` / 镜号 / 时长**，用户在面板里建的镜头直接从那里拿。**改已有内容必须带这些 id**。另一处镜头 id 来源：`check_script` 问题详情的 `shotId` 字段。
 
@@ -83,9 +95,9 @@ license: MIT
 
 积木块 `type` 用英文 id（`action` `environment` `dialogue` `transition` `sound` `music` `lyric` `super` `shot` `note`，以及用户在「自定义中心」里加的类型——`get_overview` 里能看到）。对白块的 `speaker` 可以是人物 id、设定库里的名字或别名（会自动对上）；都不是时当作自由文字标签。`aside` 是括号里的情绪提示（「压低声音」）。
 
-## 内置 AI 技能（`run_skill`）
+## 内置 AI 技能（`run_skill` · 使用自配 API）
 
-需要用户先在面板「设置与自定义 → AI 服务」里配好接口（智谱 GLM / DeepSeek / 自定义 OpenAI 兼容接口 / 本地 Ollama）。没配时 `run_skill` 会返回明确的错误——这时**由你自己按下面的参考资料来做**，不要反复重试。
+**这是可选的「使用自配 API」路径**：需要用户先在面板「设置与自定义 → AI 服务（使用自配 API）」里配好接口和 Key（智谱 GLM / DeepSeek / 自定义 OpenAI 兼容接口 / 本地 Ollama）。创作台顶部可在「ZCode 对话（默认 · 不用 Key）」和「使用自配 API」之间随时切换：默认模式下创作台按钮只会生成一段指令，由用户复制到右下角对话发给你——这时你直接按参考资料用 `read_*` / `edit_*` / `propose_shot_change` 完成，**不要调 `run_skill`**；只有用户切到「使用自配 API」并让创作台调用，或明确要求用自配 API 时才用 `run_skill`。日常给这一镜提修改默认用 `propose_shot_change`（原生对话直接推理，不需要 Key，也不自动回退到这里）。没配时 `run_skill` 会返回明确的错误——这时**由你自己按下面的参考资料来做**，不要反复重试，也不要因此改用别的外部接口。
 
 | skill | 用途 | 目标 | `instruction` | 产出 |
 | --- | --- | --- | --- | --- |
@@ -142,3 +154,4 @@ license: MIT
 - 不要把 API Key 写进工程或对话；它只存在用户本机配置里。
 - 不要整份覆盖工程；不要删除用户没让你删的场次、素材。
 - 不要在没有读剧本的情况下凭空写台词。
+- 用户要求修改当前这一镜时，不要跳过 `propose_shot_change` 直接用 `edit_storyboard` 改；也不要把原生对话的提案偷偷改成 `run_skill`（自配 API）。接受提案本身不会启动生成。

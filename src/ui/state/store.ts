@@ -11,13 +11,21 @@ import { updateHistoryFlags, resetHistory, clearHistory } from './history';
 import { adoptServer, hasLiveSession } from './live';
 import { resetPipeline, isBusy, setServerAdopt } from './pipeline';
 import { commit } from './queue';
+import { pollProposalNow, startProposalSync } from './proposalSync';
+import { startPreflightSync, loadLocalPrefs } from './preflight';
+import { startMediaSync } from './media';
+import { refreshRenderJobs, renderJobs, renderPreview, renderPreviewLoading, renderTakes, startRenderSync } from './render';
+import { applyPrefsToModelState } from './env';
+import { startSelectionSync } from './selectionSync';
+import { startFrameSync } from './frameGen';
+import { startBatchSync } from './batch';
 import { S, VIEWS, withDefaults } from './state';
 import type { ViewId } from './state';
 
 export type { Signal } from '@preact/signals';
 export type { ViewId, SaveState, FocusTarget } from './state';
 export { S, VIEWS, episode, totals, settings, hasAi, blockTypes, blockDef, sceneNo, refKind } from './state';
-export { commit, commitQuiet, setLayout, undo, redo, whenSaved } from './queue';
+export { commit, commitQuiet, setLayout, undo, redo, whenSaved, adoptServerWrite } from './queue';
 export { commitLive, flushLive } from './live';
 export {
   uploadFiles,
@@ -61,6 +69,15 @@ function writePrefs(patch: Record<string, unknown>) {
 export async function start(transport: Transport): Promise<void> {
   S.transport = transport;
   setTransport(transport);
+  startSelectionSync();
+  startProposalSync();
+  startPreflightSync();
+  startMediaSync();
+  startRenderSync();
+  startFrameSync();
+  startBatchSync();
+  await loadLocalPrefs();
+  applyPrefsToModelState();
   const boot = await call<Bootstrap>('bootstrap');
   S.boot.value = boot;
   S.custom.value = withDefaults(boot.custom);
@@ -73,7 +90,10 @@ export async function start(transport: Transport): Promise<void> {
     if (savedEpisode && S.project.value?.episodes.some((e) => e.id === savedEpisode)) S.episodeId.value = savedEpisode;
   }
   S.mode.value = 'ready';
-  transport.onExternalChange(() => void syncNow());
+  transport.onExternalChange(() => {
+    void syncNow();
+    void pollProposalNow();
+  });
 }
 
 function adopt(res: Loaded) {
@@ -82,10 +102,16 @@ function adopt(res: Loaded) {
   S.serverRevision.value = res.project.revision;
   S.episodeId.value = res.project.episodes[0]?.id ?? null;
   S.selection.value = [];
+  S.selectedShotId.value = null;
   S.focus.value = null;
   S.lint.value = null;
   resetHistory();
   resetPipeline();
+  renderJobs.value = [];
+  renderTakes.value = [];
+  renderPreview.value = null;
+  renderPreviewLoading.value = false;
+  if (res.path) void refreshRenderJobs();
   updateHistoryFlags();
   S.saveState.value = 'saved';
 }

@@ -403,3 +403,40 @@ test('refs / cast / firstFrame / lastFrame keep valid ids and report the dropped
   const clean = applyOps(project, [{ op: 'update_shot', id: 'sh_warn0001', patch: { refs: ['a_ok000001'] } }], OPTS);
   assert.deepEqual(clean.warnings, []);
 });
+
+test('Round 14: select_take sets/clears selectedTakeId; split keeps it on the first half only; update_shot cannot patch it', () => {
+  const { p, idA } = twoScenes();
+  const { project } = applyOps(
+    p,
+    [
+      { op: 'add_shot', sceneId: idA, shot: { id: 'sh_sel00001', duration: 8, visual: 'x', prompt: 'p' } },
+      { op: 'select_take', id: 'sh_sel00001', takeId: 'tk_first001' },
+    ],
+    OPTS,
+  );
+  assert.equal(project.shots['sh_sel00001'].selectedTakeId, 'tk_first001');
+
+  // update_shot cannot smuggle a selection (dedicated op only)
+  const patched = applyOps(project, [{ op: 'update_shot', id: 'sh_sel00001', patch: { selectedTakeId: 'tk_other001' } as never }], OPTS).project;
+  assert.equal(patched.shots['sh_sel00001'].selectedTakeId, 'tk_first001');
+
+  // split: first half keeps the selection, second half does not inherit it
+  const split = applyOps(project, [{ op: 'split_shot', id: 'sh_sel00001', atSeconds: 3 }], OPTS);
+  const scene = split.project.scenes[idA];
+  const first = split.project.shots[scene.shots[0]];
+  const second = split.project.shots[split.splits!['sh_sel00001']];
+  assert.equal(first.selectedTakeId, 'tk_first001');
+  assert.equal(second.selectedTakeId, undefined);
+
+  // clearing selection is its own op; invalid take ids are rejected
+  const cleared = applyOps(project, [{ op: 'select_take', id: 'sh_sel00001', takeId: null }], OPTS).project;
+  assert.equal(cleared.shots['sh_sel00001'].selectedTakeId, undefined);
+  assert.throws(
+    () => applyOps(project, [{ op: 'select_take', id: 'sh_sel00001', takeId: 'bad id!' }], OPTS),
+    (err: unknown) => err instanceof OpError && err.message.includes('候选编号无效'),
+  );
+
+  // deleting the shot removes the selection with it (take files are never touched by ops)
+  const removed = applyOps(project, [{ op: 'remove_shot', id: 'sh_sel00001' }], OPTS).project;
+  assert.equal(removed.shots['sh_sel00001'], undefined);
+});

@@ -95,7 +95,7 @@ export function createSampleProject(): Project {
     refs: [dock.id],
   });
   addShot(s1, {
-    duration: 4,
+    duration: 5,
     size: '中景',
     angle: '平拍',
     movement: '跟拍',
@@ -123,7 +123,7 @@ export function createSampleProject(): Project {
     ],
   });
   addShot(s2, {
-    duration: 3.5,
+    duration: 5,
     size: '近景',
     angle: '平拍',
     movement: '固定',
@@ -133,7 +133,7 @@ export function createSampleProject(): Project {
     refs: [lao.id],
   });
   addShot(s2, {
-    duration: 3.5,
+    duration: 5,
     size: '特写',
     angle: '俯拍',
     movement: '缓慢推近',
@@ -161,7 +161,7 @@ export function createSampleProject(): Project {
     ],
   });
   addShot(s3, {
-    duration: 4,
+    duration: 5,
     size: '全景',
     angle: '仰拍',
     movement: '环绕',
@@ -172,7 +172,7 @@ export function createSampleProject(): Project {
     refs: [xiaoman.id, lao.id],
   });
   addShot(s3, {
-    duration: 4.5,
+    duration: 5,
     size: '大远景',
     angle: '俯拍',
     movement: '缓慢拉远',
@@ -191,19 +191,19 @@ export function createSampleProject(): Project {
   for (const shot of shots) project.shots[shot.id] = shot;
 
   // ---- canvas ---------------------------------------------------------------
-  // scenes in a row on top, one board card per scene below, then the bible row
-  // (boards are 780 wide so they cannot all sit under their own scene column)
+  // three same-width scene columns, each with its storyboard card directly underneath (400 px,
+  // same width as the scene card); the bible row sits below the boards
   episode.layout.nodes = {
     [sceneNode(s1.id)]: { x: 60, y: 40, w: 400 },
     [sceneNode(s2.id)]: { x: 540, y: 40, w: 400 },
     [sceneNode(s3.id)]: { x: 1020, y: 40, w: 400 },
-    [boardNode(s1.id)]: { x: 60, y: 570, w: 780 },
-    [boardNode(s2.id)]: { x: 900, y: 570, w: 780 },
-    [boardNode(s3.id)]: { x: 1740, y: 570, w: 780 },
-    [characterNode(xiaoman.id)]: { x: 60, y: 1000, w: 300 },
-    [characterNode(lao.id)]: { x: 440, y: 1000, w: 300 },
-    [locationNode(dock.id)]: { x: 800, y: 1000, w: 300 },
-    [consoleNode(1)]: { x: 1140, y: 1000, w: 420 },
+    [boardNode(s1.id)]: { x: 60, y: 680, w: 400 },
+    [boardNode(s2.id)]: { x: 540, y: 680, w: 400 },
+    [boardNode(s3.id)]: { x: 1020, y: 680, w: 400 },
+    [characterNode(xiaoman.id)]: { x: 60, y: 1100, w: 300 },
+    [characterNode(lao.id)]: { x: 440, y: 1100, w: 300 },
+    [locationNode(dock.id)]: { x: 800, y: 1100, w: 300 },
+    [consoleNode(1)]: { x: 1140, y: 1100, w: 640 },
   };
   return project;
 }

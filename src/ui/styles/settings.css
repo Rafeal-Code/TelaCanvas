@@ -424,7 +424,7 @@
 /* below 520px the 4–5-column rows cannot fit: stack each row into two columns instead of
    letting the grid silently push the trailing inputs out of the panel; the column header,
    squeezed the same way, would only mislead — the fields name themselves in placeholders */
-@media (max-width: 520px) {
+@media (max-width: 680px) {
   .edit-row {
     grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important;
     row-gap: 6px;
@@ -625,7 +625,7 @@
   }
 }
 
-@media (max-width: 520px) {
+@media (max-width: 680px) {
   /* label over control instead of squeezing both into 400px */
   .set-row {
     flex-wrap: wrap;

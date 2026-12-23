@@ -138,53 +138,90 @@ export function freeSpot(layout: Layout, x: number, y: number, w: number, h: num
   return { x: Math.round(x), y: Math.round(y) };
 }
 
+export interface TidySizes {
+  [nodeId: string]: { w?: number; h?: number };
+}
+
 /**
- * Grid auto-arrangement ("整理画布"): scenes in story order flow left→right, wrapping by the available width;
- * everything attached to a scene (board, characters, locations, assets) goes in a column under it.
- * Unattached cards go to the bottom.
+ * Grid auto-arrangement ("整理画布"): scenes in story order flow left→right in columns, wrapping
+ * after `columns` columns; everything attached to a scene (board, characters, locations, assets) is
+ * stacked under it inside the same column. A column is as wide as its widest card (a 780px board
+ * next to a 400px scene) and as tall as the sum of every card's expanded height, so cards never
+ * overlap at 100%. A card attached to several scenes (a character who appears in every scene) is
+ * placed once, under the first scene that uses it. Unattached cards go in rows below.
+ *
+ * `sizes` carries the measured expanded sizes from the canvas (the layout box's own w / h wins);
+ * the pure fallback keeps unit tests and early renders deterministic.
  */
-export function tidyLayout(layout: Layout, order: string[], related: Record<string, string[]>, columns = 3): void {
-  const placed = new Set<string>();
+export function tidyLayout(layout: Layout, order: string[], related: Record<string, string[]>, columns = 3, sizes: TidySizes = {}): void {
   const colGap = 80;
   const rowGap = 60;
+  const firstGap = 40;
+  const stackGap = 24;
+  const width = (id: string) => layout.nodes[id]?.w ?? sizes[id]?.w ?? NODE_W[nodeKind(id) ?? 'scene'] ?? 400;
+  const height = (id: string) => layout.nodes[id]?.h ?? sizes[id]?.h ?? NODE_H[nodeKind(id) ?? 'scene'] ?? 320;
+  const cols = Math.max(1, Math.floor(columns));
+  const seen = new Set<string>();
+  const groups: { ids: string[]; width: number; height: number }[] = [];
+  for (const sceneId of order) {
+    const id = `scene:${sceneId}`;
+    if (!layout.nodes[id] || seen.has(id)) continue;
+    seen.add(id);
+    const ids = [id];
+    for (const rel of related[sceneId] ?? []) {
+      if (rel === id || seen.has(rel) || !layout.nodes[rel]) continue;
+      seen.add(rel);
+      ids.push(rel);
+    }
+    let w = 0;
+    let h = 0;
+    ids.forEach((nid, i) => {
+      w = Math.max(w, width(nid));
+      h += (i === 0 ? 0 : i === 1 ? firstGap : stackGap) + height(nid);
+    });
+    groups.push({ ids, width: w, height: h });
+  }
   let x = 60;
   let y = 40;
   let column = 0;
   let rowHeight = 0;
-  const put = (id: string, px: number, py: number) => {
-    const box = layout.nodes[id];
-    layout.nodes[id] = { ...box, x: Math.round(px), y: Math.round(py) };
-    placed.add(id);
-    return heightOf(layout, id);
-  };
-  for (const sceneId of order) {
-    const id = `scene:${sceneId}`;
-    if (!layout.nodes[id]) continue;
-    const w = widthOf(layout, id);
-    const h = put(id, x, y);
-    let below = y + h + 40;
-    for (const rel of related[sceneId] ?? []) {
-      if (!layout.nodes[rel]) continue;
-      const rh = put(rel, x, below);
-      below += rh + 24;
-    }
-    rowHeight = Math.max(rowHeight, below - y);
-    x += w + colGap;
-    if (++column >= columns) {
+  for (const group of groups) {
+    let below = y;
+    group.ids.forEach((nid, i) => {
+      if (i > 0) below += i === 1 ? firstGap : stackGap;
+      layout.nodes[nid] = { ...layout.nodes[nid], x: Math.round(x), y: Math.round(below) };
+      below += height(nid);
+    });
+    rowHeight = Math.max(rowHeight, group.height);
+    x += group.width + colGap;
+    column++;
+    if (column >= cols) {
       column = 0;
       x = 60;
       y += rowHeight + rowGap;
       rowHeight = 0;
     }
   }
-  // leftovers (notes, console, unattached references)
-  if (column !== 0) y += rowHeight + rowGap;
+  // leftovers (notes, console, unattached references) start on a fresh row under the scene grid
+  if (groups.length && column !== 0) {
+    y += rowHeight + rowGap;
+  } else if (!groups.length) {
+    y = 40;
+  }
   x = 60;
+  column = 0;
+  rowHeight = 0;
   for (const id of Object.keys(layout.nodes)) {
-    if (placed.has(id)) continue;
-    const w = widthOf(layout, id);
-    const h = put(id, x, y);
-    x += w + colGap;
-    rowHeight = Math.max(rowHeight, h);
+    if (seen.has(id)) continue;
+    seen.add(id);
+    layout.nodes[id] = { ...layout.nodes[id], x: Math.round(x), y: Math.round(y) };
+    x += width(id) + colGap;
+    rowHeight = Math.max(rowHeight, height(id));
+    if (++column >= cols) {
+      column = 0;
+      x = 60;
+      y += rowHeight + rowGap;
+      rowHeight = 0;
+    }
   }
 }

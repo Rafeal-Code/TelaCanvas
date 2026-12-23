@@ -24,7 +24,7 @@ const KIND_OPTIONS: { value: BlockKind; label: string }[] = [
   { value: 'custom', label: '自定义' },
 ];
 
-const COLUMNS = '196px minmax(90px, 1fr) 120px minmax(120px, 1.6fr) 28px';
+const COLUMNS = '184px minmax(90px, 1fr) 120px minmax(120px, 1.6fr) 28px';
 
 /** 8 色圆角色板：前四色即四条颜色族默认，后四色为同饱和度的中性/暖褐辅助色（避开红蓝紫抢占语义色） */
 export const BLOCK_COLOR_SWATCHES: { hex: string; name: string }[] = [

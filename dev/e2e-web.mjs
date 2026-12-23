@@ -136,6 +136,8 @@ await page.goto(url, { waitUntil: 'load' });
 await page.waitForSelector('.topbar', { timeout: 15000 });
 await page.waitForSelector('.welcome', { timeout: 8000 });
 check('first run shows the welcome screen', true);
+const mockBanner = await page.locator('.mock-banner').count();
+check('http mode shows no mock-only banner', mockBanner === 0, { mockBanner });
 
 await page.click('button:has-text("新建 / 打开项目")');
 await page.click('button:has-text("载入示例")');

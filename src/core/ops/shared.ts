@@ -23,13 +23,16 @@ export type LocationInput = Partial<Omit<Location, 'id'>> & { id?: string };
 export type EpisodeInput = { id?: string; title?: string; synopsis?: string; hook?: string };
 
 /** Patch fields that only accept existing ids — anything else is kept out and reported. */
-export type WarnField = 'refs' | 'cast' | 'firstFrame' | 'lastFrame';
+export type WarnField = 'refs' | 'cast' | 'firstFrame' | 'lastFrame' | 'refItems' | 'renderMode' | 'audioMode';
 
 const WARN_HINT: Record<WarnField, string> = {
   refs: 'refs 只接受素材 / 人物 / 地点的 id',
   cast: 'cast 只接受人物的 id',
   firstFrame: 'firstFrame 只接受素材的 id',
   lastFrame: 'lastFrame 只接受素材的 id',
+  refItems: 'refItems 只接受素材库里的图片 id',
+  renderMode: 'renderMode 只能是 fl2va 或 multiref',
+  audioMode: 'audioMode 只能是 generate 或 none',
 };
 
 /** Human-readable lines for ignored values, grouped per field: 已忽略 2 个不存在的引用（…）：「a」、「b」 */

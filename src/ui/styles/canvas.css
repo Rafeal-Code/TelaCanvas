@@ -116,13 +116,13 @@
   flex: none;
 }
 
-/* narrow panels: the zoom pill sits stacked over the two-row dock (see chrome.css), so the tip
-   keeps to the left of it and wraps instead of running under it */
+/* narrow panels: the zoom pill sits stacked above the two-row dock on the left (see chrome.css),
+   so the tip keeps to its right and wraps instead of running under it */
 @media (max-width: 760px) {
   .canvas-hint {
-    left: var(--space-4);
+    left: calc(var(--space-4) + 150px);
     transform: none;
-    max-width: calc(100% - 176px);
+    max-width: calc(100% - var(--space-4) - 150px - var(--space-4));
     white-space: normal;
   }
 }
