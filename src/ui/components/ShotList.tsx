@@ -14,6 +14,9 @@ import { fmtSeconds } from '../lib/format';
 import { useThumb } from '../state/assets';
 import { STATUS_CUE } from './ShotTable';
 import { scrollRowIntoView } from './shotScroll';
+import { RENDER_STAGE_LABEL } from '../../core/render';
+import { batchActing, batchViews, pauseBatch, resumeBatch, retryFailedBatch } from '../state/batch';
+import { openBatchDialog } from './BatchDialog';
 
 const asStyle = (obj: Record<string, string>) => obj as unknown as JSX.CSSProperties;
 
@@ -33,6 +36,54 @@ function ShotThumb({ shot }: { shot: Shot }) {
         </span>
       )}
     </span>
+  );
+}
+
+function BatchStrip({ sceneId }: { sceneId: string }) {
+  const batch = batchViews.value[sceneId];
+  if (!batch) return null;
+  const acting = batchActing.value === sceneId;
+  const runningItem = batch.items.find((i) => i.status === 'running' || i.status === 'dispatching');
+  let text = '';
+  if (batch.status === 'running') {
+    text = runningItem
+      ? `${runningItem.displayNo} ${runningItem.status === 'dispatching' ? '正在提交' : runningItem.jobStage ? RENDER_STAGE_LABEL[runningItem.jobStage] : '生成中'}`
+      : `已完成 ${batch.counts.done}/${batch.items.length}`;
+  } else if (batch.status === 'paused') {
+    text = `已暂停 · 已完成 ${batch.counts.done}/${batch.items.length}${runningItem ? ' · 当前镜继续跑完' : ''}`;
+  } else if (batch.counts.failed > 0 || batch.counts.needsAttention > 0) {
+    text = `完成 · 失败 ${batch.counts.failed}${batch.counts.needsAttention > 0 ? ` · 需处理 ${batch.counts.needsAttention}` : ''}`;
+  } else {
+    text = `全部完成 · 候选待选用`;
+  }
+  return (
+    <div class={`batch-strip is-${batch.status}`} data-batch-strip={batch.id} data-batch-strip-status={batch.status}>
+      <span class="batch-strip-title">
+        批量 {batch.counts.done}/{batch.items.length}
+      </span>
+      <span class="small muted batch-strip-text" data-batch-strip-text>
+        {text}
+      </span>
+      <span class="spacer" />
+      {batch.status === 'running' && (
+        <Btn sm kind="ghost" icon="pause" data-batch-strip-pause disabled={acting} onClick={() => void pauseBatch(sceneId)}>
+          暂停
+        </Btn>
+      )}
+      {batch.status === 'paused' && (
+        <Btn sm kind="ghost" icon="play" data-batch-strip-resume disabled={acting} onClick={() => void resumeBatch(sceneId)}>
+          继续
+        </Btn>
+      )}
+      {batch.status !== 'running' && batch.retryableFailed > 0 && (
+        <Btn sm kind="ghost" icon="refresh" data-batch-strip-retry disabled={acting || batch.counts.running > 0} onClick={() => void retryFailedBatch(sceneId)}>
+          只补失败 {batch.retryableFailed}
+        </Btn>
+      )}
+      <Btn sm kind="ghost" data-batch-strip-open onClick={() => openBatchDialog(sceneId)}>
+        查看
+      </Btn>
+    </div>
   );
 }
 
@@ -75,6 +126,7 @@ export function ShotList({ scene }: { scene: Scene }) {
 
   return (
     <div ref={list} class="shot-list" onClick={(e) => e.stopPropagation()}>
+      <BatchStrip sceneId={scene.id} />
       {shots.map((shot, i) => {
         const selected = selectedId === shot.id;
         const over = isOverLimit(project, shot);

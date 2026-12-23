@@ -12,6 +12,7 @@ import { boardModes, setBoardMode } from '../state/boardPrefs';
 import { S, blockTypes, commit, episode, sceneNo } from '../state/store';
 import { fmtSeconds } from '../lib/format';
 import { openConsoleModal } from './ConsoleNode';
+import { openBatchDialog } from '../components/BatchDialog';
 
 export function BoardNode({ id, box }: { id: string; box: NodeBox }) {
   const key = nodeKey(id);
@@ -75,6 +76,11 @@ export function BoardNode({ id, box }: { id: string; box: NodeBox }) {
         {overShots.length > 0 && (
           <Btn sm kind="ghost" icon="scissors" title={`把每个超时镜头在 ${max} 秒处拆成两镜`} onClick={fixAll}>
             一键拆镜
+          </Btn>
+        )}
+        {scene && t.shots > 0 && (
+          <Btn sm kind="soft" icon="layers" data-batch-open={scene.id} title="整场批量：勾选镜头，依次出片" onClick={() => openBatchDialog(scene.id)}>
+            批量生成
           </Btn>
         )}
         <Btn sm kind="ai" icon="sparkle" onClick={() => openConsoleModal({ skill: 'breakdown', sceneId: sceneId ?? undefined })}>

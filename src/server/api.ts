@@ -13,7 +13,7 @@ import { toScriptMarkdown } from '../core/markdown';
 import { toStoryboardCsv } from '../core/csv';
 import { toStoryboardXlsx } from '../core/xlsx';
 import { SKILLS, skillById } from '../core/skills';
-import { castOf, estimateSceneSeconds, episodeTotals, locationName, sceneHeading, sceneNumber, shotsOf, totals } from '../core/selectors';
+import { castOf, estimateSceneSeconds, episodeTotals, locationName, sceneHeading, sceneNumber, shotSummary as shotSummaryOf, shotsOf, totals } from '../core/selectors';
 import { MAX_SHOT_SECONDS, MIN_SHOT_SECONDS, SHOT_STATUS_LABEL } from '../core/types';
 import type { Asset, Custom, Episode, Project, Scene, Shot, ShotStatus } from '../core/types';
 import {
@@ -58,8 +58,10 @@ import { composeShotPrompt } from '../core/prompts';
 import { buildShotPreflight as composeShotPreflight, describeEffectiveModel, mergeLocalPrefs, preflightPurposeFor, videoSizeFor, VIDEO_MP_TIERS } from '../core/shotPreflight';
 import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../core/shotPreflight';
 import { buildRefPlan, refItemsOf, renderModeOf } from '../core/refs';
-import { buildRenderStudioParams, diffRenderInputs, diffRenderInputsBetween, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
+import { buildRenderStudioParams, diffRenderInputs, diffRenderInputsBetween, RENDER_STAGE_LABEL, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
 import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderQueueView, RenderRefStored, RenderTakeView } from '../core/render';
+import type { BatchItemStored, BatchPlan, BatchPlanShot, BatchSkippedStored, BatchView, StoredBatch } from '../core/batch';
+import { batchView, loadStoredBatches, newBatchId, shotDuration, updateStoredBatches } from './batch';
 import { loadLocalPrefs, saveLocalPrefs } from './prefs';
 import { previewShotOnStudio, requestStudioPreviewParams } from './shotPreview';
 import {
@@ -383,6 +385,8 @@ export class StoryDeskApp {
   private readonly mediaGrants: MediaGrants;
   /** round 11: one-time prepared submissions (in memory; the job ledger itself is persisted per project) */
   private readonly renderPrepares = new Map<string, RenderPrepareRecord>();
+  /** round 20: serializes batch advancement so concurrent polls never double-dispatch a shot */
+  private batchQueue: Promise<void> = Promise.resolve();
 
   constructor(paths?: Paths, deps: StoryDeskDeps = {}) {
     this.paths = paths ?? resolvePaths();
@@ -1560,6 +1564,501 @@ export class StoryDeskApp {
     return this.annotateRenders(project, projectDir, res.jobs, res.takes);
   }
 
+  // -------------------------------------------------------------------------
+  // Round 20 整场批量: sequential batch orders over one scene's shots. Every item goes through
+  // the normal single-shot prepare/submit path; the batch ledger only records selection, progress
+  // and job links. A failure is isolated to that item; pause stops scheduling the next item but
+  // never cancels the in-flight Studio task or any other shot's job.
+  // -------------------------------------------------------------------------
+
+  private async withBatchQueue<T>(fn: () => Promise<T>): Promise<T> {
+    const prev = this.batchQueue;
+    let release!: () => void;
+    const gate = new Promise<void>((resolveGate) => {
+      release = resolveGate;
+    });
+    this.batchQueue = prev.then(() => gate);
+    await prev.catch(() => undefined);
+    try {
+      return await fn();
+    } finally {
+      release();
+    }
+  }
+
+  private batchViewFor(projectDir: string, sceneId: string): BatchView | null {
+    const project = this.store.activeProject;
+    const batch = loadStoredBatches(projectDir)[sceneId];
+    if (!project || !batch) return null;
+    const jobs = loadRenderJobs(projectDir).map((j) => ({ id: j.id, stage: j.stage }));
+    return batchView(batch, project, jobs);
+  }
+
+  private async planBatch(p: Record<string, unknown>): Promise<{ plan: BatchPlan; batch: BatchView | null }> {
+    this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const sceneId = str(p.sceneId).trim();
+    if (!sceneId) throw new ApiError('params', '缺少场景（sceneId）');
+    if (!this.requireActive().scenes[sceneId]) throw new ApiError('not_found', '找不到这一场');
+    const rendered = await this.renderJobs();
+    const project = this.requireActive();
+    const scene = project.scenes[sceneId];
+    if (!scene) throw new ApiError('not_found', '找不到这一场');
+    const ep = project.episodes.find((e) => e.scenes.includes(sceneId));
+    const sceneNo = ep ? ep.scenes.indexOf(sceneId) + 1 : 0;
+    const shots: BatchPlanShot[] = [];
+    for (let i = 0; i < scene.shots.length; i++) {
+      const shotId = scene.shots[i];
+      const shot = project.shots[shotId];
+      if (!shot) continue;
+      const displayNo = `${sceneNo || 1}-${i + 1}`;
+      const shotJobs = rendered.jobs.filter((j) => j.shotId === shotId);
+      const activeJob = shotJobs.find((j) => j.active) ?? null;
+      const latest = [...shotJobs].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0] ?? null;
+      const hasSelectedTake = !!shot.selectedTakeId;
+      let selectable = true;
+      let skipReason: BatchPlanShot['skipReason'] = null;
+      let skipLabel = '';
+      let activeStage: BatchPlanShot['activeStage'] = activeJob?.stage ?? null;
+      let preflightReady = false;
+      let headline = '';
+      let missing: BatchPlanShot['missing'] = [];
+      let warnings: string[] = [];
+      if (activeJob) {
+        selectable = false;
+        skipReason = 'running';
+        skipLabel = `这一镜正在出片（${RENDER_STAGE_LABEL[activeJob.stage]}），默认跳过`;
+        headline = skipLabel;
+      } else if (latest && (latest.stage === 'unknown' || latest.stage === 'archive_failed')) {
+        selectable = false;
+        skipReason = 'needs_review';
+        skipLabel =
+          latest.stage === 'unknown'
+            ? '这一镜有提交待核对的任务，先到这一镜处理'
+            : '这一镜有归档失败的任务，先到这一镜重新保存';
+        headline = skipLabel;
+      } else {
+        const pf = await this.computeShotPreflight({ shotId });
+        preflightReady = pf.ready;
+        headline = pf.headline;
+        missing = pf.checks.filter((c) => c.state === 'fix').map((c) => ({ id: c.id, label: c.label, message: c.message }));
+        warnings = pf.checks.filter((c) => c.state === 'warn').map((c) => `${c.label}：${c.message}`);
+        if (hasSelectedTake) {
+          skipReason = 'selected';
+          skipLabel = '已选版本，默认跳过（仍可勾选再生成一版）';
+        } else if (!pf.ready) {
+          skipReason = 'missing';
+          skipLabel = `还有 ${missing.length} 项缺项，默认未勾选`;
+        }
+      }
+      shots.push({
+        shotId,
+        displayNo,
+        summary: shotSummaryOf(shot),
+        duration: shotDuration(shot),
+        renderMode: renderModeOf(shot),
+        selectable,
+        defaultSelected: selectable && preflightReady && !hasSelectedTake,
+        skipReason,
+        skipLabel,
+        activeStage,
+        hasSelectedTake,
+        selectedTakeId: shot.selectedTakeId ?? null,
+        preflightReady,
+        headline,
+        missing,
+        warnings,
+      });
+      activeStage = activeStage ?? null;
+    }
+    const plan: BatchPlan = {
+      sceneId,
+      sceneTitle: scene.title || project.locations[scene.locationId ?? '']?.name || '',
+      shots,
+      defaultSelectedIds: shots.filter((s) => s.defaultSelected).map((s) => s.shotId),
+      counts: {
+        total: shots.length,
+        ready: shots.filter((s) => s.preflightReady).length,
+        missing: shots.filter((s) => s.selectable && !s.preflightReady).length,
+        skippedSelected: shots.filter((s) => s.hasSelectedTake).length,
+        skippedRunning: shots.filter((s) => s.skipReason === 'running').length,
+        skippedNeedsReview: shots.filter((s) => s.skipReason === 'needs_review').length,
+      },
+      totalDuration: Math.round(shots.reduce((n, s) => n + s.duration, 0) * 10) / 10,
+    };
+    const stored = loadStoredBatches(projectDir)[sceneId];
+    const batch = stored ? batchView(stored, project, rendered.jobs) : null;
+    return { plan, batch };
+  }
+
+  /** Update a stored batch item against the reconciled job ledger; returns true when anything changed. */
+  private applyJobsToBatch(batch: StoredBatch, jobs: RenderJobView[], nowIso: string): boolean {
+    let changed = false;
+    const byId = new Map(jobs.map((j) => [j.id, j]));
+    for (const item of batch.items) {
+      if (item.status === 'dispatching' && !item.jobId) {
+        const started = item.startedAt || '';
+        const candidate = jobs
+          .filter((j) => j.shotId === item.shotId && j.createdAt >= started && !batch.items.some((x) => x !== item && x.jobId === j.id))
+          .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))[0];
+        if (candidate) {
+          item.jobId = candidate.id;
+          item.status = 'running';
+          changed = true;
+        } else {
+          item.status = 'failed';
+          item.error = '上次提交中断，没有找到任务记录；可以只补这一镜';
+          item.finishedAt = nowIso;
+          changed = true;
+        }
+      }
+      if (!item.jobId || (item.status !== 'running' && item.status !== 'dispatching')) continue;
+      const job = byId.get(item.jobId);
+      if (!job) {
+        item.status = 'needs_attention';
+        item.reason = '找不到对应的生成任务记录；请到这一镜查看任务状态';
+        item.finishedAt = nowIso;
+        changed = true;
+        continue;
+      }
+      if (job.active) {
+        if (item.status !== 'running') {
+          item.status = 'running';
+          changed = true;
+        }
+        continue;
+      }
+      if (job.stage === 'ready') {
+        item.status = 'done';
+        item.takeId = job.takeId;
+        item.error = null;
+        item.finishedAt = job.finishedAt || nowIso;
+        changed = true;
+      } else if (job.stage === 'failed') {
+        item.status = 'failed';
+        item.error = job.error || '生成失败';
+        item.finishedAt = job.finishedAt || nowIso;
+        changed = true;
+      } else if (job.stage === 'unknown') {
+        item.status = 'needs_attention';
+        item.reason = '提交待核对：请到这一镜的任务卡核对 Studio 队列并人工关联，批量不会自动重发';
+        item.finishedAt = nowIso;
+        changed = true;
+      } else if (job.stage === 'archive_failed') {
+        item.status = 'needs_attention';
+        item.reason = '视频已生成但归档失败：请到这一镜的任务卡重新保存，批量不会重新渲染';
+        item.finishedAt = nowIso;
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  /** Dispatch one pending item through the exact single-shot prepare→submit pipeline. */
+  private async dispatchBatchItemLocked(
+    projectDir: string,
+    batch: StoredBatch,
+    item: BatchItemStored,
+    jobs: RenderJobView[],
+  ): Promise<RenderJobView | null> {
+    const activePath = this.store.activePath;
+    if (!activePath || resolve(dirname(activePath)) !== resolve(projectDir)) return null;
+    const project = this.requireActive();
+    const now = new Date().toISOString();
+    const persist = async (itemNow: BatchItemStored) => {
+      await updateStoredBatches(projectDir, (m) => {
+        const b = m[batch.sceneId];
+        if (!b) return m;
+        const it = b.items.find((x) => x.shotId === itemNow.shotId);
+        if (it) Object.assign(it, itemNow);
+        b.updatedAt = new Date().toISOString();
+        return m;
+      });
+    };
+    if (!project.shots[item.shotId]) {
+      item.status = 'skipped';
+      item.reason = '镜头已删除';
+      item.finishedAt = now;
+      await persist(item);
+      return null;
+    }
+    const shotJobs = jobs.filter((j) => j.shotId === item.shotId);
+    const activeOther = shotJobs.find((j) => j.active);
+    if (activeOther) {
+      item.status = 'skipped';
+      item.reason = `这一镜已有运行中的任务（${RENDER_STAGE_LABEL[activeOther.stage]}），已跳过`;
+      item.finishedAt = now;
+      await persist(item);
+      return null;
+    }
+    const latest = [...shotJobs].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
+    if (latest && latest.stage === 'unknown') {
+      item.status = 'skipped';
+      item.reason = '这一镜有提交待核对的任务，已跳过；请先到该镜处理';
+      item.finishedAt = now;
+      await persist(item);
+      return null;
+    }
+    if (latest && latest.stage === 'archive_failed') {
+      item.status = 'skipped';
+      item.reason = '这一镜有归档失败的任务，已跳过；请先到该镜重新保存';
+      item.finishedAt = now;
+      await persist(item);
+      return null;
+    }
+    item.status = 'dispatching';
+    item.startedAt = now;
+    item.error = null;
+    item.reason = null;
+    item.finishedAt = null;
+    await persist(item);
+    try {
+      const prepRes = await this.prepareRender({ shotId: item.shotId });
+      const prep = prepRes.prepare as RenderPrepareView;
+      const res = await this.submitRender({ prepareId: prep.prepareId });
+      const job = res.job as RenderJobView;
+      const at = new Date().toISOString();
+      item.jobId = job.id;
+      if (job.active) {
+        item.status = 'running';
+      } else if (job.stage === 'ready') {
+        item.status = 'done';
+        item.takeId = job.takeId;
+        item.finishedAt = job.finishedAt || at;
+      } else if (job.stage === 'failed') {
+        item.status = 'failed';
+        item.error = job.error || '生成失败';
+        item.finishedAt = job.finishedAt || at;
+      } else if (job.stage === 'unknown') {
+        item.status = 'needs_attention';
+        item.reason = '提交待核对：请到这一镜的任务卡核对 Studio 队列并人工关联，批量不会自动重发';
+        item.finishedAt = at;
+      } else if (job.stage === 'archive_failed') {
+        item.status = 'needs_attention';
+        item.reason = '视频已生成但归档失败：请到这一镜的任务卡重新保存，批量不会重新渲染';
+        item.finishedAt = at;
+      }
+      await persist(item);
+      return job;
+    } catch (e) {
+      item.status = 'failed';
+      item.error = errorMessage(e);
+      item.finishedAt = new Date().toISOString();
+      await persist(item);
+      return null;
+    }
+  }
+
+  /** Reconcile one scene's batch and dispatch at most one next pending shot. Must run inside withBatchQueue. */
+  private async advanceBatchLocked(projectDir: string, sceneId: string): Promise<void> {
+    if (!this.store.activePath || !this.store.activeProject) return;
+    if (resolve(dirname(this.store.activePath)) !== resolve(projectDir)) return;
+    const first = loadStoredBatches(projectDir)[sceneId];
+    if (!first || first.status === 'done') return;
+    const rendered = await this.renderJobs();
+    if (!this.store.activePath || !this.store.activeProject) return;
+    if (resolve(dirname(this.store.activePath)) !== resolve(projectDir)) return;
+    const map = loadStoredBatches(projectDir);
+    const live = map[sceneId];
+    if (!live) return;
+    const before = JSON.stringify(live);
+    const now = new Date().toISOString();
+    const jobs: RenderJobView[] = [...rendered.jobs];
+    this.applyJobsToBatch(live, jobs, now);
+    if (live.status === 'running') {
+      for (let guard = 0; guard < 500; guard++) {
+        if (live.items.some((i) => i.status === 'dispatching' || i.status === 'running')) break;
+        const next = live.items.find((i) => i.status === 'pending');
+        if (!next) break;
+        const job = await this.dispatchBatchItemLocked(projectDir, live, next, jobs);
+        if (job) jobs.push(job);
+        if (next.status === 'pending') break;
+        if (next.status === 'dispatching' || next.status === 'running') break;
+      }
+    }
+    if (live.status !== 'done' && !live.items.some((i) => i.status === 'pending' || i.status === 'dispatching' || i.status === 'running')) {
+      live.status = 'done';
+      live.finishedAt = now;
+    }
+    live.updatedAt = now;
+    if (JSON.stringify(live) !== before) {
+      await updateStoredBatches(projectDir, (m) => {
+        m[sceneId] = live;
+        return m;
+      });
+    }
+  }
+
+  private async listBatches(): Promise<{ batches: BatchView[] }> {
+    return this.withBatchQueue(async () => {
+      if (!this.store.activePath || !this.store.activeProject) return { batches: [] };
+      const projectDir = this.requireProjectDir();
+      const map = loadStoredBatches(projectDir);
+      const needs = Object.values(map)
+        .filter((b) => b.status === 'running' || b.items.some((i) => i.status === 'dispatching' || i.status === 'running'))
+        .map((b) => b.sceneId);
+      for (const sceneId of needs) await this.advanceBatchLocked(projectDir, sceneId);
+      const project = this.requireActive();
+      const fresh = loadStoredBatches(projectDir);
+      const jobs = loadRenderJobs(projectDir).map((j) => ({ id: j.id, stage: j.stage }));
+      return { batches: Object.values(fresh).map((b) => batchView(b, project, jobs)) };
+    });
+  }
+
+  private async startBatch(p: Record<string, unknown>): Promise<{ batch: BatchView }> {
+    return this.withBatchQueue(async () => {
+      const activePath = this.store.activePath;
+      if (!activePath) throw new ApiError('no-project', '请先打开一个项目');
+      const projectDir = this.requireProjectDir();
+      const project = this.requireActive();
+      const sceneId = str(p.sceneId).trim();
+      if (!sceneId) throw new ApiError('params', '缺少场景（sceneId）');
+      const scene = project.scenes[sceneId];
+      if (!scene) throw new ApiError('not_found', '找不到这一场');
+      const requested = Array.isArray(p.shotIds) ? p.shotIds.map((x) => str(x).trim()).filter(Boolean) : [];
+      const wanted = new Set(requested);
+      if (!wanted.size) throw new ApiError('params', '先勾选要生成的镜头');
+      const orderedIds = scene.shots.filter((id) => wanted.has(id));
+      if (!orderedIds.length) throw new ApiError('params', '勾选的镜头不在这一场里');
+      const existing = loadStoredBatches(projectDir)[sceneId];
+      if (existing && (existing.status === 'running' || existing.status === 'paused')) {
+        throw new ApiError('conflict', '这一场已有未完成的批量任务，请先继续或完成它');
+      }
+      const rendered = await this.renderJobs();
+      const jobViews = rendered.jobs;
+      const items: BatchItemStored[] = [];
+      const skipped: BatchSkippedStored[] = [];
+      for (const shotId of orderedIds) {
+        const shotJobs = jobViews.filter((j) => j.shotId === shotId);
+        const active = shotJobs.find((j) => j.active);
+        const latest = [...shotJobs].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
+        if (active) {
+          skipped.push({ shotId, reason: `这一镜正在出片（${RENDER_STAGE_LABEL[active.stage]}），已跳过` });
+          continue;
+        }
+        if (latest && latest.stage === 'unknown') {
+          skipped.push({ shotId, reason: '这一镜有提交待核对的任务，已跳过；请先到该镜处理' });
+          continue;
+        }
+        if (latest && latest.stage === 'archive_failed') {
+          skipped.push({ shotId, reason: '这一镜有归档失败的任务，已跳过；请先到该镜重新保存' });
+          continue;
+        }
+        items.push({ shotId, status: 'pending', jobId: null, takeId: null, error: null, reason: null, startedAt: null, finishedAt: null });
+      }
+      if (!items.length) throw new ApiError('not_ready', '勾选的镜头都在运行中或有待处理任务，没有可提交的镜头');
+      const ep = project.episodes.find((e) => e.scenes.includes(sceneId));
+      const now = new Date().toISOString();
+      const batch: StoredBatch = {
+        id: newBatchId(),
+        projectId: project.id,
+        episodeId: ep?.id ?? '',
+        sceneId,
+        sceneTitle: scene.title || project.locations[scene.locationId ?? '']?.name || '',
+        status: 'running',
+        items,
+        skipped,
+        createdAt: now,
+        updatedAt: now,
+        finishedAt: null,
+      };
+      await updateStoredBatches(projectDir, (m) => {
+        m[sceneId] = batch;
+        return m;
+      });
+      await this.advanceBatchLocked(projectDir, sceneId);
+      const view = this.batchViewFor(projectDir, sceneId);
+      if (!view) throw new ApiError('io', '批量任务已保存，但读取状态失败；请刷新后再看');
+      return { batch: view };
+    });
+  }
+
+  private async pauseBatch(p: Record<string, unknown>): Promise<{ batch: BatchView }> {
+    return this.withBatchQueue(async () => {
+      const projectDir = this.requireProjectDir();
+      const sceneId = str(p.sceneId).trim();
+      if (!sceneId) throw new ApiError('params', '缺少场景（sceneId）');
+      const current = loadStoredBatches(projectDir)[sceneId];
+      if (!current) throw new ApiError('not_found', '这一场没有批量任务');
+      if (current.status === 'running') {
+        await updateStoredBatches(projectDir, (m) => {
+          const b = m[sceneId];
+          if (b && b.status === 'running') {
+            b.status = 'paused';
+            b.updatedAt = new Date().toISOString();
+          }
+          return m;
+        });
+        await this.advanceBatchLocked(projectDir, sceneId);
+      }
+      const view = this.batchViewFor(projectDir, sceneId);
+      if (!view) throw new ApiError('not_found', '这一场没有批量任务');
+      return { batch: view };
+    });
+  }
+
+  private async resumeBatch(p: Record<string, unknown>): Promise<{ batch: BatchView }> {
+    return this.withBatchQueue(async () => {
+      const projectDir = this.requireProjectDir();
+      const sceneId = str(p.sceneId).trim();
+      if (!sceneId) throw new ApiError('params', '缺少场景（sceneId）');
+      const current = loadStoredBatches(projectDir)[sceneId];
+      if (!current) throw new ApiError('not_found', '这一场没有批量任务');
+      if (current.status === 'paused') {
+        await updateStoredBatches(projectDir, (m) => {
+          const b = m[sceneId];
+          if (b && b.status === 'paused') {
+            b.status = 'running';
+            b.finishedAt = null;
+            b.updatedAt = new Date().toISOString();
+          }
+          return m;
+        });
+        await this.advanceBatchLocked(projectDir, sceneId);
+      }
+      const view = this.batchViewFor(projectDir, sceneId);
+      if (!view) throw new ApiError('not_found', '这一场没有批量任务');
+      return { batch: view };
+    });
+  }
+
+  private async retryFailedBatch(p: Record<string, unknown>): Promise<{ batch: BatchView }> {
+    return this.withBatchQueue(async () => {
+      const projectDir = this.requireProjectDir();
+      const sceneId = str(p.sceneId).trim();
+      if (!sceneId) throw new ApiError('params', '缺少场景（sceneId）');
+      const current = loadStoredBatches(projectDir)[sceneId];
+      if (!current) throw new ApiError('not_found', '这一场没有批量任务');
+      if (current.status === 'running' || current.items.some((i) => i.status === 'dispatching' || i.status === 'running')) {
+        throw new ApiError('conflict', '批量还在运行，先等当前镜头结束或暂停后再补失败镜头');
+      }
+      const failed = current.items.filter((i) => i.status === 'failed');
+      if (!failed.length) throw new ApiError('params', '没有可重试的失败镜头（提交待核对/归档失败需先到该镜处理）');
+      await updateStoredBatches(projectDir, (m) => {
+        const b = m[sceneId];
+        if (!b) return m;
+        for (const item of b.items) {
+          if (item.status !== 'failed') continue;
+          item.status = 'pending';
+          item.jobId = null;
+          item.takeId = null;
+          item.error = null;
+          item.reason = null;
+          item.startedAt = null;
+          item.finishedAt = null;
+        }
+        b.status = 'running';
+        b.finishedAt = null;
+        b.updatedAt = new Date().toISOString();
+        return m;
+      });
+      await this.advanceBatchLocked(projectDir, sceneId);
+      const view = this.batchViewFor(projectDir, sceneId);
+      if (!view) throw new ApiError('not_found', '这一场没有批量任务');
+      return { batch: view };
+    });
+  }
+
   /** Resolve a media target: a project asset (assetId) or an archived candidate take (takeId). */
   private mediaTarget(project: Project, projectDir: string, p: Record<string, unknown>): { kind: MediaTargetKind; id: string; asset: Asset } {
     const takeId = str(p.takeId).trim();
@@ -1827,6 +2326,18 @@ export class StoryDeskApp {
         // round 12: retry ONLY saving the finished video to the project (never re-render)
         return ok(await this.retryArchive(p));
       }
+      case 'batch.list':
+        return ok(await this.listBatches());
+      case 'batch.plan':
+        return ok(await this.planBatch(p));
+      case 'batch.start':
+        return ok(await this.startBatch(p));
+      case 'batch.pause':
+        return ok(await this.pauseBatch(p));
+      case 'batch.resume':
+        return ok(await this.resumeBatch(p));
+      case 'batch.retryFailed':
+        return ok(await this.retryFailedBatch(p));
       case 'project.commit': {
         const ops = Array.isArray(p.ops) ? p.ops : null;
         if (!ops) throw new ApiError('params', '缺少操作列表（ops 必须是数组）');

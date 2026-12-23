@@ -18,6 +18,7 @@ import { refreshRenderJobs, renderJobs, renderPreview, renderPreviewLoading, ren
 import { applyPrefsToModelState } from './env';
 import { startSelectionSync } from './selectionSync';
 import { startFrameSync } from './frameGen';
+import { startBatchSync } from './batch';
 import { S, VIEWS, withDefaults } from './state';
 import type { ViewId } from './state';
 
@@ -74,6 +75,7 @@ export async function start(transport: Transport): Promise<void> {
   startMediaSync();
   startRenderSync();
   startFrameSync();
+  startBatchSync();
   await loadLocalPrefs();
   applyPrefsToModelState();
   const boot = await call<Bootstrap>('bootstrap');
