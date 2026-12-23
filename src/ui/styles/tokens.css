@@ -126,7 +126,7 @@
   --kind-neutral-ink: light-dark(#6c6c70, #8e8e93);
 
   /* a block rests on plain paper; the whole row washes this much when hovered or focused */
-  --hover-block: light-dark(rgba(0, 0, 0, 0.03), rgba(245, 245, 247, 0.05));
+  --hover-block: light-dark(rgba(0, 0, 0, 0.03), rgba(255, 255, 255, 0.04));
 
   /* 自定义中心: inset grouped lists — white groups on a soft grey page (iOS systemGroupedBackground),
      split by hairlines only (--success is the green of text; this one is the dot's) */

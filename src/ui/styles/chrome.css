@@ -45,8 +45,9 @@
   border-radius: 9px;
   display: grid;
   place-items: center;
-  background: var(--action);
-  color: var(--action-text);
+  /* 蓝色只留给主按钮/选中/focus：品牌方块与进度条改中性色 */
+  background: var(--ink);
+  color: var(--sheet);
   flex: none;
 }
 
@@ -631,17 +632,18 @@ button.chip:hover {
 /* the type capsule of a block: the colour at 12 %, its ink (computed in ink.ts) as text.
    --cue-ink falls back to the colour for callers that only set a --cue */
 .tag {
-  --cue: var(--faint);
+  /* 不在 .tag 上覆盖 --cue：继承父级 .block（或内联 cueStyle）给的类型色 */
   display: inline-flex;
   align-items: center;
   height: 22px;
   padding: 0 7px;
-  border-radius: var(--radius-sm);
-  font-size: var(--text-label);
+  border: 0;
+  border-radius: 6px;
+  font-size: 11px;
   font-weight: 500;
   line-height: var(--lh-label);
-  color: var(--cue-ink, var(--cue));
-  background: color-mix(in srgb, var(--cue) 12%, transparent);
+  color: var(--cue-ink, var(--cue, var(--faint)));
+  background: color-mix(in srgb, var(--cue, var(--faint)) 12%, transparent);
   white-space: nowrap;
   flex: none;
   cursor: pointer;
@@ -649,7 +651,7 @@ button.chip:hover {
 }
 
 .tag:hover {
-  background: color-mix(in srgb, var(--cue) 19%, transparent);
+  background: color-mix(in srgb, var(--cue, var(--faint)) 19%, transparent);
 }
 
 .badge {
@@ -730,7 +732,7 @@ button.chip:hover {
   position: absolute;
   inset: 0 auto 0 0;
   width: var(--w, 0%);
-  background: var(--key);
+  background: var(--kind-neutral);
   border-radius: inherit;
   transition: width var(--duration-normal) var(--ease-standard);
 }
