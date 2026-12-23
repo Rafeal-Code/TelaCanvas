@@ -5,6 +5,8 @@
 // (archive_failed), plus input diffs and orphan/review markers.
 import { AUDIO_MODE_LABELS } from './shotPreflight';
 import type { AudioMode } from './shotPreflight';
+import { REF_SLOT_LABELS, RENDER_MODE_LABELS } from './refs';
+import type { RefSlot, RenderMode } from './types';
 
 export type RenderStage =
   | 'checking'
@@ -51,6 +53,21 @@ export interface RenderFirstFrameView {
   height?: number;
 }
 
+/** Round 19: one ordinary reference image sent in multiref order (never an exact frame). */
+export interface RenderRefView {
+  assetId: string;
+  name: string;
+  slot: RefSlot;
+  bytes: number;
+  width?: number;
+  height?: number;
+}
+
+export interface RenderRefStored extends RenderRefView {
+  file: string;
+  sha256: string;
+}
+
 export interface RenderModelView {
   checkpoint: string;
   lora: string;
@@ -80,13 +97,18 @@ export interface RenderInputView {
   firstFrame: RenderFirstFrameView | null;
   /** Round 18: optional tail frame sent as Studio last_frame (old snapshots omit it) */
   lastFrame?: RenderFirstFrameView | null;
+  /** Round 19: fl2va (exact first frame) or multiref (ordered ordinary references); old snapshots omit it */
+  renderMode?: RenderMode;
+  /** Round 19: ordered ordinary reference images sent (multiref only; at most 9) */
+  refs?: RenderRefView[];
   versionCount: number;
 }
 
 /** Server/side ledger copy: same as the view plus the project-relative file and content hash. */
-export interface RenderInputStored extends Omit<RenderInputView, 'firstFrame' | 'lastFrame'> {
+export interface RenderInputStored extends Omit<RenderInputView, 'firstFrame' | 'lastFrame' | 'refs'> {
   firstFrame: (RenderFirstFrameView & { file: string; sha256: string }) | null;
   lastFrame?: (RenderFirstFrameView & { file: string; sha256: string }) | null;
+  refs?: RenderRefStored[];
 }
 
 /**
@@ -95,7 +117,7 @@ export interface RenderInputStored extends Omit<RenderInputView, 'firstFrame' | 
  * so Studio resolves exactly the same plan for both calls (no silent divergence).
  */
 export interface RenderStudioParams {
-  video_submode: 'fl2va';
+  video_submode: 'fl2va' | 'multiref';
   checkpoint: string;
   lora: string;
   prompt: string;
@@ -107,13 +129,21 @@ export interface RenderStudioParams {
   audio_mode: AudioMode;
   first_frame: string;
   last_frame: string;
+  /** Round 19: ordered reference uploads for multiref (at most 9); absent for fl2va */
+  ref_items?: string[];
   batch_count: 1;
   seed: -1;
 }
 
-export function buildRenderStudioParams(input: RenderInputView | RenderInputStored, firstFrame: string, lastFrame = ''): RenderStudioParams {
+export function buildRenderStudioParams(
+  input: RenderInputView | RenderInputStored,
+  firstFrame: string,
+  lastFrame = '',
+  refItems: string[] = [],
+): RenderStudioParams {
+  const multiref = input.renderMode === 'multiref';
   return {
-    video_submode: 'fl2va',
+    video_submode: multiref ? 'multiref' : 'fl2va',
     checkpoint: input.model?.checkpoint || 'auto',
     lora: input.model?.lora || 'auto',
     prompt: input.prompt,
@@ -123,8 +153,9 @@ export function buildRenderStudioParams(input: RenderInputView | RenderInputStor
     mp: input.mp,
     size: input.size ?? '',
     audio_mode: input.audioMode,
-    first_frame: firstFrame,
-    last_frame: lastFrame,
+    first_frame: multiref ? '' : firstFrame,
+    last_frame: multiref ? '' : lastFrame,
+    ...(multiref ? { ref_items: [...refItems] } : {}),
     batch_count: 1,
     seed: -1,
   };
@@ -140,9 +171,21 @@ function frameView(ff: RenderFirstFrameView): RenderFirstFrameView {
   };
 }
 
+function refView(ref: RenderRefView): RenderRefView {
+  return {
+    assetId: ref.assetId,
+    name: ref.name,
+    slot: ref.slot,
+    bytes: ref.bytes,
+    ...(ref.width != null ? { width: ref.width } : {}),
+    ...(ref.height != null ? { height: ref.height } : {}),
+  };
+}
+
 export function renderInputView(input: RenderInputView | RenderInputStored): RenderInputView {
   const ff = input.firstFrame;
   const lf = input.lastFrame ?? null;
+  const refs = input.refs ?? [];
   return {
     shotId: input.shotId,
     sceneId: input.sceneId,
@@ -161,6 +204,8 @@ export function renderInputView(input: RenderInputView | RenderInputStored): Ren
     model: input.model ? { ...input.model } : null,
     firstFrame: ff ? frameView(ff) : null,
     ...(lf ? { lastFrame: frameView(lf) } : {}),
+    ...(input.renderMode ? { renderMode: input.renderMode } : {}),
+    ...(refs.length ? { refs: refs.map(refView) } : {}),
     versionCount: input.versionCount,
   };
 }
@@ -180,13 +225,47 @@ export interface RenderDiffCurrent {
   model: { checkpoint: string; lora: string; label: string } | null;
   firstFrame: { assetId: string; name: string; sha256?: string } | null;
   lastFrame?: { assetId: string; name: string; sha256?: string } | null;
+  renderMode?: RenderMode;
+  refs?: { assetId: string; name: string; slot: RefSlot; sha256?: string }[];
 }
 
 export interface RenderInputDiff {
-  field: 'prompt' | 'promptNeg' | 'firstFrame' | 'lastFrame' | 'duration' | 'aspect' | 'audioMode' | 'mp' | 'size' | 'model';
+  field:
+    | 'prompt'
+    | 'promptNeg'
+    | 'firstFrame'
+    | 'lastFrame'
+    | 'renderMode'
+    | 'refs'
+    | 'duration'
+    | 'aspect'
+    | 'audioMode'
+    | 'mp'
+    | 'size'
+    | 'model';
   label: string;
   before: string;
   after: string;
+}
+
+type DiffRefLike = { assetId: string; name: string; slot: RefSlot; sha256?: string };
+
+function refOrderLabel(refs: DiffRefLike[]): string {
+  if (!refs.length) return '（无）';
+  return refs.map((r, i) => `${i + 1}. ${REF_SLOT_LABELS[r.slot]}·${r.name}`).join(' → ');
+}
+
+function refsDiffer(a: DiffRefLike[], b: DiffRefLike[]): boolean {
+  if (a.length !== b.length) return true;
+  for (let i = 0; i < a.length; i++) {
+    const x = a[i];
+    const y = b[i];
+    if (x.assetId !== y.assetId || x.slot !== y.slot) return true;
+    const sx = x.sha256 ?? '';
+    const sy = y.sha256 ?? '';
+    if (sx && sy && sx !== sy) return true;
+  }
+  return false;
 }
 
 /** Compare the frozen snapshot with the shot as it is now; empty means identical. */
@@ -228,6 +307,20 @@ export function diffRenderInputs(
   compareFrame('firstFrame', '首帧', snapshot.firstFrame, current.firstFrame);
   compareFrame('lastFrame', '尾帧', snapshot.lastFrame ?? null, current.lastFrame ?? null);
 
+  const modeBefore: RenderMode = (snapshot.renderMode ?? 'fl2va') === 'multiref' ? 'multiref' : 'fl2va';
+  const modeAfter: RenderMode = current.renderMode === 'multiref' ? 'multiref' : 'fl2va';
+  add('renderMode', '出片方式', RENDER_MODE_LABELS[modeBefore], RENDER_MODE_LABELS[modeAfter]);
+  const refsBefore: DiffRefLike[] = snapshot.refs ?? [];
+  const refsAfter: DiffRefLike[] = current.refs ?? [];
+  if (refsDiffer(refsBefore, refsAfter)) {
+    out.push({
+      field: 'refs',
+      label: '参考图',
+      before: refOrderLabel(refsBefore),
+      after: refOrderLabel(refsAfter),
+    });
+  }
+
   add('duration', '时长', `${snapshot.duration} 秒`, `${current.duration} 秒`);
   add('aspect', '画幅', snapshot.aspect, current.aspect);
   add('audioMode', '声音', AUDIO_MODE_LABELS[snapshot.audioMode] ?? snapshot.audioMode, AUDIO_MODE_LABELS[current.audioMode] ?? current.audioMode);
@@ -248,6 +341,12 @@ export function renderInputAsDiffCurrent(input: RenderInputView | RenderInputSto
   const ff = input.firstFrame;
   const lf = input.lastFrame ?? null;
   const lfSha = lf ? (lf as { sha256?: unknown }).sha256 : undefined;
+  const refs = (input.refs ?? []).map((r) => ({
+    assetId: r.assetId,
+    name: r.name,
+    slot: r.slot,
+    ...('sha256' in r && typeof r.sha256 === 'string' && r.sha256 ? { sha256: r.sha256 } : {}),
+  }));
   return {
     prompt: input.prompt,
     promptNeg: input.promptNeg,
@@ -257,6 +356,8 @@ export function renderInputAsDiffCurrent(input: RenderInputView | RenderInputSto
     mp: input.mp,
     size: input.size,
     model: input.model ? { checkpoint: input.model.checkpoint, lora: input.model.lora, label: input.model.label } : null,
+    ...(input.renderMode ? { renderMode: input.renderMode } : {}),
+    ...(refs.length ? { refs } : {}),
     firstFrame: ff
       ? { assetId: ff.assetId, name: ff.name, ...('sha256' in ff && ff.sha256 ? { sha256: ff.sha256 } : {}) }
       : null,

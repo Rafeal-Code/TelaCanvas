@@ -8,6 +8,7 @@ import { createProject, defaultSettings } from '../core/defaults';
 import { SCHEMA_VERSION, MAX_SHOT_SECONDS, MIN_SHOT_SECONDS } from '../core/types';
 import { toScriptMarkdown } from '../core/markdown';
 import { newId } from '../core/ids';
+import { isRenderMode, normalizeRefItems } from '../core/refs';
 import type { Asset, Custom, Episode, Project, Scene } from '../core/types';
 import type { Paths } from './env';
 import { ApiError, asciiSlug, displayPath, ensureDir, readJson, stamp, writeJsonAtomic } from './env';
@@ -155,6 +156,12 @@ export function normalizeProject(value: unknown): Project {
       prompt: str(shot.prompt),
       negative: str(shot.negative),
       refs: strList(shot.refs),
+      // Round 19: ordered ordinary reference images (only existing image assets survive reload)
+      ...(() => {
+        const items = normalizeRefItems(shot.refItems).filter((it) => project.assets[it.assetId]?.kind === 'image');
+        return items.length ? { refItems: items } : {};
+      })(),
+      ...(isRenderMode(shot.renderMode) ? { renderMode: shot.renderMode } : {}),
       firstFrame: optStr(shot.firstFrame),
       lastFrame: optStr(shot.lastFrame),
       // Round 14: optional; old projects without it still open. Validity is checked against the

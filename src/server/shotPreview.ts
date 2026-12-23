@@ -12,6 +12,7 @@ import type {
   StudioShotPreview,
   VideoMpTier,
 } from '../core/shotPreflight';
+import type { RenderMode } from '../core/types';
 
 export const PREVIEW_TIMEOUT_MS = 8000;
 
@@ -29,6 +30,10 @@ export interface StudioPreviewInput {
   audioMode: AudioMode;
   /** first-frame path returned by /api/upload; defaults to the placeholder used by read-only preflight */
   firstFrame?: string;
+  /** Round 19: fl2va (default) or multiref (ordered ordinary reference images) */
+  renderMode?: RenderMode;
+  /** Round 19: how many reference images are planned for preview (capped at Studio's 9) */
+  refCount?: number;
 }
 
 export type StudioPreviewResult = { ok: true; preview: StudioShotPreview } | { ok: false; error: string };
@@ -154,8 +159,26 @@ export async function requestStudioPreviewParams(
   }
 }
 
-/** One read-only call to Studio's preview-cmd for the FL2VA first-frame plan. */
+/** One read-only call to Studio's preview-cmd for the FL2VA first-frame or Ref2VA multiref plan. */
 export async function requestStudioShotPreview(baseUrl: string, input: StudioPreviewInput, opts: StudioPreviewOptions = {}): Promise<StudioPreviewResult> {
+  if (input.renderMode === 'multiref') {
+    const count = Math.max(1, Math.min(9, Math.round(input.refCount ?? 1)));
+    return requestStudioPreviewParams(
+      baseUrl,
+      {
+        video_submode: 'multiref',
+        ref_items: Array.from({ length: count }, (_, i) => `<reference_${i + 1}.png>`),
+        prompt: input.prompt,
+        prompt_neg: input.promptNeg,
+        seconds: input.seconds,
+        aspect: input.aspect,
+        mp: input.mp,
+        audio_mode: input.audioMode,
+        batch_count: 1,
+      },
+      opts,
+    );
+  }
   return requestStudioPreviewParams(
     baseUrl,
     {

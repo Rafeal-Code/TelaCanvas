@@ -274,6 +274,15 @@ export function PreflightCard({ shotId }: { shotId: string }) {
         }
         break;
       }
+      case 'open-refs': {
+        const section = document.querySelector<HTMLElement>('.shot-panel [data-shot-refs-section]');
+        const scroller = document.querySelector<HTMLElement>('.shot-panel-body');
+        if (section && scroller) {
+          const top = section.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - 12;
+          scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+        } else section?.scrollIntoView({ block: 'center' });
+        break;
+      }
       case 'open-env':
       case 'open-model-plan':
         openEnvView({ fromShotNo: pf?.displayNo ?? selectedShot.value?.no });
@@ -435,6 +444,61 @@ export function PreflightCard({ shotId }: { shotId: string }) {
               );
             })}
           </ul>
+          {(pf.renderMode === 'multiref' || pf.refs.length > 0) && (
+            <div
+              class={`preflight-refs${pf.refsDropped.length ? ' has-over' : ''}`}
+              data-preflight-refs
+              data-preflight-refs-mode={pf.renderMode}
+              data-preflight-refs-total={pf.refs.length}
+              data-preflight-refs-dropped={pf.refsDropped.length}
+            >
+              <div class="preflight-refs-head">
+                <span class="preflight-refs-title">
+                  {pf.renderMode === 'multiref' ? '普通参考 · 送出顺序' : '普通参考 · 当前不送出'}
+                </span>
+                <span class="small muted">
+                  {pf.renderMode === 'multiref'
+                    ? pf.refsDropped.length
+                      ? `共 ${pf.refs.length} 张 · 前 9 张送出 · ${pf.refsDropped.length} 张不会送出`
+                      : `共 ${pf.refs.length} 张 · 全部送出`
+                    : `共 ${pf.refs.length} 张 · 当前按首帧开始，不送出`}
+                </span>
+              </div>
+              {pf.refs.length > 0 ? (
+                <ol class="preflight-ref-list">
+                  {pf.refs.map((r) => (
+                    <li
+                      key={r.assetId}
+                      class={`preflight-ref-row${r.dropped ? ' is-dropped' : ''}${r.problem ? ' is-bad' : ''}`}
+                      data-preflight-ref-row
+                      data-ref-asset={r.assetId}
+                      data-ref-order={r.order}
+                      data-ref-slot={r.slot}
+                      data-ref-sent={r.sent ? '1' : '0'}
+                      data-ref-dropped={r.dropped ? '1' : undefined}
+                    >
+                      <span class="preflight-ref-order num">{r.order}</span>
+                      <span class="preflight-ref-slot">{r.slotLabel}</span>
+                      <span class="preflight-ref-name ellipsis" title={r.name}>
+                        {r.label}
+                      </span>
+                      {r.dropped && (
+                        <span class="badge bad preflight-ref-badge" data-ref-unused>
+                          超出上限 · 不会送出
+                        </span>
+                      )}
+                      {r.problem && <span class="badge warn preflight-ref-badge">文件不可用</span>}
+                    </li>
+                  ))}
+                </ol>
+              ) : (
+                <div class="small muted" data-preflight-refs-empty>
+                  还没有普通参考图
+                </div>
+              )}
+              <div class="small muted preflight-refs-note">首帧/尾帧是精确起始帧，单独控制，不算进参考图的 9 张上限。</div>
+            </div>
+          )}
           <div class="preflight-prefs" data-preflight-prefs>
             <div class="preflight-prefs-row">
               <div class="preflight-prefs-text">

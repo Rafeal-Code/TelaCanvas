@@ -7,10 +7,12 @@
 // live in this machine's StoryDesk data dir, never in project.json: the project keeps the
 // portable creative choices (prompt, duration, aspect, first frame, references, characters).
 import { MODEL_PURPOSES, precisionLabel } from './modelPlan';
-import type { ModelGpuDevice, ModelPlan, ModelPrecision, ModelPrecisionChoice } from './modelPlan';
+import type { ModelGpuDevice, ModelPlan, ModelPrecision, ModelPrecisionChoice, ModelPurposeId } from './modelPlan';
+import { buildRefPlan, formatRefOrder, formatRefPositions, renderModeOf } from './refs';
+import type { RefPlanItem } from './refs';
 import { castOf } from './selectors';
 import type { StudioEnvReport } from './studioEnv';
-import type { Project, Scene, Shot } from './types';
+import type { Project, RenderMode, Scene, Shot } from './types';
 
 // ---------------------------------------------------------------------------
 // Video size grid (read-only copy of Tela Studio 0.5.x VIDEO_SIZE_MAP / H3 frame snapping)
@@ -218,9 +220,18 @@ export interface StudioShotPreview {
   simulated?: boolean;
 }
 
-export type PreflightCheckId = 'files' | 'characters' | 'duration' | 'aspect' | 'model' | 'vram';
+export type PreflightCheckId = 'files' | 'refs' | 'characters' | 'duration' | 'aspect' | 'model' | 'vram';
 export type PreflightCheckState = 'ok' | 'warn' | 'fix';
-export type PreflightActionKind = 'select-frame' | 'open-env' | 'open-model-plan' | 'open-resolution' | 'fix-duration' | 'open-bible' | 'open-settings' | 'retry-preflight';
+export type PreflightActionKind =
+  | 'select-frame'
+  | 'open-refs'
+  | 'open-env'
+  | 'open-model-plan'
+  | 'open-resolution'
+  | 'fix-duration'
+  | 'open-bible'
+  | 'open-settings'
+  | 'retry-preflight';
 
 export interface PreflightAction {
   kind: PreflightActionKind;
@@ -254,6 +265,8 @@ export interface PreflightParams {
   actualSize: string | null;
   actualCheckpoint: string | null;
   actualLora: string | null;
+  /** Round 19: which generation mode these params belong to */
+  renderMode?: RenderMode;
 }
 
 export interface ShotPreflight {
@@ -269,6 +282,11 @@ export interface ShotPreflight {
   modelMissing: number;
   modelMissingIds: string[];
   vramTight: boolean;
+  /** Round 19: generation mode and the ordered ordinary-reference plan (exact frames are separate) */
+  renderMode: RenderMode;
+  refs: RefPlanItem[];
+  refsSent: number;
+  refsDropped: RefPlanItem[];
   simulated?: boolean;
 }
 
@@ -301,8 +319,13 @@ export function describeEffectiveModel(effective: ShotPreviewEffective | null | 
   if (!effective) return null;
   const ck = `${effective.checkpoint} ${effective.lora}`.toLowerCase();
   const prec = ck.includes('nvfp4') ? 'NVFP4' : ck.includes('int8') ? 'INT8' : ck.includes('int4') ? 'INT4' : '';
-  const role = ck.includes('fl2va') ? 'FL2VA 首帧视频' : ck.includes('ref2va') ? 'Ref2VA 参考图' : '';
-  const accel = ck.includes('lightx2v') || ck.includes('8step') ? 'LightX2V 8 步加速' : '';
+  const role = ck.includes('fl2va') ? 'FL2VA 首帧视频' : ck.includes('ref2va') || ck.includes('singularity') ? 'Ref2VA 多参考' : '';
+  const accel =
+    ck.includes('lightx2v') || ck.includes('8step')
+      ? 'LightX2V 8 步加速'
+      : ck.includes('pika') || ck.includes('ref2va') && ck.includes('6step')
+        ? 'Pika 6 步加速'
+        : '';
   const parts = [ [role, prec].filter(Boolean).join(' '), accel ].filter(Boolean);
   return parts.length ? parts.join(' + ') : effective.checkpoint || null;
 }
@@ -325,6 +348,18 @@ function checkFiles(input: ShotPreflightInput): CheckDraft {
   const { project, shot } = input;
   const exists = input.assetFileExists ?? null;
   const base = { id: 'files' as const, label: '文件' };
+  if (renderModeOf(shot) === 'multiref') {
+    const kept: string[] = [];
+    if (shot.firstFrame) kept.push('首帧');
+    if (shot.lastFrame) kept.push('尾帧');
+    return {
+      ...base,
+      short: '多参考',
+      state: 'ok',
+      message: kept.length ? `多参考生成：不发送${kept.join('/')}（精确起始帧保留在工程里）` : '多参考生成：不要求首帧（精确起始帧只在按首帧开始时使用）',
+      detail: '普通参考图的文件和顺序在「参考」一栏核对；首帧/尾帧不会混进参考图。',
+    };
+  }
   const frameId = (shot.firstFrame ?? '').trim();
   if (!frameId) {
     return {
@@ -360,25 +395,84 @@ function checkFiles(input: ShotPreflightInput): CheckDraft {
       return { ...base, short: '尾帧文件缺失', state: 'fix', message: '尾帧图片文件找不到了（可能被移动或删除），请重新选择', action: { kind: 'select-frame', label: '重新选择尾帧' } };
     }
   }
-  const refIds = uniqueStrings(shot.refs);
-  const missingRefs = refIds.filter((id) => project.assets[id] && exists && exists[id] === false);
-  const refCount = shot.refs.filter((id) => project.assets[id]).length;
-  if (missingRefs.length > 0) {
-    const names = missingRefs.map((id) => project.assets[id]?.label || project.assets[id]?.name || id);
-    return {
-      ...base,
-      short: '参考文件缺失',
-      state: 'warn',
-      message: `首帧已选，但有 ${missingRefs.length} 个参考素材文件找不到`,
-      detail: `找不到：${clipList(names)}。按首帧生成仍可使用首帧，但参考素材不会生效。`,
-    };
-  }
   const lastAsset = lastId ? project.assets[lastId] : undefined;
   return {
     ...base,
     short: '文件齐全',
     state: 'ok',
-    message: `首帧：${asset.label || asset.name}${lastAsset ? ` · 尾帧：${lastAsset.label || lastAsset.name}` : ''}${refCount ? ` · 参考素材 ${refCount} 个` : ''}`,
+    message: `首帧：${asset.label || asset.name}${lastAsset ? ` · 尾帧：${lastAsset.label || lastAsset.name}` : ''}`,
+  };
+}
+
+function refProblemText(problem: RefPlanItem['problem']): string {
+  if (problem === 'missing') return '素材已不在工程里';
+  if (problem === 'not-image') return '不是图片素材';
+  if (problem === 'file-missing') return '图片文件缺失';
+  return '不可用';
+}
+
+/** Round 19: ordinary reference images — order, mode separation and the 9-image Studio cap. */
+function checkRefs(input: ShotPreflightInput): CheckDraft {
+  const { project, shot } = input;
+  const base = { id: 'refs' as const, label: '参考' };
+  const plan = buildRefPlan(project, shot, input.assetFileExists ?? null);
+  if (plan.mode === 'fl2va') {
+    if (plan.total === 0) {
+      return {
+        ...base,
+        short: '按首帧',
+        state: 'ok',
+        message: '按首帧开始：使用精确起始帧，不使用普通参考图',
+        detail: '首帧（和可选尾帧）单独控制，不算进参考图的 9 张上限。',
+      };
+    }
+    return {
+      ...base,
+      short: '参考未启用',
+      state: 'warn',
+      message: `当前按首帧开始：${plan.total} 张普通参考图不会送出`,
+      detail: '首帧才是精确起始帧。要按普通参考图生成，在「参考」区切到「多参考生成」。',
+      action: { kind: 'open-refs', label: '去参考图' },
+    };
+  }
+  if (plan.total === 0) {
+    return {
+      ...base,
+      short: '缺参考图',
+      state: 'fix',
+      message: '多参考生成还没有参考图',
+      detail: '在「参考」区给人物 / 服饰 / 场景至少添加 1 张图；也可以切回「按首帧开始」。',
+      action: { kind: 'open-refs', label: '去加参考图' },
+    };
+  }
+  const badSent = plan.sent.filter((x) => x.problem);
+  if (badSent.length > 0) {
+    const names = badSent.map((x) => `第 ${x.order} 张「${x.label}」（${x.slotLabel}，${refProblemText(x.problem)}）`);
+    return {
+      ...base,
+      short: '参考图有问题',
+      state: 'fix',
+      message: `多参考里有 ${badSent.length} 张参考图不可用`,
+      detail: `${names.join('、')}。请移除或更换后重新预检；不会自动删除。`,
+      action: { kind: 'open-refs', label: '去参考图' },
+    };
+  }
+  if (plan.dropped.length > 0) {
+    return {
+      ...base,
+      short: '参考超限',
+      state: 'warn',
+      message: `普通参考共 ${plan.total} 张，超出 9 张上限；${plan.dropped.length} 张不会送出`,
+      detail: `不会送出：${formatRefPositions(plan.dropped)}。前 9 张按顺序送出（${formatRefOrder(plan.sent)}）。`,
+      action: { kind: 'open-refs', label: '调整参考' },
+    };
+  }
+  return {
+    ...base,
+    short: '多参考',
+    state: 'ok',
+    message: `多参考：共 ${plan.total} 张，按顺序全部送出`,
+    detail: `送出顺序：${formatRefOrder(plan.sent)}`,
   };
 }
 
@@ -528,6 +622,7 @@ function checkAspect(input: ShotPreflightInput, size: string | null): CheckDraft
 function checkModel(input: ShotPreflightInput): CheckDraft {
   const { env, envError, modelPlan, preview } = input;
   const base = { id: 'model' as const, label: '模型' };
+  const subject = renderModeOf(input.shot) === 'multiref' ? '多参考模型' : '首帧视频模型';
   if (envError) {
     return {
       ...base,
@@ -570,7 +665,7 @@ function checkModel(input: ShotPreflightInput): CheckDraft {
         ...base,
         short: '模型已就绪',
         state: 'ok',
-        message: `首帧视频模型已就绪（实际解析：${label}）`,
+        message: `${subject}已就绪（实际解析：${label}）`,
         detail: [eff.checkpoint, eff.lora].filter(Boolean).join(' + '),
       };
     }
@@ -596,7 +691,7 @@ function checkModel(input: ShotPreflightInput): CheckDraft {
       ...base,
       short: '模型组合待修复',
       state: 'fix',
-      message: `首帧视频模型组合需要先修复：${firstLine(planError.message)}`,
+      message: `${subject}组合需要先修复：${firstLine(planError.message)}`,
       action: { kind: 'open-model-plan', label: '去模型方案' },
     };
   }
@@ -607,7 +702,7 @@ function checkModel(input: ShotPreflightInput): CheckDraft {
       ...base,
       short: '模型未齐',
       state: 'fix',
-      message: `首帧视频还缺 ${missingIds.length} 个模型文件（净新增 ${Math.round(modelPlan.netNewGb * 10) / 10} GB）`,
+      message: `${subject}还缺 ${missingIds.length} 个模型文件（净新增 ${Math.round(modelPlan.netNewGb * 10) / 10} GB）`,
       detail: `缺少：${clipList(missingNames)}。去环境与模型核对后按需下载；本页不会下载。`,
       action: { kind: 'open-model-plan', label: '去模型方案' },
     };
@@ -629,11 +724,11 @@ function checkModel(input: ShotPreflightInput): CheckDraft {
       ...base,
       short: '模型已就绪',
       state: 'ok',
-      message: `首帧视频模型已就绪（实际解析：${label}）`,
+      message: `${subject}已就绪（实际解析：${label}）`,
       detail: [eff.checkpoint, eff.lora].filter(Boolean).join(' + '),
     };
   }
-  return { ...base, short: '模型已就绪', state: 'ok', message: `首帧视频的 ${modelPlan.installedCount} 个模型文件已就绪` };
+  return { ...base, short: '模型已就绪', state: 'ok', message: `${subject}的 ${modelPlan.installedCount} 个模型文件已就绪` };
 }
 
 function checkVram(input: ShotPreflightInput, prefs: LocalPrefs): { check: CheckDraft; tight: boolean } {
@@ -733,6 +828,12 @@ function nextStepFor(check: CheckDraft, input: ShotPreflightInput, vramTight: bo
         action: check.action,
       };
     }
+    case 'refs':
+      return {
+        title: check.message,
+        detail: check.detail ?? '普通参考图只用于多参考生成；首帧/尾帧是单独的精确起始帧控制。',
+        action: check.action,
+      };
     case 'duration': {
       const target = check.action?.seconds;
       return {
@@ -765,7 +866,7 @@ function nextStepFor(check: CheckDraft, input: ShotPreflightInput, vramTight: bo
   }
 }
 
-/** Build the six per-shot checks, one highlighted next step and the conclusion line. Pure. */
+/** Build the per-shot checks, one highlighted next step and the conclusion line. Pure. */
 export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
   const { project, shot, prefs } = input;
   const aspectRaw = String(project.settings.aspect ?? '').trim();
@@ -774,8 +875,10 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
   const plannedSize = videoSizeFor(aspect, mp);
   const preview = input.preview ?? null;
   const frames = preview?.effective?.frames ?? (Number.isFinite(shot.duration) && shot.duration > 0 ? h3Frames(shot.duration) : 0);
+  const refPlan = buildRefPlan(project, shot, input.assetFileExists ?? null);
 
   const files = checkFiles(input);
+  const refs = checkRefs(input);
   const characters = checkCharacters(input);
   const duration = checkDuration(input, frames);
   const aspectCheck = checkAspect(input, plannedSize);
@@ -783,7 +886,7 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
   const vramResult = checkVram(input, prefs);
   const vram = vramResult.check;
 
-  const checks: PreflightCheck[] = [files, characters, duration, aspectCheck, model, vram].map((c) => ({
+  const checks: PreflightCheck[] = [files, refs, characters, duration, aspectCheck, model, vram].map((c) => ({
     id: c.id,
     label: c.label,
     short: c.short,
@@ -793,8 +896,8 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
     ...(c.action ? { action: c.action } : {}),
   }));
 
-  // Fix order is independent of display order: files → duration → aspect → model → vram → characters
-  const fixOrder: PreflightCheckId[] = ['files', 'duration', 'aspect', 'model', 'vram', 'characters'];
+  // Fix order is independent of display order: files → refs → duration → aspect → model → vram → characters
+  const fixOrder: PreflightCheckId[] = ['files', 'refs', 'duration', 'aspect', 'model', 'vram', 'characters'];
   const fixes = fixOrder.map((id) => checks.find((c) => c.id === id)!).filter((c) => c.state === 'fix');
   const warns = checks.filter((c) => c.state === 'warn');
   const firstFix = fixes[0] ?? null;
@@ -815,7 +918,7 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
     headline = '可以跑：预检通过';
     nextStep = {
       title: '这一镜可以跑，预检通过',
-      detail: '文件、角色、时长、画幅、模型和显存都通过。预检本身不会启动任务或显卡；核对「本次将送出」后点「生成视频」才会提交。',
+      detail: '文件、参考、角色、时长、画幅、模型和显存都通过。预检本身不会启动任务或显卡；核对「本次将送出」后点「生成视频」才会提交。',
     };
   }
 
@@ -833,6 +936,7 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
     actualSize: eff?.size ?? null,
     actualCheckpoint: eff?.checkpoint ?? null,
     actualLora: eff?.lora ?? null,
+    renderMode: refPlan.mode,
   };
 
   return {
@@ -847,6 +951,10 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
     modelMissing: model.state === 'ok' ? 0 : modelPlan?.missingCount ?? 0,
     modelMissingIds: model.state === 'ok' ? [] : modelPlan?.missingIds ?? [],
     vramTight: vramResult.tight,
+    renderMode: refPlan.mode,
+    refs: refPlan.items,
+    refsSent: refPlan.sent.length,
+    refsDropped: refPlan.dropped,
     simulated: input.simulated || preview?.simulated ? true : undefined,
   };
 }
@@ -862,6 +970,8 @@ export interface SimulateShotPreviewInput {
   mp: VideoMpTier;
   seconds: number;
   audioMode: AudioMode;
+  /** Round 19: FL2VA first-frame vs Ref2VA multiref effective model */
+  renderMode?: RenderMode;
   /** mock-only: pretend the card is a 6 GB GPU so a high tier trips the streaming budget */
   simulateVram?: boolean;
 }
@@ -955,12 +1065,27 @@ export function simulateShotPreview(input: SimulateShotPreviewInput): StudioShot
   };
 
   const plan = input.modelPlan;
-  const videoItem = plan?.items.find((i) => i.id.startsWith('dit_fl2va')) ?? plan?.items.find((i) => i.role === 'fl2va');
-  const loraItem = plan?.items.find((i) => i.id.startsWith('lora_lightx2v'));
+  const multiref = input.renderMode === 'multiref';
+  const videoItem = multiref
+    ? plan?.items.find((i) => i.id.startsWith('dit_ref2va')) ?? plan?.items.find((i) => i.role === 'ref2va')
+    : plan?.items.find((i) => i.id.startsWith('dit_fl2va')) ?? plan?.items.find((i) => i.role === 'fl2va');
+  const loraItem = multiref
+    ? plan?.items.find((i) => i.id.startsWith('lora_pika_ref2va'))
+    : plan?.items.find((i) => i.id.startsWith('lora_lightx2v'));
   const checkpoint =
     videoItem?.filename ??
-    (precision === 'int8' ? 'minimax-h3-fl2va-int8.safetensors' : precision === 'nvfp4' ? 'minimax-h3-fl2va-nvfp4.safetensors' : 'minimax-h3-fl2va-int4.safetensors');
-  const lora = loraItem?.filename ?? 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors';
+    (multiref
+      ? precision === 'int8'
+        ? 'minimax_h3_ref2va_pruned_int8_convrot.safetensors'
+        : precision === 'nvfp4'
+          ? 'minimax-h3-ref2va-nvfp4.safetensors'
+          : 'minimax-h3-ref2va-int4.safetensors'
+      : precision === 'int8'
+        ? 'minimax-h3-fl2va-int8.safetensors'
+        : precision === 'nvfp4'
+          ? 'minimax-h3-fl2va-nvfp4.safetensors'
+          : 'minimax-h3-fl2va-int4.safetensors');
+  const lora = loraItem?.filename ?? (multiref ? 'pika_h3_flex_ref2va_v1_bf16.safetensors' : 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors');
   const eff = { checkpoint, lora, size, frames, gpuDevice: device?.index ?? 0 };
 
   const missing = plan?.missingCount ?? 0;
@@ -989,8 +1114,13 @@ export function simulateSuggestedMp(input: Omit<SimulateShotPreviewInput, 'mp'> 
   return null;
 }
 
-/** Model purpose ids the preflight checks (first-frame video for the first version). */
+/** Model purpose ids the preflight checks (first-frame video for the default mode). */
 export const PREFLIGHT_MODEL_PURPOSE = MODEL_PURPOSES[0].id;
+
+/** Round 19: model purpose that matches the shot's generation mode (video = FL2VA, swap = Ref2VA). */
+export function preflightPurposeFor(mode: RenderMode): ModelPurposeId {
+  return mode === 'multiref' ? 'swap' : PREFLIGHT_MODEL_PURPOSE;
+}
 
 /** Human label for a local precision choice (for the preference summary line). */
 export function precisionChoiceLabel(choice: ModelPrecisionChoice): string {

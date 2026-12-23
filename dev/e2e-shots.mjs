@@ -143,7 +143,7 @@ const snapshot = () =>
             backDisplay: backBtn ? getComputedStyle(backBtn).display : null,
             previewImg: panel.querySelector('.shot-preview img')?.getAttribute('src') ?? null,
             hasMissingText: (panel.textContent ?? '').includes('还没有首帧'),
-            frameBtn: panel.querySelector('.shot-panel-frame-row .btn')?.textContent?.trim() ?? '',
+            frameBtn: panel.querySelector('[data-shot-frame-picker]')?.textContent?.trim() ?? '',
           }
         : null,
       topbar: rect(document.querySelector('.topbar')),
@@ -261,7 +261,7 @@ check('round 03: selecting 1-2 syncs the session selection context and offers �
 // 3. pick an existing first frame in the panel → row thumb, panel preview and table cell agree
 // ---------------------------------------------------------------------------
 const frameBtnBefore = p.frameBtn;
-await page.locator('.shot-panel-frame-row .btn').click();
+await page.locator('[data-shot-frame-picker]').click();
 await page.waitForSelector('.pop .menu-item');
 const pickerLabels = await page.locator('.pop .menu-item').allInnerTexts();
 await shot('round-02-picker-1600.png');

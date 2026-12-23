@@ -366,6 +366,22 @@ export function takesUsingAssetAsFrame(takes: StoredRenderTake[], assetId: strin
   return takes.filter((t) => t.input.firstFrame?.assetId === assetId || t.input.lastFrame?.assetId === assetId);
 }
 
+/** Round 19: archived takes that froze this asset as a frame or an ordinary reference image. */
+export function takesUsingAsset(
+  takes: StoredRenderTake[],
+  assetId: string,
+): { take: StoredRenderTake; roles: ('firstFrame' | 'lastFrame' | 'ref')[] }[] {
+  const out: { take: StoredRenderTake; roles: ('firstFrame' | 'lastFrame' | 'ref')[] }[] = [];
+  for (const take of takes) {
+    const roles: ('firstFrame' | 'lastFrame' | 'ref')[] = [];
+    if (take.input.firstFrame?.assetId === assetId) roles.push('firstFrame');
+    if (take.input.lastFrame?.assetId === assetId) roles.push('lastFrame');
+    if ((take.input.refs ?? []).some((r) => r.assetId === assetId)) roles.push('ref');
+    if (roles.length) out.push({ take, roles });
+  }
+  return out;
+}
+
 /** Take as a synthetic video Asset so the round-10 media/player layer can play it unchanged. */
 export function takeAsAsset(take: StoredRenderTake): Asset {
   return {

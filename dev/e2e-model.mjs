@@ -170,13 +170,16 @@ check(
   pos,
 );
 const video = base.purposes.find((p) => p.id === 'video');
+const swap = base.purposes.find((p) => p.id === 'swap');
 check(
   '默认只选「按首帧生成视频」: fresh INT4 = 6 missing / 32.5 GB, plugin-readiness badges shown',
   base.exists &&
     base.purposes.filter((p) => p.on).map((p) => p.id).join(',') === 'video' &&
     base.purposes.length === 9 &&
     /插件内首版/.test(video?.text ?? '') &&
-    base.purposes.filter((p) => p.id !== 'video').every((p) => /暂未接入插件/.test(p.text)) &&
+    /多参考生成/.test(swap?.text ?? '') &&
+    /插件内可用/.test(swap?.text ?? '') &&
+    base.purposes.filter((p) => p.id !== 'video' && p.id !== 'swap').every((p) => /暂未接入插件/.test(p.text)) &&
     base.headline === '按首帧生成视频还缺 6 个文件，净新增 32.5 GB' &&
     base.installed === '0 项' &&
     base.missing === '6 项' &&

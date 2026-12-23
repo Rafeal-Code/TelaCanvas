@@ -1,10 +1,11 @@
 // Shot ops: add / update / move / remove / split_shot. Durations are clamped between the global
 // minimum / maximum; split_shot returns the first-half → second-half id map through ctx.splits.
 import { newId } from '../ids';
+import { isRenderMode } from '../refs';
 import { round1 } from '../selectors';
 import { MAX_SHOT_SECONDS, MIN_SHOT_SECONDS } from '../types';
 import type { Shot } from '../types';
-import { normalizeShot } from './normalize';
+import { normalizeShot, normalizeShotRefItems } from './normalize';
 import { clamp, fail, filterIds, isKnownRef, num, SHOT_TEXT_FIELDS, STATUSES, str } from './shared';
 import type { OpContext, ShotInput } from './shared';
 
@@ -27,6 +28,18 @@ export function updateShot(o: Record<string, unknown>, index: number, ctx: OpCon
     if (patch[key] != null) shot[key] = str(patch[key]);
   }
   if (patch.refs !== undefined) shot.refs = filterIds('refs', patch.refs, (id) => isKnownRef(p, id), warn);
+  // Round 19: multi-reference mode + ordered ordinary reference images (never the exact frames)
+  if (patch.renderMode !== undefined) {
+    const mode = str(patch.renderMode).trim();
+    if (!mode) delete shot.renderMode;
+    else if (isRenderMode(mode)) shot.renderMode = mode;
+    else warn?.('renderMode', mode);
+  }
+  if (patch.refItems !== undefined) {
+    const items = normalizeShotRefItems(p, patch.refItems, warn);
+    if (items.length) shot.refItems = items;
+    else delete shot.refItems;
+  }
   if (patch.firstFrame !== undefined) {
     if (patch.firstFrame && p.assets[str(patch.firstFrame)]) shot.firstFrame = str(patch.firstFrame);
     else {

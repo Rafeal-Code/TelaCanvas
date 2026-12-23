@@ -17,11 +17,12 @@ import {
   describeEffectiveModel,
   mergeLocalPrefs,
   normalizeLocalPrefs,
-  PREFLIGHT_MODEL_PURPOSE,
+  preflightPurposeFor,
   simulateShotPreview,
   simulateSuggestedMp,
   VIDEO_MP_TIERS,
 } from '../../core/shotPreflight';
+import { buildRefPlan, refItemsOf, renderModeOf } from '../../core/refs';
 import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../../core/shotPreflight';
 import { buildStudioEnvReport, emptyEnvFacts } from '../../core/studioEnv';
 import type { StudioEnvReport, StudioEnvState } from '../../core/studioEnv';
@@ -781,13 +782,23 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
   const mockCurrentDiff = (shotId: string, input: RenderJobView['input']): RenderDiffCurrent | null => {
     const shot = project.shots[shotId];
     if (!shot) return null;
+    const mode = renderModeOf(shot);
     let prompt = shot.prompt.trim();
     if (!prompt) {
-      const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
+      const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame || refItemsOf(shot).length > 0;
       prompt = composeShotPrompt(project, shot, custom.promptTemplates[hasImageRef ? 'i2v' : 't2v'], custom.blockTypes);
     }
-    const ffId = (shot.firstFrame ?? '').trim();
-    const asset = ffId ? project.assets[ffId] : undefined;
+    const diffFrame = (id: string | undefined) => {
+      const a = id ? project.assets[id] : undefined;
+      return a && a.kind === 'image' ? { assetId: a.id, name: a.name || a.label || a.id, sha256: `mock-${a.id}` } : null;
+    };
+    const refs =
+      mode === 'multiref'
+        ? buildRefPlan(project, shot, null).sent.map((item) => {
+            const a = project.assets[item.assetId];
+            return { assetId: item.assetId, name: a?.name || item.label, slot: item.slot, sha256: `mock-${item.assetId}` };
+          })
+        : [];
     return {
       prompt,
       promptNeg: shot.negative ?? '',
@@ -797,7 +808,10 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       mp: mockPrefs.videoMp,
       size: input.size,
       model: input.model ? { checkpoint: input.model.checkpoint, lora: input.model.lora, label: input.model.label } : null,
-      firstFrame: asset && asset.kind === 'image' ? { assetId: asset.id, name: asset.name || asset.label || asset.id } : null,
+      renderMode: mode,
+      refs,
+      firstFrame: mode === 'fl2va' ? diffFrame(shot.firstFrame) : null,
+      lastFrame: mode === 'fl2va' ? diffFrame(shot.lastFrame) : null,
     };
   };
   const mockAnnotatedJobs = (): RenderJobView[] =>
@@ -1130,14 +1144,15 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     const displayNo = `${sceneNo}-${shotNo}`;
     const env = mockEnvNow();
     const snap = env.models;
+    const mode = renderModeOf(shot);
     const modelPlan =
       env.state === 'connected' && snap
-        ? buildModelPlan({ snapshot: snap, purposes: [PREFLIGHT_MODEL_PURPOSE], precision: mockPrefs.precision, gpuIndex: mockPrefs.gpuIndex })
+        ? buildModelPlan({ snapshot: snap, purposes: [preflightPurposeFor(mode)], precision: mockPrefs.precision, gpuIndex: mockPrefs.gpuIndex })
         : null;
     let preview: StudioShotPreview | null = null;
     if (env.state === 'connected' && env.compatible && env.ready && snap) {
       const device = snap.devices.find((d) => d.index === (mockPrefs.gpuIndex ?? snap.activeDevice)) ?? snap.devices[0] ?? null;
-      const common = { device, modelPlan, aspect: project.settings.aspect, seconds: shot.duration, audioMode: mockPrefs.audioMode };
+      const common = { device, modelPlan, aspect: project.settings.aspect, seconds: shot.duration, audioMode: mockPrefs.audioMode, renderMode: mode };
       preview = simulateShotPreview({ ...common, mp: mockPrefs.videoMp, simulateVram });
       const v = preview.vram;
       if (v && (v.level !== 'ok' || v.streamFloorTight || v.commitTight) && !v.commitTight) {
@@ -1169,11 +1184,9 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     ctx: { t: NonNullable<ReturnType<typeof shotTarget>>; shot: typeof project.shots[string]; scene: typeof project.scenes[string]; ep: typeof project.episodes[number]; displayNo: string; preflight: ShotPreflight },
   ): { input: RenderInputStored; digest: string } => {
     const shot = ctx.shot;
-    const frameId = (shot.firstFrame ?? '').trim();
-    const asset = frameId ? project.assets[frameId] : undefined;
-    if (!asset || asset.kind !== 'image') throw new Error('这一镜还没有可用的图片首帧');
+    const mode = renderModeOf(shot);
     const manual = shot.prompt.trim();
-    const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
+    const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame || refItemsOf(shot).length > 0;
     const promptMode: 't2v' | 'i2v' = hasImageRef ? 'i2v' : 't2v';
     const prompt = manual || composeShotPrompt(project, shot, custom.promptTemplates[promptMode], custom.blockTypes);
     if (!prompt.trim()) throw new Error('这一镜还没有最终提示词，请先补全文案');
@@ -1188,7 +1201,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         ? describeEffectiveModel({ checkpoint: checkpoint || 'Studio 默认', lora, size: size ?? '', frames, gpuDevice: null })
         : null;
     const model = { checkpoint, lora, label: modelLabel ?? (checkpoint || lora || 'Studio 默认模型'), size, frames };
-    const firstFrame = {
+    const imageRecord = (asset: Asset) => ({
       assetId: asset.id,
       name: asset.name || asset.label || asset.id,
       bytes: asset.bytes || DEMO_FRAME_SVG.length,
@@ -1196,21 +1209,28 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       ...(asset.height != null ? { height: asset.height } : {}),
       file: asset.file,
       sha256: `mock-${asset.id}`,
-    };
-    const lastId = (shot.lastFrame ?? '').trim();
-    const lastAsset = lastId ? project.assets[lastId] : undefined;
-    if (lastId && (!lastAsset || lastAsset.kind !== 'image')) throw new Error('这一镜的尾帧不是可用的图片素材');
-    const lastFrame = lastAsset
-      ? {
-          assetId: lastAsset.id,
-          name: lastAsset.name || lastAsset.label || lastAsset.id,
-          bytes: lastAsset.bytes || DEMO_FRAME_SVG.length,
-          ...(lastAsset.width != null ? { width: lastAsset.width } : {}),
-          ...(lastAsset.height != null ? { height: lastAsset.height } : {}),
-          file: lastAsset.file,
-          sha256: `mock-${lastAsset.id}`,
-        }
-      : undefined;
+    });
+    let firstFrame: RenderInputStored['firstFrame'] = null;
+    let lastFrame: RenderInputStored['lastFrame'];
+    let refs: RenderInputStored['refs'] = [];
+    if (mode === 'multiref') {
+      const plan = buildRefPlan(project, shot, null);
+      if (!plan.sent.length) throw new Error('多参考生成还没有参考图');
+      refs = plan.sent.map((item) => {
+        const a = project.assets[item.assetId];
+        if (!a || a.kind !== 'image') throw new Error(`第 ${item.order} 张参考图不可用`);
+        return { ...imageRecord(a), slot: item.slot };
+      });
+    } else {
+      const frameId = (shot.firstFrame ?? '').trim();
+      const asset = frameId ? project.assets[frameId] : undefined;
+      if (!asset || asset.kind !== 'image') throw new Error('这一镜还没有可用的图片首帧');
+      firstFrame = imageRecord(asset);
+      const lastId = (shot.lastFrame ?? '').trim();
+      const lastAsset = lastId ? project.assets[lastId] : undefined;
+      if (lastId && (!lastAsset || lastAsset.kind !== 'image')) throw new Error('这一镜的尾帧不是可用的图片素材');
+      if (lastAsset) lastFrame = imageRecord(lastAsset);
+    }
     const input: RenderInputStored = {
       shotId: shot.id,
       sceneId: ctx.scene.id,
@@ -1227,8 +1247,10 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       size,
       frames,
       model,
+      renderMode: mode,
       firstFrame,
       ...(lastFrame ? { lastFrame } : {}),
+      ...(refs && refs.length ? { refs } : {}),
       versionCount: RENDER_VERSION_COUNT,
     };
     return { input, digest: mockRenderDigest(input) };
@@ -1247,8 +1269,10 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       size: input.size,
       frames: input.frames,
       model: { checkpoint: input.model?.checkpoint ?? '', lora: input.model?.lora ?? '' },
+      renderMode: input.renderMode ?? 'fl2va',
       firstFrame: { assetId: input.firstFrame?.assetId ?? '', sha256: input.firstFrame?.sha256 ?? '' },
       lastFrame: { assetId: input.lastFrame?.assetId ?? '', sha256: input.lastFrame?.sha256 ?? '' },
+      refs: (input.refs ?? []).map((r) => ({ assetId: r.assetId, slot: r.slot, sha256: r.sha256 })),
       versionCount: input.versionCount,
     });
 
@@ -1486,8 +1510,8 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
             }
             if (op.op === 'remove_asset') {
               const id = String(op.id ?? '');
-              if (mockRenderTakes.some((t) => t.input.firstFrame?.assetId === id || t.input.lastFrame?.assetId === id)) {
-                throw new Error('删除前检查文件引用未通过：这个素材被已归档候选用作首帧或尾帧；删除会让这些版本无法按原参数再出一版。');
+              if (mockRenderTakes.some((t) => t.input.firstFrame?.assetId === id || t.input.lastFrame?.assetId === id || (t.input.refs ?? []).some((r) => r.assetId === id))) {
+                throw new Error('删除前检查文件引用未通过：这个素材被已归档候选用作首帧、尾帧或参考图；删除会让这些版本无法按原参数再出一版。');
               }
             }
           }

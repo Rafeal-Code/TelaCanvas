@@ -15,7 +15,16 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const VIDEO_IDS = ['qwen3vl_int4', 'video_vae_int8', 'audio_vae_fp32', 'image_vae_2d', 'dit_fl2va_int4', 'lora_lightx2v_fl2va_8step'];
+const VIDEO_IDS = [
+  'qwen3vl_int4',
+  'video_vae_int8',
+  'audio_vae_fp32',
+  'image_vae_2d',
+  'dit_fl2va_int4',
+  'lora_lightx2v_fl2va_8step',
+  'dit_ref2va_int4',
+  'lora_pika_ref2va_6step',
+];
 
 const CATALOG = [
   { id: 'qwen3vl_int4', name: 'Qwen3-VL INT4', category: 'text_encoders', filename: 'qwen3vl_32b_minimax_h3_int4.safetensors', size_gb: 14.73, group: 'core', precision: 'int4', role: 'text_encoder' },
@@ -23,7 +32,9 @@ const CATALOG = [
   { id: 'audio_vae_fp32', name: 'Audio VAE FP32', category: 'vae', filename: 'minimax_h3_audio_vae_fp32.safetensors', size_gb: 0.5, group: 'core' },
   { id: 'image_vae_2d', name: 'Image VAE 2D', category: 'vae', filename: 'ostris_h3_image_vae_fp16.safetensors', size_gb: 1.11, group: 'core' },
   { id: 'dit_fl2va_int4', name: 'FL2VA INT4', category: 'diffusion_models', filename: 'minimax-h3-fl2va-int4.safetensors', size_gb: 11.78, group: 'dit_int4', precision: 'int4', role: 'fl2va' },
+  { id: 'dit_ref2va_int4', name: 'Ref2VA INT4', category: 'diffusion_models', filename: 'minimax-h3-ref2va-int4.safetensors', size_gb: 11.77, group: 'dit_int4', precision: 'int4', role: 'ref2va' },
   { id: 'lora_lightx2v_fl2va_8step', name: 'LightX2V LoRA', category: 'loras', filename: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors', size_gb: 1.96, group: 'lora' },
+  { id: 'lora_pika_ref2va_6step', name: 'Pika Ref2VA LoRA', category: 'loras', filename: 'pika_h3_flex_ref2va_v1_bf16.safetensors', size_gb: 1.96, group: 'lora', role: 'ref2va' },
 ];
 
 const SIZE_16_9 = { '0.38': '832x480', '0.4': '832x480', '0.5': '928x544', '0.57': '1024x576', '0.7': '1120x640', '0.98': '1312x736', '1.5': '1632x928', '2.0': '1888x1056' };
@@ -349,6 +360,7 @@ export async function createFakeStudio(opts = {}) {
           lastGenerate: state.lastGenerate,
           lastImagePreview: state.lastImagePreview,
           lastImageGenerate: state.lastImageGenerate,
+          uploads: [...state.uploads.entries()].map(([path, v]) => ({ path, name: v.name, bytes: v.bytes })),
           faults: {
             dropNextGenerateResponse: state.faults.dropNextGenerateResponse,
             cutNextOutput: state.faults.cutNextOutput,
@@ -378,6 +390,27 @@ export async function createFakeStudio(opts = {}) {
         const seconds = Number(params.seconds ?? 5);
         const aspect = String(params.aspect ?? '16:9');
         const imgMp = String(params.megapixels ?? '4mp');
+        const isMulti = String(params.video_submode || '') === 'multiref';
+        const videoEffective = isMulti
+          ? {
+              checkpoint: 'minimax-h3-ref2va-int4.safetensors',
+              ckpt_precision: 'int4',
+              ckpt_role: 'ref2va',
+              lora: 'pika_h3_flex_ref2va_v1_bf16.safetensors',
+              size: fakeSize(aspect, mp),
+              frames: h3Frames(seconds),
+              gpu_device: 0,
+              prompt: 'raw effective echo should not be copied',
+            }
+          : {
+              checkpoint: 'minimax-h3-fl2va-int4.safetensors',
+              ckpt_precision: 'int4',
+              lora: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors',
+              size: fakeSize(aspect, mp),
+              frames: h3Frames(seconds),
+              gpu_device: 0,
+              prompt: 'raw effective echo should not be copied',
+            };
         json(200, {
           ok: true,
           cmd_display: 'tela.exe --secret-command-line-should-not-leak',
@@ -392,15 +425,7 @@ export async function createFakeStudio(opts = {}) {
                 gpu_device: 0,
                 prompt: 'raw effective echo should not be copied',
               }
-            : {
-                checkpoint: 'minimax-h3-fl2va-int4.safetensors',
-                ckpt_precision: 'int4',
-                lora: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors',
-                size: fakeSize(aspect, mp),
-                frames: h3Frames(seconds),
-                gpu_device: 0,
-                prompt: 'raw effective echo should not be copied',
-              },
+            : videoEffective,
           vram_plan: {
             level: 'ok',
             summary: '按块流式护航 (推荐安全)：12G 显存 · 预算 9gb · 提交 39G · 单次整段直出。',
@@ -446,13 +471,27 @@ export async function createFakeStudio(opts = {}) {
           json(400, { detail: '缺少提示词' });
           return;
         }
-        if (!params.first_frame || !state.uploads.has(String(params.first_frame))) {
-          json(400, { detail: '首帧文件不存在（请先上传）' });
-          return;
-        }
-        if (params.last_frame && !state.uploads.has(String(params.last_frame))) {
-          json(400, { detail: '尾帧文件不存在（请先上传）' });
-          return;
+        if (String(params.video_submode || '') === 'multiref') {
+          const refs = Array.isArray(params.ref_items) ? params.ref_items.map(String) : [];
+          if (!refs.length) {
+            json(400, { detail: '多参考模式缺少参考图' });
+            return;
+          }
+          for (const r of refs) {
+            if (!state.uploads.has(r)) {
+              json(400, { detail: '参考图文件不存在（请先上传）' });
+              return;
+            }
+          }
+        } else {
+          if (!params.first_frame || !state.uploads.has(String(params.first_frame))) {
+            json(400, { detail: '首帧文件不存在（请先上传）' });
+            return;
+          }
+          if (params.last_frame && !state.uploads.has(String(params.last_frame))) {
+            json(400, { detail: '尾帧文件不存在（请先上传）' });
+            return;
+          }
         }
         if (Number(params.batch_count ?? 1) !== 1) {
           json(400, { detail: '本轮只接受 batch_count=1' });

@@ -25,6 +25,7 @@ import { call } from '../lib/transport';
 import { useThumb } from '../state/assets';
 import { FrameCandidatesBlock, openFrameGenDialog } from './FrameGen';
 import { ContinuitySourceBlock, FirstFrameContinuityHint } from './Continuity';
+import { RefsSection } from './Refs';
 
 const asStyle = (obj: Record<string, string>) => obj as unknown as JSX.CSSProperties;
 
@@ -340,8 +341,10 @@ export function ShotPanel() {
           <RenderPanel shotId={shot.id} shotNo={sel.no} />
         </section>
 
-        <section class="shot-panel-section">
-          <div class="shot-panel-label">首帧</div>
+        <section class="shot-panel-section" data-shot-first-frame-section>
+          <div class="shot-panel-label">
+            首帧 <span class="small muted">（精确起始帧 · 按首帧开始时送出）</span>
+          </div>
           <div class="shot-preview" style={{ aspectRatio: aspectCss(project.settings.aspect) }}>
             {url ? (
               <img src={url} alt={`${sel.no} 首帧`} />
@@ -372,7 +375,7 @@ export function ShotPanel() {
 
         <section class="shot-panel-section" data-shot-last-frame-section>
           <div class="shot-panel-label">
-            尾帧 <span class="small muted">（可选，和首帧分开控制）</span>
+            尾帧 <span class="small muted">（精确结束帧，可选 · 和首帧分开控制）</span>
           </div>
           <div class="shot-preview" style={{ aspectRatio: aspectCss(project.settings.aspect) }}>
             {lastUrl ? (
@@ -403,6 +406,8 @@ export function ShotPanel() {
           </div>
           <ContinuitySourceBlock shotId={shot.id} />
         </section>
+
+        <RefsSection shotId={shot.id} />
 
         <section class="shot-panel-section">
           <div class="shot-panel-label">镜头信息</div>

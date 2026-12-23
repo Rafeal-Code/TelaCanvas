@@ -67,6 +67,11 @@ export function removeAsset(o: Record<string, unknown>, index: number, ctx: OpCo
   for (const scene of Object.values(p.scenes)) scene.refs = scene.refs?.filter((id) => id !== asset.id);
   for (const s of Object.values(p.shots)) {
     s.refs = s.refs.filter((id) => id !== asset.id);
+    if (s.refItems) {
+      const left = s.refItems.filter((it) => it.assetId !== asset.id);
+      if (left.length) s.refItems = left;
+      else delete s.refItems;
+    }
     if (s.firstFrame === asset.id) delete s.firstFrame;
     if (s.lastFrame === asset.id) delete s.lastFrame;
   }

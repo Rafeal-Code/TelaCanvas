@@ -5,8 +5,9 @@
 // Round 12 adds the fault states: 提交待核对 (unknown, with read-only Studio queue + manual link),
 // 归档失败 (retry archive only, never re-render), 「按旧输入生成」 diffs and 需复核 markers.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Asset } from '../../core/types';
+import type { Asset, Project } from '../../core/types';
 import { AUDIO_MODE_LABELS, formatSizeDims } from '../../core/shotPreflight';
+import { REF_SLOT_LABELS, renderModeOf } from '../../core/refs';
 import {
   RENDER_STAGES,
   RENDER_STAGE_LABEL,
@@ -14,7 +15,7 @@ import {
   formatRenderElapsed,
   renderElapsedMs,
 } from '../../core/render';
-import type { RenderInputDiff, RenderJobView, RenderTakeView } from '../../core/render';
+import type { RenderInputDiff, RenderJobView, RenderRefView, RenderTakeView } from '../../core/render';
 import { Btn, Spinner } from '../chrome/fields';
 import { Icon } from '../chrome/icons';
 import { errorMessage, toast } from '../chrome/Toast';
@@ -161,6 +162,45 @@ function ReuseDiff({ diff, baseVersion }: { diff: RenderInputDiff[]; baseVersion
         <b>与镜头当前内容相比：</b>本次沿用 {baseVersion} 当时的参数送出；左列是 {baseVersion} 的值，右列是镜头现在的值。
       </div>
       <DiffRows diff={diff} beforeLabel={baseVersion} afterLabel="镜头现在" fieldAttr="data-reuse-diff-field" />
+    </div>
+  );
+}
+
+function ReviewRefRow({ refView, index, project }: { refView: RenderRefView; index: number; project: Project }) {
+  const asset = project.assets[refView.assetId];
+  const image = asset && asset.kind === 'image' ? asset : undefined;
+  const { url } = useThumb(image);
+  const dims = refView.width && refView.height ? `${refView.width}×${refView.height}` : '';
+  const kb = `${Math.max(1, Math.round(refView.bytes / 1024))} KB`;
+  return (
+    <li class="render-ref-row" data-review-ref-row data-ref-asset={refView.assetId} data-ref-order={index}>
+      <span class="ref-order num" title="送出顺序">
+        {index}
+      </span>
+      <span class="render-ref-thumb" aria-hidden="true">
+        {url ? <img src={url} alt="" /> : <Icon name="image" size={14} />}
+      </span>
+      <span class="render-ref-slot">{REF_SLOT_LABELS[refView.slot]}</span>
+      <span class="render-ref-name ellipsis" title={refView.name}>
+        {asset?.label || refView.name}
+      </span>
+      <span class="small muted num render-ref-meta">{[dims, kb].filter(Boolean).join(' · ')}</span>
+    </li>
+  );
+}
+
+function ReviewRefs({ refs, project }: { refs: RenderRefView[]; project: Project }) {
+  if (!refs.length) return null;
+  return (
+    <div class="render-refs" data-review-refs>
+      <div class="shot-panel-label">
+        普通参考 · 按顺序送出 <span class="small muted">（不是精确起始帧）</span>
+      </div>
+      <ol class="render-ref-list">
+        {refs.map((r, i) => (
+          <ReviewRefRow key={`${r.assetId}-${i}`} refView={r} index={i + 1} project={project} />
+        ))}
+      </ol>
     </div>
   );
 }
@@ -484,6 +524,11 @@ function TakeCard({
             尾帧 {take.input.lastFrame.name}
           </span>
         )}
+        {take.input.renderMode === 'multiref' && (
+          <span class="ellipsis" title={(take.input.refs ?? []).map((r) => `${REF_SLOT_LABELS[r.slot]}·${r.name}`).join(' → ')} data-take-refs>
+            多参考 {take.input.refs?.length ?? 0} 张
+          </span>
+        )}
       </div>
       <div class="render-take-saved small" data-take-saved title={savedPath}>
         保存位置：<span class="num">{savedPath}</span>
@@ -571,8 +616,8 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         openEnvView({ fromShotNo: shotNo });
         return;
       }
-      if (!shot?.firstFrame) {
-        toast('环境已就绪；这一镜还没有首帧，请先选择首帧');
+      if (shot && renderModeOf(shot) === 'fl2va' && !shot.firstFrame) {
+        toast('环境已就绪；这一镜还没有首帧，请先选择首帧（或切到多参考生成）');
         void refreshPreflight(shotId);
         scrollToPreflight();
         return;
@@ -669,33 +714,40 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         >
           <div class="render-review-head">
             <span class="shot-panel-label">本次将送出</span>
+            <span class={`badge ${preview.input.renderMode === 'multiref' ? 'info' : 'neutral'}`} data-review-mode={preview.input.renderMode === 'multiref' ? 'multiref' : 'fl2va'}>
+              {preview.input.renderMode === 'multiref' ? '多参考生成' : '按首帧开始'}
+            </span>
             <span class="badge neutral" data-review-versions>
               {preview.input.versionCount} 版
             </span>
           </div>
-          <div class="render-frame">
-            <div class="render-frame-thumb" data-review-frame>
-              {frameUrl ? <img src={frameUrl} alt="本次实际送出的首帧" data-review-frame-img /> : <Icon name="image" size={18} />}
-            </div>
-            <div class="render-frame-info">
-              <div class="render-frame-name ellipsis" title={preview.input.firstFrame?.name}>
-                {frameAsset?.label || preview.input.firstFrame?.name || '首帧'}
+          {preview.input.firstFrame ? (
+            <div class="render-frame">
+              <div class="render-frame-thumb" data-review-frame>
+                {frameUrl ? <img src={frameUrl} alt="本次实际送出的首帧" data-review-frame-img /> : <Icon name="image" size={18} />}
               </div>
-              <div class="small muted">
-                {preview.input.firstFrame
-                  ? [
-                      preview.input.firstFrame.width && preview.input.firstFrame.height
-                        ? `${preview.input.firstFrame.width}×${preview.input.firstFrame.height}`
-                        : '',
-                      `${Math.max(1, Math.round(preview.input.firstFrame.bytes / 1024))} KB`,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')
-                  : '首帧不可用'}
+              <div class="render-frame-info">
+                <div class="render-frame-name ellipsis" title={preview.input.firstFrame.name}>
+                  {frameAsset?.label || preview.input.firstFrame.name || '首帧'}
+                </div>
+                <div class="small muted">
+                  {[
+                    preview.input.firstFrame.width && preview.input.firstFrame.height
+                      ? `${preview.input.firstFrame.width}×${preview.input.firstFrame.height}`
+                      : '',
+                    `${Math.max(1, Math.round(preview.input.firstFrame.bytes / 1024))} KB`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+                <div class="small muted">首帧 · 精确起始帧，实际送出的图（内容已锁定）</div>
               </div>
-              <div class="small muted">首帧 · 实际送出的图（内容已锁定）</div>
             </div>
-          </div>
+          ) : preview.input.renderMode === 'multiref' ? (
+            <div class="callout small render-no-frame" data-review-no-frame>
+              多参考生成：不使用首帧/尾帧（精确起始帧只属于按首帧开始）；下面按顺序送出普通参考图。
+            </div>
+          ) : null}
           {preview.input.lastFrame && (
             <div class="render-frame" data-review-last-frame>
               <div class="render-frame-thumb" data-review-last-frame-thumb>
@@ -715,11 +767,20 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
                     .filter(Boolean)
                     .join(' · ')}
                 </div>
-                <div class="small muted">尾帧 · 实际送出的结束画面（可选，内容已锁定）</div>
+                <div class="small muted">尾帧 · 精确结束帧，实际送出的结束画面（可选，内容已锁定）</div>
               </div>
             </div>
           )}
+          <ReviewRefs refs={preview.input.refs ?? []} project={project} />
           <div class="render-facts">
+            <div class="render-fact render-fact-wide">
+              <span>出片方式</span>
+              <b data-review-mode-label>
+                {preview.input.renderMode === 'multiref'
+                  ? `多参考生成 · ${preview.input.refs?.length ?? 0} 张普通参考（按顺序；首帧/尾帧不送）`
+                  : '按首帧开始 · 精确起始帧'}
+              </b>
+            </div>
             <div class="render-fact">
               <span>时长</span>
               <b class="num" data-review-duration>
@@ -775,7 +836,7 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         <div class="callout render-reuse" data-render-reuse={reuse.takeId}>
           <div class="row wrap render-reuse-head">
             <span class="small">
-              <b>复用 V{reuseVersion ?? '?'} 参数再出一版</b>：本次沿用这版提交时的首帧、文案、时长、画幅、声音、分辨率和模型；成片只作为新候选，不会自动替换当前选用。
+              <b>复用 V{reuseVersion ?? '?'} 参数再出一版</b>：本次沿用这版提交时的出片方式、首帧/参考图、文案、时长、画幅、声音、分辨率和模型；成片只作为新候选，不会自动替换当前选用。
             </span>
             <span class="spacer" />
             <Btn sm kind="ghost" data-render-reuse-cancel onClick={() => clearRenderReuse()}>

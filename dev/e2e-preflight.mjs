@@ -155,14 +155,15 @@ await page.waitForTimeout(500);
 await openShot(page, '1-2');
 const s1 = await pfSnap();
 check(
-  '1-2 无首帧: six checks, files 待处理 highlighted as 缺首帧，选择图片, model & VRAM okay',
+  '1-2 无首帧: seven checks (incl. refs), files 待处理 highlighted as 缺首帧，选择图片, model & VRAM okay',
   s1.ready === 'false' &&
     s1.headline === '还不能跑：缺首帧' &&
     s1.nextTitle === '缺首帧，选择图片' &&
     s1.nextAction === 'select-frame' &&
     s1.nextActionText === '选择图片' &&
-    s1.checks.length === 6 &&
-    s1.checks.map((x) => x.id).join(',') === 'files,characters,duration,aspect,model,vram' &&
+    s1.checks.length === 7 &&
+    s1.checks.map((x) => x.id).join(',') === 'files,refs,characters,duration,aspect,model,vram' &&
+    c(s1, 'refs').state === 'ok' &&
     c(s1, 'files').state === 'fix' &&
     c(s1, 'files').short === '缺首帧' &&
     c(s1, 'files').next === true &&
@@ -494,7 +495,7 @@ const narrow = await page.evaluate(() => {
     checks: document.querySelectorAll('[data-preflight-check]').length,
   };
 });
-check('narrow 420: preflight fits without horizontal scroll, action stays inside the panel', (narrow.docOverflow ?? 1) <= 1 && (narrow.panelOverflow ?? 1) <= 1 && (narrow.pfOverflow ?? 1) <= 1 && narrow.btnInside === true && narrow.checks === 6, narrow);
+check('narrow 420: preflight fits without horizontal scroll, action stays inside the panel', (narrow.docOverflow ?? 1) <= 1 && (narrow.panelOverflow ?? 1) <= 1 && (narrow.pfOverflow ?? 1) <= 1 && narrow.btnInside === true && narrow.checks === 7, narrow);
 await page.screenshot({ path: join(shotsDir, 'round-09-narrow-420.png') });
 await page.setViewportSize({ width: 1600, height: 1200 });
 

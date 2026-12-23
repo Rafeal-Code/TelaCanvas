@@ -53,6 +53,18 @@ export interface Block {
   note?: string;
 }
 
+/** Round 19: ordinary reference image slots for multi-reference generation. */
+export type RefSlot = 'character' | 'costume' | 'scene';
+
+export interface ShotRefItem {
+  /** image asset id (must exist in project.assets and be an image) */
+  assetId: string;
+  slot: RefSlot;
+}
+
+/** Round 19: fl2va = exact first/last frame; multiref = ordered ordinary reference images. */
+export type RenderMode = 'fl2va' | 'multiref';
+
 export type ShotStatus = 'draft' | 'ready' | 'generating' | 'done' | 'rework';
 
 export const SHOT_STATUS_LABEL: Record<ShotStatus, string> = {
@@ -93,6 +105,10 @@ export interface Shot {
   negative: string;
   /** asset ids / character ids / location ids used as references */
   refs: string[];
+  /** Round 19: ordered ordinary reference images (multi-reference mode only; never exact frames) */
+  refItems?: ShotRefItem[];
+  /** Round 19: generation mode; absent = 按首帧开始 (fl2va) for old projects */
+  renderMode?: RenderMode;
   /** asset ids for first / last frame (I2V, FL2V) */
   firstFrame?: string;
   lastFrame?: string;

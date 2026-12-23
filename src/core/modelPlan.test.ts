@@ -124,7 +124,13 @@ test('modelPlan: default is only 按首帧生成视频, INT4 fresh install needs
   // default purpose metadata
   assert.equal(MODEL_PURPOSES[0].id, 'video');
   assert.equal(MODEL_PURPOSES[0].pluginLabel, '插件内首版');
-  assert.ok(MODEL_PURPOSES.slice(1).every((p) => p.plugin === 'later' && p.pluginLabel === '暂未接入插件'));
+  // Round 19: swap (多参考) is wired into the plugin too
+  const swap = MODEL_PURPOSES.find((p) => p.id === 'swap')!;
+  assert.equal(swap.plugin, 'first');
+  assert.equal(swap.pluginLabel, '插件内可用');
+  assert.ok(
+    MODEL_PURPOSES.filter((p) => p.id !== 'video' && p.id !== 'swap').every((p) => p.plugin === 'later' && p.pluginLabel === '暂未接入插件'),
+  );
 });
 
 test('modelPlan: add image then remove image — shared deps counted once, size returns to the original', () => {

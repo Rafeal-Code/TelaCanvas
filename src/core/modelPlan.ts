@@ -33,7 +33,7 @@ export interface ModelPurposeDef {
 export const MODEL_PURPOSES: ModelPurposeDef[] = [
   { id: 'video', title: '按首帧生成视频', short: '首帧视频', desc: 'FL2VA + 8 步加速，最常用的单镜出片方式', plugin: 'first', pluginLabel: '插件内首版' },
   { id: 'image', title: '生成首帧 / 生图', short: '生图', desc: 'H3-Image，生成或补拍首帧', plugin: 'later', pluginLabel: '暂未接入插件' },
-  { id: 'swap', title: '单图参考 / 多参考', short: '多参考', desc: 'Ref2VA + 6 步加速，按参考图生成', plugin: 'later', pluginLabel: '暂未接入插件' },
+  { id: 'swap', title: '多参考生成', short: '多参考', desc: 'Ref2VA + 6 步加速，按人物 / 服饰 / 场景参考图顺序生成', plugin: 'first', pluginLabel: '插件内可用' },
   { id: 'upscale_relayvsr', title: '超分放大 ×2', short: '放大 ×2', desc: 'RelayVSR ×2，独立小包，不强制下载整套视频模型', plugin: 'later', pluginLabel: '暂未接入插件' },
   { id: 'upscale_relayvsr_x4', title: '超分放大 ×4', short: '放大 ×4', desc: 'RelayVSR ×4，直出放大（配专用 Flash VAE）', plugin: 'later', pluginLabel: '暂未接入插件' },
   { id: 'upscale_seedvr2_3b', title: '质感超分 3B', short: 'SeedVR2 3B', desc: 'SeedVR2 3B，人脸纹理与 3D 时序超分', plugin: 'later', pluginLabel: '暂未接入插件' },

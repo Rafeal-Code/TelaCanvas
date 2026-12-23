@@ -447,7 +447,7 @@ export const MOCK_INCOMPATIBLE: ModelIncompatibleItem[] = [
 const PRESET_INSTALLED: Record<MockModelPreset, string[]> = {
   fresh: [],
   'core-vaes': ['video_vae_int8', 'audio_vae_fp32', 'image_vae_2d'],
-  video: ['qwen3vl_int4', 'video_vae_int8', 'audio_vae_fp32', 'image_vae_2d', 'dit_fl2va_int4', 'lora_lightx2v_fl2va_8step'],
+  video: ['qwen3vl_int4', 'video_vae_int8', 'audio_vae_fp32', 'image_vae_2d', 'dit_fl2va_int4', 'lora_lightx2v_fl2va_8step', 'dit_ref2va_int4', 'lora_pika_ref2va_6step'],
 };
 const EXTRA_DIR = 'E:\\Tela\\models-extra';
 

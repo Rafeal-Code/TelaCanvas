@@ -205,10 +205,10 @@ test('missing first frame: files needs fixing, next step is 缺首帧，选择�
   assert.equal(p.headline, '还不能跑：缺首帧');
   assert.equal(p.nextStep.title, '缺首帧，选择图片');
   assert.equal(p.nextStep.action?.kind, 'select-frame');
-  // the other five checks still ran and report their own state
+  // the other six checks still ran and report their own state
   assert.deepEqual(
     p.checks.map((c) => c.id),
-    ['files', 'characters', 'duration', 'aspect', 'model', 'vram'],
+    ['files', 'refs', 'characters', 'duration', 'aspect', 'model', 'vram'],
   );
   assert.equal(p.checks.find((c) => c.id === 'model')!.state, 'ok');
   assert.equal(p.checks.find((c) => c.id === 'vram')!.state, 'ok');
@@ -396,5 +396,140 @@ test('effective model label names the real Studio pair', () => {
     }),
     'FL2VA 首帧视频 INT4 + LightX2V 8 步加速',
   );
+  assert.equal(
+    describeEffectiveModel({
+      checkpoint: 'minimax-h3-ref2va-int4.safetensors',
+      lora: 'pika_h3_flex_ref2va_v1_bf16.safetensors',
+      size: '1312x736',
+      frames: 124,
+      gpuDevice: 0,
+    }),
+    'Ref2VA 多参考 INT4 + Pika 6 步加速',
+  );
   assert.equal(describeEffectiveModel(null), null);
+});
+
+test('multi-ref preflight: ordered slots, 9-image cap names the unused image, mode separates exact frames', () => {
+  const setup = sampleSetup();
+  const ids = ['r1', 'r2', 'r3', 'r4', 'r5', 'r6', 'r7', 'r8', 'r9', 'r10'];
+  for (const id of ids) {
+    setup.project.assets[id] = { id, file: `assets/${id}.png`, name: `${id}.png`, kind: 'image', label: `图 ${id}`, tags: [], bytes: 100 };
+  }
+  const shot = setup.shotWithFrame;
+  const items = [
+    ...ids.slice(0, 5).map((assetId) => ({ assetId, slot: 'character' as const })),
+    ...ids.slice(5, 8).map((assetId) => ({ assetId, slot: 'costume' as const })),
+    ...ids.slice(8, 10).map((assetId) => ({ assetId, slot: 'scene' as const })),
+  ];
+  shot.refItems = items;
+  shot.renderMode = 'multiref';
+  const p = run({ setup, assetFileExists: Object.fromEntries(ids.map((id) => [id, true])) });
+  assert.equal(p.renderMode, 'multiref');
+  assert.equal(p.ready, true);
+  const refs = p.checks.find((c) => c.id === 'refs')!;
+  assert.equal(refs.state, 'warn');
+  assert.match(refs.message, /共 10 张.*超出 9 张上限.*1 张不会送出/);
+  assert.match(refs.detail ?? '', /第 10 张「图 r10」（场景）/);
+  assert.equal(p.refs.length, 10);
+  assert.equal(p.refsSent, 9);
+  assert.deepEqual(p.refsDropped.map((r) => r.assetId), ['r10']);
+  // exact first frame is kept but not part of multi-ref
+  const files = p.checks.find((c) => c.id === 'files')!;
+  assert.equal(files.state, 'ok');
+  assert.match(files.message, /多参考生成：不发送首帧/);
+  assert.equal(p.checks.find((c) => c.id === 'characters')!.state, 'ok');
+});
+
+test('multi-ref preflight: swapping two refs changes the preflight order; missing refs block and zero refs ask for one', () => {
+  const setup = sampleSetup();
+  for (const id of ['r1', 'r2', 'r3']) {
+    setup.project.assets[id] = { id, file: `assets/${id}.png`, name: `${id}.png`, kind: 'image', label: `图 ${id}`, tags: [], bytes: 100 };
+  }
+  const shot = setup.shotWithFrame;
+  shot.renderMode = 'multiref';
+  shot.refItems = [
+    { assetId: 'r1', slot: 'character' },
+    { assetId: 'r2', slot: 'character' },
+  ];
+  const first = run({ setup, assetFileExists: { r1: true, r2: true, r3: true } });
+  assert.equal(first.checks.find((c) => c.id === 'refs')!.state, 'ok');
+  assert.match(first.checks.find((c) => c.id === 'refs')!.detail ?? '', /1\. 图 r1（人物） → 2\. 图 r2（人物）/);
+  assert.deepEqual(first.refs.map((r) => [r.order, r.assetId, r.slotLabel]), [
+    [1, 'r1', '人物'],
+    [2, 'r2', '人物'],
+  ]);
+
+  // swap r1/r2: the preflight order follows
+  shot.refItems = [
+    { assetId: 'r2', slot: 'character' },
+    { assetId: 'r1', slot: 'character' },
+  ];
+  const swapped = run({ setup, assetFileExists: { r1: true, r2: true, r3: true } });
+  assert.match(swapped.checks.find((c) => c.id === 'refs')!.detail ?? '', /1\. 图 r2（人物） → 2\. 图 r1（人物）/);
+  assert.deepEqual(swapped.refs.map((r) => [r.order, r.assetId]), [
+    [1, 'r2'],
+    [2, 'r1'],
+  ]);
+
+  // canonical slot order is always 人物 → 服饰 → 场景 even if stored out of order
+  shot.refItems = [
+    { assetId: 'r3', slot: 'scene' },
+    { assetId: 'r1', slot: 'character' },
+  ];
+  const grouped = run({ setup, assetFileExists: { r1: true, r3: true } });
+  assert.deepEqual(grouped.refs.map((r) => [r.order, r.assetId, r.slotLabel]), [
+    [1, 'r1', '人物'],
+    [2, 'r3', '场景'],
+  ]);
+
+  // zero refs: fix, no first frame needed
+  const emptySetup = sampleSetup();
+  emptySetup.project.shots[emptySetup.shotNoFrame.id].renderMode = 'multiref';
+  const empty = run({ setup: emptySetup, shotId: 'no' });
+  assert.equal(empty.ready, false);
+  assert.equal(empty.headline, '还不能跑：缺参考图');
+  assert.equal(empty.checks.find((c) => c.id === 'files')!.state, 'ok');
+  assert.equal(empty.checks.find((c) => c.id === 'refs')!.action?.kind, 'open-refs');
+
+  // missing file on a sent ref: fix names the entry
+  shot.refItems = [
+    { assetId: 'r1', slot: 'character' },
+    { assetId: 'r2', slot: 'character' },
+  ];
+  const missing = run({ setup, assetFileExists: { r1: true, r2: false } });
+  assert.equal(missing.ready, false);
+  const bad = missing.checks.find((c) => c.id === 'refs')!;
+  assert.equal(bad.state, 'fix');
+  assert.match(bad.message, /2 张参考图不可用|1 张参考图不可用/);
+  assert.match(bad.detail ?? '', /第 2 张「图 r2」（人物，图片文件缺失）/);
+});
+
+test('multi-ref preflight: FL2VA keeps first frame exact; ordinary refs are reported as unused, not mixed in', () => {
+  const setup = sampleSetup();
+  setup.project.assets['r1'] = { id: 'r1', file: 'assets/r1.png', name: 'r1.png', kind: 'image', label: '图 r1', tags: [], bytes: 100 };
+  const shot = setup.shotWithFrame;
+  shot.refItems = [{ assetId: 'r1', slot: 'costume' }];
+  const p = run({ setup, assetFileExists: { r1: true, a_frame: true } });
+  assert.equal(p.renderMode, 'fl2va');
+  assert.equal(p.ready, true);
+  const refs = p.checks.find((c) => c.id === 'refs')!;
+  assert.equal(refs.state, 'warn');
+  assert.match(refs.message, /当前按首帧开始：1 张普通参考图不会送出/);
+  assert.match(refs.detail ?? '', /首帧才是精确起始帧/);
+  assert.equal(p.checks.find((c) => c.id === 'files')!.state, 'ok');
+});
+
+test('mock preview simulator: multiref resolves Ref2VA/Pika effective model', () => {
+  const plan = planFor();
+  const preview = simulateShotPreview({
+    device: RTX4070,
+    modelPlan: plan,
+    aspect: '16:9',
+    seconds: 5,
+    audioMode: 'generate',
+    renderMode: 'multiref',
+    mp: '0.98',
+  });
+  assert.equal(preview.effective?.checkpoint, 'minimax-h3-ref2va-int4.safetensors');
+  assert.equal(preview.effective?.lora, 'pika_h3_flex_ref2va_v1_bf16.safetensors');
 });
