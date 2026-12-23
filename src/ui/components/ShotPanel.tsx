@@ -3,7 +3,7 @@
 // full-width detail with 返回画布 (styles in nodes.css). Round 04 adds the ZCode proposal card:
 // review old → new, first frame / duration / aspect / final prompt, choose 仅本次 (default) or
 // 写回分镜, or 忽略. Accepting never starts generation.
-import { useEffect, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import type { JSX } from 'preact';
 import { shotSummary } from '../../core/selectors';
 import { SHOT_STATUS_LABEL, type Project, type ShotStatus } from '../../core/types';
@@ -24,6 +24,7 @@ import { fmtSeconds } from '../lib/format';
 import { call } from '../lib/transport';
 import { useThumb } from '../state/assets';
 import { FrameCandidatesBlock, openFrameGenDialog } from './FrameGen';
+import { ContinuitySourceBlock, FirstFrameContinuityHint } from './Continuity';
 
 const asStyle = (obj: Record<string, string>) => obj as unknown as JSX.CSSProperties;
 
@@ -46,6 +47,7 @@ export function ShotPanel() {
   const accepted = draft.value;
   const [scope, setScope] = useState<'once' | 'write'>('once');
   const [busy, setBusy] = useState(false);
+  const bodyRef = useRef<HTMLDivElement>(null);
 
   // a new proposal always starts on the safe default: 仅本次
   const pendingId = pending?.id ?? '';
@@ -60,9 +62,18 @@ export function ShotPanel() {
     if (!info || !ep || info.episodeId !== ep.id) S.selectedShotId.value = null;
   }, [shotId, ep?.id, project]);
 
+  // Round 18: switching shots starts at the top so continuity hints/first frame are not missed
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (el) el.scrollTop = 0;
+  }, [shotId]);
+
   const asset = sel && project && sel.shot.firstFrame ? project.assets[sel.shot.firstFrame] : undefined;
   const image = asset && asset.kind === 'image' ? asset : undefined;
   const { url } = useThumb(image);
+  const lastAsset = sel && project && sel.shot.lastFrame ? project.assets[sel.shot.lastFrame] : undefined;
+  const lastImage = lastAsset && lastAsset.kind === 'image' ? lastAsset : undefined;
+  const { url: lastUrl } = useThumb(lastImage);
   const review = pending?.preview ?? accepted?.preview ?? null;
   const reviewFrameAsset = project && review?.firstFrameId ? project.assets[review.firstFrameId] : undefined;
   const { url: reviewFrameUrl } = useThumb(reviewFrameAsset);
@@ -80,6 +91,11 @@ export function ShotPanel() {
   const pickFrame = (value: string | string[]) => {
     const id = typeof value === 'string' ? value : '';
     commit([{ op: 'update_shot', id: shot.id, patch: { firstFrame: id } }]);
+  };
+
+  const pickLastFrame = (value: string | string[]) => {
+    const id = typeof value === 'string' ? value : '';
+    commit([{ op: 'update_shot', id: shot.id, patch: { lastFrame: id } }]);
   };
 
   const copyRef = () => {
@@ -184,7 +200,8 @@ export function ShotPanel() {
         </button>
       </header>
 
-      <div class="shot-panel-body">
+      <div class="shot-panel-body" ref={bodyRef}>
+        <FirstFrameContinuityHint shotId={shot.id} />
         {pending && (
           <section class="proposal-card" data-proposal-id={pending.id} data-proposal-shot={pending.shotId} aria-label="ZCode 提案">
             <div class="proposal-head">
@@ -351,6 +368,40 @@ export function ShotPanel() {
             <span class="small muted ellipsis">{asset ? asset.label || asset.name : '从素材里选一张图作为这一镜的开场画面'}</span>
           </div>
           <FrameCandidatesBlock shotId={shot.id} />
+        </section>
+
+        <section class="shot-panel-section" data-shot-last-frame-section>
+          <div class="shot-panel-label">
+            尾帧 <span class="small muted">（可选，和首帧分开控制）</span>
+          </div>
+          <div class="shot-preview" style={{ aspectRatio: aspectCss(project.settings.aspect) }}>
+            {lastUrl ? (
+              <img src={lastUrl} alt={`${sel.no} 尾帧`} data-shot-last-frame-img />
+            ) : (
+              <div class="shot-preview-empty">
+                <Icon name="image" size={22} />
+                <span>{shot.lastFrame ? '尾帧素材不可用' : '还没有尾帧'}</span>
+              </div>
+            )}
+          </div>
+          <div class="row wrap shot-panel-frame-row">
+            <Popover
+              trigger={(open) => (
+                <Btn sm kind={shot.lastFrame ? 'outline' : 'soft'} icon="image" data-shot-last-frame-picker onClick={open}>
+                  {shot.lastFrame ? '更换尾帧' : '选择尾帧'}
+                </Btn>
+              )}
+            >
+              {() => <EntityPicker kinds={['asset']} imagesOnly value={shot.lastFrame ?? ''} onChange={pickLastFrame} />}
+            </Popover>
+            {shot.lastFrame && (
+              <Btn sm kind="ghost" data-shot-last-frame-clear onClick={() => pickLastFrame('')}>
+                清除尾帧
+              </Btn>
+            )}
+            <span class="small muted ellipsis">{lastAsset ? lastAsset.label || lastAsset.name : '可选：给这一镜定一个结束画面'}</span>
+          </div>
+          <ContinuitySourceBlock shotId={shot.id} />
         </section>
 
         <section class="shot-panel-section">

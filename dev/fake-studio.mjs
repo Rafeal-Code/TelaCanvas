@@ -450,6 +450,10 @@ export async function createFakeStudio(opts = {}) {
           json(400, { detail: '首帧文件不存在（请先上传）' });
           return;
         }
+        if (params.last_frame && !state.uploads.has(String(params.last_frame))) {
+          json(400, { detail: '尾帧文件不存在（请先上传）' });
+          return;
+        }
         if (Number(params.batch_count ?? 1) !== 1) {
           json(400, { detail: '本轮只接受 batch_count=1' });
           return;

@@ -387,6 +387,57 @@ test('render.prepare: shows the exact frozen input once, read-only, without leak
   }
 });
 
+test('render lastFrame: frozen separately, uploaded as last_frame, changing it makes prepare stale, archived reference protected', async () => {
+  const fake = await fakeRenderStudio();
+  try {
+    const bench = await makeBench(fake.baseUrl);
+    const lastPng = join(bench.dataDir, 'last.png');
+    const lastBytes = Buffer.concat([PNG_1X1, Buffer.from('last-frame-marker')]);
+    writeFileSync(lastPng, lastBytes);
+    const imported = (await bench.app.handle('assets.importPaths', { paths: [lastPng] })) as { ok: true; assets: Asset[] };
+    const lastAsset = imported.assets[0];
+    await bench.app.handle('project.commit', { ops: [{ op: 'update_shot', id: bench.shotWithFrame, patch: { lastFrame: lastAsset.id } }] });
+
+    const prepare = await prepareOf(bench.app, bench.shotWithFrame);
+    assert.equal(prepare.input.firstFrame?.assetId, bench.frameAsset.id);
+    assert.equal(prepare.input.lastFrame?.assetId, lastAsset.id);
+    assert.equal(prepare.input.lastFrame?.name, lastAsset.name);
+    assert.equal(JSON.stringify(prepare).includes('sha256'), false);
+    const sub = await submitOf(bench.app, prepare.prepareId);
+    assert.equal(sub.job.stage, 'queued');
+    assert.equal(fake.uploadCalls, 2);
+    assert.equal(fake.generateCalls, 1);
+    const gen = fake.generateBodies[0];
+    assert.equal(gen.first_frame, fake.uploadPaths[0]);
+    assert.equal(gen.last_frame, fake.uploadPaths[1]);
+    assert.deepEqual(fake.previewBodies.at(-1), gen);
+    assert.equal(sub.job.input.lastFrame?.assetId, lastAsset.id);
+
+    // archive the take, then the last-frame asset is protected by reference checks
+    fake.taskStatus = 'done';
+    await jobsOf(bench.app); // saving
+    const ready = await jobsOf(bench.app);
+    const take = ready.takes[0];
+    assert.equal(take.input.lastFrame?.assetId, lastAsset.id);
+    await assert.rejects(
+      () => bench.app.handle('assets.remove', { id: lastAsset.id }),
+      (e: { code?: string; message?: string }) => e.code === 'params' && /尾帧/.test(e.message ?? ''),
+    );
+
+    // changing lastFrame after prepare makes submit stale before any upload/generate
+    const prepare2 = await prepareOf(bench.app, bench.shotWithFrame);
+    await bench.app.handle('project.commit', { ops: [{ op: 'update_shot', id: bench.shotWithFrame, patch: { lastFrame: '' } }] });
+    await assert.rejects(
+      () => bench.app.handle('render.submit', { prepareId: prepare2.prepareId }),
+      (e: { code?: string }) => e.code === 'stale',
+    );
+    assert.equal(fake.uploadCalls, 2);
+    assert.equal(fake.generateCalls, 1);
+  } finally {
+    await fake.close();
+  }
+});
+
 test('render.submit + jobs: double submit is one task; 检查中→排队→生成→正在保存→待选用; archive is idempotent; project.json untouched', async () => {
   const fake = await fakeRenderStudio();
   try {

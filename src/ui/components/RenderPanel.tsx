@@ -479,6 +479,11 @@ function TakeCard({
             首帧 {take.input.firstFrame.name}
           </span>
         )}
+        {take.input.lastFrame && (
+          <span class="ellipsis" title={take.input.lastFrame.name} data-take-last-frame>
+            尾帧 {take.input.lastFrame.name}
+          </span>
+        )}
       </div>
       <div class="render-take-saved small" data-take-saved title={savedPath}>
         保存位置：<span class="num">{savedPath}</span>
@@ -541,8 +546,10 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         : [];
   const takes = takesForShot(shotId).slice().sort((a, b) => a.archivedAt.localeCompare(b.archivedAt));
   const frameAsset = preview?.input.firstFrame ? project?.assets[preview.input.firstFrame.assetId] : undefined;
+  const lastFrameAsset = preview?.input.lastFrame ? project?.assets[preview.input.lastFrame.assetId] : undefined;
 
   const { url: frameUrl } = useThumb(frameAsset && frameAsset.kind === 'image' ? frameAsset : undefined);
+  const { url: lastFrameUrl } = useThumb(lastFrameAsset && lastFrameAsset.kind === 'image' ? lastFrameAsset : undefined);
   const [busy, setBusy] = useState(false);
   const clickRef = useRef(false);
   const [previewPick, setPreviewPick] = useState<string | null>(null);
@@ -686,9 +693,32 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
                       .join(' · ')
                   : '首帧不可用'}
               </div>
-              <div class="small muted">实际送出的图（内容已锁定）</div>
+              <div class="small muted">首帧 · 实际送出的图（内容已锁定）</div>
             </div>
           </div>
+          {preview.input.lastFrame && (
+            <div class="render-frame" data-review-last-frame>
+              <div class="render-frame-thumb" data-review-last-frame-thumb>
+                {lastFrameUrl ? <img src={lastFrameUrl} alt="本次实际送出的尾帧" data-review-last-frame-img /> : <Icon name="image" size={18} />}
+              </div>
+              <div class="render-frame-info">
+                <div class="render-frame-name ellipsis" title={preview.input.lastFrame.name}>
+                  {lastFrameAsset?.label || preview.input.lastFrame.name || '尾帧'}
+                </div>
+                <div class="small muted">
+                  {[
+                    preview.input.lastFrame.width && preview.input.lastFrame.height
+                      ? `${preview.input.lastFrame.width}×${preview.input.lastFrame.height}`
+                      : '',
+                    `${Math.max(1, Math.round(preview.input.lastFrame.bytes / 1024))} KB`,
+                  ]
+                    .filter(Boolean)
+                    .join(' · ')}
+                </div>
+                <div class="small muted">尾帧 · 实际送出的结束画面（可选，内容已锁定）</div>
+              </div>
+            </div>
+          )}
           <div class="render-facts">
             <div class="render-fact">
               <span>时长</span>

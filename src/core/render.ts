@@ -78,12 +78,15 @@ export interface RenderInputView {
   frames: number;
   model: RenderModelView | null;
   firstFrame: RenderFirstFrameView | null;
+  /** Round 18: optional tail frame sent as Studio last_frame (old snapshots omit it) */
+  lastFrame?: RenderFirstFrameView | null;
   versionCount: number;
 }
 
 /** Server/side ledger copy: same as the view plus the project-relative file and content hash. */
-export interface RenderInputStored extends Omit<RenderInputView, 'firstFrame'> {
+export interface RenderInputStored extends Omit<RenderInputView, 'firstFrame' | 'lastFrame'> {
   firstFrame: (RenderFirstFrameView & { file: string; sha256: string }) | null;
+  lastFrame?: (RenderFirstFrameView & { file: string; sha256: string }) | null;
 }
 
 /**
@@ -103,11 +106,12 @@ export interface RenderStudioParams {
   size: string;
   audio_mode: AudioMode;
   first_frame: string;
+  last_frame: string;
   batch_count: 1;
   seed: -1;
 }
 
-export function buildRenderStudioParams(input: RenderInputView | RenderInputStored, firstFrame: string): RenderStudioParams {
+export function buildRenderStudioParams(input: RenderInputView | RenderInputStored, firstFrame: string, lastFrame = ''): RenderStudioParams {
   return {
     video_submode: 'fl2va',
     checkpoint: input.model?.checkpoint || 'auto',
@@ -120,13 +124,25 @@ export function buildRenderStudioParams(input: RenderInputView | RenderInputStor
     size: input.size ?? '',
     audio_mode: input.audioMode,
     first_frame: firstFrame,
+    last_frame: lastFrame,
     batch_count: 1,
     seed: -1,
   };
 }
 
+function frameView(ff: RenderFirstFrameView): RenderFirstFrameView {
+  return {
+    assetId: ff.assetId,
+    name: ff.name,
+    bytes: ff.bytes,
+    ...(ff.width != null ? { width: ff.width } : {}),
+    ...(ff.height != null ? { height: ff.height } : {}),
+  };
+}
+
 export function renderInputView(input: RenderInputView | RenderInputStored): RenderInputView {
   const ff = input.firstFrame;
+  const lf = input.lastFrame ?? null;
   return {
     shotId: input.shotId,
     sceneId: input.sceneId,
@@ -143,15 +159,8 @@ export function renderInputView(input: RenderInputView | RenderInputStored): Ren
     size: input.size,
     frames: input.frames,
     model: input.model ? { ...input.model } : null,
-    firstFrame: ff
-      ? {
-          assetId: ff.assetId,
-          name: ff.name,
-          bytes: ff.bytes,
-          ...(ff.width != null ? { width: ff.width } : {}),
-          ...(ff.height != null ? { height: ff.height } : {}),
-        }
-      : null,
+    firstFrame: ff ? frameView(ff) : null,
+    ...(lf ? { lastFrame: frameView(lf) } : {}),
     versionCount: input.versionCount,
   };
 }
@@ -170,10 +179,11 @@ export interface RenderDiffCurrent {
   size: string | null;
   model: { checkpoint: string; lora: string; label: string } | null;
   firstFrame: { assetId: string; name: string; sha256?: string } | null;
+  lastFrame?: { assetId: string; name: string; sha256?: string } | null;
 }
 
 export interface RenderInputDiff {
-  field: 'prompt' | 'promptNeg' | 'firstFrame' | 'duration' | 'aspect' | 'audioMode' | 'mp' | 'size' | 'model';
+  field: 'prompt' | 'promptNeg' | 'firstFrame' | 'lastFrame' | 'duration' | 'aspect' | 'audioMode' | 'mp' | 'size' | 'model';
   label: string;
   before: string;
   after: string;
@@ -192,24 +202,31 @@ export function diffRenderInputs(
   add('prompt', '最终文案', snapshot.prompt, current.prompt);
   add('promptNeg', '负向文案', snapshot.promptNeg || '（无）', current.promptNeg || '（无）');
 
-  const a = snapshot.firstFrame;
-  const b = current.firstFrame;
-  if (!a && b) out.push({ field: 'firstFrame', label: '首帧', before: '（当时没有首帧）', after: b.name });
-  else if (a && !b) out.push({ field: 'firstFrame', label: '首帧', before: a.name, after: '（现在没有首帧）' });
-  else if (a && b) {
-    const curSha = b.sha256;
-    const snapSha = 'sha256' in a ? a.sha256 : '';
-    const same = (curSha ?? '') && snapSha ? curSha === snapSha : b.assetId === a.assetId;
-    if (!same) {
-      const sameName = a.name === b.name;
-      out.push({
-        field: 'firstFrame',
-        label: '首帧',
-        before: sameName ? `${a.name}（原图）` : a.name,
-        after: sameName ? `${b.name}（内容已换）` : b.name,
-      });
+  const compareFrame = (
+    field: 'firstFrame' | 'lastFrame',
+    label: string,
+    beforeFrame: RenderFirstFrameView | null,
+    afterFrame: RenderDiffCurrent['firstFrame'],
+  ) => {
+    if (!beforeFrame && afterFrame) out.push({ field, label, before: `（当时没有${label}）`, after: afterFrame.name });
+    else if (beforeFrame && !afterFrame) out.push({ field, label, before: beforeFrame.name, after: `（现在没有${label}）` });
+    else if (beforeFrame && afterFrame) {
+      const curSha = afterFrame.sha256;
+      const snapSha = 'sha256' in beforeFrame ? beforeFrame.sha256 : '';
+      const same = (curSha ?? '') && snapSha ? curSha === snapSha : afterFrame.assetId === beforeFrame.assetId;
+      if (!same) {
+        const sameName = beforeFrame.name === afterFrame.name;
+        out.push({
+          field,
+          label,
+          before: sameName ? `${beforeFrame.name}（原图）` : beforeFrame.name,
+          after: sameName ? `${afterFrame.name}（内容已换）` : afterFrame.name,
+        });
+      }
     }
-  }
+  };
+  compareFrame('firstFrame', '首帧', snapshot.firstFrame, current.firstFrame);
+  compareFrame('lastFrame', '尾帧', snapshot.lastFrame ?? null, current.lastFrame ?? null);
 
   add('duration', '时长', `${snapshot.duration} 秒`, `${current.duration} 秒`);
   add('aspect', '画幅', snapshot.aspect, current.aspect);
@@ -229,6 +246,8 @@ export function diffRenderInputs(
 /** Round 14: express a frozen input as the "current" side of diffRenderInputs (version vs version). */
 export function renderInputAsDiffCurrent(input: RenderInputView | RenderInputStored): RenderDiffCurrent {
   const ff = input.firstFrame;
+  const lf = input.lastFrame ?? null;
+  const lfSha = lf ? (lf as { sha256?: unknown }).sha256 : undefined;
   return {
     prompt: input.prompt,
     promptNeg: input.promptNeg,
@@ -240,6 +259,9 @@ export function renderInputAsDiffCurrent(input: RenderInputView | RenderInputSto
     model: input.model ? { checkpoint: input.model.checkpoint, lora: input.model.lora, label: input.model.label } : null,
     firstFrame: ff
       ? { assetId: ff.assetId, name: ff.name, ...('sha256' in ff && ff.sha256 ? { sha256: ff.sha256 } : {}) }
+      : null,
+    lastFrame: lf
+      ? { assetId: lf.assetId, name: lf.name, ...(typeof lfSha === 'string' && lfSha ? { sha256: lfSha } : {}) }
       : null,
   };
 }

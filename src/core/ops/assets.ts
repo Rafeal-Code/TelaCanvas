@@ -43,6 +43,16 @@ export function addAsset(o: Record<string, unknown>, index: number, ctx: OpConte
     if (Number.isFinite(n) && n > 0) asset[key] = Math.round(n * 1000) / 1000;
   }
   if (typeof a.text === 'string') asset.text = a.text.slice(0, 4000);
+  // Round 18: optional provenance for a first-frame image materialized from a take's tail frame
+  const sourceShotId = str(a.sourceShotId).trim();
+  const sourceTakeId = str(a.sourceTakeId).trim();
+  if (sourceShotId || sourceTakeId) {
+    if (!/^[A-Za-z0-9_-]{1,80}$/.test(sourceShotId) || !/^[A-Za-z0-9_-]{1,80}$/.test(sourceTakeId)) {
+      fail(index, '尾帧素材来源信息无效');
+    }
+    asset.sourceShotId = sourceShotId;
+    asset.sourceTakeId = sourceTakeId;
+  }
   p.assets[id] = asset;
   changes.push(`新增了素材「${asset.label || asset.name}」`);
 }

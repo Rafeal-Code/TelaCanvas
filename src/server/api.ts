@@ -68,8 +68,9 @@ import {
   retryRenderArchive,
   safeStudioMessage,
   takeAsAsset,
-  takesUsingAssetAsFirstFrame,
+  takesUsingAssetAsFrame,
   updateRenderLedger,
+  uploadFrame,
   uploadFirstFrame,
 } from './render';
 import type { RenderSubmissionState, RenderWriteFile, StoredRenderJob } from './render';
@@ -77,6 +78,7 @@ import { buildRoughcutPlan, exportRoughcut, RoughcutError } from './roughcut';
 import { FrameGenError, materializeFrameCandidate, readFrameCandidateImage, reconcileFrameJobs, startFrameJob } from './frameGen';
 import { buildFrameStudioParams, FRAME_ASPECTS, FRAME_MEGAPIXELS } from '../core/frameGen';
 import type { FrameInputView } from '../core/frameGen';
+import { ContinuityError, extractTailFrameCandidate, materializeTailFrameCandidate, readTailFrameImage } from './continuity';
 import { executeStudioInstall, planStudioInstall } from './studioInstall';
 import type { StudioInstallSource } from '../core/studioInstall';
 import { buildDownloadChangeList, parseDownloadRequest } from '../core/modelDownload';
@@ -435,20 +437,35 @@ export class StoryDeskApp {
         if (!existsSync(abs)) throw new ApiError('params', '新增素材失败：素材文件不在工程素材目录里');
         const kind = str(a.kind);
         if (kind !== 'image' && kind !== 'video' && kind !== 'audio' && kind !== 'text') throw new ApiError('params', '新增素材失败：素材类型无效');
+        // Round 18: tail-frame provenance must point at a real shot + its archived take
+        if (a.sourceShotId !== undefined || a.sourceTakeId !== undefined) {
+          const sourceShotId = str(a.sourceShotId).trim();
+          const sourceTakeId = str(a.sourceTakeId).trim();
+          if (!/^[A-Za-z0-9_-]{1,80}$/.test(sourceShotId) || !/^[A-Za-z0-9_-]{1,80}$/.test(sourceTakeId)) {
+            throw new ApiError('params', '新增素材失败：尾帧来源信息无效');
+          }
+          if (!project.shots[sourceShotId]) throw new ApiError('params', '新增素材失败：尾帧来源镜头不存在');
+          const sourceTake = findRenderTake(projectDir, sourceTakeId);
+          if (!sourceTake || sourceTake.shotId !== sourceShotId) {
+            throw new ApiError('params', '新增素材失败：尾帧来源候选不属于该镜头');
+          }
+        }
       }
     }
   }
 
-  /** Round 14: deleting an asset must not break archived takes that froze it as their first frame. */
+  /** Round 14/18: deleting an asset must not break archived takes that froze it as a frame. */
   private assertAssetDeleteSafe(projectDir: string, project: Project, assetId: string): void {
     const asset = project.assets[assetId];
     if (!asset) return;
-    const used = takesUsingAssetAsFirstFrame(loadRenderTakes(projectDir), assetId);
+    const used = takesUsingAssetAsFrame(loadRenderTakes(projectDir), assetId);
     if (used.length) {
       const label = asset.label || asset.name || assetId;
+      const hasLast = used.some((t) => t.input.lastFrame?.assetId === assetId);
+      const role = used.some((t) => t.input.firstFrame?.assetId === assetId) && hasLast ? '首帧或尾帧' : hasLast ? '尾帧' : '首帧';
       throw new ApiError(
         'params',
-        `删除前检查文件引用未通过：素材「${label}」被 ${used.length} 个已归档候选用作首帧；删除会让这些版本无法按原参数再出一版。请保留这个素材。`,
+        `删除前检查文件引用未通过：素材「${label}」被 ${used.length} 个已归档候选用作${role}；删除会让这些版本无法按原参数再出一版。请保留这个素材。`,
       );
     }
   }
@@ -703,6 +720,41 @@ export class StoryDeskApp {
   // Round 11: 先用假 Studio 跑通一镜 — prepare → submit once → stages → candidate take
   // -------------------------------------------------------------------------
 
+  /** Read one image frame asset into the frozen render input shape (null when not set). */
+  private renderFrameRecord(project: Project, rawId: string | undefined, role: '首帧' | '尾帧'): NonNullable<RenderInputStored['firstFrame']> | null {
+    const frameId = (rawId ?? '').trim();
+    if (!frameId) {
+      if (role === '首帧') throw new ApiError('not_ready', '这一镜还没有可用的图片首帧');
+      return null;
+    }
+    const asset = project.assets[frameId];
+    if (!asset || asset.kind !== 'image') {
+      if (role === '首帧') throw new ApiError('not_ready', '这一镜还没有可用的图片首帧');
+      if (!asset) throw new ApiError('not_ready', '尾帧素材已不在工程里，请重新选择尾帧');
+      throw new ApiError('not_ready', `尾帧必须是图片素材（当前是「${asset.label || asset.name}」）`);
+    }
+    const dir = this.requireProjectDir();
+    const source = resolveAssetSource(dir, asset);
+    if (!source || !existsSync(source)) throw new ApiError('not_ready', `${role}图片文件已不在工程目录里`);
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(source);
+    } catch {
+      throw new ApiError('not_ready', `读不到${role}图片文件`);
+    }
+    if (!bytes.length) throw new ApiError('not_ready', `${role}图片文件是空的`);
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    return {
+      assetId: asset.id,
+      name: asset.name || asset.label || asset.id,
+      bytes: bytes.length,
+      ...(asset.width != null ? { width: asset.width } : {}),
+      ...(asset.height != null ? { height: asset.height } : {}),
+      file: asset.file,
+      sha256,
+    };
+  }
+
   private computeRenderBasics(ctx: {
     project: Project;
     activePath: string;
@@ -715,22 +767,12 @@ export class StoryDeskApp {
     promptNeg: string;
     promptSource: 'manual' | 'template';
     firstFrame: NonNullable<RenderInputStored['firstFrame']>;
+    lastFrame: NonNullable<RenderInputStored['lastFrame']> | null;
   } {
     const { project, shot } = ctx;
-    const dir = this.requireProjectDir();
-    const frameId = (shot.firstFrame ?? '').trim();
-    const asset = frameId ? project.assets[frameId] : undefined;
-    if (!asset || asset.kind !== 'image') throw new ApiError('not_ready', '这一镜还没有可用的图片首帧');
-    const source = resolveAssetSource(dir, asset);
-    if (!source || !existsSync(source)) throw new ApiError('not_ready', '首帧图片文件已不在工程目录里');
-    let bytes: Buffer;
-    try {
-      bytes = readFileSync(source);
-    } catch {
-      throw new ApiError('not_ready', '读不到首帧图片文件');
-    }
-    if (!bytes.length) throw new ApiError('not_ready', '首帧图片文件是空的');
-    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const firstFrame = this.renderFrameRecord(project, shot.firstFrame, '首帧');
+    if (!firstFrame) throw new ApiError('not_ready', '这一镜还没有可用的图片首帧');
+    const lastFrame = this.renderFrameRecord(project, shot.lastFrame, '尾帧');
     const manual = shot.prompt.trim();
     const hasImageRef = shot.refs.some((id) => !!project.assets[id]) || !!shot.firstFrame || !!shot.lastFrame;
     const promptMode: 't2v' | 'i2v' = hasImageRef ? 'i2v' : 't2v';
@@ -740,15 +782,8 @@ export class StoryDeskApp {
       prompt,
       promptNeg: shot.negative ?? '',
       promptSource: manual ? 'manual' : 'template',
-      firstFrame: {
-        assetId: asset.id,
-        name: asset.name || asset.label || asset.id,
-        bytes: bytes.length,
-        ...(asset.width != null ? { width: asset.width } : {}),
-        ...(asset.height != null ? { height: asset.height } : {}),
-        file: asset.file,
-        sha256,
-      },
+      firstFrame,
+      lastFrame,
     };
   }
 
@@ -785,6 +820,7 @@ export class StoryDeskApp {
       frames,
       model,
       firstFrame: basics.firstFrame,
+      ...(basics.lastFrame ? { lastFrame: basics.lastFrame } : {}),
       versionCount: RENDER_VERSION_COUNT,
     };
     return { input, digest: this.digestRenderInput(input) };
@@ -807,6 +843,7 @@ export class StoryDeskApp {
           frames: input.frames,
           model: { checkpoint: input.model?.checkpoint ?? '', lora: input.model?.lora ?? '' },
           firstFrame: { assetId: input.firstFrame?.assetId ?? '', sha256: input.firstFrame?.sha256 ?? '' },
+          lastFrame: { assetId: input.lastFrame?.assetId ?? '', sha256: input.lastFrame?.sha256 ?? '' },
           versionCount: input.versionCount,
         }),
       )
@@ -858,16 +895,35 @@ export class StoryDeskApp {
         sha256 = '';
       }
       if (sha256 !== ff.sha256) throw new ApiError('stale', '首帧已变化，请重新核对后再点生成');
+      const lf = rec.input.lastFrame;
+      if (lf) {
+        const lAsset = ctx.project.assets[lf.assetId];
+        if (!lAsset || lAsset.kind !== 'image') throw new ApiError('stale', '尾帧已变化，请重新核对后再点生成');
+        const lAbs = resolve(rootAbs, lAsset.file);
+        if (lAbs !== rootAbs && !lAbs.startsWith(rootAbs + sep())) throw new ApiError('stale', '尾帧已变化，请重新核对后再点生成');
+        let lSha = '';
+        try {
+          lSha = createHash('sha256').update(readFileSync(lAbs)).digest('hex');
+        } catch {
+          lSha = '';
+        }
+        if (lSha !== lf.sha256) throw new ApiError('stale', '尾帧已变化，请重新核对后再点生成');
+      }
       return;
     }
     let basics: ReturnType<StoryDeskApp['computeRenderBasics']>;
     try {
       basics = this.computeRenderBasics(ctx);
     } catch {
-      throw new ApiError('stale', '首帧或文案已变化，请重新核对后再点生成');
+      throw new ApiError('stale', '首帧、尾帧或文案已变化，请重新核对后再点生成');
     }
     const inp = rec.input;
     const ff = inp.firstFrame;
+    const frameChanged = (before: { assetId: string; sha256: string } | null | undefined, now: { assetId: string; sha256: string } | null | undefined): boolean => {
+      if (!before && !now) return false;
+      if (!before || !now) return true;
+      return before.assetId !== now.assetId || before.sha256 !== now.sha256;
+    };
     const changed =
       basics.prompt !== inp.prompt ||
       basics.promptNeg !== inp.promptNeg ||
@@ -878,6 +934,7 @@ export class StoryDeskApp {
       !ff ||
       basics.firstFrame.assetId !== ff.assetId ||
       basics.firstFrame.sha256 !== ff.sha256 ||
+      frameChanged(basics.lastFrame, inp.lastFrame ?? null) ||
       inp.versionCount !== RENDER_VERSION_COUNT;
     if (changed) throw new ApiError('stale', '输入有变化，请重新核对后再点生成');
   }
@@ -914,6 +971,32 @@ export class StoryDeskApp {
     if (!bytes.length) throw new ApiError('not_ready', '这版用的首帧图片文件是空的，不能按原参数再出一版');
     const sha256 = createHash('sha256').update(bytes).digest('hex');
     if (sha256 !== ff.sha256) throw new ApiError('not_ready', '这版用的首帧图片内容后来变过，不能原样复用；可以按当前首帧重新出片');
+    let reusedLastFrame: RenderInputStored['lastFrame'];
+    if (take.input.lastFrame) {
+      const lf = take.input.lastFrame;
+      const lAsset = ctx.project.assets[lf.assetId];
+      if (!lAsset || lAsset.kind !== 'image') throw new ApiError('not_ready', '这版用的尾帧素材已不在工程里，不能按原参数再出一版');
+      const lAbs = resolve(rootAbs, lAsset.file);
+      if (lAbs !== rootAbs && !lAbs.startsWith(rootAbs + sep())) throw new ApiError('not_ready', '这版用的尾帧路径无效');
+      let lBytes: Buffer;
+      try {
+        lBytes = readFileSync(lAbs);
+      } catch {
+        throw new ApiError('not_ready', '这版用的尾帧图片文件已不在工程目录里，不能按原参数再出一版');
+      }
+      if (!lBytes.length) throw new ApiError('not_ready', '这版用的尾帧图片文件是空的，不能按原参数再出一版');
+      const lSha = createHash('sha256').update(lBytes).digest('hex');
+      if (lSha !== lf.sha256) throw new ApiError('not_ready', '这版用的尾帧图片内容后来变过，不能原样复用；可以按当前尾帧重新出片');
+      reusedLastFrame = {
+        ...lf,
+        name: lAsset.name || lAsset.label || lAsset.id,
+        bytes: lBytes.length,
+        ...(lAsset.width != null ? { width: lAsset.width } : {}),
+        ...(lAsset.height != null ? { height: lAsset.height } : {}),
+        file: lAsset.file,
+        sha256: lSha,
+      };
+    }
     // current shot input is only used for the visible diff; the order uses the frozen take input
     const current = this.buildRenderInput(ctx, preflight).input;
     const reused: RenderInputStored = {
@@ -932,8 +1015,10 @@ export class StoryDeskApp {
         file: asset.file,
         sha256,
       },
+      ...(reusedLastFrame ? { lastFrame: reusedLastFrame } : {}),
       versionCount: RENDER_VERSION_COUNT,
     };
+    if (!reusedLastFrame) delete reused.lastFrame;
     return { input: reused, digest: this.digestRenderInput(reused), reuseDiff: diffRenderInputsBetween(reused, current) };
   }
 
@@ -1093,9 +1178,9 @@ export class StoryDeskApp {
       return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map((t) => renderTakeView(t, projectDir)) };
     };
 
-    // 1. upload the frozen first frame (only the project's own image asset bytes)
-    const frame = rec.input.firstFrame!;
+    // 1. upload the frozen first frame (and optional last frame) from the project's own asset bytes
     const rootAbs = resolve(projectDir);
+    const frame = rec.input.firstFrame!;
     const frameAbs = resolve(rootAbs, frame.file);
     if (frameAbs !== rootAbs && !frameAbs.startsWith(rootAbs + sep())) return finishFail('首帧文件路径无效');
     const mime = mimeOfExt(extname(frame.file).slice(1).toLowerCase()) ?? 'application/octet-stream';
@@ -1107,10 +1192,27 @@ export class StoryDeskApp {
       fetchImpl: this.deps.studioFetch,
     });
     if (!upload.ok || !upload.path) return finishFail(upload.error || '上传首帧失败');
+    let lastUploadPath = '';
+    if (rec.input.lastFrame) {
+      const lf = rec.input.lastFrame;
+      const lastAbs = resolve(rootAbs, lf.file);
+      if (lastAbs !== rootAbs && !lastAbs.startsWith(rootAbs + sep())) return finishFail('尾帧文件路径无效');
+      const lastMime = mimeOfExt(extname(lf.file).slice(1).toLowerCase()) ?? 'application/octet-stream';
+      const lastUpload = await uploadFrame({
+        baseUrl,
+        filePath: lastAbs,
+        fileName: lf.name || basename(lf.file),
+        mime: lastMime,
+        fetchImpl: this.deps.studioFetch,
+        label: '尾帧',
+      });
+      if (!lastUpload.ok || !lastUpload.path) return finishFail(lastUpload.error || '上传尾帧失败');
+      lastUploadPath = lastUpload.path;
+    }
 
     // 2. Round 13: one frozen params object for both the final read-only preview and the order,
     //    including the effective model/size from the review — Studio sees exactly the same plan.
-    const studioParams: Record<string, unknown> = { ...buildRenderStudioParams(rec.input, upload.path) };
+    const studioParams: Record<string, unknown> = { ...buildRenderStudioParams(rec.input, upload.path, lastUploadPath) };
     const previewRes = await requestStudioPreviewParams(baseUrl, studioParams, { fetchImpl: this.deps.studioFetch });
     if (!previewRes.ok) return finishFail(`Studio 预检失败：${previewRes.error}`);
     if (!previewRes.preview.ready || previewRes.preview.conflicts.some((c) => c.severity === 'error')) {
@@ -1177,10 +1279,10 @@ export class StoryDeskApp {
       const mode: 't2v' | 'i2v' = hasImageRef ? 'i2v' : 't2v';
       prompt = composeShotPrompt(project, shot, this.customValue.promptTemplates[mode], this.customValue.blockTypes);
     }
-    let firstFrame: RenderDiffCurrent['firstFrame'] = null;
-    const frameId = (shot.firstFrame ?? '').trim();
-    const asset = frameId ? project.assets[frameId] : undefined;
-    if (asset && asset.kind === 'image') {
+    const diffFrame = (rawId: string | undefined): { assetId: string; name: string; sha256?: string } | null => {
+      const frameId = (rawId ?? '').trim();
+      const asset = frameId ? project.assets[frameId] : undefined;
+      if (!asset || asset.kind !== 'image') return null;
       const source = resolveAssetSource(projectDir, asset);
       let sha256: string | undefined;
       if (source && existsSync(source)) {
@@ -1190,8 +1292,10 @@ export class StoryDeskApp {
           sha256 = undefined;
         }
       }
-      firstFrame = { assetId: asset.id, name: asset.name || asset.label || asset.id, ...(sha256 ? { sha256 } : {}) };
-    }
+      return { assetId: asset.id, name: asset.name || asset.label || asset.id, ...(sha256 ? { sha256 } : {}) };
+    };
+    const firstFrame = diffFrame(shot.firstFrame);
+    const lastFrame = diffFrame(shot.lastFrame);
     const aspect = project.settings.aspect;
     const mp = this.localPrefs.videoMp;
     return {
@@ -1206,6 +1310,7 @@ export class StoryDeskApp {
       size: template.size,
       model: template.model ? { checkpoint: template.model.checkpoint, lora: template.model.lora, label: template.model.label } : null,
       firstFrame,
+      lastFrame,
     };
   }
 
@@ -1774,6 +1879,12 @@ export class StoryDeskApp {
         return this.frameMaterialize(p);
       case 'frame.read':
         return this.frameRead(p);
+      case 'continuity.extract':
+        return this.continuityExtract(p);
+      case 'continuity.read':
+        return this.continuityRead(p);
+      case 'continuity.apply':
+        return this.continuityApply(p);
       case 'snapshot.create':
         return ok({ snapshot: this.store.createSnapshot(str(p.note) || undefined) });
       case 'snapshot.list':
@@ -2656,6 +2767,57 @@ export class StoryDeskApp {
       return ok(readFrameCandidateImage(projectDir, id));
     } catch (e) {
       if (e instanceof FrameGenError) throw new ApiError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Round 18 连续性: tail frame of selected take → preview → apply to next shot
+  // -------------------------------------------------------------------------
+
+  private async continuityExtract(p: Record<string, unknown>): Promise<unknown> {
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const shotId = str(p.shotId).trim();
+    if (!shotId) throw new ApiError('params', '缺少镜头编号');
+    try {
+      const candidate = await extractTailFrameCandidate(projectDir, project, shotId, {
+        run: this.deps.mediaRun,
+        ffmpeg: this.deps.mediaFfmpeg,
+        now: this.deps.mediaNow,
+      });
+      return ok({ candidate });
+    } catch (e) {
+      if (e instanceof ContinuityError) throw new ApiError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  private continuityRead(p: Record<string, unknown>): unknown {
+    this.store.refreshIfStale();
+    this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const id = str(p.id).trim();
+    if (!id) throw new ApiError('params', '缺少尾帧预览编号');
+    try {
+      return ok(readTailFrameImage(projectDir, id));
+    } catch (e) {
+      if (e instanceof ContinuityError) throw new ApiError(e.code, e.message);
+      throw e;
+    }
+  }
+
+  private continuityApply(p: Record<string, unknown>): unknown {
+    this.store.refreshIfStale();
+    const project = this.requireActive();
+    const projectDir = this.requireProjectDir();
+    const id = str(p.id).trim();
+    if (!id) throw new ApiError('params', '缺少尾帧预览编号');
+    try {
+      return ok(materializeTailFrameCandidate(projectDir, project, id));
+    } catch (e) {
+      if (e instanceof ContinuityError) throw new ApiError(e.code, e.message);
       throw e;
     }
   }

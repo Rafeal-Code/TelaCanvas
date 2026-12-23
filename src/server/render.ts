@@ -361,6 +361,11 @@ export function takesUsingAssetAsFirstFrame(takes: StoredRenderTake[], assetId: 
   return takes.filter((t) => t.input.firstFrame?.assetId === assetId);
 }
 
+/** Round 18: any archived take that froze this image asset as its first OR last frame. */
+export function takesUsingAssetAsFrame(takes: StoredRenderTake[], assetId: string): StoredRenderTake[] {
+  return takes.filter((t) => t.input.firstFrame?.assetId === assetId || t.input.lastFrame?.assetId === assetId);
+}
+
 /** Take as a synthetic video Asset so the round-10 media/player layer can play it unchanged. */
 export function takeAsAsset(take: StoredRenderTake): Asset {
   return {
@@ -493,20 +498,23 @@ export interface UploadResult {
   error?: string;
 }
 
-/** Upload the frozen first-frame image (only the project's own asset bytes) to Studio. */
-export async function uploadFirstFrame(opts: {
+/** Upload one frozen frame image (only the project's own asset bytes) to Studio. */
+export async function uploadFrame(opts: {
   baseUrl: string;
   filePath: string;
   fileName: string;
   mime: string;
   fetchImpl?: typeof fetch;
+  /** user-facing frame name used in errors: 首帧 (default) or 尾帧 */
+  label?: string;
 }): Promise<UploadResult> {
+  const label = opts.label || '首帧';
   if (!parseLoopbackUrl(opts.baseUrl)) return { ok: false, error: 'Studio 地址必须是本机回环地址' };
   let bytes: Buffer;
   try {
     bytes = readFileSync(opts.filePath);
   } catch {
-    return { ok: false, error: '首帧文件已不在工程目录里' };
+    return { ok: false, error: `${label}文件已不在工程目录里` };
   }
   const fetchImpl = opts.fetchImpl ?? fetch;
   const form = new FormData();
@@ -523,12 +531,22 @@ export async function uploadFirstFrame(opts: {
     const uploadPath = typeof body.path === 'string' ? body.path.trim() : '';
     if (res.status !== 200 || body.ok !== true || !uploadPath) {
       const detail = safeStudioMessage(body.detail ?? body.error);
-      return { ok: false, error: `上传首帧失败（HTTP ${res.status}）${detail ? `：${detail}` : ''}` };
+      return { ok: false, error: `上传${label}失败（HTTP ${res.status}）${detail ? `：${detail}` : ''}` };
     }
     return { ok: true, path: uploadPath };
   } catch (error) {
-    return { ok: false, error: `上传首帧时连接 Studio 失败：${safeStudioMessage(describeFetchError(error))}` };
+    return { ok: false, error: `上传${label}时连接 Studio 失败：${safeStudioMessage(describeFetchError(error))}` };
   }
+}
+
+export async function uploadFirstFrame(opts: {
+  baseUrl: string;
+  filePath: string;
+  fileName: string;
+  mime: string;
+  fetchImpl?: typeof fetch;
+}): Promise<UploadResult> {
+  return uploadFrame(opts);
 }
 
 export interface StudioGenerateTask {

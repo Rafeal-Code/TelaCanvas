@@ -204,6 +204,9 @@ export interface Asset {
   duration?: number;
   /** first lines of a text asset so the agent can read it without opening the file */
   text?: string;
+  /** Round 18: this image came from the tail frame of the source shot's archived take */
+  sourceShotId?: string;
+  sourceTakeId?: string;
 }
 
 export interface ProjectSettings {

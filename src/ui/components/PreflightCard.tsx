@@ -264,7 +264,8 @@ export function PreflightCard({ shotId }: { shotId: string }) {
   const runAction = (a: PreflightAction) => {
     switch (a.kind) {
       case 'select-frame': {
-        const btn = document.querySelector<HTMLElement>('.shot-panel [data-shot-frame-picker]');
+        const selector = /尾帧/.test(a.label ?? '') ? '[data-shot-last-frame-picker]' : '[data-shot-frame-picker]';
+        const btn = document.querySelector<HTMLElement>(`.shot-panel ${selector}`);
         if (btn) {
           // jump straight to the picker (a smooth scroll would leave the anchor off-screen while the
           // popover measures it, and the popover closes itself when its anchor is outside the viewport)

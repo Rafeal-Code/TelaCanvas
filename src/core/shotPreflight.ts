@@ -346,7 +346,21 @@ function checkFiles(input: ShotPreflightInput): CheckDraft {
   if (exists && exists[frameId] === false) {
     return { ...base, short: '首帧文件缺失', state: 'fix', message: '首帧图片文件找不到了（可能被移动或删除），请重新选择', action: { kind: 'select-frame', label: '重新选择首帧' } };
   }
-  const refIds = uniqueStrings([...shot.refs, ...(shot.lastFrame ? [shot.lastFrame] : [])]);
+  // Round 18: tail frame is a separate optional endpoint control, not a generic reference
+  const lastId = (shot.lastFrame ?? '').trim();
+  if (lastId) {
+    const lastAsset = project.assets[lastId];
+    if (!lastAsset) {
+      return { ...base, short: '尾帧丢失', state: 'fix', message: '尾帧素材已不在工程里，请重新选择', action: { kind: 'select-frame', label: '重新选择尾帧' } };
+    }
+    if (lastAsset.kind !== 'image') {
+      return { ...base, short: '尾帧不是图片', state: 'fix', message: `尾帧必须是图片素材（当前是「${lastAsset.label || lastAsset.name}」）`, action: { kind: 'select-frame', label: '更换尾帧' } };
+    }
+    if (exists && exists[lastId] === false) {
+      return { ...base, short: '尾帧文件缺失', state: 'fix', message: '尾帧图片文件找不到了（可能被移动或删除），请重新选择', action: { kind: 'select-frame', label: '重新选择尾帧' } };
+    }
+  }
+  const refIds = uniqueStrings(shot.refs);
   const missingRefs = refIds.filter((id) => project.assets[id] && exists && exists[id] === false);
   const refCount = shot.refs.filter((id) => project.assets[id]).length;
   if (missingRefs.length > 0) {
@@ -359,11 +373,12 @@ function checkFiles(input: ShotPreflightInput): CheckDraft {
       detail: `找不到：${clipList(names)}。按首帧生成仍可使用首帧，但参考素材不会生效。`,
     };
   }
+  const lastAsset = lastId ? project.assets[lastId] : undefined;
   return {
     ...base,
     short: '文件齐全',
     state: 'ok',
-    message: `首帧：${asset.label || asset.name}${refCount ? ` · 参考素材 ${refCount} 个` : ''}`,
+    message: `首帧：${asset.label || asset.name}${lastAsset ? ` · 尾帧：${lastAsset.label || lastAsset.name}` : ''}${refCount ? ` · 参考素材 ${refCount} 个` : ''}`,
   };
 }
 

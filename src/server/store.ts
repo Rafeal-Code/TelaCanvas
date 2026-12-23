@@ -132,6 +132,9 @@ export function normalizeProject(value: unknown): Project {
       height: optNum(asset.height),
       duration: optNum(asset.duration),
       text: optStr(asset.text),
+      // Round 18: optional provenance for first frames taken from another shot's take tail
+      ...(optStr(asset.sourceShotId) ? { sourceShotId: optStr(asset.sourceShotId) } : {}),
+      ...(optStr(asset.sourceTakeId) ? { sourceTakeId: optStr(asset.sourceTakeId) } : {}),
     };
   }
   for (const [id, s] of Object.entries(obj(raw.shots))) {

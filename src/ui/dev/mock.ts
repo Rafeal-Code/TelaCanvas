@@ -10,6 +10,7 @@ import { diffRenderInputs, diffRenderInputsBetween, isActiveRenderStage, renderE
 import { buildReviewPlan } from '../../core/review';
 import type { RoughcutClipView, RoughcutExportResult, RoughcutIssue, RoughcutMissingView, RoughcutPlanView } from '../../core/roughcut';
 import type { FrameCandidateView, FrameJobView } from '../../core/frameGen';
+import { adjacentShots, episodeShotSequence, takeVersionOf, type TailFrameApplyResult, type TailFrameCandidateView } from '../../core/continuity';
 import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView } from '../../core/render';
 import {
   buildShotPreflight,
@@ -814,9 +815,56 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
     });
 
+  // Round 18 mock: tail-frame candidates extracted from selected mock takes
+  interface MockTailFrame {
+    id: string;
+    shotId: string;
+    takeId: string;
+    takeVersion: number | null;
+    takeDuration: number | null;
+    createdAt: string;
+  }
+  const mockTailFrames = new Map<string, MockTailFrame>();
+  const continuityMirror = { extractCalls: 0, applyCalls: 0, lastShotId: null as string | null };
+  (globalThis as unknown as { __storydeskMockContinuity?: typeof continuityMirror }).__storydeskMockContinuity = continuityMirror;
+  const mockTailView = (stored: MockTailFrame): TailFrameCandidateView | null => {
+    const shot = project.shots[stored.shotId];
+    if (!shot) return null;
+    const ep = project.episodes.find((e) => e.scenes.some((sid) => project.scenes[sid]?.shots.includes(stored.shotId)));
+    if (!ep) return null;
+    const source = episodeShotSequence(project, ep.id).find((s) => s.shotId === stored.shotId);
+    const next = adjacentShots(project, ep.id, stored.shotId).next;
+    if (!source || !next) return null;
+    const targetFirst = next.shot.firstFrame ? project.assets[next.shot.firstFrame] : undefined;
+    return {
+      id: stored.id,
+      shotId: stored.shotId,
+      sceneId: shot.sceneId,
+      episodeId: ep.id,
+      displayNo: source.displayNo,
+      takeId: stored.takeId,
+      takeVersion: stored.takeVersion,
+      takeDuration: stored.takeDuration,
+      width: 160,
+      height: 90,
+      bytes: MOCK_POSTER_BYTES,
+      file: `frames/${stored.id}.jpg`,
+      available: true,
+      createdAt: stored.createdAt,
+      targetShotId: next.shotId,
+      targetSceneId: next.sceneId,
+      targetDisplayNo: next.displayNo,
+      targetTitle: next.title,
+      targetVisual: next.shot.visual,
+      targetHasFirstFrame: !!next.shot.firstFrame,
+      targetFirstFrameLabel: targetFirst ? targetFirst.label || targetFirst.name || targetFirst.id : null,
+    };
+  };
+
   const resetMockRender = (): void => {
     mockRenderJobs.length = 0;
     mockRenderTakes.length = 0;
+    mockTailFrames.clear();
     mockPrepares.clear();
     renderMirror.prepareCalls = 0;
     renderMirror.submitCalls = 0;
@@ -1149,6 +1197,20 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       file: asset.file,
       sha256: `mock-${asset.id}`,
     };
+    const lastId = (shot.lastFrame ?? '').trim();
+    const lastAsset = lastId ? project.assets[lastId] : undefined;
+    if (lastId && (!lastAsset || lastAsset.kind !== 'image')) throw new Error('这一镜的尾帧不是可用的图片素材');
+    const lastFrame = lastAsset
+      ? {
+          assetId: lastAsset.id,
+          name: lastAsset.name || lastAsset.label || lastAsset.id,
+          bytes: lastAsset.bytes || DEMO_FRAME_SVG.length,
+          ...(lastAsset.width != null ? { width: lastAsset.width } : {}),
+          ...(lastAsset.height != null ? { height: lastAsset.height } : {}),
+          file: lastAsset.file,
+          sha256: `mock-${lastAsset.id}`,
+        }
+      : undefined;
     const input: RenderInputStored = {
       shotId: shot.id,
       sceneId: ctx.scene.id,
@@ -1166,6 +1228,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       frames,
       model,
       firstFrame,
+      ...(lastFrame ? { lastFrame } : {}),
       versionCount: RENDER_VERSION_COUNT,
     };
     return { input, digest: mockRenderDigest(input) };
@@ -1185,6 +1248,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       frames: input.frames,
       model: { checkpoint: input.model?.checkpoint ?? '', lora: input.model?.lora ?? '' },
       firstFrame: { assetId: input.firstFrame?.assetId ?? '', sha256: input.firstFrame?.sha256 ?? '' },
+      lastFrame: { assetId: input.lastFrame?.assetId ?? '', sha256: input.lastFrame?.sha256 ?? '' },
       versionCount: input.versionCount,
     });
 
@@ -1422,8 +1486,8 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
             }
             if (op.op === 'remove_asset') {
               const id = String(op.id ?? '');
-              if (mockRenderTakes.some((t) => t.input.firstFrame?.assetId === id)) {
-                throw new Error('删除前检查文件引用未通过：这个素材被已归档候选用作首帧；删除会让这些版本无法按原参数再出一版。');
+              if (mockRenderTakes.some((t) => t.input.firstFrame?.assetId === id || t.input.lastFrame?.assetId === id)) {
+                throw new Error('删除前检查文件引用未通过：这个素材被已归档候选用作首帧或尾帧；删除会让这些版本无法按原参数再出一版。');
               }
             }
           }
@@ -1712,6 +1776,73 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         const id = String(p.id ?? '').trim();
         if (!mockFrameCandidates.some((c) => c.id === id)) return bad('not_found', `找不到首帧候选 ${id}`);
         return ok({ dataBase64: MOCK_POSTER_BASE64, mime: 'image/jpeg', bytes: MOCK_POSTER_BYTES });
+      }
+      case 'continuity.extract': {
+        const shotId = String(p.shotId ?? '').trim();
+        const target = shotTarget(shotId);
+        if (!target) return bad('not_found', '找不到这个镜头');
+        const next = adjacentShots(project, target.ep.id, shotId).next;
+        if (!next) return bad('no_next_shot', '这已经是本集最后一镜，没有下一镜可以接。');
+        const takeId = (target.shot.selectedTakeId ?? '').trim();
+        if (!takeId) return bad('no_selection', '这一镜还没有选用版本；先在出片区选用一版，再取它的尾帧。');
+        const take = mockRenderTakes.find((t) => t.id === takeId);
+        if (!take) return bad('no_selection', '当前选用的版本不在候选记录里；请重新选用一版。');
+        if (take.shotId !== shotId) return bad('params', '当前选用的版本不属于这一镜');
+        const id = 'tc_' + take.id.replace(/^tk_/, '').replace(/[^A-Za-z0-9_-]/g, '');
+        let stored = mockTailFrames.get(id);
+        if (!stored) {
+          stored = {
+            id,
+            shotId,
+            takeId: take.id,
+            takeVersion: takeVersionOf(mockRenderTakes, take.id),
+            takeDuration: take.duration ?? null,
+            createdAt: new Date().toISOString(),
+          };
+          mockTailFrames.set(id, stored);
+        }
+        continuityMirror.extractCalls++;
+        continuityMirror.lastShotId = shotId;
+        const view = mockTailView(stored);
+        if (!view) return bad('not_found', '找不到下一镜');
+        await delay(160);
+        return ok({ candidate: view });
+      }
+      case 'continuity.read': {
+        const id = String(p.id ?? '').trim();
+        if (!mockTailFrames.has(id)) return bad('not_found', `找不到尾帧预览 ${id}`);
+        return ok({ dataBase64: MOCK_POSTER_BASE64, mime: 'image/jpeg', bytes: MOCK_POSTER_BYTES });
+      }
+      case 'continuity.apply': {
+        const id = String(p.id ?? '').trim();
+        const stored = mockTailFrames.get(id);
+        if (!stored) return bad('not_found', `找不到尾帧预览 ${id}`);
+        const shot = project.shots[stored.shotId];
+        if (!shot) return bad('not_found', '来源镜头已经不在工程里了');
+        if ((shot.selectedTakeId ?? '') !== stored.takeId) return bad('stale', '上一镜已换版，请重新取当前选用版本的尾帧再给下一镜。');
+        const ep = project.episodes.find((e) => e.scenes.some((sid) => project.scenes[sid]?.shots.includes(stored.shotId)));
+        const next = ep ? adjacentShots(project, ep.id, stored.shotId).next : null;
+        if (!ep || !next) return bad('no_next_shot', '现在没有下一镜可以接这个尾帧了。');
+        const source = episodeShotSequence(project, ep.id).find((s) => s.shotId === stored.shotId);
+        const assetId = 'a_' + id;
+        const asset: Asset = {
+          id: assetId,
+          file: `assets/${id}.jpg`,
+          name: `${id}.jpg`,
+          kind: 'image',
+          label: `尾帧 ${source?.displayNo || '上一镜'} · V${stored.takeVersion ?? '?'}`,
+          tags: ['尾帧续接'],
+          bytes: MOCK_POSTER_BYTES,
+          width: 160,
+          height: 90,
+          sourceShotId: stored.shotId,
+          sourceTakeId: stored.takeId,
+        };
+        blobs.set(assetId, 'data:image/jpeg;base64,' + MOCK_POSTER_BASE64);
+        continuityMirror.applyCalls++;
+        const result: TailFrameApplyResult = { asset, targetShotId: next.shotId, targetDisplayNo: next.displayNo };
+        await delay(80);
+        return ok(result as unknown as Record<string, unknown>);
       }
       case 'snapshot.create': {
         for (const [shotId, sh] of Object.entries(project.shots)) {
