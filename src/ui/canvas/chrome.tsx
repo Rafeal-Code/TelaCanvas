@@ -20,7 +20,7 @@ import { Icon } from '../chrome/icons';
 import type { IconName } from '../chrome/icons';
 import { Popover } from '../chrome/Modal';
 import { commit, episode, S, uploadFiles } from '../state/store';
-import { addSceneAt, addSimple, dragLive, freeBox, gesture, measured, revealOnCanvas, resizeLive } from './viewport';
+import { addSceneAt, addSimple, dragLive, freeBox, gesture, hoveredNode, measured, revealOnCanvas, resizeLive } from './viewport';
 
 // the gesture tip above the dock: gone for good once 懂了 was clicked — or after it has shown three times
 export const HINT_KEY = 'storydesk:canvas-hint-v2';
@@ -108,6 +108,10 @@ export function NodeFrame({
       data-kind={kind}
       class={`node${S.selection.value.includes(id) ? ' is-selected' : ''}${live ? ' is-dragging' : ''}${link?.over === id ? ' is-link-target' : ''}`}
       style={{ left: box.x + (live?.dx ?? 0), top: box.y + (live?.dy ?? 0), width, ...(height ? { height } : {}) }}
+      onPointerEnter={() => (hoveredNode.value = id)}
+      onPointerLeave={() => {
+        if (hoveredNode.value === id) hoveredNode.value = null;
+      }}
     >
       <header
         class="node-head"

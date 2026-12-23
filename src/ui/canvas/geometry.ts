@@ -17,8 +17,8 @@ import { castOf } from '../../core/selectors';
 import type { Episode, Layout, NodeBox, Project, Viewport } from '../../core/types';
 
 export const PORT_Y = 26;
-/** below this zoom a card shows as its icon, title and one line of summary (semantic zoom) */
-export const FAR_ZOOM = 0.65;
+/** below 60 % zoom a card switches to its compact reading summary (semantic zoom, screen font >= 12px) */
+export const FAR_ZOOM = 0.6;
 
 export type Gesture =
   | { type: 'pan'; sx: number; sy: number; vx: number; vy: number; moved: boolean }

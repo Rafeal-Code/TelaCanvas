@@ -59,6 +59,13 @@
   stroke-width: 2;
 }
 
+/* 悬停引出的引用线（非选中）：用可见的中性描边完整显示，不与选中态的蓝色混淆 */
+.wire.is-hover {
+  stroke: var(--port);
+  stroke-width: 1.5;
+  opacity: 1;
+}
+
 /* with a card selected, every wire that is not its own steps back */
 .wire.is-dim {
   opacity: var(--wire-dim);

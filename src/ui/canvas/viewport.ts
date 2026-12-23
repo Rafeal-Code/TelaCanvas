@@ -16,6 +16,8 @@ export const dragLive = signal<{ ids: string[]; dx: number; dy: number } | null>
 export const resizeLive = signal<{ id: string; w: number; h: number | null } | null>(null);
 export const measured = signal<Record<string, { w: number; h: number }>>({});
 export const addMenu = signal<{ x: number; y: number } | null>(null);
+/** node card under the pointer: its character / location wires are shown on demand */
+export const hoveredNode = signal<string | null>(null);
 
 let viewportTimer = 0;
 
@@ -31,7 +33,58 @@ export function scheduleViewportSave() {
   }, 700);
 }
 
+const FIT_PAD = 80;
+
+/** Usable screen rect between the bottom of the top bar and the top of the Dock, inset by FIT_PAD on
+ *  every side — in `.canvas` local CSS px. */
+function fitUsableRect(el: HTMLElement) {
+  const r = el.getBoundingClientRect();
+  const topbar = document.querySelector('.topbar')?.getBoundingClientRect();
+  const dock = document.querySelector('.dock')?.getBoundingClientRect();
+  const rawTop = topbar ? Math.max(0, topbar.bottom - r.top) : 62;
+  const rawBottom = dock ? Math.min(r.height, dock.top - r.top) : r.height - 64;
+  const left = FIT_PAD;
+  const right = Math.max(left + 40, r.width - FIT_PAD);
+  const top = rawTop + FIT_PAD;
+  const bottom = Math.max(top + 40, rawBottom - FIT_PAD);
+  return { left, right, top, bottom };
+}
+
+function applyFitCenter(el: HTMLElement) {
+  const cr = el.getBoundingClientRect();
+  let x1 = Infinity;
+  let y1 = Infinity;
+  let x2 = -Infinity;
+  let y2 = -Infinity;
+  const add = (b: DOMRect) => {
+    if (!b.width && !b.height) return;
+    x1 = Math.min(x1, b.left - cr.left);
+    y1 = Math.min(y1, b.top - cr.top);
+    x2 = Math.max(x2, b.right - cr.left);
+    y2 = Math.max(y2, b.bottom - cr.top);
+  };
+  el.querySelectorAll('.node').forEach((n) => add(n.getBoundingClientRect()));
+  el.querySelectorAll('.wires path').forEach((p) => {
+    const s = getComputedStyle(p);
+    if (s.display !== 'none' && s.visibility !== 'hidden') add(p.getBoundingClientRect());
+  });
+  if (!Number.isFinite(x1) || !Number.isFinite(y1)) return;
+  const { left, right, top, bottom } = fitUsableRect(el);
+  const availW = Math.max(40, right - left);
+  const availH = Math.max(40, bottom - top);
+  const curW = Math.max(1, x2 - x1);
+  const curH = Math.max(1, y2 - y1);
+  const v = vp.value;
+  const zoom = Math.max(0.05, v.zoom * Math.min(1, availW / curW, availH / curH));
+  // map the current screen-bbox centre (converted to world) onto the centre of the usable rect
+  const worldCx = ((x1 + x2) / 2 - v.x) / v.zoom;
+  const worldCy = ((y1 + y2) / 2 - v.y) / v.zoom;
+  vp.value = { zoom, x: (left + right) / 2 - worldCx * zoom, y: (top + bottom) / 2 - worldCy * zoom };
+  scheduleViewportSave();
+}
+
 export function fitView(el: HTMLElement | null, layout: { nodes: Record<string, NodeBox> }) {
+  hoveredNode.value = null;
   const ids = Object.keys(layout.nodes);
   if (!el) return;
   if (!ids.length) {
@@ -49,10 +102,20 @@ export function fitView(el: HTMLElement | null, layout: { nodes: Record<string, 
     x2 = Math.max(x2, box.x + nw(box, id));
     y2 = Math.max(y2, box.y + nh(box, id));
   }
-  const r = el.getBoundingClientRect();
-  const zoom = Math.max(0.2, Math.min(1, (r.width - 80) / Math.max(1, x2 - x1), (r.height - 110) / Math.max(1, y2 - y1)));
-  vp.value = { zoom, x: (r.width - (x2 - x1) * zoom) / 2 - x1 * zoom, y: (r.height - (y2 - y1) * zoom) / 2 - y1 * zoom };
+  const { left, right, top, bottom } = fitUsableRect(el);
+  // zoom floor is 0.05 (not manual zoom's 0.2) so narrow screens can still fit every card inside the 80px margins
+  const zoom = Math.max(0.05, Math.min(1, (right - left) / Math.max(1, x2 - x1), (bottom - top) / Math.max(1, y2 - y1)));
+  vp.value = { zoom, x: (left + right) / 2 - ((x1 + x2) / 2) * zoom, y: (top + bottom) / 2 - ((y1 + y2) / 2) * zoom };
   scheduleViewportSave();
+
+  // Second pass after far-mode card heights settle: re-centre actual rendered node + visible wire bounds
+  // so no card or wire overshoots the 80px margins or gets clipped at the canvas edges.
+  const canvas = el;
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      if (canvas.isConnected) applyFitCenter(canvas);
+    });
+  });
 }
 
 export function zoomBy(factor: number, el: HTMLElement | null) {
