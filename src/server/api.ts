@@ -77,6 +77,8 @@ import { takeVersionOf } from '../core/continuity';
 import type { BatchItemStored, BatchPlan, BatchPlanShot, BatchSkippedStored, BatchView, StoredBatch } from '../core/batch';
 import { batchView, loadStoredBatches, newBatchId, shotDuration, updateStoredBatches } from './batch';
 import { loadLocalPrefs, saveLocalPrefs } from './prefs';
+import { importLegacyScan, legacyClaimUnclaimed, legacyDismissUnclaimed, legacyLedgerView, pickLegacyBackupFile, scanLegacySource } from './legacy';
+import type { LegacyScanRecord } from './legacy';
 import { previewShotOnStudio, requestStudioPreviewParams } from './shotPreview';
 import {
   fetchStudioQueue,
@@ -428,6 +430,8 @@ export class StoryDeskApp {
   private readonly renderPrepares = new Map<string, RenderPrepareRecord>();
   /** round 21: one-time prepared dub/upscale derivations (in memory; the job/take ledger is persisted) */
   private readonly enhancePrepares = new Map<string, EnhancePrepareRecord>();
+  /** round 22: recent read-only legacy scans (in memory; import + unclaimed ledger persist per project) */
+  private readonly legacyScans = new Map<string, LegacyScanRecord>();
   /** round 20: serializes batch advancement so concurrent polls never double-dispatch a shot */
   private batchQueue: Promise<void> = Promise.resolve();
 
@@ -453,6 +457,7 @@ export class StoryDeskApp {
           this.mediaGrants.clear();
           this.renderPrepares.clear();
           this.enhancePrepares.clear();
+          this.legacyScans.clear();
         }
         this.configValue.lastProject = path ?? undefined;
         saveConfig(this.paths, this.configValue);
@@ -2825,6 +2830,56 @@ export class StoryDeskApp {
       case 'project.importFile': {
         const path = this.requirePath(p.path, '工程路径（path）');
         return ok(this.store.importFile(path));
+      }
+      case 'legacy.pick': {
+        return ok({ path: await pickLegacyBackupFile() });
+      }
+      case 'legacy.scan': {
+        const projectDir = this.requireProjectDir();
+        const project = this.requireActive();
+        const sourcePath = this.requirePath(p.path, '旧作备份路径（path）');
+        const now = Date.now();
+        for (const [id, rec] of this.legacyScans) {
+          if (rec.expiresAt <= now) this.legacyScans.delete(id);
+        }
+        while (this.legacyScans.size > 20) {
+          const first = this.legacyScans.keys().next().value;
+          if (first === undefined) break;
+          this.legacyScans.delete(first);
+        }
+        const { scan, view } = scanLegacySource({ paths: this.paths, projectDir, project, sourcePath });
+        this.legacyScans.set(scan.id, scan);
+        return ok(view);
+      }
+      case 'legacy.import': {
+        const scanId = str(p.scanId).trim();
+        const rec = this.legacyScans.get(scanId);
+        if (!rec) throw new ApiError('stale', '这份扫描已过期或不存在，请重新扫描后再导入。');
+        if (rec.expiresAt <= Date.now()) {
+          this.legacyScans.delete(scanId);
+          throw new ApiError('stale', '这份扫描已过期，请重新扫描后再导入。');
+        }
+        const shotIds = Array.isArray(p.shotIds) ? p.shotIds.map((x) => str(x)).filter(Boolean) : [];
+        const expectedRevision = p.expectedRevision === undefined || p.expectedRevision === null ? undefined : Number(p.expectedRevision);
+        if (expectedRevision !== undefined && !Number.isFinite(expectedRevision)) throw new ApiError('params', 'expectedRevision 无效');
+        const result = await importLegacyScan({ store: this.store, paths: this.paths, scan: rec, shotIds, ...(expectedRevision !== undefined ? { expectedRevision } : {}) });
+        this.legacyScans.delete(scanId);
+        return ok(result);
+      }
+      case 'legacy.status': {
+        const projectDir = this.requireProjectDir();
+        return ok(legacyLedgerView(projectDir));
+      }
+      case 'legacy.claim': {
+        const id = str(p.id).trim();
+        if (!id) throw new ApiError('params', '缺少待认领条目 id');
+        const res = legacyClaimUnclaimed(this.store, id);
+        return ok({ asset: res.asset, ledger: res.ledger, project: res.project, path: res.path });
+      }
+      case 'legacy.dismiss': {
+        const id = str(p.id).trim();
+        if (!id) throw new ApiError('params', '缺少待认领条目 id');
+        return ok({ ledger: legacyDismissUnclaimed(this.store, id) });
       }
       case 'projects.close': {
         this.store.forgetActive();

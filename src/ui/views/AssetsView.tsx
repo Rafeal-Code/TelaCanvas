@@ -1,5 +1,5 @@
 // 素材库：默认直接引用本机原文件（不复制），可选复制进工程；搜索、筛选、详情面板（改名、标签、用法、放画布、解除引用/删除）。
-import { useRef, useState } from 'preact/hooks';
+import { useEffect, useRef, useState } from 'preact/hooks';
 import { ASSET_KIND_LABEL } from '../../core/types';
 import type { Asset, AssetKind } from '../../core/types';
 import { assetNode, placeNode } from '../../core/layout';
@@ -16,6 +16,8 @@ import { AssetPreview, formatBytes } from '../nodes/AssetNode';
 import { VideoPlayer } from '../components/VideoPlayer';
 import { orphanTakes } from '../state/render';
 import type { RenderTakeView } from '../../core/render';
+import { openLegacyImportDialog } from '../components/LegacyImportDialog';
+import { claimLegacyUnclaimed, dismissLegacyUnclaimed, legacyLedger, legacyLedgerError, refreshLegacyLedger } from '../state/legacy';
 
 const KINDS: AssetKind[] = ['image', 'video', 'audio', 'text'];
 const ACCEPT = 'image/*,video/*,audio/*,.md,.txt,.json,.csv,.srt';
@@ -159,6 +161,77 @@ function orphanAsset(take: RenderTakeView): Asset {
     ...(take.height != null ? { height: take.height } : {}),
     ...(take.duration != null ? { duration: take.duration } : {}),
   };
+}
+
+/** Round 22: unclaimed items from legacy import — never auto-assigned; can be referenced or removed. */
+function LegacyUnclaimed() {
+  const ledger = legacyLedger.value;
+  const err = legacyLedgerError.value;
+  const [busy, setBusy] = useState('');
+  const projectId = S.project.value?.id ?? '';
+  useEffect(() => {
+    void refreshLegacyLedger();
+  }, [projectId]);
+  const pending = ledger?.pendingUnclaimed ?? [];
+  if (!pending.length && !err) return null;
+  const claim = async (id: string) => {
+    setBusy(id);
+    try {
+      const ok = await claimLegacyUnclaimed(id);
+      if (ok) toast('已引用为素材（直接读取原文件，未复制）');
+      else if (legacyLedgerError.value) toast(legacyLedgerError.value, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+  const dismiss = async (id: string) => {
+    setBusy(id);
+    try {
+      const ok = await dismissLegacyUnclaimed(id);
+      if (ok) toast('已从待认领移除');
+      else if (legacyLedgerError.value) toast(legacyLedgerError.value, 'err');
+    } finally {
+      setBusy('');
+    }
+  };
+  return (
+    <div class="card render-orphans" data-legacy-unclaimed-area>
+      <div class="card-body">
+        <div class="render-takes-head">
+          <span class="shot-panel-label">旧作迁入 · 待认领</span>
+          <span class="small muted">{pending.length} 条 · 无法确认归属，没有硬塞进镜头</span>
+        </div>
+        <p class="small muted render-takes-note">
+          这些是旧作扫描时对不上镜头的素材/文本，先留在这里待认领；不会自动归到任何镜头，也不会改动旧文件。是素材的可以「引用为素材」，不需要的可以移除。
+        </p>
+        {err && <div class="callout danger small">{err}</div>}
+        <div class="legacy-pending-list">
+          {pending.map((item) => (
+            <div key={item.id} class="legacy-pending-row" data-legacy-pending={item.id} data-legacy-pending-kind={item.kind}>
+              <div class="legacy-unclaimed-main">
+                <span class="legacy-unclaimed-label">{item.label}</span>
+                <span class="small muted">{item.reason}</span>
+                {item.filePath && (
+                  <span class="small faint ellipsis" title={item.filePath}>
+                    {item.filePath}
+                  </span>
+                )}
+              </div>
+              <span class={`badge ${!item.filePath ? 'warn' : item.exists ? 'warn' : 'neutral'}`}>{!item.filePath ? '待认领' : item.exists ? '待认领' : '文件不存在'}</span>
+              {item.filePath && item.exists && (
+                <Btn sm kind="outline" data-legacy-pending-claim={item.id} disabled={busy === item.id} onClick={() => void claim(item.id)}>
+                  引用为素材
+                </Btn>
+              )}
+              <Btn sm kind="ghost" data-legacy-pending-dismiss={item.id} disabled={busy === item.id} onClick={() => void dismiss(item.id)}>
+                移除
+              </Btn>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 /** Round 12: candidates whose shot was deleted stay here for claiming (never auto-assigned). */
@@ -333,6 +406,9 @@ export function AssetsView() {
         <Btn kind="outline" icon="upload" data-assets-copy-import onClick={() => copyRef.current?.click()}>
           复制进工程…
         </Btn>
+        <Btn kind="outline" icon="download" data-assets-legacy onClick={() => openLegacyImportDialog()}>
+          旧作迁入…
+        </Btn>
       </div>
     </div>
   );
@@ -388,6 +464,7 @@ export function AssetsView() {
       {head}
       {dragging && <div class="drop-overlay">松手会把文件复制进工程；要直接读取原文件，请用「引用文件或文件夹」</div>}
       <OrphanTakes />
+      <LegacyUnclaimed />
       {Object.keys(project.assets).length === 0 ? (
         <div class="card">
           <div class="card-body">

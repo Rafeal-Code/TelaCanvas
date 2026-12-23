@@ -1909,3 +1909,239 @@
     display: none;
   }
 }
+
+/* ---------- Round 22 旧作迁入 ---------- */
+.legacy-dialog {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+}
+.legacy-intro,
+.legacy-hint {
+  line-height: var(--lh-aux);
+}
+.legacy-source {
+  display: grid;
+  gap: 6px;
+}
+.legacy-source .row {
+  gap: 8px;
+}
+.legacy-source .input {
+  flex: 1;
+  min-width: 0;
+}
+.legacy-loading {
+  flex-direction: row;
+  justify-content: center;
+  padding: var(--space-4);
+}
+.legacy-summary {
+  display: grid;
+  gap: 7px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--sheet-2, var(--sheet));
+}
+.legacy-summary-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 12px;
+  align-items: baseline;
+  min-width: 0;
+}
+.legacy-summary-head b {
+  overflow-wrap: anywhere;
+}
+.legacy-summary-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.legacy-section {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.legacy-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.legacy-section-head .shot-panel-label {
+  margin: 0;
+}
+.legacy-bulk {
+  gap: 10px;
+}
+.link-btn {
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-size: var(--text-aux);
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 6px;
+}
+.link-btn:hover {
+  background: var(--hover);
+}
+.legacy-shot-list,
+.legacy-skipped-list,
+.legacy-unclaimed-list,
+.legacy-pending-list,
+.legacy-result-list {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.legacy-shot {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+  min-width: 0;
+}
+.legacy-shot.is-checked {
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--line));
+  background: color-mix(in srgb, var(--accent) 4%, var(--sheet));
+}
+.legacy-shot.is-skipped {
+  opacity: 0.62;
+}
+.legacy-shot-check {
+  padding-top: 2px;
+  flex: none;
+}
+.legacy-shot-main {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.legacy-shot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px 8px;
+  min-width: 0;
+}
+.legacy-shot-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.legacy-shot-prompt {
+  color: var(--text);
+  line-height: var(--lh-aux);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.legacy-shot-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+.legacy-fact {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.legacy-fact.ok {
+  color: var(--muted);
+}
+.legacy-fact.bad {
+  color: var(--warning);
+}
+.legacy-shot-params,
+.legacy-shot-skip,
+.legacy-shot-warn {
+  line-height: var(--lh-aux);
+  overflow-wrap: anywhere;
+}
+.legacy-shot-warn {
+  color: var(--warning);
+}
+.legacy-skipped-row,
+.legacy-result-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 8px;
+  align-items: center;
+  padding: 6px 10px;
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md, 10px);
+  min-width: 0;
+}
+.legacy-skipped-row .ellipsis {
+  min-width: 0;
+  max-width: 100%;
+}
+.legacy-unclaimed-row,
+.legacy-pending-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--sheet);
+  min-width: 0;
+}
+.legacy-unclaimed-main {
+  display: grid;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+}
+.legacy-unclaimed-label {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.legacy-unclaimed-main .small {
+  line-height: var(--lh-aux);
+  overflow-wrap: anywhere;
+}
+.legacy-actions {
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.legacy-actions .small {
+  line-height: var(--lh-aux);
+}
+.callout.ok {
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  color: var(--ok);
+}
+@media (max-width: 560px) {
+  .legacy-source .row {
+    flex-wrap: wrap;
+  }
+  .legacy-source .input {
+    flex-basis: 100%;
+  }
+  .legacy-actions .spacer {
+    display: none;
+  }
+  .legacy-actions .small {
+    flex-basis: 100%;
+  }
+  .legacy-pending-row {
+    align-items: flex-start;
+  }
+}

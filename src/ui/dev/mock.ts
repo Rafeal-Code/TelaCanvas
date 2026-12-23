@@ -2070,6 +2070,10 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
         advanceMockRenderJobs(Date.now());
         return ok({ job: mockRenderJobView(job), takes: mockRenderTakes.map(mockTakeView) });
       }
+      case 'legacy.status': {
+        // round 22 mock: the preview has no persisted legacy ledger
+        return ok({ pendingUnclaimed: [], claimedUnclaimed: [], imported: [], updatedAt: null });
+      }
       case 'render.jobs': {
         advanceMockRenderJobs(Date.now());
         return ok({ jobs: mockAnnotatedJobs(), takes: mockAnnotatedTakes() });

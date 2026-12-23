@@ -12,6 +12,7 @@ import type { ProjectListItem } from '../lib/types';
 import { call } from '../lib/transport';
 import { fmtSeconds } from '../lib/format';
 import { openProjectDialog, openProjectInfo } from '../views/dialogs';
+import { openLegacyImportDialog } from '../components/LegacyImportDialog';
 
 const hhmm = (t: number) => {
   const d = new Date(t);
@@ -171,6 +172,9 @@ function ProjectMenu({ close }: { close: () => void }) {
       </button>
       <button class="menu-item" onClick={() => (openProjectDialog(), close())}>
         <Icon name="folder" size={14} /> <span class="grow">新建 / 打开项目…</span>
+      </button>
+      <button class="menu-item" data-open-legacy onClick={() => (openLegacyImportDialog(), close())}>
+        <Icon name="download" size={14} /> <span class="grow">旧作迁入…</span>
       </button>
       <div class="menu-sep" />
       <div class="menu-label">最近的项目</div>
