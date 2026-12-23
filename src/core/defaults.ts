@@ -19,18 +19,18 @@ import type {
   Shot,
 } from './types';
 
-/** The palette (Apple's system colours) — the same values as --kind-* in tokens.css. */
+/** Block / entity colour families — same values as --kind-* in tokens.css (capsule bg = colour at 12 %). */
 export const PALETTE = {
-  /** places, and what the camera sees */
-  picture: '#30b0c7',
-  /** characters, and words said or shown */
-  people: '#ff2d55',
-  /** sound and music */
-  sound: '#ff9500',
-  /** the console and the ✧ buttons only */
-  ai: '#af52de',
-  /** transitions, scene / storyboard cards, time and setting */
-  neutral: '#8e8e93',
+  /** 画面族：环境、动作、镜头指示、地点 */
+  picture: '#0E7C86',
+  /** 语言族：对白、字卡、歌词、人物（key 名 people 沿用，值为语言蓝灰） */
+  people: '#3D5A80',
+  /** 声音族：声音、音乐 */
+  sound: '#9A5B00',
+  /** 紫：只给 AI / 创作台 / ✧ */
+  ai: '#AF52DE',
+  /** 中性灰：转场、备注、场景/分镜卡、时间段与内外景 */
+  neutral: '#8E8E93',
 } as const;
 
 export const DEFAULT_BLOCK_TYPES: BlockTypeDef[] = [
@@ -60,12 +60,26 @@ const PRE_PALETTE_COLORS: Record<string, string> = {
   note: '#6e6e73',
 };
 
-/** Saved block types with a built-in's pre-palette colour swapped for the current one; a colour the user chose stays. */
+/** The brief Apple-colour pass before the family palette: still auto-migrated so dialogue never stays red. */
+const INTERIM_PALETTE_COLORS: Record<string, string> = {
+  action: '#30b0c7',
+  environment: '#30b0c7',
+  dialogue: '#ff2d55',
+  sound: '#ff9500',
+  music: '#ff9500',
+  lyric: '#ff2d55',
+  super: '#ff2d55',
+  shot: '#30b0c7',
+};
+
+/** Saved block types with a default palette colour swapped for the current one; a colour the user chose stays. */
 export function withCurrentBlockColors(saved: BlockTypeDef[] | undefined): BlockTypeDef[] | undefined {
   if (!saved) return saved;
   return saved.map((t) => {
     const def = DEFAULT_BLOCK_TYPES.find((d) => d.id === t.id);
-    return def && PRE_PALETTE_COLORS[t.id]?.toLowerCase() === t.color?.trim().toLowerCase() ? { ...t, color: def.color } : t;
+    const cur = t.color?.trim().toLowerCase();
+    const isDefaultHistory = PRE_PALETTE_COLORS[t.id]?.toLowerCase() === cur || INTERIM_PALETTE_COLORS[t.id]?.toLowerCase() === cur;
+    return def && isDefaultHistory ? { ...t, color: def.color } : t;
   });
 }
 

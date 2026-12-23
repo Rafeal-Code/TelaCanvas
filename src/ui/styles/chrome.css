@@ -139,7 +139,7 @@
 }
 
 .save-state.is-error {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .save-state.is-error::before {
@@ -416,7 +416,7 @@
 
 .btn-danger {
   background: color-mix(in srgb, var(--danger) 12%, var(--sheet));
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .btn-danger:not(:disabled):hover {
@@ -473,7 +473,7 @@
 
 .icon-btn.danger:hover {
   background: color-mix(in srgb, var(--danger) 14%, var(--sheet));
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .icon-btn-sm {
@@ -750,12 +750,12 @@ button.chip:hover {
 
 .badge.bad {
   background: color-mix(in srgb, var(--danger) 12%, transparent);
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .badge.info {
   background: color-mix(in srgb, var(--info) 12%, transparent);
-  color: var(--info);
+  color: var(--kind-neutral-ink);
 }
 
 .dot {
@@ -948,7 +948,7 @@ button.chip:hover {
 }
 
 .menu-item.danger {
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .menu-item:disabled {
@@ -1101,7 +1101,7 @@ button.chip:hover {
 }
 
 .toast.err {
-  background: var(--danger);
+  background: light-dark(#b32720, #c72e25);
   color: #fff;
 }
 
@@ -1145,7 +1145,7 @@ button.chip:hover {
 
 .callout.danger {
   background: color-mix(in srgb, var(--danger) 10%, transparent);
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .avatar {
@@ -1203,6 +1203,10 @@ button.chip:hover {
 }
 
 @media (max-width: 760px) {
+  :root {
+    --topbar-margin: 12px;
+  }
+
   .topbar {
     gap: 0;
     padding-left: var(--space-2);

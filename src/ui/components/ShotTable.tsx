@@ -15,10 +15,10 @@ import { useThumb } from '../state/assets';
 
 const STATUS_CUE: Record<ShotStatus, string> = {
   draft: 'var(--faint)',
-  ready: 'var(--info)',
+  ready: 'var(--kind-picture)',
   generating: 'var(--warning)',
   done: 'var(--success)',
-  rework: 'var(--danger)',
+  rework: 'var(--warning)',
 };
 
 const asStyle = (obj: Record<string, string>) => obj as unknown as JSX.CSSProperties;

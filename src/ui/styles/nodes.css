@@ -437,7 +437,7 @@
 
 .scene-cast .x:hover {
   background: var(--hover);
-  color: var(--danger);
+  color: var(--danger-ink);
 }
 
 .synopsis {
@@ -850,6 +850,58 @@ article.scene-art:focus-within .block.is-dialogue .aside,
   padding-left: 8px;
 }
 
+/* ---------- AI 草稿分镜预览：逐镜列出镜号/时长/景别/运镜/画面/台词 ---------- */
+.draft-shots {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 6px 0 8px;
+}
+
+.draft-shot {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--sheet);
+  padding: 8px 10px;
+}
+
+.draft-shot-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+  font-size: var(--text-aux);
+  line-height: var(--lh-aux);
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+
+.draft-shot-no {
+  font-variant-numeric: tabular-nums;
+}
+
+.draft-shot-dur {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.draft-shot-line {
+  display: flex;
+  gap: 8px;
+  font-size: var(--text-aux);
+  line-height: 20px;
+  color: var(--ink);
+}
+
+.draft-shot-label {
+  flex: none;
+  color: var(--muted);
+}
+
+.draft-other {
+  margin-top: 4px;
+}
+
 /* ---------- shot table ---------- */
 .shots-wrap {
   width: 100%;
@@ -908,7 +960,7 @@ article.scene-art:focus-within .block.is-dialogue .aside,
 }
 
 .shots tbody tr.is-over td.col-duration {
-  color: var(--danger);
+  color: var(--danger-ink);
   font-weight: 600;
 }
 
@@ -1100,7 +1152,7 @@ textarea.cell {
 
 .dur.is-over input,
 .dur.is-over .unit {
-  color: var(--danger);
+  color: var(--danger-ink);
   font-weight: 600;
 }
 

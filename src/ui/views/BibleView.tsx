@@ -9,6 +9,7 @@ import type { Character, Location } from '../../core/types';
 import { AutoGrow, Bar, Btn, IconBtn } from '../chrome/fields';
 import { confirmDialog } from '../chrome/Modal';
 import { toneStyle } from '../lib/ink';
+import { avatarChar } from '../lib/format';
 import { toast } from '../chrome/Toast';
 import { S, commit, commitLive, episode, flushLive } from '../state/store';
 import { useThumb } from '../state/assets';
@@ -80,7 +81,7 @@ function EntityCard({ kind, id }: { kind: 'character' | 'location'; id: string }
     <div class="entity-card">
       <div class="entity-head">
         <span class="avatar avatar-lg" style={tone} title={isChar ? '人物封面（第一张参考图）' : '地点封面'}>
-          {url ? <img src={url} alt="" /> : name.slice(0, 1) || '?'}
+          {url ? <img src={url} alt="" /> : (isChar ? avatarChar(name) : name.slice(0, 1)) || '?'}
         </span>
         <div class="col" style={{ flex: 1, minWidth: 0, gap: 4 }}>
           <input class="input entity-name" value={name} placeholder={isChar ? '人物名字' : '地点名字'} onInput={(e) => live({ name: (e.currentTarget as HTMLInputElement).value })} onBlur={() => flushLive()} />

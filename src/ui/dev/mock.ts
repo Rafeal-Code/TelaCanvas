@@ -154,7 +154,7 @@ export function createMockTransport(opts: { noAi?: boolean } = {}): Transport {
               skill: p.skill,
               summary: '按「一镜一动作」拆出 2 个镜头',
               ops: [
-                { op: 'add_shot', sceneId: scene.id, shot: { duration: 4, size: '近景', angle: '平拍', movement: '缓慢推近', visual: '雨夜里小满提灯走近，灯光照亮她湿透的刘海。', dialogue: '', sfx: '雨声', music: '低沉弦乐', refs: scene.blocks.find((b) => b.speaker)?.speaker ? [scene.blocks.find((b) => b.speaker)!.speaker!] : [] } },
+                { op: 'add_shot', sceneId: scene.id, shot: { duration: 4, size: '近景', angle: '平拍', movement: '缓慢推近', visual: '雨夜里小满提灯走近，灯光照亮她湿透的刘海。', dialogue: scene.blocks.find((b) => b.type === 'dialogue')?.text ?? '', sfx: '雨声', music: '低沉弦乐', refs: scene.blocks.find((b) => b.speaker)?.speaker ? [scene.blocks.find((b) => b.speaker)!.speaker!] : [] } },
                 { op: 'add_shot', sceneId: scene.id, shot: { duration: 5, size: '全景', angle: '仰拍', movement: '固定', visual: '灯塔在暴雨中亮起，光束扫过码头。', dialogue: '', sfx: '雷声', music: '' } },
               ],
             },

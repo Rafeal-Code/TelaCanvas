@@ -7,6 +7,13 @@ export function fmtSeconds(seconds: number): string {
   return String(round1(seconds));
 }
 
+/** 人物头像取字：去掉“小 / 老 / 阿”称呼前缀后取首字（小满→满、老陈→陈、阿霞→霞），无前缀或单字名取首字。 */
+export function avatarChar(name: string): string {
+  const chars = Array.from((name ?? '').trim());
+  if (!chars.length) return '';
+  return chars.length > 1 && (chars[0] === '小' || chars[0] === '老' || chars[0] === '阿') ? chars[1] : chars[0];
+}
+
 /** e.g. "2026/12/20 22:09"; empty string (never "Invalid Date") for missing or broken values. */
 export function fmtTime(value: string | number | Date | null | undefined): string {
   const d = value == null ? null : new Date(value);

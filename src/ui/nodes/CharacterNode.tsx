@@ -5,6 +5,7 @@ import { firstLine, splitList } from '../../core/text';
 import { AutoGrow } from '../chrome/fields';
 import { Popover, confirmDialog } from '../chrome/Modal';
 import { toneStyle } from '../lib/ink';
+import { avatarChar } from '../lib/format';
 import { MenuItem, NodeFrame } from '../canvas/CanvasView';
 import { EntityPicker } from '../components/EntityPicker';
 import { S, commit, commitLive, flushLive, uploadFiles } from '../state/store';
@@ -126,7 +127,7 @@ function EntityNode({ id, box, kind }: { id: string; box: NodeBox; kind: 'charac
         {isChar ? (
           <div class="row" style={{ alignItems: 'flex-start' }}>
             <span class="avatar avatar-lg" style={labelStyle}>
-              {url ? <img src={url} alt="" /> : name.slice(0, 1)}
+              {url ? <img src={url} alt="" /> : avatarChar(name)}
             </span>
             <input class="input" placeholder="别名 / 昵称（逗号分隔）" value={c!.aliases.join('，')} onInput={(e) => live({ aliases: splitList((e.currentTarget as HTMLInputElement).value) })} onBlur={() => flushLive()} />
           </div>

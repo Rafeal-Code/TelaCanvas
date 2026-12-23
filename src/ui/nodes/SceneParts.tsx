@@ -10,6 +10,7 @@ import { Popover } from '../chrome/Modal';
 import { MenuItem } from '../canvas/CanvasView';
 import { EntityPicker } from '../components/EntityPicker';
 import { cueStyle } from '../lib/ink';
+import { avatarChar } from '../lib/format';
 import { S, blockDef, blockTypes, commit, commitLive, episode, flushLive } from '../state/store';
 
 const TAGS = ['闪回', '梦境', '回忆', '想象', '序章', '尾声'];
@@ -127,7 +128,7 @@ export function CastRow({ scene }: { scene: Scene }) {
         const explicit = scene.cast.includes(id);
         return (
           <span key={id} class="row" style={{ gap: 2 }}>
-            <span class="avatar">{c.name.slice(0, 1)}</span>
+            <span class="avatar">{avatarChar(c.name)}</span>
             <span class="name">{c.name}</span>
             {explicit && (
               <button

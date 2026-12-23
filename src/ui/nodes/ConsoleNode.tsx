@@ -9,7 +9,9 @@ import { pushModal } from '../chrome/Modal';
 import { errorMessage } from '../chrome/Toast';
 import { NodeFrame } from '../canvas/CanvasView';
 import { Lite } from '../components/Lite';
-import { S, applyDraft, blockTypes, episode, hasAi, runSkill } from '../state/store';
+import { S, applyDraft, blockTypes, episode, hasAi, runSkill, sceneNo } from '../state/store';
+import { orderedScenes, shotsOf } from '../../core/selectors';
+import { fmtSeconds } from '../lib/format';
 import type { AiResult } from '../lib/types';
 
 const SCOPE_LABEL: Record<SkillScope, string> = { episode: '整集', scene: '单场', project: '全片' };
@@ -43,15 +45,29 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
   const busy = S.aiBusy.value;
   const ready = hasAi.value;
 
-  const changes = useMemo(() => {
+  const draft = useMemo(() => {
     if (!result?.ops?.length) return null;
     try {
-      return applyOps(project, result.ops, { blockTypes: blockTypes(), presets: S.custom.value.presets }).changes;
+      const r = applyOps(project, result.ops, { blockTypes: blockTypes(), presets: S.custom.value.presets });
+      const epNow = r.project.episodes.find((e) => e.id === ep.id) ?? r.project.episodes[0];
+      const shots: { id: string; code: string; duration: number; size: string; angle: string; movement: string; visual: string; dialogue: string }[] = [];
+      for (const s of orderedScenes(r.project, epNow)) {
+        shotsOf(r.project, s).forEach((sh, idx) => {
+          const prev = project.shots[sh.id];
+          const changed = !prev || prev.duration !== sh.duration || prev.size !== sh.size || prev.angle !== sh.angle || prev.movement !== sh.movement || prev.visual !== sh.visual || prev.dialogue !== sh.dialogue;
+          if (changed) {
+            shots.push({ id: sh.id, code: `${sceneNo(r.project, s.id)}-${idx + 1}`, duration: sh.duration, size: sh.size, angle: sh.angle, movement: sh.movement, visual: sh.visual, dialogue: sh.dialogue });
+          }
+        });
+      }
+      return { changes: r.changes, shots };
     } catch (e) {
-      return [errorMessage(e)];
+      return { changes: [errorMessage(e)], shots: [] };
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [result]);
+
+  const instructionEmpty = instruction.trim().length === 0;
 
   const run = async () => {
     setError(null);
@@ -103,10 +119,13 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
       <AutoGrow value={instruction} minHeight={84} placeholder={PLACEHOLDER[skill.id] ?? '写下你的要求…'} onInput={(v) => setInstruction(v)} />
       <div class="row wrap">
         {ready ? (
-          <Btn kind="primary" icon="sparkle" disabled={busy || (skill.scope === 'scene' && !target)} onClick={() => void run()}>
-            {busy ? <Spinner size={14} /> : null}
-            {busy ? 'AI 正在写…' : skill.output === 'report' ? '生成报告' : '生成草稿'}
-          </Btn>
+          <>
+            <Btn kind="primary" icon="sparkle" disabled={busy || instructionEmpty || (skill.scope === 'scene' && !target)} onClick={() => void run()}>
+              {busy ? <Spinner size={14} /> : null}
+              {busy ? 'AI 正在写…' : skill.output === 'report' ? '生成报告' : '生成草稿'}
+            </Btn>
+            {instructionEmpty && !busy && <span class="small muted console-empty-reason">请先输入需求再生成</span>}
+          </>
         ) : (
           <Btn kind="primary" icon="settings" onClick={() => (S.view.value = 'settings')}>
             去配置 AI 接口
@@ -120,12 +139,42 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
             <>
               <div class="console-out">
                 <h4>{result.summary || '草稿预览'}</h4>
-                <ul>
-                  {(changes ?? []).slice(0, 10).map((c, i) => (
-                    <li key={i}>{c}</li>
-                  ))}
-                </ul>
-                {(changes ?? []).length > 10 && <div class="muted">…另有 {changes!.length - 10} 处</div>}
+                {(draft?.shots.length ?? 0) > 0 && (
+                  <div class="draft-shots">
+                    {draft!.shots.map((sh) => (
+                      <div key={sh.id} class="draft-shot" data-shot-code={sh.code}>
+                        <div class="draft-shot-head">
+                          <strong class="draft-shot-no">{sh.code}</strong>
+                          <span class="draft-shot-dur">{fmtSeconds(sh.duration)} 秒</span>
+                          {sh.size && <span class="draft-shot-size">{sh.size}</span>}
+                          {sh.movement && <span class="draft-shot-move">{sh.movement}</span>}
+                        </div>
+                        {sh.visual && (
+                          <div class="draft-shot-line">
+                            <span class="draft-shot-label">画面</span>
+                            <span>{sh.visual}</span>
+                          </div>
+                        )}
+                        {sh.dialogue && (
+                          <div class="draft-shot-line">
+                            <span class="draft-shot-label">台词</span>
+                            <span>{sh.dialogue}</span>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {(draft?.shots.length ?? 0) === 0 && (
+                  <ul>
+                    {(draft?.changes ?? []).slice(0, 10).map((c, i) => (
+                      <li key={i}>{c}</li>
+                    ))}
+                  </ul>
+                )}
+                {(draft?.shots.length ?? 0) > 0 && (draft?.changes.length ?? 0) > draft!.shots.length && (
+                  <div class="draft-other muted small">另含非镜头变更 {draft!.changes.length - draft!.shots.length} 项（应用后可撤销）</div>
+                )}
               </div>
               <div class="row">
                 <Btn kind="primary" icon="check" onClick={() => (applyDraft(result.ops!), setResult(null))}>

@@ -7,7 +7,7 @@ import { Icon } from '../chrome/icons';
 import { Btn, Select } from '../chrome/fields';
 import { confirmDialog } from '../chrome/Modal';
 import { toneStyle } from '../lib/ink';
-import { fmtSeconds } from '../lib/format';
+import { avatarChar, fmtSeconds } from '../lib/format';
 import { S, addEpisode, blockTypes, commit, episode, sceneNo } from '../state/store';
 import { openConsoleModal } from '../nodes/ConsoleNode';
 import { openFountainImport } from './dialogs';
@@ -178,7 +178,7 @@ export function StructureBoard() {
                         <span class="spacer" />
                         {cast.slice(0, 3).map((id) => (
                           <span key={id} class="avatar" style={toneStyle('character', { width: 20, height: 20, fontSize: 12 })} title={project.characters[id]?.name}>
-                            {project.characters[id]?.name.slice(0, 1)}
+                            {avatarChar(project.characters[id]?.name ?? '')}
                           </span>
                         ))}
                       </div>

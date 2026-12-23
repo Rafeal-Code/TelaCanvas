@@ -62,11 +62,11 @@
   --input: light-dark(#f5f6f8, #1c1f25);
   --hover: light-dark(rgba(0, 0, 0, 0.04), rgba(245, 245, 247, 0.07));
   --hover-deep: light-dark(rgba(0, 0, 0, 0.07), rgba(245, 245, 247, 0.11));
-  /* text colours: body & input text #1D1D1F, aux #6E6E73, placeholder #A1A1A6 */
+  /* text colours: body & input text #1D1D1F, aux #6E6E73, light placeholder #6E6E73 (对比度 >5:1) */
   --ink: light-dark(#1d1d1f, #f5f5f7);
   --muted: light-dark(#6e6e73, #a1a1a6);
   --faint: light-dark(#6e6e73, #8e8e94);
-  --placeholder: light-dark(#a1a1a6, #6e6e73);
+  --placeholder: light-dark(#6E6E73, #6e6e73);
   --line: light-dark(rgba(29, 29, 31, 0.1), rgba(245, 245, 247, 0.1));
   --border: light-dark(rgba(29, 29, 31, 0.14), rgba(245, 245, 247, 0.14));
   --line-strong: light-dark(rgba(29, 29, 31, 0.22), rgba(245, 245, 247, 0.24));
@@ -80,19 +80,20 @@
   --shadow-glass: 0 8px 24px light-dark(rgba(0, 0, 0, 0.08), rgba(0, 0, 0, 0.45));
 
   /* action — blue is the primary button, the selected state and the focus ring, nothing else */
-  --action: light-dark(#007aff, #0a84ff);
+  --action: light-dark(#007AFF, #0a84ff);
   --action-hover: light-dark(#0071e3, #3a9bff);
   --action-text: #ffffff;
-  --key: light-dark(#007aff, #0a84ff);
+  --key: light-dark(#007AFF, #0a84ff);
   --key-text: light-dark(color-mix(in srgb, var(--key) 76%, var(--ink)), #6fb6ff);
   --selected: light-dark(rgba(0, 122, 255, 0.1), rgba(10, 132, 255, 0.2));
   --accent-soft: light-dark(rgba(0, 122, 255, 0.08), rgba(10, 132, 255, 0.16));
 
-  /* semantics */
+  /* semantics: #FF3B30 红只给超时和危险操作（底色/边框/圆点），文字用深一档/亮一档的 --danger-ink 保 AA */
   --success: light-dark(#146644, #70dfaf);
   --warning: light-dark(#824800, #ffc574);
-  --danger: light-dark(#a11d30, #ff93a1);
-  --info: light-dark(#0b7fa8, #5ac8fa);
+  --danger: #FF3B30;
+  --danger-ink: light-dark(#a11d30, #ff6961);
+  --info: var(--kind-neutral);
 
   /* canvas: wires rest as grey hairlines and turn primary for the selected card (the rest step back
      to --wire-dim); ports are small dots of the same grey */
@@ -108,22 +109,19 @@
   --shadow-lift: 0 1px 2px light-dark(rgba(16, 24, 40, 0.06), rgba(0, 0, 0, 0.4)), 0 6px 14px -6px light-dark(rgba(16, 24, 40, 0.14), rgba(0, 0, 0, 0.5)),
     0 16px 32px -16px light-dark(rgba(16, 24, 40, 0.16), rgba(0, 0, 0, 0.5));
 
-  /* what a thing is — Apple's system palette, one colour one meaning:
-     picture = places and what the camera sees · people = characters and words on screen ·
-     sound = sound and music · ai = the console and the ✧ buttons, nowhere else ·
-     neutral = transitions, scene / storyboard cards, time and setting capsules.
-     -ink is the same colour darkened (lightened in dark mode) until it reads as text on its 12 % tint;
-     src/ui/lib/ink.ts computes the same for block type colours, which are data. */
-  --kind-picture: light-dark(#30b0c7, #40c8e0);
-  --kind-people: light-dark(#ff2d55, #ff375f);
-  --kind-sound: light-dark(#ff9500, #ff9f0a);
-  --kind-ai: light-dark(#af52de, #bf5af2);
-  --kind-neutral: #8e8e93;
-  --kind-picture-ink: light-dark(#217887, #40c8e0);
-  --kind-people-ink: light-dark(#c72342, #ff3f65);
-  --kind-sound-ink: light-dark(#9e5c00, #ff9f0a);
-  --kind-ai-ink: light-dark(#9345ba, #c261f3);
-  --kind-neutral-ink: light-dark(#6c6c70, #8e8e93);
+  /* 颜色按族分色：picture 画面 #0E7C86（环境/动作/地点）· people(语言) #3D5A80（对白/字卡/人物）·
+     sound 声音 #9A5B00（声音/音乐）· ai 紫 #AF52DE 只给 AI/创作台/✧ · neutral #8E8E93 给转场/场景分镜卡/内外景时间。
+     胶囊底色统一 --kind 的 12% 底，文字 -ink 浅深模式分开校验（与 ink.ts capsuleInk 同一组计算值，均 ≥4.6:1）。 */
+  --kind-picture: #0E7C86;
+  --kind-people: #3D5A80;
+  --kind-sound: #9A5B00;
+  --kind-ai: #AF52DE;
+  --kind-neutral: #8E8E93;
+  --kind-picture-ink: light-dark(#0d717a, #459aa2);
+  --kind-people-ink: light-dark(#3d5a80, #798da7);
+  --kind-sound-ink: light-dark(#945700, #b48541);
+  --kind-ai-ink: light-dark(#9044b7, #bc6fe3);
+  --kind-neutral-ink: light-dark(#69696d, #939397);
 
   /* a block rests on plain paper; the whole row washes this much when hovered or focused */
   --hover-block: light-dark(rgba(0, 0, 0, 0.03), rgba(255, 255, 255, 0.04));
@@ -143,17 +141,17 @@
   --tone-character-ink: var(--kind-people-ink);
   --tone-location: var(--kind-picture);
   --tone-location-ink: var(--kind-picture-ink);
-  --tone-asset: var(--kind-picture);
-  --tone-asset-ink: var(--kind-picture-ink);
+  --tone-asset: var(--kind-neutral);
+  --tone-asset-ink: var(--kind-neutral-ink);
   --tone-console: var(--kind-ai);
   --tone-console-ink: var(--kind-ai-ink);
-  --tone-note: #975b03;
-  --tone-note-ink: #975b03;
+  --tone-note: var(--kind-neutral);
+  --tone-note-ink: var(--kind-neutral-ink);
 
-  /* shadows */
+  /* shadows: 深色模式顶内高光降到 0.08，不再出现亮白弧线 */
   --shadow: 0 18px 40px -32px rgba(16, 24, 40, 0.3), 0 1px 2px rgba(16, 24, 40, 0.05);
   --surface-shadow: 0 1px 3px rgba(36, 57, 82, 0.05), 0 12px 32px -12px rgba(39, 59, 94, 0.18);
-  --surface-inset: inset 0 1px 0 rgba(255, 255, 255, 0.8);
+  --surface-inset: inset 0 1px 0 light-dark(rgba(255, 255, 255, 0.8), rgba(255, 255, 255, 0.08));
   --control-shadow: 0 1px 2px rgba(23, 45, 78, 0.1);
   --shadow-pop: 0 4px 10px rgba(23, 45, 78, 0.08), 0 18px 44px -14px rgba(23, 45, 78, 0.3);
 
@@ -161,7 +159,7 @@
   --control-h: 34px;
   --control-h-sm: 26px;
   --topbar-h: 48px;
-  --topbar-margin: 14px;
+  --topbar-margin: 20px;
   --dock-h: 48px;
   --port-y: 26px;
 

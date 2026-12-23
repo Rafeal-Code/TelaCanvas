@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createSampleProject } from './sample';
 import { DEFAULT_BLOCK_TYPES } from './defaults';
+import { dialogueSeconds, locationName } from './selectors';
 import { NODE_H, NODE_W } from './layout';
 
 test('createSampleProject: the 雨夜灯塔 first-run demo is complete and consistent', () => {
@@ -53,10 +54,37 @@ test('createSampleProject: the 雨夜灯塔 first-run demo is complete and consi
   const lao = chars.find((c) => c.name === '老陈');
   assert.ok(xiaoman && lao);
   const locations = Object.values(p.locations);
-  assert.equal(locations.length, 1);
-  assert.equal(locations[0].name, '南港码头');
-  assert.ok(locations[0].look);
-  assert.ok(locations[0].mood);
+  assert.equal(locations.length, 2, '南港码头 + 老灯塔两个设定地点');
+  assert.deepEqual(locations.map((l) => l.name), ['南港码头', '老灯塔']);
+  for (const loc of locations) {
+    assert.ok(loc.look);
+    assert.ok(loc.mood);
+  }
+
+  // ---- sample consistency: locationId, cast vs refs, dialogue lines, time-of-day, shot durations ----
+  for (const sceneId of ep.scenes) {
+    const s = p.scenes[sceneId];
+    if (s.locationId) {
+      assert.ok(p.locations[s.locationId], `scene ${s.title} locationId resolves`);
+      assert.equal(locationName(p, s), p.locations[s.locationId].name);
+    }
+    for (const shotId of s.shots) {
+      const shot = p.shots[shotId];
+      for (const ref of shot.refs) {
+        if (p.characters[ref]) assert.ok(s.cast.includes(ref), `shot character ${p.characters[ref].name} is in scene cast`);
+      }
+      if (shot.dialogue) {
+        assert.ok(
+          s.blocks.some((b) => b.type === 'dialogue' && b.text === shot.dialogue),
+          `shot line「${shot.dialogue}」exists in scene dialogue blocks`,
+        );
+        assert.ok(shot.duration + 1e-6 >= dialogueSeconds(shot.dialogue, p), `duration ${shot.duration} fits line speech time`);
+      }
+    }
+  }
+  const sceneOne = p.scenes[ep.scenes[0]];
+  assert.equal(sceneOne.time, '黄昏');
+  assert.ok(!sceneOne.synopsis.includes('雨夜'), 'scene 1 synopsis matches its 黄昏 heading');
 
   // dialogues reference characters by id; one shot references both characters without a firstFrame
   const blocks = ep.scenes.flatMap((id) => p.scenes[id].blocks);

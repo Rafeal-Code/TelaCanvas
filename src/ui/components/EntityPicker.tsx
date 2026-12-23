@@ -4,6 +4,7 @@ import type { Asset } from '../../core/types';
 import { Icon } from '../chrome/icons';
 import { S, refKind } from '../state/store';
 import { toneStyle } from '../lib/ink';
+import { avatarChar } from '../lib/format';
 import { useThumb } from '../state/assets';
 
 export type RefKind = 'character' | 'location' | 'asset';
@@ -21,7 +22,7 @@ export function RefThumb({ id, size = 22 }: { id: string; size?: number }) {
   if (url) return <span class="ref-chip" style={style} title={name}><img src={url} alt="" /></span>;
   return (
     <span class="ref-chip" style={style} title={name}>
-      {kind === 'asset' && asset?.kind === 'video' ? <Icon name="video" size={size - 8} /> : kind === 'asset' && asset?.kind === 'audio' ? <Icon name="audio" size={size - 8} /> : (name ?? '?').slice(0, 1)}
+      {kind === 'asset' && asset?.kind === 'video' ? <Icon name="video" size={size - 8} /> : kind === 'asset' && asset?.kind === 'audio' ? <Icon name="audio" size={size - 8} /> : kind === 'character' ? avatarChar(name ?? '') || '?' : (name ?? '?').slice(0, 1)}
     </span>
   );
 }

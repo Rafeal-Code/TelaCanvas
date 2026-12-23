@@ -1,5 +1,6 @@
 // 「积木类型」section of the 自定义中心: user-defined script block types (id / label / kind /
 // colour / hint), edited row by row and persisted through editCustom.
+import type { JSX } from 'preact';
 import { useState } from 'preact/hooks';
 import { defaultCustom, PALETTE } from '../../../core/defaults';
 import type { BlockKind } from '../../../core/types';
@@ -23,7 +24,19 @@ const KIND_OPTIONS: { value: BlockKind; label: string }[] = [
   { value: 'custom', label: '自定义' },
 ];
 
-const COLUMNS = '40px minmax(90px, 1fr) 120px minmax(120px, 1.6fr) 28px';
+const COLUMNS = '196px minmax(90px, 1fr) 120px minmax(120px, 1.6fr) 28px';
+
+/** 8 色圆角色板：前四色即四条颜色族默认，后四色为同饱和度的中性/暖褐辅助色（避开红蓝紫抢占语义色） */
+export const BLOCK_COLOR_SWATCHES: { hex: string; name: string }[] = [
+  { hex: '#0E7C86', name: '画面青' },
+  { hex: '#3D5A80', name: '语言蓝灰' },
+  { hex: '#9A5B00', name: '声音琥珀' },
+  { hex: '#8E8E93', name: '中性灰' },
+  { hex: '#5E8C61', name: '苔绿' },
+  { hex: '#7D6B58', name: '暖褐' },
+  { hex: '#5E6D7A', name: '石灰' },
+  { hex: '#48484A', name: '炭灰' },
+];
 
 export function BlocksSection() {
   const blockTypesList = S.custom.value.blockTypes;
@@ -70,9 +83,42 @@ function BlockRow({ def }: { def: { id: string; label: string; kind: BlockKind; 
   const patch = (part: Partial<{ label: string; kind: BlockKind; color: string; hint: string }>) =>
     editCustom((c) => ({ ...c, blockTypes: c.blockTypes.map((x) => (x.id === def.id ? { ...x, ...part } : x)) }));
   const remove = () => editCustom((c) => ({ ...c, blockTypes: c.blockTypes.filter((x) => x.id !== def.id) }));
+  const onSwatchKey = (e: JSX.TargetedKeyboardEvent<HTMLDivElement>) => {
+    const idx = Number((e.target as HTMLElement).getAttribute('data-swatch-idx'));
+    if (!Number.isInteger(idx) || idx < 0) return;
+    const n = BLOCK_COLOR_SWATCHES.length;
+    let next = -1;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (idx + 1) % n;
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (idx - 1 + n) % n;
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = n - 1;
+    if (next < 0) return;
+    e.preventDefault();
+    patch({ color: BLOCK_COLOR_SWATCHES[next].hex });
+    e.currentTarget.querySelectorAll<HTMLButtonElement>('.swatch-dot')[next]?.focus();
+  };
   return (
-    <div class="edit-row" style={{ gridTemplateColumns: COLUMNS }}>
-      <input type="color" class="input" style={{ padding: 2, height: 30 }} value={def.color} onInput={(e) => patch({ color: (e.currentTarget as HTMLInputElement).value })} />
+    <div class="edit-row block-color-row" style={{ gridTemplateColumns: COLUMNS }}>
+      <div class="swatch-row" role="radiogroup" aria-label={`${def.label}颜色`} onKeyDown={onSwatchKey}>
+        {BLOCK_COLOR_SWATCHES.map((sw, i) => {
+          const on = def.color.trim().toLowerCase() === sw.hex.toLowerCase();
+          return (
+            <button
+              key={sw.hex}
+              type="button"
+              role="radio"
+              data-swatch-idx={i}
+              aria-checked={on}
+              aria-label={`${sw.name} ${sw.hex}`}
+              title={`${sw.name} ${sw.hex}`}
+              class={`swatch-dot${on ? ' is-on' : ''}`}
+              style={{ background: sw.hex }}
+              tabIndex={on || (!BLOCK_COLOR_SWATCHES.some((s) => s.hex.toLowerCase() === def.color.trim().toLowerCase()) && i === 0) ? 0 : -1}
+              onClick={() => patch({ color: sw.hex })}
+            />
+          );
+        })}
+      </div>
       <input class="input" value={label} onInput={(e) => setLabel((e.currentTarget as HTMLInputElement).value)} onBlur={() => label !== def.label && patch({ label })} />
       <Select value={def.kind} options={KIND_OPTIONS} onChange={(v) => patch({ kind: v as BlockKind })} />
       <input class="input" placeholder="一行提示" value={hint} onInput={(e) => setHint((e.currentTarget as HTMLInputElement).value)} onBlur={() => hint !== (def.hint ?? '') && patch({ hint })} />

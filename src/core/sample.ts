@@ -48,9 +48,15 @@ export function createSampleProject(): Project {
     look: '渔船与缆绳挤满的旧码头，木跳板湿滑，尽头立着一座锈壳老灯塔',
     mood: '潮乎乎的空旷，渔火在浪里明灭，雨夜里只剩风声',
   });
+  const lighthouse = createLocation({
+    name: '老灯塔',
+    look: '石砌圆塔外挂着锈铁扶梯，底层值班室木桌上堆着油灯与仪表，塔顶立着老风灯',
+    mood: '海风从窗缝灌进来，混着机油和旧木头的味道，灯芯烧得噼啪响',
+  });
   project.characters[xiaoman.id] = xiaoman;
   project.characters[lao.id] = lao;
   project.locations[dock.id] = dock;
+  project.locations[lighthouse.id] = lighthouse;
 
   // ---- scenes + shots --------------------------------------------------------
   const shots: Shot[] = [];
@@ -67,14 +73,15 @@ export function createSampleProject(): Project {
     locationId: dock.id,
     locationText: dock.name,
     time: '黄昏',
-    synopsis: '小满雨夜抵达南港码头，循着信上的地址望向老灯塔。',
-    cast: [xiaoman.id],
+    synopsis: '黄昏暴雨将至，小满赶到南港码头，循着信上的地址望向老灯塔。',
+    cast: [xiaoman.id, lao.id],
     blocks: [
       createBlock('environment', '黄昏，暴雨将至。南港码头泡在雨里，渔火在浪里明灭。'),
       createBlock('action', '小满跳下渔船，黄色雨衣被海风掀起，她攥紧怀里的信。'),
+      createBlock('dialogue', '雨下了整整七天，南港的船都不敢出海。', { speaker: lao.id }),
       createBlock('dialogue', '就是这里……外婆信里写的灯塔。', { speaker: xiaoman.id, aside: '自言自语' }),
       createBlock('sound', '雨点砸在码头上，缆绳吱呀作响，远处传来一声汽笛。'),
-      createBlock('action', '灯塔方向亮起一道光束，扫过小满的脸。'),
+      createBlock('action', '灯塔下的老陈举起黄铜风灯，灯光扫过小满的脸。'),
     ],
   });
   addShot(s1, {
@@ -88,11 +95,11 @@ export function createSampleProject(): Project {
     refs: [dock.id],
   });
   addShot(s1, {
-    duration: 5,
+    duration: 4,
     size: '中景',
     angle: '平拍',
     movement: '跟拍',
-    visual: '小满穿着黄色雨衣走下跳板，抬头看见灯塔下的老人举起风灯',
+    visual: '小满穿着黄色雨衣走下跳板，抬头看见老陈举起风灯',
     dialogue: '就是这里……外婆信里写的灯塔。',
     sfx: '雨声，脚步踩过湿木板',
     refs: [xiaoman.id, lao.id],
@@ -101,7 +108,8 @@ export function createSampleProject(): Project {
   const s2 = createScene({
     title: '值班室',
     setting: '内',
-    locationText: '老灯塔',
+    locationId: lighthouse.id,
+    locationText: lighthouse.name,
     time: '夜',
     synopsis: '值班室里老陈慢悠悠点灯，小满说出外婆的名字。',
     cast: [lao.id, xiaoman.id],
@@ -115,7 +123,7 @@ export function createSampleProject(): Project {
     ],
   });
   addShot(s2, {
-    duration: 5,
+    duration: 3.5,
     size: '近景',
     angle: '平拍',
     movement: '固定',
@@ -125,12 +133,12 @@ export function createSampleProject(): Project {
     refs: [lao.id],
   });
   addShot(s2, {
-    duration: 5,
+    duration: 3.5,
     size: '特写',
     angle: '俯拍',
     movement: '缓慢推近',
     visual: '小满攥着信纸站在门口，雨水顺着雨衣滴成一线',
-    dialogue: '外婆……是你吗？',
+    dialogue: '外婆说，你会教我点灯。',
     sfx: '门轴吱呀，雨声',
     refs: [xiaoman.id],
   });
@@ -138,7 +146,8 @@ export function createSampleProject(): Project {
   const s3 = createScene({
     title: '塔顶点灯',
     setting: '外',
-    locationText: '灯塔顶',
+    locationId: lighthouse.id,
+    locationText: lighthouse.name,
     time: '夜',
     synopsis: '塔顶风灯亮起，小满接过灯，灯亮着就有人回家。',
     cast: [xiaoman.id, lao.id],
@@ -146,12 +155,13 @@ export function createSampleProject(): Project {
       createBlock('action', '两人沿着旋转铁梯爬上塔顶，海风扑面。'),
       createBlock('music', '弦乐轻轻进入，钢琴独奏'),
       createBlock('dialogue', '原来灯亮着，就有人回家。', { speaker: xiaoman.id }),
+      createBlock('dialogue', '灯亮着，回家的人就不迷路。', { speaker: xiaoman.id }),
       createBlock('super', '雨夜灯塔'),
       createBlock('transition', '淡出'),
     ],
   });
   addShot(s3, {
-    duration: 5,
+    duration: 4,
     size: '全景',
     angle: '仰拍',
     movement: '环绕',
@@ -162,7 +172,7 @@ export function createSampleProject(): Project {
     refs: [xiaoman.id, lao.id],
   });
   addShot(s3, {
-    duration: 5,
+    duration: 4.5,
     size: '大远景',
     angle: '俯拍',
     movement: '缓慢拉远',
