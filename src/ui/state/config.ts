@@ -37,6 +37,38 @@ export async function uploadFiles(files: File[]): Promise<Asset[]> {
   return out;
 }
 
+export interface ReferencePathsResult {
+  assets: Asset[];
+  errors: { path: string; message: string }[];
+  skipped: number;
+  duplicates: number;
+}
+
+/** Direct reference import: records original paths on the server without copying bytes. */
+export async function referencePaths(paths: string[]): Promise<ReferencePathsResult> {
+  const res = await call<ReferencePathsResult & { project?: Project; path?: string }>('assets.referencePaths', { paths });
+  if (res.project) {
+    adoptServer(res.project);
+    S.serverRevision.value = res.project.revision;
+  }
+  const parts = [`已引用 ${res.assets.length} 个素材（直接读取原文件，未复制）`];
+  if (res.duplicates) parts.push(`${res.duplicates} 个已在工程里`);
+  if (res.skipped) parts.push(`超出上限跳过 ${res.skipped} 个`);
+  if (res.errors?.length) parts.push(`失败 ${res.errors.length} 个：${res.errors.map((e) => e.message).slice(0, 2).join('；')}`);
+  toast(parts.join('；'), res.assets.length === 0 && res.errors?.length ? 'err' : 'info');
+  return res;
+}
+
+export async function pickLocalPaths(kind: 'files' | 'folder'): Promise<string[]> {
+  const res = await call<{ paths?: string[] }>('assets.pickPaths', { kind });
+  return Array.isArray(res.paths) ? res.paths : [];
+}
+
+export async function copyAssetToProject(id: string): Promise<void> {
+  await replaceCall('assets.copyToProject', { id });
+  toast('已复制进工程；之后不再依赖原文件位置');
+}
+
 export async function saveCustom(custom: Custom): Promise<Custom> {
   const r = await call<{ custom: Custom }>('custom.save', { custom });
   S.custom.value = withDefaults(r.custom);

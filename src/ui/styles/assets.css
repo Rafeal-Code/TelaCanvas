@@ -541,3 +541,38 @@
   bottom: auto;
   z-index: 2;
 }
+
+/* direct-reference dialog + linked asset badges */
+.ref-path-dialog {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.ref-path-dialog .field {
+  margin: 0;
+}
+
+.ref-path-dialog textarea.input {
+  width: 100%;
+  min-height: 82px;
+  resize: vertical;
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
+  font-size: var(--text-xs);
+}
+
+.ref-path-error {
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.asset-linked-box {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  word-break: break-all;
+}
+
+.asset-linked-box .ellipsis {
+  white-space: normal;
+}

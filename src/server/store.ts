@@ -12,7 +12,7 @@ import { isRenderMode, normalizeRefItems } from '../core/refs';
 import type { Asset, Custom, Episode, Project, Scene } from '../core/types';
 import type { Paths } from './env';
 import { ApiError, asciiSlug, displayPath, ensureDir, readJson, stamp, writeJsonAtomic } from './env';
-import { assetAbsolutePath } from './assets';
+import { assetAbsolutePath, kindOf } from './assets';
 import { withFileLockSync } from './fileLock';
 import { checkSelectedTakeRefs, loadRenderTakes } from './render';
 
@@ -121,11 +121,15 @@ export function normalizeProject(value: unknown): Project {
   }
   for (const [id, a] of Object.entries(obj(raw.assets))) {
     const asset = obj(a);
+    const file = str(asset.file);
+    const kind = ASSET_KINDS.includes(asset.kind as Asset['kind']) ? (asset.kind as Asset['kind']) : 'image';
+    // direct references keep an absolute original path with a supported extension; copied assets stay project-relative
+    const linked = asset.linked === true && isAbsolute(file) && kindOf(file) === kind;
     project.assets[id] = {
       id,
-      file: str(asset.file),
+      file,
       name: str(asset.name, id),
-      kind: ASSET_KINDS.includes(asset.kind as Asset['kind']) ? (asset.kind as Asset['kind']) : 'image',
+      kind,
       label: str(asset.label),
       tags: strList(asset.tags),
       bytes: Math.max(0, Math.round(num(asset.bytes))),
@@ -136,6 +140,7 @@ export function normalizeProject(value: unknown): Project {
       // Round 18: optional provenance for first frames taken from another shot's take tail
       ...(optStr(asset.sourceShotId) ? { sourceShotId: optStr(asset.sourceShotId) } : {}),
       ...(optStr(asset.sourceTakeId) ? { sourceTakeId: optStr(asset.sourceTakeId) } : {}),
+      ...(linked ? { linked: true } : {}),
     };
   }
   for (const [id, s] of Object.entries(obj(raw.shots))) {
@@ -469,6 +474,24 @@ export class ProjectStore {
       this.refreshFromDisk(file);
       const project = structuredClone(this.activeProjectValue!);
       for (const asset of assets) project.assets[asset.id] = asset;
+      project.updatedAt = new Date().toISOString();
+      project.revision += 1;
+      this.setActive(project, file);
+      return { project, path: file };
+    });
+  }
+
+  /** Replace existing asset records in place (e.g. a linked asset copied into the project), one save. */
+  updateAssets(assets: Asset[]): OpenResult {
+    if (!this.activePathValue || !this.activeProjectValue) throw new ApiError('no-project', '请先打开一个项目');
+    if (!assets.length) return { project: this.activeProjectValue, path: this.activePathValue };
+    const file = this.activePathValue;
+    return withFileLockSync(`${file}.lock`, () => {
+      this.refreshFromDisk(file);
+      const project = structuredClone(this.activeProjectValue!);
+      for (const asset of assets) {
+        if (project.assets[asset.id]) project.assets[asset.id] = asset;
+      }
       project.updatedAt = new Date().toISOString();
       project.revision += 1;
       this.setActive(project, file);

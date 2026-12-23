@@ -8,7 +8,7 @@ import { AutoGrow, Btn, Select, Spinner } from '../chrome/fields';
 import { pushModal } from '../chrome/Modal';
 import { Icon } from '../chrome/icons';
 import { S, whenSaved } from '../state/store';
-import { bindFrameCandidate, frameCandidates, frameClock, frameGenerating, frameJobs, generateFrameCandidate, refreshFrameJobs, useFrameImage } from '../state/frameGen';
+import { bindFrameCandidate, frameCandidates, frameClock, frameGenerating, frameJobs, generateFrameCandidate, refreshFrameJobs, saveFrameCandidateAsAsset, useFrameImage } from '../state/frameGen';
 import { fmtTime } from '../lib/format';
 
 function supportedAspect(raw: string): string {
@@ -118,6 +118,7 @@ function CandidateCard({
 }) {
   const [showInput, setShowInput] = useState(false);
   const [binding, setBinding] = useState(false);
+  const [saving, setSaving] = useState(false);
   const bind = async () => {
     if (binding || bound) return;
     setBinding(true);
@@ -126,6 +127,16 @@ function CandidateCard({
       await bindFrameCandidate(shotId, cand.id);
     } finally {
       setBinding(false);
+    }
+  };
+  const saveAsAsset = async () => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await whenSaved();
+      await saveFrameCandidateAsAsset(shotId, cand.id);
+    } finally {
+      setSaving(false);
     }
   };
   const sizeLabel = [cand.aspect, cand.megapixels, cand.width && cand.height ? `${cand.width}×${cand.height}` : cand.size].filter(Boolean).join(' · ');
@@ -171,6 +182,16 @@ function CandidateCard({
             onClick={() => void bind()}
           >
             {bound ? '当前首帧' : binding ? '正在设为素材…' : '用这版作首帧'}
+          </Btn>
+          <Btn
+            sm
+            kind="outline"
+            icon="copy"
+            data-frame-save-asset={cand.id}
+            disabled={saving || !cand.available}
+            onClick={() => void saveAsAsset()}
+          >
+            {saving ? '正在存…' : '存为素材（可作参考）'}
           </Btn>
           <Btn sm kind="outline" icon={showInput ? 'chevron-up' : 'chevron-down'} data-frame-input-toggle={cand.id} onClick={() => setShowInput((v) => !v)}>
             {showInput ? '收起输入' : '查看输入'}

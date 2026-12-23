@@ -68,10 +68,11 @@ export function AssetNode({ id, box }: { id: string; box: NodeBox }) {
   const { url } = useThumb(asset.kind === 'image' ? asset : undefined);
 
   const remove = async () => {
+    const linked = asset.linked === true;
     const ok = await confirmDialog({
-      title: `删除素材「${asset.label || asset.name}」？`,
-      body: '文件会移到项目的回收站（.trash）里，用到它的地方会自动解除引用。',
-      okLabel: '删除素材',
+      title: linked ? `解除引用「${asset.label || asset.name}」？` : `删除素材「${asset.label || asset.name}」？`,
+      body: linked ? '只解除引用，不会删除你磁盘上的原文件；用到它的地方会自动解除引用。' : '文件会移到项目的回收站（.trash）里，用到它的地方会自动解除引用。',
+      okLabel: linked ? '解除引用' : '删除素材',
       danger: true,
     });
     if (!ok) return;
@@ -104,7 +105,7 @@ export function AssetNode({ id, box }: { id: string; box: NodeBox }) {
           </MenuItem>
           <div class="menu-sep" />
           <MenuItem icon="trash" danger onClick={() => void remove()}>
-            删除素材
+            {asset.linked ? '解除引用' : '删除素材'}
           </MenuItem>
         </>
       }

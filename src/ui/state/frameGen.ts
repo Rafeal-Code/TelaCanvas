@@ -92,6 +92,34 @@ export async function bindFrameCandidate(shotId: string, candidateId: string): P
   }
 }
 
+/** Materialize a candidate into project assets without binding it as firstFrame (usable as a reference). */
+export async function saveFrameCandidateAsAsset(shotId: string, candidateId: string): Promise<Asset | null> {
+  const project = S.project.value;
+  if (!project || !project.shots[shotId]) return null;
+  const cand = frameCandidates.value.find((c) => c.id === candidateId && c.shotId === shotId);
+  if (!cand) {
+    toast('这个首帧候选不属于当前镜头', 'err');
+    return null;
+  }
+  if (!cand.available) {
+    toast('这个首帧候选的图片文件已不在工程目录里', 'err');
+    return null;
+  }
+  try {
+    const res = await call<{ asset: Asset }>('frame.materialize', { shotId, id: candidateId });
+    const latest = S.project.value ?? project;
+    if (!latest.assets[res.asset.id]) {
+      const changes = commit([{ op: 'add_asset', asset: res.asset } as Op]);
+      if (!changes) return null;
+    }
+    toast('已存为素材（可以撤销）；可到镜头「参考图」里选它作场景/人物参考');
+    return res.asset;
+  } catch (e) {
+    toast(errorMessage(e), 'err');
+    return null;
+  }
+}
+
 const imageCache = new Map<string, Promise<string>>();
 
 export function frameImageUrl(id: string): Promise<string> {

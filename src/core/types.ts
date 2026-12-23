@@ -202,10 +202,10 @@ export const ASSET_KIND_LABEL: Record<AssetKind, string> = {
   text: '文本',
 };
 
-/** A reference file copied into `<project>/assets/`. */
+/** A reference file copied into `<project>/assets/`, or linked in place from its original path. */
 export interface Asset {
   id: string;
-  /** path relative to the project folder, ASCII only, e.g. `assets/a1b2c3d4-rain.png` */
+  /** project-relative path for copied files (e.g. `assets/a1b2c3d4-rain.png`); absolute original path when `linked` is true */
   file: string;
   /** original file name as the user chose it */
   name: string;
@@ -223,6 +223,8 @@ export interface Asset {
   /** Round 18: this image came from the tail frame of the source shot's archived take */
   sourceShotId?: string;
   sourceTakeId?: string;
+  /** true = read the original file in place (no copy in the project); removing it never deletes the original */
+  linked?: boolean;
 }
 
 export interface ProjectSettings {

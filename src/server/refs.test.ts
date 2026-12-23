@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { test } from 'node:test';
-import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { StoryDeskApp } from './api';
@@ -439,6 +439,55 @@ test('multiref: no refs blocks prepare, FL2VA mode with refs keeps exact first f
     assert.equal(gen.video_submode, 'fl2va');
     assert.equal(gen.first_frame, fake.uploadPaths[0]);
     assert.equal('ref_items' in gen, false);
+  } finally {
+    await fake.close();
+  }
+});
+
+test('multiref with a linked original: prepare freezes the absolute path + hash and submit uploads the original bytes without copying', async () => {
+  const fake = await fakeMultiStudio();
+  try {
+    const bench = await multiBench(fake.baseUrl);
+    const linkedFile = join(bench.dir, 'linked-ref.png');
+    const bytes = Buffer.concat([PNG_1X1, Buffer.from('linked-original-bytes')]);
+    writeFileSync(linkedFile, bytes);
+    const linkedRes = (await bench.app.handle('assets.referencePaths', { paths: [linkedFile] })) as { ok: true; assets: Asset[] };
+    const linked = linkedRes.assets[0];
+    assert.equal(linked.linked, true);
+    await bench.app.handle('project.commit', {
+      ops: [
+        {
+          op: 'update_shot',
+          id: bench.shotId,
+          patch: {
+            renderMode: 'multiref',
+            refItems: [
+              { assetId: linked.id, slot: 'character' },
+              { assetId: bench.assets[0].id, slot: 'scene' },
+            ],
+          },
+        },
+      ],
+    });
+    const pf = ((await bench.app.handle('shot.preflight', { shotId: bench.shotId })) as { ok: true; preflight: import('../core/shotPreflight').ShotPreflight }).preflight;
+    assert.equal(pf.ready, true);
+    assert.equal(pf.checks.find((c) => c.id === 'files')!.state, 'ok');
+    const prepare = await prepareOf(bench.app, bench.shotId);
+    assert.equal(prepare.input.refs?.length, 2);
+    assert.equal(prepare.input.refs![0].assetId, linked.id);
+    assert.equal(prepare.input.refs![0].name, 'linked-ref.png');
+    const sub = (await bench.app.handle('render.submit', { prepareId: prepare.prepareId })) as { ok: true };
+    assert.equal(sub.ok, true);
+    assert.equal(fake.uploadCalls, 2);
+    assert.match(fake.uploadPaths[0], /linked-ref\.png$/);
+    assert.match(fake.uploadPaths[1], /ref-1\.png$/);
+    const gen = fake.generateBodies[0];
+    assert.equal(gen.video_submode, 'multiref');
+    assert.deepEqual(gen.ref_items, fake.uploadPaths);
+    // no copy of the linked original landed in the project's assets folder
+    const saved = JSON.parse(readFileSync(bench.projectFile, 'utf8')) as Project;
+    assert.equal(saved.assets[linked.id].linked, true);
+    assert.equal(existsSync(join(bench.dir, 'storydesk', 'storydesk-sample', 'assets', 'linked-ref.png')), false);
   } finally {
     await fake.close();
   }

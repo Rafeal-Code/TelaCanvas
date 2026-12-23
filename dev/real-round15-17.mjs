@@ -646,6 +646,31 @@ try {
       readFileSync(takesFile).equals(takesBytesBefore),
     reloadCheck,
   );
+
+  // save a fresh candidate as a reusable asset without binding it as firstFrame
+  const prompt3 = '第三版：只存为参考素材，不作首帧';
+  await page.click('[data-shot-frame-generate]');
+  await page.waitForSelector('[data-frame-gen-dialog]', { timeout: 8000 });
+  await page.fill('[data-frame-gen-dialog] textarea', prompt3);
+  await page.fill('[data-frame-gen-dialog] input.input', '');
+  await page.click('[data-frame-gen-submit]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-frame-candidate]').length >= 3, null, { timeout: 15000 });
+  const allCandIds = await page.evaluate(() => [...document.querySelectorAll('[data-frame-candidate]')].map((el) => el.getAttribute('data-frame-candidate')));
+  const cand3Id = allCandIds.find((id) => id && id !== cand1.id && id !== cand2.id);
+  await page.click(`[data-frame-save-asset="${cand3Id}"]`);
+  await waitUntil(() => readProject().assets[`a_${cand3Id}`]?.kind === 'image', 8000);
+  await page.waitForFunction(() => [...document.querySelectorAll('.toast')].some((t) => /存为素材/.test(t.textContent ?? '')), null, { timeout: 5000 });
+  const toastText = await page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent?.trim() ?? '').find((t) => /存为素材/.test(t)) ?? '');
+  const savedFrame = readProject();
+  check(
+    'R17 存为素材: candidate 3 added to assets without binding, firstFrame stays V2, toast explains it can be a reference',
+    savedFrame.assets[`a_${cand3Id}`]?.kind === 'image' &&
+      savedFrame.assets[`a_${cand3Id}`]?.linked !== true &&
+      savedFrame.shots[shotA]?.firstFrame === `a_${cand2.id}` &&
+      /存为素材/.test(toastText) &&
+      /参考/.test(toastText),
+    { toastText, asset: savedFrame.assets[`a_${cand3Id}`], firstFrame: savedFrame.shots[shotA]?.firstFrame },
+  );
   check('browser console has no errors across rounds 15–17', errors.length === 0, { errors });
 } catch (e) {
   errors.push(`script-error: ${e instanceof Error ? e.stack?.slice(0, 600) : String(e)}`);

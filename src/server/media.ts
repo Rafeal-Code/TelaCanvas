@@ -5,11 +5,11 @@
 // asset id and only resolves files inside that project.
 import { execFile } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readSync, renameSync, rmSync, statSync } from 'node:fs';
-import { extname, join, resolve, sep } from 'node:path';
+import { extname, join } from 'node:path';
 import { randomBytes } from 'node:crypto';
 import type { Asset } from '../core/types';
 import { mimeOfExt } from '../core/mime';
-import { probeImageSize } from './assets';
+import { assetSourcePath, probeImageSize } from './assets';
 
 export type MediaVariant = 'poster' | 'proxy' | 'original';
 export type MediaPrepareKind = 'poster' | 'proxy';
@@ -79,12 +79,9 @@ export function proxyPath(projectDir: string, assetId: string): string {
   return join(projectDir, '.previews', `${idKey(assetId)}-proxy.mp4`);
 }
 
-/** Resolve an asset's stored file and refuse anything escaping the project directory. */
+/** Resolve an asset's file: project-local copies are confined to the project; linked assets point at their original path. */
 export function resolveAssetSource(projectDir: string, asset: Asset): string | null {
-  const root = resolve(projectDir);
-  const abs = resolve(root, asset.file);
-  if (abs !== root && !abs.startsWith(root + sep)) return null;
-  return abs;
+  return assetSourcePath(projectDir, asset);
 }
 
 export function clearAssetPreviews(projectDir: string, assetId: string): void {
@@ -166,9 +163,19 @@ async function buildOne(
       return 0;
     }
   };
-  if (!rebuild) {
-    const size = existing();
-    if (size > 0) {
+  let force = rebuild;
+  if (!force) {
+    let size = existing();
+    if (size > 0 && asset.linked) {
+      // linked originals can change in place: rebuild cached previews when the source is newer
+      try {
+        if (statSync(source).mtimeMs > statSync(target).mtimeMs) size = 0;
+      } catch {
+        size = 0;
+      }
+    }
+    if (size === 0) force = true;
+    else {
       const item: MediaPrepareItem = { ok: true, cached: true, bytes: size };
       if (kind === 'poster') {
         try {
@@ -184,7 +191,7 @@ async function buildOne(
       return item;
     }
   }
-  if (rebuild) {
+  if (force) {
     try {
       rmSync(target, { force: true });
     } catch {
@@ -297,9 +304,10 @@ export function mediaMime(path: string): string {
   return VIDEO_MIME[ext] ?? mimeOfExt(ext.slice(1)) ?? 'application/octet-stream';
 }
 
-/** Resolve the actual file for a grant. Original = stored source; poster/proxy = cached preview. */
+/** Resolve the actual file for a grant. Original = stored/linked source; poster/proxy = cached video preview. */
 export function resolveMediaFile(projectDir: string, asset: Asset, variant: MediaVariant): MediaFileInfo | null {
-  if (!asset || asset.kind !== 'video') return null;
+  if (!asset || (asset.kind !== 'video' && asset.kind !== 'image')) return null;
+  if (asset.kind === 'image' && variant !== 'original') return null;
   let absolute: string;
   let mime: string;
   if (variant === 'original') {
@@ -344,7 +352,7 @@ export class MediaGrants {
     }
   }
 
-  issue(assetId: string, variant: MediaVariant, projectPath: string, kind: MediaTargetKind = 'asset'): MediaGrant {
+  issue(assetId: string, variant: MediaVariant, projectPath: string, kind: MediaTargetKind = 'asset', ttlMs?: number): MediaGrant {
     this.prune();
     // keep the map bounded even under rapid grant churn
     if (this.grants.size > 512) {
@@ -352,7 +360,7 @@ export class MediaGrants {
       if (first) this.grants.delete(first);
     }
     const token = randomBytes(24).toString('base64url');
-    const grant: MediaGrant = { token, assetId, kind, variant, projectPath, expiresAt: this.now() + this.ttl };
+    const grant: MediaGrant = { token, assetId, kind, variant, projectPath, expiresAt: this.now() + (ttlMs ?? this.ttl) };
     this.grants.set(token, grant);
     return grant;
   }

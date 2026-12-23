@@ -2,7 +2,7 @@
 // Every method returns the same envelope: { ok:true, ...data } on success, or throws ApiError
 // (transports turn that into { ok:false, error:{ code, message, detail? } }).
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path';
 import { fountainOps, parseFountain, toFountain } from '../core/fountain';
 import { createSampleProject } from '../core/sample';
@@ -31,7 +31,19 @@ import {
 import type { ProposalChange, ProposalDraftView, ProposalField, ProposalValue, ProposalView } from '../core/proposals';
 import type { ProviderCfg } from './config';
 import { chatCompletion, testProvider } from './ai';
-import { readAssetBase64, storeFile, trashAssetFile, UploadManager } from './assets';
+import {
+  assetFileAvailable,
+  assetSourcePath,
+  copyAssetIntoProject,
+  kindOf,
+  linkFile,
+  pickNativePaths,
+  readAssetBase64,
+  resolveFrozenSourcePath,
+  storeFile,
+  trashAssetFile,
+  UploadManager,
+} from './assets';
 import { clearAssetPreviews, MediaGrants, prepareAssetMedia, readMediaChunk, resolveAssetSource, resolveMediaFile } from './media';
 import type { MediaFileInfo, MediaPrepareKind, MediaRun, MediaTargetKind, MediaVariant } from './media';
 import { mimeOfExt } from '../core/mime';
@@ -683,7 +695,7 @@ export class StoryDeskApp {
       const asset = project.assets[id];
       if (!asset) continue;
       try {
-        assetFileExists[id] = existsSync(join(dir, asset.file));
+        assetFileExists[id] = assetFileAvailable(dir, asset);
       } catch {
         assetFileExists[id] = false;
       }
@@ -746,8 +758,8 @@ export class StoryDeskApp {
       throw new ApiError('not_ready', `尾帧必须是图片素材（当前是「${asset.label || asset.name}」）`);
     }
     const dir = this.requireProjectDir();
-    const source = resolveAssetSource(dir, asset);
-    if (!source || !existsSync(source)) throw new ApiError('not_ready', `${role}图片文件已不在工程目录里`);
+    const source = assetSourcePath(dir, asset);
+    if (!source || !existsSync(source)) throw new ApiError('not_ready', `${role}图片文件已不在（原文件可能被移动或删除）`);
     let bytes: Buffer;
     try {
       bytes = readFileSync(source);
@@ -778,8 +790,10 @@ export class StoryDeskApp {
       if (item.problem === 'not-image') throw new ApiError('not_ready', `第 ${item.order} 张参考图「${item.label}」不是图片素材`);
       const asset = project.assets[item.assetId];
       if (!asset) throw new ApiError('not_ready', `第 ${item.order} 张参考图素材已不在工程里`);
-      const source = resolveAssetSource(dir, asset);
-      if (!source || !existsSync(source)) throw new ApiError('not_ready', `第 ${item.order} 张参考图「${item.label}」的图片文件已不在工程目录里`);
+      const source = assetSourcePath(dir, asset);
+      if (!source || !existsSync(source)) {
+        throw new ApiError('not_ready', `第 ${item.order} 张参考图「${item.label}」的图片文件已不在（原文件可能被移动或删除）`);
+      }
       let bytes: Buffer;
       try {
         bytes = readFileSync(source);
@@ -945,10 +959,10 @@ export class StoryDeskApp {
       }
       const src = resolveTakeSource(dir, take);
       if (!src || !existsSync(src)) throw new ApiError('stale', '复用的候选原片文件已不在工程目录里，请重新核对后再点生成');
-      const rootAbs = resolve(dir);
       const checkFrozenFile = (recAssetId: string, file: string, sha: string, label: string): void => {
-        const abs = resolve(rootAbs, file);
-        if (abs === rootAbs || !abs.startsWith(rootAbs + sep())) throw new ApiError('stale', `${label}已变化，请重新核对后再点生成`);
+        const asset = ctx.project.assets[recAssetId];
+        const abs = asset ? assetSourcePath(dir, asset) : resolveFrozenSourcePath(dir, file);
+        if (!abs) throw new ApiError('stale', `${label}已变化，请重新核对后再点生成`);
         let nowSha = '';
         try {
           nowSha = createHash('sha256').update(readFileSync(abs)).digest('hex');
@@ -956,7 +970,6 @@ export class StoryDeskApp {
           nowSha = '';
         }
         if (nowSha !== sha) throw new ApiError('stale', `${label}已变化，请重新核对后再点生成`);
-        void recAssetId;
       };
       if ((rec.input.renderMode ?? 'fl2va') === 'multiref') {
         const refs = rec.input.refs ?? [];
@@ -1033,7 +1046,6 @@ export class StoryDeskApp {
     if (take.projectId && take.projectId !== ctx.project.id) throw new ApiError('params', '这个候选不属于当前工程');
     const src = resolveTakeSource(dir, take);
     if (!src || !existsSync(src)) throw new ApiError('not_ready', '这版候选的原片文件已不在工程目录里，不能复用它的参数');
-    const rootAbs = resolve(dir);
     const readFrozenImage = (
       frozen: { assetId: string; sha256: string; file: string },
       role: '首帧' | '尾帧' | '参考图',
@@ -1044,13 +1056,13 @@ export class StoryDeskApp {
       if (!asset || asset.kind !== 'image') {
         throw new ApiError('not_ready', `这版用的${label}素材已不在工程里，不能按原参数再出一版`);
       }
-      const abs = resolve(rootAbs, asset.file);
-      if (abs === rootAbs || !abs.startsWith(rootAbs + sep())) throw new ApiError('not_ready', `这版用的${label}路径无效`);
+      const abs = assetSourcePath(dir, asset);
+      if (!abs) throw new ApiError('not_ready', `这版用的${label}路径无效`);
       let bytes: Buffer;
       try {
         bytes = readFileSync(abs);
       } catch {
-        throw new ApiError('not_ready', `这版用的${label}图片文件已不在工程目录里，不能按原参数再出一版`);
+        throw new ApiError('not_ready', `这版用的${label}图片文件已不在（原文件可能被移动或删除），不能按原参数再出一版`);
       }
       if (!bytes.length) throw new ApiError('not_ready', `这版用的${label}图片文件是空的，不能按原参数再出一版`);
       const sha256 = createHash('sha256').update(bytes).digest('hex');
@@ -1271,7 +1283,6 @@ export class StoryDeskApp {
 
     // 1. upload the frozen inputs from the project's own asset bytes: frames for fl2va, or
     //    ordinary references in order for multiref (at most 9)
-    const rootAbs = resolve(projectDir);
     const multiref = (rec.input.renderMode ?? 'fl2va') === 'multiref';
     let firstUploadPath = '';
     let lastUploadPath = '';
@@ -1281,8 +1292,8 @@ export class StoryDeskApp {
       if (!refs.length) return finishFail('参考图记录缺失，请重新核对后再点生成');
       for (let i = 0; i < refs.length; i++) {
         const r = refs[i];
-        const abs = resolve(rootAbs, r.file);
-        if (abs === rootAbs || !abs.startsWith(rootAbs + sep())) return finishFail(`第 ${i + 1} 张参考图路径无效`);
+        const abs = resolveFrozenSourcePath(projectDir, r.file);
+        if (!abs) return finishFail(`第 ${i + 1} 张参考图路径无效`);
         const mime = mimeOfExt(extname(r.file).slice(1).toLowerCase()) ?? 'application/octet-stream';
         const up = await uploadFrame({
           baseUrl,
@@ -1298,8 +1309,8 @@ export class StoryDeskApp {
     } else {
       const frame = rec.input.firstFrame;
       if (!frame) return finishFail('首帧记录缺失，请重新核对后再点生成');
-      const frameAbs = resolve(rootAbs, frame.file);
-      if (frameAbs !== rootAbs && !frameAbs.startsWith(rootAbs + sep())) return finishFail('首帧文件路径无效');
+      const frameAbs = resolveFrozenSourcePath(projectDir, frame.file);
+      if (!frameAbs) return finishFail('首帧文件路径无效');
       const mime = mimeOfExt(extname(frame.file).slice(1).toLowerCase()) ?? 'application/octet-stream';
       const upload = await uploadFirstFrame({
         baseUrl,
@@ -1312,8 +1323,8 @@ export class StoryDeskApp {
       firstUploadPath = upload.path;
       if (rec.input.lastFrame) {
         const lf = rec.input.lastFrame;
-        const lastAbs = resolve(rootAbs, lf.file);
-        if (lastAbs !== rootAbs && !lastAbs.startsWith(rootAbs + sep())) return finishFail('尾帧文件路径无效');
+        const lastAbs = resolveFrozenSourcePath(projectDir, lf.file);
+        if (!lastAbs) return finishFail('尾帧文件路径无效');
         const lastMime = mimeOfExt(extname(lf.file).slice(1).toLowerCase()) ?? 'application/octet-stream';
         const lastUpload = await uploadFrame({
           baseUrl,
@@ -1854,6 +1865,37 @@ export class StoryDeskApp {
         const result = this.importAssetPaths(paths);
         return ok({ ...result, project: this.store.activeProject, path: this.store.activePath });
       }
+      case 'assets.referencePaths': {
+        const paths = Array.isArray(p.paths) ? p.paths.map((x) => str(x)).filter(Boolean) : [];
+        if (!paths.length) throw new ApiError('params', '缺少文件或文件夹路径（paths）');
+        const result = this.referenceAssetPaths(paths);
+        return ok({ ...result, project: this.store.activeProject, path: this.store.activePath });
+      }
+      case 'assets.pickPaths': {
+        const kind = str(p.kind) === 'folder' ? 'folder' : 'files';
+        try {
+          const paths = await pickNativePaths(kind);
+          return ok({ paths });
+        } catch (error) {
+          throw new ApiError('picker', errorMessage(error));
+        }
+      }
+      case 'assets.copyToProject': {
+        const id = str(p.id);
+        const active = this.requireActive();
+        const asset = active.assets[id];
+        if (!asset) throw new ApiError('not_found', `找不到素材 ${id}`);
+        if (!asset.linked) return ok({ asset, project: active, path: this.store.activePath });
+        const dir = this.requireProjectDir();
+        let copied: Asset;
+        try {
+          copied = copyAssetIntoProject(dir, asset);
+        } catch (error) {
+          throw new ApiError('io', errorMessage(error));
+        }
+        const saved = this.store.updateAssets([copied]);
+        return ok({ asset: copied, project: saved.project, path: saved.path, changes: [`把素材「${copied.label || copied.name}」复制进了工程`] });
+      }
       case 'assets.upload.begin': {
         const name = str(p.name);
         if (!name) throw new ApiError('params', '缺少文件名（name）');
@@ -1931,13 +1973,24 @@ export class StoryDeskApp {
         if (variant !== 'poster' && variant !== 'proxy' && variant !== 'original') {
           throw new ApiError('params', 'variant 只能是 poster、proxy 或 original');
         }
-        if (target.asset.kind !== 'video') throw new ApiError('params', '只有视频素材有媒体地址');
+        const isImage = target.kind === 'asset' && target.asset.kind === 'image';
+        if (isImage && variant !== 'original') throw new ApiError('params', '图片素材只有原图地址');
+        if (!isImage && target.asset.kind !== 'video') throw new ApiError('params', '只有视频或图片素材有媒体地址');
         if (!this.webUrlValue || !this.store.activePath) throw new ApiError('no_web', '本机媒体服务还没启动');
         const file = resolveMediaFile(projectDir, target.asset, variant);
         if (!file) {
-          throw new ApiError('preview_missing', variant === 'original' ? '原片文件已不在工程目录里' : '预览还没生成，请先生成预览');
+          throw new ApiError(
+            'preview_missing',
+            variant === 'original' ? (target.asset.linked ? '原文件已不在（可能被移动或删除）' : '原片文件已不在工程目录里') : '预览还没生成，请先生成预览',
+          );
         }
-        const grant = this.mediaGrants.issue(target.id, variant, this.store.activePath, target.kind);
+        const grant = this.mediaGrants.issue(
+          target.id,
+          variant,
+          this.store.activePath,
+          target.kind,
+          isImage ? 12 * 60 * 60 * 1000 : undefined,
+        );
         const origin = new URL(this.webUrlValue).origin;
         return ok({
           url: `${origin}/media/${grant.token}`,
@@ -2311,7 +2364,7 @@ export class StoryDeskApp {
     const dir = this.store.projectDir();
     return {
       id: asset.id,
-      available: !!dir && existsSync(join(dir, asset.file)),
+      available: !!dir && assetFileAvailable(dir, asset),
       label: asset.label || asset.name,
       name: asset.name,
       kind: asset.kind,
@@ -2748,6 +2801,92 @@ export class StoryDeskApp {
     return { assets, errors };
   }
 
+  /** Collect supported files from explicit files and recursively from folders (skips hidden files). */
+  private collectReferenceFiles(path: string, out: string[]): void {
+    let entries;
+    try {
+      entries = readdirSync(path, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    entries.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    for (const entry of entries) {
+      if (entry.name.startsWith('.') || entry.name === 'Thumbs.db' || entry.name === 'desktop.ini') continue;
+      const full = join(path, entry.name);
+      if (entry.isDirectory()) this.collectReferenceFiles(full, out);
+      else if (entry.isFile() && kindOf(entry.name)) out.push(full);
+    }
+  }
+
+  /** Direct references: record absolute paths in the project, never copy bytes (dedupe by original path). */
+  private referenceAssetPaths(paths: string[]): {
+    assets: Asset[];
+    errors: { path: string; message: string }[];
+    skipped: number;
+    duplicates: number;
+  } {
+    this.requireProjectDir();
+    const project = this.requireActive();
+    const assets: Asset[] = [];
+    const errors: { path: string; message: string }[] = [];
+    const existing = new Set<string>();
+    for (const a of Object.values(project.assets)) {
+      if (a.linked && a.file) existing.add(resolve(a.file).toLowerCase());
+    }
+    for (const a of assets) existing.add(resolve(a.file).toLowerCase());
+    const maxFiles = 5000;
+    let skipped = 0;
+    let duplicates = 0;
+    for (const raw of paths) {
+      const abs = this.resolvePath(raw);
+      if (!abs || !existsSync(abs)) {
+        errors.push({ path: raw, message: '文件不存在' });
+        continue;
+      }
+      let st;
+      try {
+        st = statSync(abs);
+      } catch {
+        errors.push({ path: raw, message: '无法读取文件信息' });
+        continue;
+      }
+      const candidates: string[] = [];
+      if (st.isDirectory()) {
+        this.collectReferenceFiles(abs, candidates);
+        if (!candidates.length) errors.push({ path: raw, message: '文件夹里没有支持的文件（图片/视频/音频/文本）' });
+      } else if (st.isFile()) {
+        if (!kindOf(abs)) {
+          errors.push({ path: raw, message: '不支持的文件类型' });
+          continue;
+        }
+        candidates.push(abs);
+      } else {
+        errors.push({ path: raw, message: '不是普通文件或文件夹' });
+        continue;
+      }
+      for (const file of candidates) {
+        if (assets.length >= maxFiles) {
+          skipped += 1;
+          continue;
+        }
+        const key = resolve(file).toLowerCase();
+        if (existing.has(key)) {
+          duplicates += 1;
+          continue;
+        }
+        try {
+          const linked = linkFile(file, newId('asset')).asset;
+          assets.push(linked);
+          existing.add(key);
+        } catch (error) {
+          errors.push({ path: file, message: errorMessage(error) });
+        }
+      }
+    }
+    if (assets.length) this.store.addAssets(assets);
+    return { assets, errors, skipped, duplicates };
+  }
+
   private providerFor(providerId: string): ProviderCfg {
     const provider = providerById(this.configValue, providerId || undefined);
     if (!provider) throw new ApiError('config', `找不到 AI 供应商「${providerId || this.configValue.ai.activeProviderId}」——先在设置里配置`);
@@ -3014,7 +3153,7 @@ export class StoryDeskApp {
     const epSuffix = episode ? `-ep${project.episodes.indexOf(episode) + 1}` : '';
     const assetPath = (assetId: string): string => {
       const asset = project.assets[assetId];
-      return asset ? join(dir, asset.file) : '';
+      return asset ? (assetSourcePath(dir, asset) ?? '') : '';
     };
     const files: ExportFile[] = [];
     const inline: { markdown?: string; csv?: string; fountain?: string } = {};
@@ -3088,7 +3227,7 @@ export class StoryDeskApp {
       ids
         .map((id) => project.assets[id])
         .filter((a): a is Asset => !!a)
-        .map((a) => ({ id: a.id, label: a.label || a.name, path: join(dir, a.file) }));
+        .map((a) => ({ id: a.id, label: a.label || a.name, path: assetSourcePath(dir, a) ?? '' }));
 
     const scenesWithoutLocation: string[] = [];
     const unknownSpeakers: string[] = [];
@@ -3159,7 +3298,7 @@ export class StoryDeskApp {
         label: a.label || a.name,
         name: a.name,
         tags: a.tags,
-        path: join(dir, a.file),
+        path: assetSourcePath(dir, a) ?? '',
         text: a.text?.slice(0, 160),
       })),
       missing: {

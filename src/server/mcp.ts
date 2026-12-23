@@ -271,13 +271,21 @@ export async function startMcp(app: StoryDeskApp): Promise<void> {
   commitTool('edit_bible', '维护设定库（人物/地点增改删），操作会被校验并立即保存。');
 
   server.registerTool('import_assets', {
-    description: '把本机文件（图片/视频/音频/文本）导入当前工程的素材库。',
-    inputSchema: { paths: z.array(z.string().min(1)).min(1).describe('文件的绝对路径（或相对工作区）') },
+    description: '把本机文件或文件夹（图片/视频/音频/文本）直接引用到当前工程的素材库（不复制原文件，必要时可再复制进工程）。',
+    inputSchema: { paths: z.array(z.string().min(1)).min(1).describe('文件或文件夹的绝对路径（或相对工作区）') },
     _meta: UI_META,
   }, async ({ paths }) => {
     try {
-      const result = (await app.handle('assets.importPaths', { paths })) as { ok: true; assets: unknown[]; errors: { path: string; message: string }[] };
-      const lines = [`已导入 ${result.assets.length} 个素材。`];
+      const result = (await app.handle('assets.referencePaths', { paths })) as {
+        ok: true;
+        assets: unknown[];
+        errors: { path: string; message: string }[];
+        skipped?: number;
+        duplicates?: number;
+      };
+      const lines = [`已引用 ${result.assets.length} 个素材（直接读取原文件，未复制）。`];
+      if (result.duplicates) lines.push(`${result.duplicates} 个已在工程里。`);
+      if (result.skipped) lines.push(`跳过 ${result.skipped} 个。`);
       if (result.errors.length) lines.push(`失败 ${result.errors.length} 个：${result.errors.map((e) => `${e.path}（${e.message}）`).join('、')}`);
       return done(result as unknown as Record<string, unknown>, lines.join(' '));
     } catch (error) {
