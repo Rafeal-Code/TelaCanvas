@@ -74,6 +74,8 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
       <div class="console-scope">
         <Select
           class="console-skill"
+          popClass="console-sel-pop"
+          minWidth={0}
           value={skillId}
           aria-label="技能"
           groups={SCOPE_ORDER.filter((s) => SKILLS.some((k) => k.scope === s)).map((scope) => ({
@@ -85,6 +87,8 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
         {skill.scope === 'scene' && (
           <Select
             class="console-target"
+            popClass="console-sel-pop"
+            minWidth={0}
             value={target}
             aria-label="目标场次"
             options={ep.scenes.map((id, i) => ({ value: id, label: `第 ${i + 1} 场${project.scenes[id]?.title ? ` · ${project.scenes[id].title}` : ''}` }))}
@@ -92,7 +96,10 @@ export function ConsolePanel({ skill: initialSkill, sceneId: initialScene, instr
           />
         )}
       </div>
-      <div class="small muted">{skill.description}</div>
+      <div class="small muted console-desc">
+        {skill.description.slice(0, -7)}
+        <span class="tail">{skill.description.slice(-7)}</span>
+      </div>
       <AutoGrow value={instruction} minHeight={84} placeholder={PLACEHOLDER[skill.id] ?? '写下你的要求…'} onInput={(v) => setInstruction(v)} />
       <div class="row wrap">
         {ready ? (

@@ -169,6 +169,10 @@ interface SelectProps {
   onChange: (value: string) => void;
   /** class / style size the whole control, the way a native select's would */
   class?: string;
+  /** optional class on the floating popover itself (for per-caller styling) */
+  popClass?: string;
+  /** minimum popover width with width="anchor" (default 280; pass 0 to keep exact trigger width) */
+  minWidth?: number;
   style?: JSX.CSSProperties;
   disabled?: boolean;
   title?: string;
@@ -179,7 +183,7 @@ interface SelectProps {
 let selSeq = 0;
 
 /** Dropdown that opens a popover instead of the OS menu, so it shares the panel's surface, radius and type. */
-export function Select({ value, options, groups, onChange, class: cls, style, ...rest }: SelectProps) {
+export function Select({ value, options, groups, onChange, class: cls, popClass, minWidth = 280, style, ...rest }: SelectProps) {
   const [uid] = useState(() => `sel-${++selSeq}`);
   const [open, setOpen] = useState(false);
   const [cursor, setCursor] = useState(0);
@@ -233,9 +237,9 @@ export function Select({ value, options, groups, onChange, class: cls, style, ..
 
   return (
     <Popover
-      class="sel-pop"
+      class={popClass ? `sel-pop ${popClass}` : 'sel-pop'}
       width="anchor"
-      minWidth={280}
+      minWidth={minWidth}
       anchorClass={`sel-anchor${cls ? ` ${cls}` : ''}`}
       anchorStyle={style}
       onClose={() => setOpen(false)}

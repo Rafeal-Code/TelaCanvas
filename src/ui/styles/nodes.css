@@ -1136,9 +1136,33 @@ textarea.cell {
   gap: 8px;
 }
 
-/* the skill description is one or two lines: keep them even instead of leaving a short last line */
-.console > .small {
-  text-wrap: balance;
+/* 创作台说明：pretty 防孤字，末尾短语不断行，避免「块）。」单独成行 */
+.console-desc {
+  text-wrap: pretty;
+}
+.console-desc .tail {
+  white-space: nowrap;
+}
+
+/* 创作台下拉浮层：宽度严格同触发器，选项四周 4px，当前项用细线对勾而非高亮底 */
+.pop.sel-pop.console-sel-pop {
+  min-width: 0;
+  padding: 4px;
+}
+.console-sel-pop .sel-list {
+  gap: 4px;
+}
+.console-sel-pop .sel-group {
+  font-size: 11px;
+  font-weight: 500;
+  color: light-dark(#6e6e73, #a1a1a6);
+}
+.console-sel-pop .sel-opt {
+  min-height: 36px;
+  border-radius: 8px;
+}
+.console-sel-pop .sel-opt:hover {
+  background: light-dark(rgba(0, 0, 0, 0.04), rgba(245, 245, 247, 0.07));
 }
 
 .console textarea {
