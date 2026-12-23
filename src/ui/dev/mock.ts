@@ -6,18 +6,19 @@ import { createSampleProject } from '../../core/sample';
 import { composeShotPrompt } from '../../core/prompts';
 import { applyProposalChanges, formatProposalValue, proposalPreview, proposalValueEquals, proposalValueOf } from '../../core/proposals';
 import type { ProposalChange, ProposalDraftView, ProposalFrameSummary, ProposalView } from '../../core/proposals';
-import { diffRenderInputs, diffRenderInputsBetween, isActiveRenderStage, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT } from '../../core/render';
+import { deriveLabel, deriveModelLabel, deriveSummary, diffRenderInputs, diffRenderInputsBetween, ENHANCE_KIND_LABEL, isActiveRenderStage, renderDeriveView, renderElapsedMs, renderInputView, RENDER_VERSION_COUNT, upscalerOption } from '../../core/render';
 import { buildReviewPlan } from '../../core/review';
 import type { RoughcutClipView, RoughcutExportResult, RoughcutIssue, RoughcutMissingView, RoughcutPlanView } from '../../core/roughcut';
 import type { FrameCandidateView, FrameJobView } from '../../core/frameGen';
 import { adjacentShots, episodeShotSequence, takeVersionOf, type TailFrameApplyResult, type TailFrameCandidateView } from '../../core/continuity';
-import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView } from '../../core/render';
+import type { EnhanceKind, EnhancePrepareView, RenderDeriveStored, RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderStage, RenderTakeView, UpscalerChoice } from '../../core/render';
 import {
   buildShotPreflight,
   describeEffectiveModel,
   mergeLocalPrefs,
   normalizeLocalPrefs,
   preflightPurposeFor,
+  resolvedAudioMode,
   simulateShotPreview,
   simulateSuggestedMp,
   VIDEO_MP_TIERS,
@@ -591,6 +592,8 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     archivedAt: string | null;
     updatedAt: string;
     seed: number | null;
+    taskKind?: 'video' | 'upscale';
+    derive?: RenderDeriveStored;
   }
   interface MockRenderTake {
     id: string;
@@ -605,9 +608,28 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     seed: number | null;
     modelLabel: string;
     input: RenderInputStored;
+    derive?: RenderDeriveStored;
     createdAt: string;
     archivedAt: string;
   }
+  interface MockEnhancePrepare {
+    id: string;
+    shotId: string;
+    displayNo: string;
+    kind: EnhanceKind;
+    takeId: string;
+    prompt?: string;
+    upscaler?: UpscalerChoice;
+    scale?: number;
+    sourceVersion: number | null;
+    label: string;
+    summary: string;
+    createdAtMs: number;
+    expiresAtMs: number;
+    consumedBy?: string;
+  }
+  const mockEnhancePrepares = new Map<string, MockEnhancePrepare>();
+  let mockEnhanceSeq = 0;
   interface MockRenderPrepare {
     id: string;
     shotId: string;
@@ -668,8 +690,9 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       height: 90,
       duration: 1.5,
       seed: job.seed,
-      modelLabel: job.input.model?.label ?? '首帧视频 FL2VA',
+      modelLabel: job.derive ? deriveModelLabel(job.derive) : job.input.model?.label ?? '首帧视频 FL2VA',
       input: job.input,
+      ...(job.derive ? { derive: job.derive } : {}),
       createdAt: job.createdAt,
       archivedAt,
     };
@@ -751,6 +774,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       finishedAt: job.finishedAt,
       archivedAt: job.archivedAt,
       elapsedMs: renderElapsedMs(base, now),
+      ...(job.derive ? { derive: renderDeriveView(job.derive) } : {}),
     };
   };
 
@@ -776,6 +800,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     orphan: false,
     needsReview: false,
     reviewNote: null,
+    ...(take.derive ? { derive: renderDeriveView(take.derive) } : {}),
   });
 
   /** Round 12 mock: current-shot diff + orphan flag (mirrors server annotations). */
@@ -804,7 +829,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       promptNeg: shot.negative ?? '',
       duration: shot.duration,
       aspect: project.settings.aspect,
-      audioMode: mockPrefs.audioMode,
+      audioMode: resolvedAudioMode(shot, mockPrefs),
       mp: mockPrefs.videoMp,
       size: input.size,
       model: input.model ? { checkpoint: input.model.checkpoint, lora: input.model.lora, label: input.model.label } : null,
@@ -818,15 +843,27 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     mockRenderJobs.map((j) => {
       const view = mockRenderJobView(j);
       const orphan = !project.shots[j.shotId];
-      const diff = orphan ? [] : diffRenderInputs(j.input, mockCurrentDiff(j.shotId, view.input));
-      return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
+      const diff = orphan || j.derive ? [] : diffRenderInputs(j.input, mockCurrentDiff(j.shotId, view.input));
+      return {
+        ...view,
+        ...(j.derive ? { derive: renderDeriveView(j.derive, takeVersionOf(mockRenderTakes, j.derive.sourceTakeId) ?? j.derive.sourceVersion ?? null, true) } : {}),
+        orphan,
+        inputStale: diff.length > 0,
+        inputDiff: diff,
+      };
     });
   const mockAnnotatedTakes = (): RenderTakeView[] =>
     mockRenderTakes.map((t) => {
       const view = mockTakeView(t);
       const orphan = !project.shots[t.shotId];
-      const diff = orphan ? [] : diffRenderInputs(t.input, mockCurrentDiff(t.shotId, view.input));
-      return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
+      const diff = orphan || t.derive ? [] : diffRenderInputs(t.input, mockCurrentDiff(t.shotId, view.input));
+      return {
+        ...view,
+        ...(t.derive ? { derive: renderDeriveView(t.derive, takeVersionOf(mockRenderTakes, t.derive.sourceTakeId) ?? t.derive.sourceVersion ?? null, true) } : {}),
+        orphan,
+        inputStale: diff.length > 0,
+        inputDiff: diff,
+      };
     });
 
   // Round 18 mock: tail-frame candidates extracted from selected mock takes
@@ -1152,7 +1189,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     let preview: StudioShotPreview | null = null;
     if (env.state === 'connected' && env.compatible && env.ready && snap) {
       const device = snap.devices.find((d) => d.index === (mockPrefs.gpuIndex ?? snap.activeDevice)) ?? snap.devices[0] ?? null;
-      const common = { device, modelPlan, aspect: project.settings.aspect, seconds: shot.duration, audioMode: mockPrefs.audioMode, renderMode: mode };
+      const common = { device, modelPlan, aspect: project.settings.aspect, seconds: shot.duration, audioMode: resolvedAudioMode(shot, mockPrefs), renderMode: mode };
       preview = simulateShotPreview({ ...common, mp: mockPrefs.videoMp, simulateVram });
       const v = preview.vram;
       if (v && (v.level !== 'ok' || v.streamFloorTight || v.commitTight) && !v.commitTight) {
@@ -1242,7 +1279,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       promptSource: manual ? 'manual' : 'template',
       duration: shot.duration,
       aspect,
-      audioMode: mockPrefs.audioMode,
+      audioMode: resolvedAudioMode(shot, mockPrefs),
       mp,
       size,
       frames,
@@ -1284,6 +1321,7 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
     const take = mockRenderTakes.find((t) => t.id === takeId);
     if (!take) throw new Error(`找不到要复用的候选 ${takeId}`);
     if (take.shotId !== ctx.shot.id) throw new Error('只能复用当前镜头自己的候选参数');
+    if (take.derive) throw new Error('增强候选（配音 / 放大）是从原片派生的，不能按原参数再出一版；请选用原片或重新生成');
     const current = buildMockRenderInput(ctx).input;
     const reused: RenderInputStored = {
       ...structuredClone(take.input),
@@ -2035,6 +2073,139 @@ export function createMockTransport(opts: { noAi?: boolean; envState?: string; m
       case 'render.jobs': {
         advanceMockRenderJobs(Date.now());
         return ok({ jobs: mockAnnotatedJobs(), takes: mockAnnotatedTakes() });
+      }
+      case 'enhance.prepare': {
+        // round 21 mock: read-only review for 配音 / 放大 on an archived take
+        const shotId = String(p.shotId ?? '').trim();
+        const takeId = String(p.takeId ?? '').trim();
+        const kindRaw = String(p.kind ?? '').trim();
+        if (kindRaw !== 'dub' && kindRaw !== 'upscale') return bad('params', '处理方式无效（只能是配音或放大）');
+        const kind = kindRaw as EnhanceKind;
+        const t = shotTarget(shotId);
+        if (!t) return bad('not_found', '找不到这个镜头');
+        const displayNo = `${t.ep.scenes.indexOf(t.scene.id) + 1}-${t.scene.shots.indexOf(shotId) + 1}`;
+        const take = mockRenderTakes.find((x) => x.id === takeId && x.shotId === shotId);
+        if (!take) return bad('not_found', `找不到候选 ${takeId}`);
+        const sourceVersion = takeVersionOf(mockRenderTakes, takeId);
+        let prompt: string | undefined;
+        let opt: ReturnType<typeof upscalerOption> = null;
+        if (kind === 'dub') {
+          prompt = String(p.prompt ?? '').trim();
+          if (!prompt) return bad('params', '配音需要先写要说的台词（配音文案不能为空）');
+        } else {
+          opt = upscalerOption(String(p.upscaler ?? '').trim());
+          if (!opt) return bad('params', '请选择放大方式');
+        }
+        await delay(70);
+        const id = `enh_mock_${++mockEnhanceSeq}`;
+        const now = Date.now();
+        const scale = opt?.scale;
+        const label = deriveLabel(kind, sourceVersion, opt?.id, scale);
+        const summary = deriveSummary(kind, opt?.id, scale);
+        mockEnhancePrepares.set(id, {
+          id,
+          shotId,
+          displayNo,
+          kind,
+          takeId,
+          ...(kind === 'dub' ? { prompt } : { upscaler: opt!.id, scale }),
+          sourceVersion,
+          label,
+          summary,
+          createdAtMs: now,
+          expiresAtMs: now + 10 * 60 * 1000,
+        });
+        const prepare: EnhancePrepareView = {
+          prepareId: id,
+          shotId,
+          displayNo,
+          kind,
+          kindLabel: ENHANCE_KIND_LABEL[kind],
+          sourceTakeId: takeId,
+          sourceVersion,
+          sourceAvailable: true,
+          sourceDuration: take.duration,
+          sourceWidth: take.width,
+          sourceHeight: take.height,
+          sourceBytes: take.bytes,
+          ...(kind === 'dub' ? { prompt } : { upscaler: opt!.id, scale, upscalerLabel: opt!.short }),
+          label,
+          summary,
+          studioVersion: '0.5.0',
+          ready: true,
+          reasons: [],
+          warnings: [],
+          expiresAt: new Date(now + 10 * 60 * 1000).toISOString(),
+        };
+        return ok({ prepare });
+      }
+      case 'enhance.submit': {
+        // round 21 mock: single-use prepare → derived job (archives a new candidate, never selects it)
+        const prepareId = String(p.prepareId ?? '').trim();
+        const rec = mockEnhancePrepares.get(prepareId);
+        if (!rec) return bad('stale', '这次核对已过期，请重新核对后再开始');
+        if (rec.consumedBy) {
+          advanceMockRenderJobs(Date.now());
+          const existing = mockRenderJobs.find((j) => j.id === rec.consumedBy);
+          if (existing) return ok({ job: mockRenderJobView(existing), takes: mockRenderTakes.map(mockTakeView) });
+          return bad('stale', '这次核对已过期，请重新核对后再开始');
+        }
+        const take = mockRenderTakes.find((t) => t.id === rec.takeId && t.shotId === rec.shotId);
+        const t = shotTarget(rec.shotId);
+        if (!take || !t) return bad('stale', '原片已不在，请重新选择要处理的候选');
+        const displayNo = `${t.ep.scenes.indexOf(t.scene.id) + 1}-${t.scene.shots.indexOf(rec.shotId) + 1}`;
+        const now = Date.now();
+        const nowIso = new Date(now).toISOString();
+        const id = `job_mock_${++mockJobSeq}`;
+        const derive: RenderDeriveStored = {
+          kind: rec.kind,
+          sourceTakeId: take.id,
+          sourceFile: take.file,
+          sourceSha256: `mock-${take.id}`,
+          sourceBytes: take.bytes,
+          sourceWidth: take.width,
+          sourceHeight: take.height,
+          sourceDuration: take.duration,
+          ...(rec.sourceVersion != null ? { sourceVersion: rec.sourceVersion } : {}),
+          ...(rec.kind === 'dub' ? { prompt: rec.prompt } : { upscaler: rec.upscaler, scale: rec.scale }),
+        };
+        const input: RenderInputStored = {
+          ...structuredClone(take.input),
+          shotId: rec.shotId,
+          sceneId: t.scene.id,
+          episodeId: t.ep.id,
+          displayNo,
+          projectId: project.id,
+        };
+        const job: MockRenderJob = {
+          id,
+          projectId: project.id,
+          episodeId: input.episodeId,
+          sceneId: input.sceneId,
+          shotId: rec.shotId,
+          displayNo,
+          prepareId,
+          stage: 'checking',
+          taskId: `task_mock_${mockJobSeq}`,
+          takeId: null,
+          input,
+          error: null,
+          createdAtMs: now,
+          createdAt: nowIso,
+          submittedAt: nowIso,
+          finishedAt: null,
+          archivedAt: null,
+          updatedAt: nowIso,
+          seed: 430000 + mockJobSeq,
+          ...(rec.kind === 'upscale' ? { taskKind: 'upscale' as const } : {}),
+          derive,
+        };
+        rec.consumedBy = id;
+        mockRenderJobs.push(job);
+        prefsMirror.generateCalls++;
+        await delay(120);
+        advanceMockRenderJobs(Date.now());
+        return ok({ job: mockRenderJobView(job), takes: mockRenderTakes.map(mockTakeView) });
       }
       case 'render.queue': {
         // round 12 mock: read-only Studio queue (no real Studio in ?mock=1)

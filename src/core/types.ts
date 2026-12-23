@@ -65,6 +65,9 @@ export interface ShotRefItem {
 /** Round 19: fl2va = exact first/last frame; multiref = ordered ordinary reference images. */
 export type RenderMode = 'fl2va' | 'multiref';
 
+/** Round 21: per-shot output sound mode; absent = follow this machine's StoryDesk preference. */
+export type AudioMode = 'generate' | 'none';
+
 export type ShotStatus = 'draft' | 'ready' | 'generating' | 'done' | 'rework';
 
 export const SHOT_STATUS_LABEL: Record<ShotStatus, string> = {
@@ -109,6 +112,8 @@ export interface Shot {
   refItems?: ShotRefItem[];
   /** Round 19: generation mode; absent = 按首帧开始 (fl2va) for old projects */
   renderMode?: RenderMode;
+  /** Round 21: this shot's sound mode (生成音轨 / 静音); absent = follow the local preference */
+  audioMode?: AudioMode;
   /** asset ids for first / last frame (I2V, FL2V) */
   firstFrame?: string;
   lastFrame?: string;

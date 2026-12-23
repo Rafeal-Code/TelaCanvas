@@ -4,7 +4,7 @@
 import { effect, signal } from '@preact/signals';
 import { errorMessage, toast } from '../chrome/Toast';
 import { call } from '../lib/transport';
-import type { RenderJobView, RenderJobsResult, RenderPrepareView, RenderQueueView, RenderTakeView } from '../../core/render';
+import type { EnhanceKind, EnhancePrepareView, RenderJobView, RenderJobsResult, RenderPrepareView, RenderQueueView, RenderTakeView, UpscalerChoice } from '../../core/render';
 import { S } from './state';
 import { draft } from './proposalSync';
 import { localPrefs, preflight } from './preflight';
@@ -34,6 +34,13 @@ export const renderRetryingArchive = signal<string | null>(null);
 export const renderLinkingJob = signal<string | null>(null);
 /** round 14: candidate whose frozen params are reused for the next review / order */
 export const renderReuse = signal<{ shotId: string; takeId: string } | null>(null);
+/** Round 21: show derived enhancement candidates (配音 / 放大); turning it off still keeps originals */
+export const showEnhanceCandidates = signal(true);
+/** Round 21: review / submit state for a dub or upscale derivation of one archived take */
+export const enhancePrepare = signal<EnhancePrepareView | null>(null);
+export const enhancePreparing = signal(false);
+export const enhancePrepareError = signal<string | null>(null);
+export const enhanceSubmitting = signal(false);
 
 /** Round 14: reuse one archived take's frozen params ("按这版参数再出一版"); never changes selection. */
 export function setRenderReuse(shotId: string, takeId: string): boolean {
@@ -202,6 +209,74 @@ export function submitRender(shotId: string): Promise<boolean> {
   return submitPromise;
 }
 
+let enhancePrepSeq = 0;
+
+/** Round 21: read-only review for 配音/放大 of one archived take (never uploads or submits). */
+export async function refreshEnhancePrepare(
+  shotId: string,
+  takeId: string,
+  kind: EnhanceKind,
+  opts: { prompt?: string; upscaler?: UpscalerChoice } = {},
+): Promise<EnhancePrepareView | null> {
+  const my = ++enhancePrepSeq;
+  enhancePreparing.value = true;
+  enhancePrepareError.value = null;
+  try {
+    const res = await call<{ prepare: EnhancePrepareView }>('enhance.prepare', {
+      shotId,
+      takeId,
+      kind,
+      ...(kind === 'dub' ? { prompt: opts.prompt ?? '' } : { upscaler: opts.upscaler ?? 'relayvsr-x2' }),
+    });
+    if (my === enhancePrepSeq) {
+      enhancePrepare.value = res.prepare;
+      enhancePreparing.value = false;
+    }
+    return res.prepare;
+  } catch (e) {
+    if (my === enhancePrepSeq) {
+      enhancePrepare.value = null;
+      enhancePrepareError.value = errorMessage(e);
+      enhancePreparing.value = false;
+    }
+    return null;
+  }
+}
+
+export function clearEnhancePrepare(): void {
+  enhancePrepSeq++;
+  enhancePrepare.value = null;
+  enhancePrepareError.value = null;
+  enhancePreparing.value = false;
+}
+
+let enhanceSubmitPromise: Promise<{ ok: boolean; job: RenderJobView | null; error: string | null; code: string | null }> | null = null;
+
+/** Round 21: submit the prepared 配音/放大 once; double clicks share the promise and the server is idempotent. */
+export function submitEnhance(prepareId: string): Promise<{ ok: boolean; job: RenderJobView | null; error: string | null; code: string | null }> {
+  if (enhanceSubmitPromise) return enhanceSubmitPromise;
+  enhanceSubmitPromise = (async () => {
+    enhanceSubmitting.value = true;
+    try {
+      const res = await call<{ job: RenderJobView; takes: RenderTakeView[] }>('enhance.submit', { prepareId });
+      const nextJobs = renderJobs.value.filter((j) => j.id !== res.job.id);
+      nextJobs.push(res.job);
+      applyJobs(nextJobs, res.takes ?? renderTakes.value);
+      enhancePrepare.value = null;
+      const err = res.job.stage === 'failed' ? res.job.error ?? '提交失败' : null;
+      return { ok: !err, job: res.job, error: err, code: null };
+    } catch (e) {
+      const code = (e as { code?: string })?.code ?? null;
+      if (code === 'stale' || code === 'not_ready') enhancePrepare.value = null;
+      return { ok: false, job: null, error: errorMessage(e), code };
+    } finally {
+      enhanceSubmitting.value = false;
+      enhanceSubmitPromise = null;
+    }
+  })();
+  return enhanceSubmitPromise;
+}
+
 /** Top bar chip click: go to the shot of the first active job (explicit user navigation only). */
 export function locateActiveRender(): { ok: boolean; count: number } {
   const active = renderJobs.value.filter((j) => j.active);
@@ -349,6 +424,7 @@ export function startRenderSync(): void {
     renderPreview.value = null;
     renderQueueView.value = null;
     renderReuse.value = null;
+    clearEnhancePrepare();
     if (path && project) void refreshRenderJobs();
   });
 

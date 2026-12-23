@@ -5,8 +5,8 @@
 // Round 12 adds the fault states: 提交待核对 (unknown, with read-only Studio queue + manual link),
 // 归档失败 (retry archive only, never re-render), 「按旧输入生成」 diffs and 需复核 markers.
 import { useEffect, useRef, useState } from 'preact/hooks';
-import type { Asset, Project } from '../../core/types';
-import { AUDIO_MODE_LABELS, formatSizeDims } from '../../core/shotPreflight';
+import type { Asset, AudioMode, Project } from '../../core/types';
+import { AUDIO_MODE_LABELS, formatSizeDims, resolvedAudioMode } from '../../core/shotPreflight';
 import { REF_SLOT_LABELS, renderModeOf } from '../../core/refs';
 import {
   RENDER_STAGES,
@@ -22,7 +22,8 @@ import { errorMessage, toast } from '../chrome/Toast';
 import { S, whenSaved } from '../state/store';
 import { selectedShot } from '../state/shotSelection';
 import { openEnvView, probeEnv } from '../state/env';
-import { preflight, refreshPreflight } from '../state/preflight';
+import { localPrefs, preflight, refreshPreflight } from '../state/preflight';
+import { commit } from '../state/queue';
 import {
   clearRenderQueue,
   clearRenderReuse,
@@ -44,6 +45,7 @@ import {
   retryRenderArchive,
   selectTakeForShot,
   setRenderReuse,
+  showEnhanceCandidates,
   submitRender,
   takesForShot,
   refreshRenderPreview,
@@ -51,6 +53,7 @@ import {
 import { useThumb } from '../state/assets';
 import { VideoPlayer } from './VideoPlayer';
 import { scrollToPreflight } from './PreflightCard';
+import { openEnhanceDialog } from './EnhanceDialog';
 
 /** Absolute save location of an archived take, derived from the open project file (Round 13). */
 function takeSavedPath(file: string): string {
@@ -321,6 +324,8 @@ function JobCard({ job }: { job: RenderJobView }) {
   const retrying = renderRetryingArchive.value === job.id;
   const lookupNote = job.problem === 'task_not_found' || job.problem === 'studio_unreachable' ? job.problemNote : null;
   const badgeClass = job.stage === 'ready' ? 'ok' : job.stage === 'failed' || job.stage === 'unknown' || job.stage === 'archive_failed' ? 'bad' : 'neutral';
+  const derived = job.derive ?? null;
+  const sourceLabel = derived?.sourceVersion != null ? `V${derived.sourceVersion}` : '原片';
   return (
     <div
       class={`render-job is-${job.stage}`}
@@ -329,15 +334,21 @@ function JobCard({ job }: { job: RenderJobView }) {
       data-render-stage={job.stage}
       data-render-active={job.active ? '1' : '0'}
       data-render-problem={job.problem ?? ''}
+      data-render-job-derive={derived?.kind ?? ''}
       aria-live="polite"
     >
       <div class="render-job-head">
         <span class="render-job-title">
           {job.active ? <Spinner size={12} /> : <Icon name={job.stage === 'failed' || job.stage === 'unknown' || job.stage === 'archive_failed' ? 'alert' : 'check'} size={13} />}
-          <span>镜头 {job.displayNo} · 出片任务</span>
+          <span>{derived ? `镜头 ${job.displayNo} · ${derived.kindLabel}任务` : `镜头 ${job.displayNo} · 出片任务`}</span>
           <span class={`badge ${badgeClass}`} data-render-stage-label>
             {RENDER_STAGE_LABEL[job.stage]}
           </span>
+          {derived && (
+            <span class="badge info" data-render-job-derive-badge>
+              增强 · {derived.kindLabel}
+            </span>
+          )}
           {job.needsReview && (
             <span class="badge warn" data-job-review-badge>
               需复核
@@ -353,6 +364,12 @@ function JobCard({ job }: { job: RenderJobView }) {
           已用 {formatRenderElapsed(elapsed)}
         </span>
       </div>
+
+      {derived && (
+        <div class="small muted render-job-derive" data-render-job-derive-info>
+          {derived.kindLabel} · {derived.summary} · 来自 {sourceLabel}（原片保留，不自动替换当前选用）
+        </div>
+      )}
 
       {job.taskId && (
         <div class="small muted render-job-source" data-render-job-source>
@@ -410,7 +427,9 @@ function JobCard({ job }: { job: RenderJobView }) {
       {job.stage === 'ready' && (
         <>
           <p class="small muted render-job-note" data-render-ready-note>
-            原片已归档到候选（不会自动替换已选版本）；可以在下面查看、播放，保存位置见候选卡。
+            {derived
+              ? `增强候选已归档（来自 ${sourceLabel}，不会自动替换已选版本）；原片仍保留在候选里。`
+              : '原片已归档到候选（不会自动替换已选版本）；可以在下面查看、播放，保存位置见候选卡。'}
           </p>
           {job.needsReview && job.reviewNote && (
             <div class="callout warn small" data-job-review-note>
@@ -438,6 +457,7 @@ function TakeCard({
   baseTake,
   baseVersion,
   onPreview,
+  onPreviewSource,
   onSelect,
   onReuse,
 }: {
@@ -448,20 +468,23 @@ function TakeCard({
   baseTake: RenderTakeView | null;
   baseVersion: number | null;
   onPreview: () => void;
+  onPreviewSource: (takeId: string) => void;
   onSelect: (takeId: string | null) => void;
   onReuse: () => void;
 }) {
   const asset = takeAsset(take);
+  const derived = take.derive ?? null;
   const when = take.archivedAt ? new Date(take.archivedAt) : null;
   const timeText = when && !Number.isNaN(when.getTime()) ? `${String(when.getHours()).padStart(2, '0')}:${String(when.getMinutes()).padStart(2, '0')}` : '';
   const savedPath = takeSavedPath(take.file);
   const status = selected ? 'selected' : previewing ? 'previewing' : 'new';
   const badgeText = selected ? '当前选用' : previewing ? '正在预览' : '新候选';
   const badgeClass = selected ? 'ok' : previewing ? 'info' : 'neutral';
-  const diffVsBase = baseTake ? diffRenderInputsBetween(baseTake.input, take.input) : null;
+  const srcLabel = derived?.sourceVersion != null ? `V${derived.sourceVersion}` : '原片';
+  const diffVsBase = !derived && baseTake ? diffRenderInputsBetween(baseTake.input, take.input) : null;
   return (
     <div
-      class={`render-take${selected ? ' is-selected' : ''}${previewing ? ' is-previewing' : ''}`}
+      class={`render-take${selected ? ' is-selected' : ''}${previewing ? ' is-previewing' : ''}${derived ? ' is-derived' : ''}`}
       data-take-card={take.id}
       data-take-shot={take.shotId}
       data-take-version={version}
@@ -469,6 +492,7 @@ function TakeCard({
       data-take-previewing={previewing ? '1' : '0'}
       data-take-available={take.available ? '1' : '0'}
       data-take-stale={take.inputStale ? '1' : '0'}
+      data-take-derived={derived ? derived.kind : ''}
     >
       <div class="render-take-head">
         <span class="render-take-title" data-take-version-label>
@@ -480,6 +504,11 @@ function TakeCard({
         {selected && previewing && (
           <span class="badge neutral" data-take-preview-badge>
             正在预览
+          </span>
+        )}
+        {derived && (
+          <span class="badge info" data-take-derived-badge>
+            增强 · {derived.kindLabel} · 来自 {srcLabel}
           </span>
         )}
         {!take.available && (
@@ -507,29 +536,46 @@ function TakeCard({
           {take.modelLabel}
         </span>
       </div>
-      <div class="render-take-provenance small muted" data-take-provenance>
-        {take.taskId && (
-          <span class="num" data-take-task>
-            Studio 任务 {take.taskId}
+      {derived ? (
+        <div class="render-take-provenance small muted" data-take-provenance>
+          <span data-take-derived-summary>
+            增强 · {derived.kindLabel} · {derived.summary} · 来自 {srcLabel}
           </span>
-        )}
-        {take.studioVersion && <span data-take-studio>Studio v{take.studioVersion}</span>}
-        {take.input.firstFrame && (
-          <span class="ellipsis" title={take.input.firstFrame.name} data-take-frame>
-            首帧 {take.input.firstFrame.name}
+          {take.taskId && (
+            <span class="num" data-take-task>
+              Studio 任务 {take.taskId}
+            </span>
+          )}
+          {take.studioVersion && <span data-take-studio>Studio v{take.studioVersion}</span>}
+          <span data-take-original-kept>
+            原片 {srcLabel} 仍保留{derived.sourceAvailable ? '' : '（原片文件缺失）'}
           </span>
-        )}
-        {take.input.lastFrame && (
-          <span class="ellipsis" title={take.input.lastFrame.name} data-take-last-frame>
-            尾帧 {take.input.lastFrame.name}
-          </span>
-        )}
-        {take.input.renderMode === 'multiref' && (
-          <span class="ellipsis" title={(take.input.refs ?? []).map((r) => `${REF_SLOT_LABELS[r.slot]}·${r.name}`).join(' → ')} data-take-refs>
-            多参考 {take.input.refs?.length ?? 0} 张
-          </span>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div class="render-take-provenance small muted" data-take-provenance>
+          {take.taskId && (
+            <span class="num" data-take-task>
+              Studio 任务 {take.taskId}
+            </span>
+          )}
+          {take.studioVersion && <span data-take-studio>Studio v{take.studioVersion}</span>}
+          {take.input.firstFrame && (
+            <span class="ellipsis" title={take.input.firstFrame.name} data-take-frame>
+              首帧 {take.input.firstFrame.name}
+            </span>
+          )}
+          {take.input.lastFrame && (
+            <span class="ellipsis" title={take.input.lastFrame.name} data-take-last-frame>
+              尾帧 {take.input.lastFrame.name}
+            </span>
+          )}
+          {take.input.renderMode === 'multiref' && (
+            <span class="ellipsis" title={(take.input.refs ?? []).map((r) => `${REF_SLOT_LABELS[r.slot]}·${r.name}`).join(' → ')} data-take-refs>
+              多参考 {take.input.refs?.length ?? 0} 张
+            </span>
+          )}
+        </div>
+      )}
       <div class="render-take-saved small" data-take-saved title={savedPath}>
         保存位置：<span class="num">{savedPath}</span>
       </div>
@@ -546,17 +592,40 @@ function TakeCard({
         <Btn sm kind="outline" data-take-preview={take.id} onClick={onPreview}>
           {previewing && !selected ? '正在预览' : '预览这版'}
         </Btn>
-        <Btn sm kind="soft" data-take-reuse={take.id} disabled={!take.available} onClick={onReuse}>
-          按这版参数再出一版
+        {derived ? (
+          <Btn
+            sm
+            kind="outline"
+            data-take-view-source={take.id}
+            disabled={!derived.sourceAvailable}
+            onClick={() => onPreviewSource(derived.sourceTakeId)}
+          >
+            看原片 {srcLabel}
+          </Btn>
+        ) : (
+          <Btn sm kind="soft" data-take-reuse={take.id} disabled={!take.available} onClick={onReuse}>
+            按这版参数再出一版
+          </Btn>
+        )}
+        <Btn sm kind="soft" data-take-dub={take.id} disabled={!take.available} onClick={() => openEnhanceDialog(take.shotId, take.id, 'dub')}>
+          配音…
+        </Btn>
+        <Btn sm kind="soft" data-take-upscale={take.id} disabled={!take.available} onClick={() => openEnhanceDialog(take.shotId, take.id, 'upscale')}>
+          放大…
         </Btn>
       </div>
+      {derived && (
+        <div class="callout small render-derived-note" data-take-derived-note>
+          增强候选：由原片 {srcLabel} 派生，原片仍在候选里；选用它需要手动点「选用这版」，粗剪导出只跟随你选用的版本。
+        </div>
+      )}
       {take.needsReview && take.reviewNote && (
         <div class="callout warn small" data-take-review-note>
           {take.reviewNote}
         </div>
       )}
-      {take.inputStale && <InputDiff diff={take.inputDiff} takeId={take.id} />}
-      {baseTake && baseVersion != null && diffVsBase && (
+      {!derived && take.inputStale && <InputDiff diff={take.inputDiff} takeId={take.id} />}
+      {!derived && baseTake && baseVersion != null && diffVsBase && (
         <VersionDiff diff={diffVsBase} takeId={take.id} version={version} baseVersion={baseVersion} />
       )}
     </div>
@@ -572,7 +641,10 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
   const loadingPreview = renderPreviewLoading.value;
   const previewError = renderPreviewError.value;
   const submitting = renderSubmitting.value;
-  const jobs = jobsForShot(shotId);
+  // Round 21: dub/upscale jobs are shown separately and never block the single-shot 「生成视频」 gate
+  const allJobs = jobsForShot(shotId);
+  const jobs = allJobs.filter((j) => !j.derive);
+  const enhJobs = allJobs.filter((j) => !!j.derive).slice().sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   const activeJobs = jobs.filter((j) => j.active);
   const activeJob = activeJobs[0] ?? null;
   const unknownJobs = jobs.filter((j) => j.stage === 'unknown');
@@ -589,7 +661,9 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
       : latestTerminal
         ? [latestTerminal]
         : [];
-  const takes = takesForShot(shotId).slice().sort((a, b) => a.archivedAt.localeCompare(b.archivedAt));
+  const takes = takesForShot(shotId)
+    .slice()
+    .sort((a, b) => a.archivedAt.localeCompare(b.archivedAt) || a.id.localeCompare(b.id));
   const frameAsset = preview?.input.firstFrame ? project?.assets[preview.input.firstFrame.assetId] : undefined;
   const lastFrameAsset = preview?.input.lastFrame ? project?.assets[preview.input.lastFrame.assetId] : undefined;
 
@@ -660,6 +734,13 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
   const selectedTakeId = shot.selectedTakeId ?? null;
   const selectedIdx = takes.findIndex((t) => t.id === selectedTakeId);
   const selectedTake = selectedIdx >= 0 ? takes[selectedIdx] : null;
+  const selectedDerived = selectedTake?.derive ?? null;
+  const showEnhanced = showEnhanceCandidates.value;
+  // when 增强显示 is off, derived candidates are hidden EXCEPT the selected one (so a chosen enhanced
+  // version stays visible with its link back to the original); originals are always shown
+  const visibleTakes = showEnhanced ? takes : takes.filter((t) => !t.derive || t.id === selectedTakeId);
+  const hiddenDerivedCount = takes.length - visibleTakes.length;
+  const baseTakeCount = takes.filter((t) => !t.derive).length;
   // preview is only a view choice: default to the selected version; with no selection nothing is
   // being previewed until the user clicks 「预览这版」 (new candidates stay 新候选)
   const previewTakeId = previewPick && takes.some((t) => t.id === previewPick) ? previewPick : selectedTake?.id ?? null;
@@ -677,6 +758,24 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
     setPreviewPick(takeId);
     if (setRenderReuse(shotId, takeId)) {
       toast(`已选择复用 V${idx + 1} 的参数核对下一版；成片只作为新候选，不会替换当前选用`);
+    }
+  };
+  const resolvedAudio = resolvedAudioMode(shot, localPrefs.value);
+  const changeAudioMode = (next: AudioMode | null) => {
+    if (next === null) {
+      if (!shot.audioMode) return;
+      const before = resolvedAudio;
+      const changes = commit([{ op: 'update_shot', id: shotId, patch: { audioMode: null as unknown as AudioMode } }]);
+      if (changes) {
+        toast(`声音模式：${AUDIO_MODE_LABELS[before]} → 跟随本机偏好（${AUDIO_MODE_LABELS[localPrefs.value.audioMode]}）；只改这一镜，可撤销`);
+      }
+      return;
+    }
+    if (next === resolvedAudio && (shot.audioMode === next || !shot.audioMode)) return;
+    const before = resolvedAudio;
+    const changes = commit([{ op: 'update_shot', id: shotId, patch: { audioMode: next } }]);
+    if (changes) {
+      toast(`声音模式：${AUDIO_MODE_LABELS[before]} → ${AUDIO_MODE_LABELS[next]}；只改这一镜，可撤销`);
     }
   };
 
@@ -855,6 +954,45 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         </div>
       )}
 
+      <div
+        class="render-sound-mode"
+        data-render-sound
+        data-sound-mode-resolved={resolvedAudio}
+        data-sound-mode-shot={shot.audioMode ?? ''}
+      >
+        <span class="shot-panel-label">声音模式</span>
+        <div class="render-sound-opts" role="radiogroup" aria-label="这一镜的声音模式">
+          {(['generate', 'none'] as AudioMode[]).map((m) => (
+            <button
+              key={m}
+              type="button"
+              role="radio"
+              aria-checked={resolvedAudio === m}
+              class={`render-sound-opt${resolvedAudio === m ? ' is-on' : ''}`}
+              data-sound-mode-opt={m}
+              onClick={() => changeAudioMode(m)}
+            >
+              {AUDIO_MODE_LABELS[m]}
+            </button>
+          ))}
+          {shot.audioMode && (
+            <button
+              type="button"
+              class="render-sound-opt render-sound-inherit"
+              data-sound-mode-opt="inherit"
+              onClick={() => changeAudioMode(null)}
+            >
+              跟随本机偏好（{AUDIO_MODE_LABELS[localPrefs.value.audioMode]}）
+            </button>
+          )}
+        </div>
+        <span class="small muted" data-render-sound-note>
+          {shot.audioMode
+            ? '这一镜单独设置（可撤销）；配音是候选卡上的独立按钮，不跟声音模式绑在一起。'
+            : `跟随本机偏好（${AUDIO_MODE_LABELS[localPrefs.value.audioMode]}）；点一下可单独设置这一镜。`}
+        </span>
+      </div>
+
       <div class="shot-generate-row render-generate-row">
         <Btn
           kind="primary"
@@ -885,18 +1023,36 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
         </div>
       )}
 
+      {enhJobs.length > 0 && (
+        <div class="render-jobs render-enhance-jobs" data-enhance-jobs-shot={shotId}>
+          {enhJobs.map((job) => (
+            <JobCard key={job.id} job={job} />
+          ))}
+        </div>
+      )}
+
       {selectedTakeId && takes.length === 0 && (
         <div class="render-selected small muted" data-selected-take-section data-selected-take={selectedTakeId}>
           正在读取已选版本…
         </div>
       )}
       {takes.length > 0 && selectedTake && (
-        <div class="render-selected" data-selected-take-section data-selected-take={selectedTake.id}>
+        <div
+          class="render-selected"
+          data-selected-take-section
+          data-selected-take={selectedTake.id}
+          data-selected-take-derived={selectedDerived?.kind ?? ''}
+        >
           <div class="render-takes-head">
             <span class="shot-panel-label">已选版本</span>
             <span class="badge ok" data-selected-take-badge>
               当前选用
             </span>
+            {selectedDerived && (
+              <span class="badge info" data-selected-derived-badge>
+                增强 · {selectedDerived.kindLabel}
+              </span>
+            )}
             {selectedTake.needsReview && <span class="badge warn">需复核</span>}
           </div>
           <div class="small render-selected-main">
@@ -905,13 +1061,33 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
             <span class="num"> · 种子 {selectedTake.seed != null ? selectedTake.seed : '—'}</span>
             {selectedTake.taskId && <span class="num"> · Studio 任务 {selectedTake.taskId}</span>}
           </div>
+          {selectedDerived && (
+            <div class="small render-selected-derived" data-selected-derived-info>
+              当前选用的是增强候选（{selectedDerived.kindLabel} · {selectedDerived.summary} · 来自{' '}
+              {selectedDerived.sourceVersion != null ? `V${selectedDerived.sourceVersion}` : '原片'}）；原片仍保留在候选里，不会被替换。
+            </div>
+          )}
           <div class="small muted">
-            首帧图在上面「首帧」里，已选成片在下面的候选卡里播放，两者分开保存。选用记录写在工程里，可以撤销。
+            {selectedDerived
+              ? '已选成片在下面的候选卡里播放；原片和增强候选分开保存。选用记录写在工程里，可以撤销，也可以随时点「看原片」切回原片预览。'
+              : '首帧图在上面「首帧」里，已选成片在下面的候选卡里播放，两者分开保存。选用记录写在工程里，可以撤销。'}
           </div>
           <div class="row wrap render-take-actions">
-            <Btn sm kind="soft" data-selected-reuse={selectedTake.id} onClick={() => onReuse(selectedTake.id)}>
-              按这版参数再出一版
-            </Btn>
+            {selectedDerived ? (
+              <Btn
+                sm
+                kind="outline"
+                data-selected-view-source={selectedTake.id}
+                disabled={!selectedDerived.sourceAvailable}
+                onClick={() => onPreview(selectedDerived.sourceTakeId)}
+              >
+                看原片 {selectedDerived.sourceVersion != null ? `V${selectedDerived.sourceVersion}` : ''}
+              </Btn>
+            ) : (
+              <Btn sm kind="soft" data-selected-reuse={selectedTake.id} onClick={() => onReuse(selectedTake.id)}>
+                按这版参数再出一版
+              </Btn>
+            )}
             <Btn sm kind="outline" data-selected-preview={selectedTake.id} onClick={() => onPreview(selectedTake.id)}>
               预览这版
             </Btn>
@@ -943,21 +1119,60 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
       )}
 
       {takes.length > 0 && (
-        <div class="render-takes" data-render-takes data-render-takes-shot={shotId}>
+        <div class="render-takes" data-render-takes data-render-takes-shot={shotId} data-enhance-shown={showEnhanced ? '1' : '0'}>
           <div class="render-takes-head">
             <span class="shot-panel-label">候选版本</span>
-            <span class="small muted">
-              {takes.length} 个候选 · {selectedTake ? `已选 V${selectedIdx + 1}` : '未选'}
+            <span class="render-takes-head-right">
+              <span class="small muted">
+                {takes.length} 个候选 · {selectedTake ? `已选 V${selectedIdx + 1}` : '未选'}
+                {hiddenDerivedCount > 0 ? ` · 已隐藏 ${hiddenDerivedCount} 个增强` : ''}
+              </span>
+              <label
+                class="render-enhance-toggle"
+                title="显示或隐藏增强候选（配音 / 放大派生）；关掉后原片仍然保留"
+              >
+                <input
+                  type="checkbox"
+                  data-enhance-toggle
+                  checked={showEnhanced}
+                  onChange={(e) => {
+                    showEnhanceCandidates.value = (e.currentTarget as HTMLInputElement).checked;
+                  }}
+                />
+                <span>显示增强</span>
+              </label>
             </span>
           </div>
           <p class="small muted render-takes-note">
             候选已归档，不会自动替换已选版本。点「预览这版」只切换预览；点「选用这版」才写入工程（可以撤销）。原片都保留在工程目录。
+            想给某一版配音或放大：点那张候选卡上的「配音…」或「放大…」，会从这版派生一个增强新候选，原片和当前选用都不变。
           </p>
-          {takes.map((take, i) => {
+          {!showEnhanced && (
+            <div class="callout small enhance-off-note" data-enhance-off-note>
+              已关掉增强显示：隐藏 {hiddenDerivedCount} 个增强候选；{baseTakeCount} 个原片仍在，不会被替换。
+              <Btn sm kind="ghost" data-enhance-show-again onClick={() => (showEnhanceCandidates.value = true)}>
+                重新显示增强
+              </Btn>
+            </div>
+          )}
+          {visibleTakes.map((take) => {
+            const i = takes.indexOf(take);
             const version = i + 1;
             const selected = take.id === selectedTakeId;
             const previewing = take.id === previewTakeId;
-            const baseTake = selectedTake && selectedTake.id !== take.id ? selectedTake : i > 0 ? takes[i - 1] : null;
+            let baseTake: RenderTakeView | null = null;
+            if (!take.derive) {
+              if (selectedTake && !selectedTake.derive && selectedTake.id !== take.id) baseTake = selectedTake;
+              else if (selectedTake && selectedTake.derive) baseTake = null;
+              else {
+                for (let j = i - 1; j >= 0; j--) {
+                  if (!takes[j].derive) {
+                    baseTake = takes[j];
+                    break;
+                  }
+                }
+              }
+            }
             const baseVersion = baseTake ? takes.indexOf(baseTake) + 1 : null;
             return (
               <TakeCard
@@ -969,6 +1184,7 @@ export function RenderPanel({ shotId, shotNo }: { shotId: string; shotNo: string
                 baseTake={baseTake}
                 baseVersion={baseVersion}
                 onPreview={() => onPreview(take.id)}
+                onPreviewSource={(id) => onPreview(id)}
                 onSelect={onSelect}
                 onReuse={() => onReuse(take.id)}
               />

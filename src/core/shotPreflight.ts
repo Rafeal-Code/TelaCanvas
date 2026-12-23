@@ -12,7 +12,7 @@ import { buildRefPlan, formatRefOrder, formatRefPositions, renderModeOf } from '
 import type { RefPlanItem } from './refs';
 import { castOf } from './selectors';
 import type { StudioEnvReport } from './studioEnv';
-import type { Project, RenderMode, Scene, Shot } from './types';
+import type { AudioMode, Project, RenderMode, Scene, Shot } from './types';
 
 // ---------------------------------------------------------------------------
 // Video size grid (read-only copy of Tela Studio 0.5.x VIDEO_SIZE_MAP / H3 frame snapping)
@@ -91,8 +91,13 @@ export function h3Frames(seconds: number): number {
 // Local machine / workflow preferences (never stored in project.json)
 // ---------------------------------------------------------------------------
 
-export type AudioMode = 'generate' | 'none';
+export type { AudioMode } from './types';
 export const AUDIO_MODE_LABELS: Record<AudioMode, string> = { generate: '生成音轨', none: '静音' };
+
+/** Round 21 声音模式: a shot's own choice wins; shots without one follow this machine's preference. */
+export function resolvedAudioMode(shot: Pick<Shot, 'audioMode'> | null | undefined, prefs: Pick<LocalPrefs, 'audioMode'>): AudioMode {
+  return shot?.audioMode === 'generate' || shot?.audioMode === 'none' ? shot.audioMode : prefs.audioMode;
+}
 export const PRECISION_CHOICES: ModelPrecisionChoice[] = ['auto', 'int4', 'int8', 'nvfp4'];
 
 export interface LocalPrefs {
@@ -930,7 +935,7 @@ export function buildShotPreflight(input: ShotPreflightInput): ShotPreflight {
     mp,
     size: plannedSize,
     frames,
-    audioMode: prefs.audioMode,
+    audioMode: resolvedAudioMode(shot, prefs),
     precision: prefs.precision,
     gpuName: modelPlan?.device?.name ?? input.env?.facts.gpu ?? null,
     actualSize: eff?.size ?? null,

@@ -129,7 +129,7 @@ export async function requestStudioPreviewParams(
   baseUrl: string,
   params: Record<string, unknown>,
   opts: StudioPreviewOptions = {},
-  task: 'video' | 'image' = 'video',
+  task: 'video' | 'image' | 'upscale' = 'video',
 ): Promise<StudioPreviewResult> {
   if (!parseLoopbackUrl(baseUrl)) return { ok: false, error: 'Studio 地址必须是本机回环地址' };
   const fetchImpl = opts.fetchImpl ?? fetch;

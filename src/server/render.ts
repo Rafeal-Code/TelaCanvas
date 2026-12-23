@@ -11,7 +11,9 @@ import { existsSync, readFileSync, renameSync, rmSync, statSync, writeFileSync }
 import { join, resolve, sep } from 'node:path';
 import type { Asset, Project } from '../core/types';
 import { isActiveRenderStage, renderElapsedMs, renderInputView } from '../core/render';
+import { deriveModelLabel, renderDeriveView, upscalerOption } from '../core/render';
 import type {
+  RenderDeriveStored,
   RenderInputStored,
   RenderInputView,
   RenderJobView,
@@ -19,6 +21,7 @@ import type {
   RenderQueueView,
   RenderStage,
   RenderTakeView,
+  UpscalerChoice,
 } from '../core/render';
 import { ApiError, ensureDir, readJson, writeJsonAtomic } from './env';
 import { withFileLock } from './fileLock';
@@ -68,6 +71,10 @@ export interface StoredRenderJob {
   studioBaseUrl: string;
   /** verified Tela Studio version recorded with the frozen request (Round 13) */
   studioVersion: string | null;
+  /** Round 21: 'upscale' orders go to /api/generate/upscale; absent = video */
+  taskKind?: 'video' | 'upscale';
+  /** Round 21: set when this job derives a new take from an archived take (配音 / 放大) */
+  derive?: RenderDeriveStored;
   createdAt: string;
   updatedAt: string;
   submittedAt: string | null;
@@ -94,6 +101,8 @@ export interface StoredRenderTake {
   input: RenderInputStored;
   needsReview: boolean;
   reviewNote: string | null;
+  /** Round 21: this take is an enhanced derivative of another archived take (配音 / 放大) */
+  derive?: RenderDeriveStored;
   createdAt: string;
   archivedAt: string;
 }
@@ -157,6 +166,42 @@ const numOrNull = (v: unknown): number | null => (typeof v === 'number' && Numbe
 const bool = (v: unknown): boolean => v === true;
 const SUBMISSION_STATES: RenderSubmissionState[] = ['none', 'dispatching', 'unknown', 'accepted', 'rejected', 'linked'];
 
+/** Round 21: strict whitelist for a stored dub/upscale derivation (corrupt rows are dropped). */
+function sanitizeDerive(raw: unknown): RenderDeriveStored | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const o = raw as Record<string, unknown>;
+  const kind = o.kind === 'dub' || o.kind === 'upscale' ? o.kind : null;
+  const sourceTakeId = str(o.sourceTakeId).trim();
+  const sourceFile = str(o.sourceFile).trim();
+  if (!kind || !sourceTakeId || !sourceFile) return undefined;
+  let upscaler: UpscalerChoice | undefined;
+  let scale: number | undefined;
+  if (kind === 'upscale') {
+    const opt = upscalerOption(str(o.upscaler).trim());
+    if (!opt) return undefined;
+    upscaler = opt.id;
+    const sc = numOrNull(o.scale);
+    scale = sc && sc > 0 ? sc : opt.scale;
+  }
+  const width = numOrNull(o.sourceWidth);
+  const height = numOrNull(o.sourceHeight);
+  const duration = numOrNull(o.sourceDuration);
+  const version = numOrNull(o.sourceVersion);
+  return {
+    kind,
+    sourceTakeId,
+    sourceFile,
+    sourceSha256: str(o.sourceSha256),
+    sourceBytes: Math.max(0, Math.round(numOrNull(o.sourceBytes) ?? 0)),
+    ...(width != null && width > 0 ? { sourceWidth: width } : {}),
+    ...(height != null && height > 0 ? { sourceHeight: height } : {}),
+    ...(duration != null && duration > 0 ? { sourceDuration: duration } : {}),
+    ...(version != null && version > 0 ? { sourceVersion: version } : {}),
+    ...(kind === 'dub' ? { prompt: str(o.prompt) } : {}),
+    ...(kind === 'upscale' ? { upscaler, scale } : {}),
+  };
+}
+
 export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
   const data = readJson<{ jobs?: unknown }>(renderJobsFile(projectDir));
   if (!data || !Array.isArray(data.jobs)) return [];
@@ -178,6 +223,7 @@ export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
           : 'none';
     const rawLookup = str(j.lookupState);
     const lookupState = rawLookup === 'ok' || rawLookup === 'not_found' || rawLookup === 'unreachable' ? rawLookup : null;
+    const derive = sanitizeDerive(j.derive);
     out.push({
       id: j.id,
       submissionId: str(j.submissionId, j.id),
@@ -206,6 +252,8 @@ export function loadRenderJobs(projectDir: string): StoredRenderJob[] {
       reviewNote: typeof j.reviewNote === 'string' ? j.reviewNote : null,
       studioBaseUrl: str(j.studioBaseUrl),
       studioVersion: typeof j.studioVersion === 'string' ? j.studioVersion : null,
+      ...(j.taskKind === 'upscale' ? { taskKind: 'upscale' as const } : {}),
+      ...(derive ? { derive } : {}),
       createdAt: str(j.createdAt, new Date().toISOString()),
       updatedAt: str(j.updatedAt, str(j.createdAt, new Date().toISOString())),
       submittedAt: typeof j.submittedAt === 'string' ? j.submittedAt : null,
@@ -231,6 +279,7 @@ export function loadRenderTakes(projectDir: string): StoredRenderTake[] {
     if (typeof t.id !== 'string' || typeof t.jobId !== 'string' || typeof t.shotId !== 'string' || typeof t.file !== 'string') continue;
     if (typeof t.input !== 'object' || !t.input) continue;
     const input = t.input as RenderInputStored;
+    const derive = sanitizeDerive(t.derive);
     out.push({
       id: t.id,
       jobId: t.jobId,
@@ -249,6 +298,7 @@ export function loadRenderTakes(projectDir: string): StoredRenderTake[] {
       input,
       needsReview: bool(t.needsReview),
       reviewNote: typeof t.reviewNote === 'string' ? t.reviewNote : null,
+      ...(derive ? { derive } : {}),
       createdAt: str(t.createdAt, str(t.archivedAt, new Date().toISOString())),
       archivedAt: str(t.archivedAt, new Date().toISOString()),
     });
@@ -358,12 +408,12 @@ export function checkSelectedTakeRefs(
 
 /** Round 14: archived takes whose frozen input used this asset as its first frame. */
 export function takesUsingAssetAsFirstFrame(takes: StoredRenderTake[], assetId: string): StoredRenderTake[] {
-  return takes.filter((t) => t.input.firstFrame?.assetId === assetId);
+  return takes.filter((t) => !t.derive && t.input.firstFrame?.assetId === assetId);
 }
 
 /** Round 18: any archived take that froze this image asset as its first OR last frame. */
 export function takesUsingAssetAsFrame(takes: StoredRenderTake[], assetId: string): StoredRenderTake[] {
-  return takes.filter((t) => t.input.firstFrame?.assetId === assetId || t.input.lastFrame?.assetId === assetId);
+  return takes.filter((t) => !t.derive && (t.input.firstFrame?.assetId === assetId || t.input.lastFrame?.assetId === assetId));
 }
 
 /** Round 19: archived takes that froze this asset as a frame or an ordinary reference image. */
@@ -373,6 +423,7 @@ export function takesUsingAsset(
 ): { take: StoredRenderTake; roles: ('firstFrame' | 'lastFrame' | 'ref')[] }[] {
   const out: { take: StoredRenderTake; roles: ('firstFrame' | 'lastFrame' | 'ref')[] }[] = [];
   for (const take of takes) {
+    if (take.derive) continue;
     const roles: ('firstFrame' | 'lastFrame' | 'ref')[] = [];
     if (take.input.firstFrame?.assetId === assetId) roles.push('firstFrame');
     if (take.input.lastFrame?.assetId === assetId) roles.push('lastFrame');
@@ -448,6 +499,7 @@ export function renderJobView(job: StoredRenderJob, now = Date.now()): RenderJob
     finishedAt: job.finishedAt,
     archivedAt: job.archivedAt,
     elapsedMs: renderElapsedMs(base, now),
+    ...(job.derive ? { derive: renderDeriveView(job.derive) } : {}),
   };
 }
 
@@ -475,6 +527,7 @@ export function renderTakeView(take: StoredRenderTake, projectDir?: string): Ren
     orphan: false,
     needsReview: take.needsReview,
     reviewNote: take.reviewNote,
+    ...(take.derive ? { derive: renderDeriveView(take.derive) } : {}),
   };
 }
 
@@ -579,11 +632,11 @@ export type StudioGenerateResult =
 export async function requestStudioGenerate(
   baseUrl: string,
   params: Record<string, unknown>,
-  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; task?: 'video' | 'image' } = {},
+  opts: { fetchImpl?: typeof fetch; timeoutMs?: number; task?: 'video' | 'image' | 'upscale' } = {},
 ): Promise<StudioGenerateResult> {
   if (!parseLoopbackUrl(baseUrl)) return { ok: false, kind: 'rejected', error: 'Studio 地址必须是本机回环地址' };
   const fetchImpl = opts.fetchImpl ?? fetch;
-  const endpoint = opts.task === 'image' ? '/api/generate/image' : '/api/generate/video';
+  const endpoint = opts.task === 'image' ? '/api/generate/image' : opts.task === 'upscale' ? '/api/generate/upscale' : '/api/generate/video';
   try {
     const res = await fetchWithTimeout(
       fetchImpl,
@@ -866,14 +919,15 @@ function archiveBytes(
     bytes: bytesOnDisk,
     ...(meta.width ? { width: meta.width } : {}),
     ...(meta.height ? { height: meta.height } : {}),
-    duration: meta.duration ?? job.input.duration,
+    duration: meta.duration ?? job.derive?.sourceDuration ?? job.input.duration,
     seed: taskSeed ?? job.seed ?? null,
-    modelLabel: job.input.model?.label || 'Studio 默认模型',
+    modelLabel: job.derive ? deriveModelLabel(job.derive) : job.input.model?.label || 'Studio 默认模型',
     studioVersion: job.studioVersion ?? null,
     outputRel: outputRel || job.outputRel || null,
     input: job.input,
     needsReview: job.needsReview,
     reviewNote: job.reviewNote,
+    ...(job.derive ? { derive: job.derive } : {}),
     createdAt: job.createdAt,
     archivedAt: at,
   };
@@ -939,7 +993,8 @@ export async function reconcileRenderJobs(
     let resultUrl = '';
     let outputRel = '';
     if (result.ok && result.task.status === 'done') {
-      resultUrl = result.task.resultUrl || (result.task.outputRel ? `/outputs/videos/${result.task.outputRel}` : '');
+      const folder = job.taskKind === 'upscale' ? 'upscales' : 'videos';
+      resultUrl = result.task.resultUrl || (result.task.outputRel ? `/outputs/${folder}/${result.task.outputRel}` : '');
       outputRel = result.task.outputRel;
       const existing = snapshot.takes.find((t) => t.jobId === job.id || (job.taskId && t.taskId === job.taskId));
       // archive only on the poll after 正在保存 was persisted, and only if no take exists yet
@@ -1094,7 +1149,8 @@ export async function retryRenderArchive(
   if (!resultUrl && job.taskId) {
     const fetched = await fetchStudioRenderTask(baseUrl, job.taskId, { fetchImpl, timeoutMs: 6000 });
     if (fetched.ok) {
-      resultUrl = fetched.task.resultUrl || (fetched.task.outputRel ? `/outputs/videos/${fetched.task.outputRel}` : '');
+      const folder = job.taskKind === 'upscale' ? 'upscales' : 'videos';
+      resultUrl = fetched.task.resultUrl || (fetched.task.outputRel ? `/outputs/${folder}/${fetched.task.outputRel}` : '');
       outputRel = fetched.task.outputRel || outputRel;
       if (fetched.task.seed != null) taskSeed = fetched.task.seed;
     }

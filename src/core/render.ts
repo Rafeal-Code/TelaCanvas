@@ -45,6 +45,158 @@ export function isProblemRenderStage(stage: RenderStage): boolean {
 
 export type RenderPromptSource = 'manual' | 'template';
 
+// ---------------------------------------------------------------------------
+// Round 21: 声音与增强 — dubbing (配音) and upscaling (放大) are separate operations that derive a
+// NEW candidate take from an existing archived take. The source take is never modified or replaced
+// and Shot.selectedTakeId is never changed automatically.
+// ---------------------------------------------------------------------------
+
+export type EnhanceKind = 'dub' | 'upscale';
+
+export const ENHANCE_KIND_LABEL: Record<EnhanceKind, string> = { dub: '配音', upscale: '放大' };
+
+export type UpscalerChoice = 'relayvsr-x2' | 'relayvsr-x4' | 'seedvr2-3b' | 'seedvr2-7b';
+
+export interface UpscalerOption {
+  id: UpscalerChoice;
+  label: string;
+  short: string;
+  scale: number;
+  hint: string;
+}
+
+export const UPSCALER_OPTIONS: UpscalerOption[] = [
+  {
+    id: 'relayvsr-x2',
+    label: 'RelayVSR ×2 · 快速清晰',
+    short: 'RelayVSR ×2',
+    scale: 2,
+    hint: '2 倍放大，速度快、显存占用较小；需已安装 RelayVSR ×2 模型包',
+  },
+  {
+    id: 'relayvsr-x4',
+    label: 'RelayVSR ×4 · 四倍清晰',
+    short: 'RelayVSR ×4',
+    scale: 4,
+    hint: '4 倍放大，直接输出更高分辨率；需已安装 RelayVSR ×4 模型包',
+  },
+  {
+    id: 'seedvr2-3b',
+    label: 'SeedVR2 3B · 质感 ×2',
+    short: 'SeedVR2 3B',
+    scale: 2,
+    hint: '偏重人脸纹理与时序细节的质感超分，显存需求高于 RelayVSR',
+  },
+  {
+    id: 'seedvr2-7b',
+    label: 'SeedVR2 7B · 质感旗舰 ×2',
+    short: 'SeedVR2 7B',
+    scale: 2,
+    hint: '旗舰质感超分，显存需求最高；低显存机器可能无法运行',
+  },
+];
+
+export function upscalerOption(id: string | null | undefined): UpscalerOption | null {
+  return UPSCALER_OPTIONS.find((o) => o.id === id) ?? null;
+}
+
+/** Durable description of a derived (enhanced) job/take. No local paths are shown in views. */
+export interface RenderDeriveStored {
+  kind: EnhanceKind;
+  /** the archived take this candidate was derived from (same shot) */
+  sourceTakeId: string;
+  /** source take file (project-relative takes/tk_*.mp4) and frozen digest of its bytes */
+  sourceFile: string;
+  sourceSha256: string;
+  sourceBytes: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  sourceDuration?: number;
+  /** 1-based version of the source take when this derive was prepared */
+  sourceVersion?: number | null;
+  /** dub: frozen dialogue/voice prompt sent to Studio */
+  prompt?: string;
+  /** upscale: chosen upscaler preset and scale */
+  upscaler?: UpscalerChoice;
+  scale?: number;
+}
+
+export interface RenderDeriveView {
+  kind: EnhanceKind;
+  kindLabel: string;
+  sourceTakeId: string;
+  sourceVersion: number | null;
+  sourceAvailable: boolean;
+  prompt?: string;
+  upscaler?: UpscalerChoice;
+  scale?: number;
+  /** e.g. 给 V2 配音 / 放大 V2 · RelayVSR ×2 */
+  label: string;
+  /** e.g. 无损配音 · 画面沿用原片 / 放大 2× · RelayVSR ×2 */
+  summary: string;
+}
+
+export function deriveSummary(kind: EnhanceKind, upscaler?: UpscalerChoice, scale?: number): string {
+  if (kind === 'dub') return '无损配音 · 画面沿用原片';
+  const opt = upscalerOption(upscaler);
+  const sc = scale ?? opt?.scale ?? 2;
+  return `放大 ${sc}× · ${opt?.short ?? '超分'}`;
+}
+
+export function deriveLabel(kind: EnhanceKind, sourceVersion: number | null | undefined, upscaler?: UpscalerChoice, scale?: number): string {
+  const src = sourceVersion != null && sourceVersion > 0 ? `V${sourceVersion}` : '原片';
+  if (kind === 'dub') return `给 ${src} 配音`;
+  const opt = upscalerOption(upscaler);
+  return `放大 ${src} · ${opt?.short ?? `${scale ?? 2}×`}`;
+}
+
+export function deriveModelLabel(d: Pick<RenderDeriveStored, 'kind' | 'upscaler' | 'scale'>): string {
+  if (d.kind === 'dub') return '无损配音';
+  return deriveSummary(d.kind, d.upscaler, d.scale);
+}
+
+export function renderDeriveView(d: RenderDeriveStored, sourceVersion: number | null = d.sourceVersion ?? null, sourceAvailable = true): RenderDeriveView {
+  const opt = d.kind === 'upscale' ? upscalerOption(d.upscaler) : null;
+  return {
+    kind: d.kind,
+    kindLabel: ENHANCE_KIND_LABEL[d.kind],
+    sourceTakeId: d.sourceTakeId,
+    sourceVersion,
+    sourceAvailable,
+    ...(d.kind === 'dub' && d.prompt != null ? { prompt: d.prompt } : {}),
+    ...(d.kind === 'upscale' && opt ? { upscaler: opt.id, scale: d.scale ?? opt.scale } : {}),
+    label: deriveLabel(d.kind, sourceVersion, d.upscaler, d.scale),
+    summary: deriveSummary(d.kind, d.upscaler, d.scale),
+  };
+}
+
+/** Round 21: one-time review of a dub/upscale operation bound to a source take + frozen prompt/preset. */
+export interface EnhancePrepareView {
+  prepareId: string;
+  shotId: string;
+  displayNo: string;
+  kind: EnhanceKind;
+  kindLabel: string;
+  sourceTakeId: string;
+  sourceVersion: number | null;
+  sourceAvailable: boolean;
+  sourceDuration?: number;
+  sourceWidth?: number;
+  sourceHeight?: number;
+  sourceBytes: number;
+  prompt?: string;
+  upscaler?: UpscalerChoice;
+  scale?: number;
+  upscalerLabel?: string;
+  label: string;
+  summary: string;
+  studioVersion: string | null;
+  ready: boolean;
+  reasons: string[];
+  warnings: string[];
+  expiresAt: string;
+}
+
 export interface RenderFirstFrameView {
   assetId: string;
   name: string;
@@ -427,6 +579,8 @@ export interface RenderJobView {
   finishedAt: string | null;
   archivedAt: string | null;
   elapsedMs: number;
+  /** Round 21: present when this job is a dub/upscale derivation of an archived take */
+  derive?: RenderDeriveView;
 }
 
 export interface RenderTakeView {
@@ -453,6 +607,8 @@ export interface RenderTakeView {
   orphan: boolean;
   needsReview: boolean;
   reviewNote: string | null;
+  /** Round 21: present when this take was derived by 配音 / 放大 from another archived take */
+  derive?: RenderDeriveView;
 }
 
 export interface RenderJobsResult {

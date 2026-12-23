@@ -1705,3 +1705,207 @@
     align-self: flex-end;
   }
 }
+
+/* ---------------------------------------------------------------------------
+   Round 21 声音与增强: per-shot sound mode, derived (配音 / 放大) candidates, EnhanceDialog
+   --------------------------------------------------------------------------- */
+.render-sound-mode {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet-2);
+}
+.render-sound-opts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.render-sound-opt {
+  min-height: 28px;
+  padding: 3px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-full);
+  background: var(--sheet);
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--text-aux);
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    color var(--duration-fast) var(--ease-standard);
+}
+.render-sound-opt:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.render-sound-opt.is-on {
+  border-color: transparent;
+  background: var(--selected);
+  color: var(--key-text);
+  font-weight: 600;
+}
+.render-sound-opt:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.render-sound-inherit {
+  border-style: dashed;
+}
+.render-takes-head-right {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.render-enhance-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: var(--text-label);
+  color: var(--muted);
+  cursor: pointer;
+  user-select: none;
+}
+.render-enhance-toggle input {
+  margin: 0;
+}
+.render-take.is-derived {
+  border-color: color-mix(in srgb, var(--info, var(--key)) 35%, var(--line));
+}
+.render-derived-note {
+  margin: 0;
+  line-height: var(--lh-aux);
+}
+.enhance-off-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  line-height: var(--lh-aux);
+}
+.render-selected-derived {
+  line-height: var(--lh-aux);
+}
+.render-job-derive {
+  line-height: var(--lh-aux);
+}
+.enhance-dialog {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+}
+.enhance-lead {
+  margin: 0;
+  line-height: var(--lh-aux);
+}
+.enhance-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet-2);
+}
+.enhance-field {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+}
+.enhance-prompt {
+  width: 100%;
+  min-height: 92px;
+  resize: vertical;
+  font: inherit;
+  line-height: var(--lh-body);
+}
+.enhance-hint {
+  line-height: var(--lh-aux);
+}
+.enhance-options {
+  display: grid;
+  gap: 6px;
+}
+.enhance-opt {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background var(--duration-fast) var(--ease-standard),
+    border-color var(--duration-fast) var(--ease-standard);
+}
+.enhance-opt:hover {
+  background: var(--hover);
+}
+.enhance-opt.is-on {
+  border-color: var(--key);
+  background: var(--selected);
+  color: var(--key-text);
+}
+.enhance-opt:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.enhance-opt-main {
+  font-size: var(--text-aux);
+  font-weight: 600;
+}
+.enhance-opt-sub {
+  line-height: var(--lh-label);
+}
+.enhance-opt.is-on .enhance-opt-sub {
+  color: inherit;
+  opacity: 0.85;
+}
+.enhance-review {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+}
+.enhance-preparing,
+.enhance-ready {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  line-height: var(--lh-aux);
+}
+.enhance-ready {
+  color: var(--ok);
+}
+.enhance-reasons {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  line-height: var(--lh-aux);
+}
+.enhance-impact {
+  margin: 0;
+  line-height: var(--lh-aux);
+}
+.enhance-actions {
+  gap: 8px;
+  align-items: center;
+}
+@media (max-width: 560px) {
+  .render-takes-head-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+  .enhance-actions .spacer {
+    display: none;
+  }
+}

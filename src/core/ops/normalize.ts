@@ -76,6 +76,12 @@ export function normalizeShot(project: Project, sceneId: string, input: ShotInpu
     const items = normalizeShotRefItems(project, input.refItems, warn);
     if (items.length) shot.refItems = items;
   }
+  // Round 21: per-shot sound mode; absent = follow the local preference
+  if (input.audioMode != null) {
+    const audioMode = str(input.audioMode).trim();
+    if (audioMode === 'generate' || audioMode === 'none') shot.audioMode = audioMode;
+    else if (audioMode) warn?.('audioMode', audioMode);
+  }
   if (input.firstFrame != null) {
     if (project.assets[str(input.firstFrame)]) shot.firstFrame = str(input.firstFrame);
     else if (str(input.firstFrame)) warn?.('firstFrame', str(input.firstFrame));

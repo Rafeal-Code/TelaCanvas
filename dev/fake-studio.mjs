@@ -3,9 +3,11 @@
 //   GET  /api/status                  (same shape probeStudioEnv expects, with fake secrets to test leak checks)
 //   POST /api/preview-cmd             (read-only readiness / effective model / VRAM ok)
 //   POST /api/upload                  (multipart field "file" → fake absolute upload path)
-//   POST /api/generate/video          (creates one queued task; batch_count must be 1)
-//   GET  /api/history/:id             (queued → running → done over stepMs; done returns /outputs/videos/<id>.mp4)
+//   POST /api/generate/video          (creates one queued task; batch_count must be 1; supports multiref + dub)
+//   POST /api/generate/upscale        (creates one queued upscale task; input_path must be uploaded)
+//   GET  /api/history/:id             (queued → running → done over stepMs; done returns /outputs/<folder>/<id>.<ext>)
 //   GET  /outputs/videos/<file>       (serves the test clip)
+//   GET  /outputs/upscales/<file>     (serves the test clip)
 //   GET  /__fake/state                (counts + last requests for e2e assertions)
 // Usage: node dev/fake-studio.mjs [port=17861] [--step=600] [--clip=path.mp4]
 import { execFileSync } from 'node:child_process';
@@ -145,6 +147,7 @@ export async function createFakeStudio(opts = {}) {
     generateCalls: 0,
     imageGenerateCalls: 0,
     imageOutputCalls: 0,
+    upscaleGenerateCalls: 0,
     historyCalls: 0,
     outputCalls: 0,
     failNextGenerate: false,
@@ -156,6 +159,10 @@ export async function createFakeStudio(opts = {}) {
     generateBodies: [],
     lastImageGenerate: null,
     imageGenerateBodies: [],
+    lastUpscaleGenerate: null,
+    upscaleGenerateBodies: [],
+    lastUpscalePreview: null,
+    upscalePreviewBodies: [],
     uploads: new Map(),
     tasks: new Map(),
     taskSeq: 0,
@@ -166,6 +173,7 @@ export async function createFakeStudio(opts = {}) {
       cutNextOutput: false,
       failNextOutput: false,
       failNextImageGenerate: false,
+      failNextUpscaleGenerate: false,
       hideTaskIds: new Set(),
     },
     statusOverrides: new Map(),
@@ -250,7 +258,7 @@ export async function createFakeStudio(opts = {}) {
       error: status === 'failed' ? '模拟生成失败' : '',
     };
     if (status === 'done') {
-      const folder = kind === 'image' ? 'images' : 'videos';
+      const folder = kind === 'image' ? 'images' : kind === 'upscale' ? 'upscales' : 'videos';
       const ext = kind === 'image' ? 'png' : 'mp4';
       out.result_url = `/outputs/${folder}/${task.id}.${ext}`;
       out.output_rel = `${task.id}.${ext}`;
@@ -333,6 +341,7 @@ export async function createFakeStudio(opts = {}) {
           state.statusOverrides.clear();
           state.failNextGenerate = false;
           state.faults.failNextImageGenerate = false;
+          state.faults.failNextUpscaleGenerate = false;
         } else if (body.action === 'setStatus') {
           state.statusOverrides.set(String(body.taskId ?? ''), String(body.status ?? 'queued'));
         }
@@ -354,12 +363,15 @@ export async function createFakeStudio(opts = {}) {
           generateCalls: state.generateCalls,
           imageGenerateCalls: state.imageGenerateCalls,
           imageOutputCalls: state.imageOutputCalls,
+          upscaleGenerateCalls: state.upscaleGenerateCalls,
           historyCalls: state.historyCalls,
           outputCalls: state.outputCalls,
           lastPreview: state.lastPreview,
           lastGenerate: state.lastGenerate,
           lastImagePreview: state.lastImagePreview,
           lastImageGenerate: state.lastImageGenerate,
+          lastUpscaleGenerate: state.lastUpscaleGenerate,
+          lastUpscalePreview: state.lastUpscalePreview,
           uploads: [...state.uploads.entries()].map(([path, v]) => ({ path, name: v.name, bytes: v.bytes })),
           faults: {
             dropNextGenerateResponse: state.faults.dropNextGenerateResponse,
@@ -379,9 +391,14 @@ export async function createFakeStudio(opts = {}) {
         const params = body.params ?? {};
         state.previewCalls++;
         const isImage = body.task === 'image';
+        const isUpscale = body.task === 'upscale';
         if (isImage) {
           state.lastImagePreview = { task: body.task, params };
           state.imagePreviewBodies.push(params);
+        } else if (isUpscale) {
+          state.lastUpscalePreview = { task: body.task, params };
+          state.upscalePreviewBodies = state.upscalePreviewBodies || [];
+          state.upscalePreviewBodies.push(params);
         } else {
           state.lastPreview = { task: body.task, params };
           state.previewBodies.push(params);
@@ -425,7 +442,15 @@ export async function createFakeStudio(opts = {}) {
                 gpu_device: 0,
                 prompt: 'raw effective echo should not be copied',
               }
-            : videoEffective,
+            : isUpscale
+              ? {
+                  upscaler: String(params.upscaler ?? 'relayvsr-x2'),
+                  upscaler_family: String(params.upscaler ?? '').toLowerCase().includes('relay') ? 'relayvsr' : 'seedvr2',
+                  scale: Number(params.scale ?? 2),
+                  gpu_device: 0,
+                  prompt: 'raw effective echo should not be copied',
+                }
+              : videoEffective,
           vram_plan: {
             level: 'ok',
             summary: '按块流式护航 (推荐安全)：12G 显存 · 预算 9gb · 提交 39G · 单次整段直出。',
@@ -471,7 +496,21 @@ export async function createFakeStudio(opts = {}) {
           json(400, { detail: '缺少提示词' });
           return;
         }
-        if (String(params.video_submode || '') === 'multiref') {
+        const isDub = String(params.video_submode || '') === 'dub' || !!String(params.dub_video || '').trim();
+        if (isDub) {
+          if (!params.dub_video || !state.uploads.has(String(params.dub_video))) {
+            json(400, { detail: '待配音原视频不存在（请先上传）' });
+            return;
+          }
+          if (String(params.audio_mode || '') !== 'generate') {
+            json(400, { detail: '--dub 无损配音需要生成新音轨（audio_mode=generate）' });
+            return;
+          }
+          if (params.first_frame && !state.uploads.has(String(params.first_frame))) {
+            json(400, { detail: '首帧文件不存在（请先上传）' });
+            return;
+          }
+        } else if (String(params.video_submode || '') === 'multiref') {
           const refs = Array.isArray(params.ref_items) ? params.ref_items.map(String) : [];
           if (!refs.length) {
             json(400, { detail: '多参考模式缺少参考图' });
@@ -543,6 +582,38 @@ export async function createFakeStudio(opts = {}) {
         json(200, { ok: true, queued: 1, tasks: [view], queue: { active: null, pending: [view] } });
         return;
       }
+      if (method === 'POST' && url === '/api/generate/upscale') {
+        const raw = await readRaw(req);
+        const params = JSON.parse(raw.toString('utf8') || '{}');
+        state.upscaleGenerateCalls++;
+        state.lastUpscaleGenerate = params;
+        state.upscaleGenerateBodies.push(params);
+        if (state.faults.failNextUpscaleGenerate) {
+          state.faults.failNextUpscaleGenerate = false;
+          json(400, { detail: '模拟放大失败：C:\\fake\\models\\secret-command-line sk-secret-must-not-leak' });
+          return;
+        }
+        if (!params.input_path || !state.uploads.has(String(params.input_path))) {
+          json(400, { detail: '输入文件不存在（请先上传）' });
+          return;
+        }
+        if (Number(params.batch_count ?? 1) !== 1) {
+          json(400, { detail: '本轮只接受 batch_count=1' });
+          return;
+        }
+        const id = `task_${String(++state.taskSeq).padStart(4, '0')}`;
+        const seed = 434300 + state.taskSeq;
+        const task = { id, kind: 'upscale', seed, prompt: '', params, createdAtMs: Date.now() };
+        state.tasks.set(id, task);
+        if (state.faults.dropNextGenerateResponse) {
+          state.faults.dropNextGenerateResponse = false;
+          req.socket.destroy();
+          return;
+        }
+        const view = taskView(task);
+        json(200, { ok: true, queued: 1, tasks: [view], queue: { active: null, pending: [view] } });
+        return;
+      }
       if (method === 'GET' && url.startsWith('/api/history/')) {
         state.historyCalls++;
         const id = decodeURIComponent(url.slice('/api/history/'.length));
@@ -573,6 +644,23 @@ export async function createFakeStudio(opts = {}) {
           res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': clipBytes.length, 'accept-ranges': 'bytes' });
           res.write(clipBytes.subarray(0, Math.min(1800, clipBytes.length)));
           res.destroy();
+          return;
+        }
+        res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': clipBytes.length, 'accept-ranges': 'bytes' });
+        res.end(clipBytes);
+        return;
+      }
+      if (method === 'GET' && url.startsWith('/outputs/upscales/')) {
+        state.outputCalls++;
+        const name = decodeURIComponent(url.slice('/outputs/upscales/'.length));
+        const id = name.replace(/\.mp4$/i, '');
+        if (!state.tasks.has(id) || !clipBytes) {
+          json(404, { detail: '找不到输出文件' });
+          return;
+        }
+        if (state.faults.failNextOutput) {
+          state.faults.failNextOutput = false;
+          json(500, { detail: '模拟输出读取失败' });
           return;
         }
         res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': clipBytes.length, 'accept-ranges': 'bytes' });

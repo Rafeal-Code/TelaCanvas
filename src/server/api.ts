@@ -55,11 +55,25 @@ import { buildSkillPrompt, parseSkillOutput, skillKnowledge, validateSkillOps } 
 import { looksLikeStudioInstall, normalizeBaseUrl, parseLoopbackUrl, probeStudioEnv, probeStudioIdentity } from './studioEnv';
 import type { StudioEnvReport } from '../core/studioEnv';
 import { composeShotPrompt } from '../core/prompts';
-import { buildShotPreflight as composeShotPreflight, describeEffectiveModel, mergeLocalPrefs, preflightPurposeFor, videoSizeFor, VIDEO_MP_TIERS } from '../core/shotPreflight';
+import { buildShotPreflight as composeShotPreflight, describeEffectiveModel, mergeLocalPrefs, preflightPurposeFor, resolvedAudioMode, videoSizeFor, VIDEO_MP_TIERS } from '../core/shotPreflight';
 import type { LocalPrefs, ShotPreflight, StudioShotPreview } from '../core/shotPreflight';
 import { buildRefPlan, refItemsOf, renderModeOf } from '../core/refs';
-import { buildRenderStudioParams, diffRenderInputs, diffRenderInputsBetween, RENDER_STAGE_LABEL, RENDER_VERSION_COUNT, renderInputView } from '../core/render';
-import type { RenderDiffCurrent, RenderInputStored, RenderJobView, RenderPrepareView, RenderQueueView, RenderRefStored, RenderTakeView } from '../core/render';
+import { buildRenderStudioParams, deriveLabel, deriveSummary, diffRenderInputs, diffRenderInputsBetween, ENHANCE_KIND_LABEL, RENDER_STAGE_LABEL, RENDER_VERSION_COUNT, renderDeriveView, renderInputView, upscalerOption } from '../core/render';
+import type {
+  EnhanceKind,
+  EnhancePrepareView,
+  RenderDeriveStored,
+  RenderDeriveView,
+  RenderDiffCurrent,
+  RenderInputStored,
+  RenderJobView,
+  RenderPrepareView,
+  RenderQueueView,
+  RenderRefStored,
+  RenderTakeView,
+  UpscalerChoice,
+} from '../core/render';
+import { takeVersionOf } from '../core/continuity';
 import type { BatchItemStored, BatchPlan, BatchPlanShot, BatchSkippedStored, BatchView, StoredBatch } from '../core/batch';
 import { batchView, loadStoredBatches, newBatchId, shotDuration, updateStoredBatches } from './batch';
 import { loadLocalPrefs, saveLocalPrefs } from './prefs';
@@ -239,6 +253,33 @@ interface RenderPrepareRecord {
   consumedBy?: string;
 }
 
+/** Round 21: one-time prepared dub/upscale operation bound to a source take + frozen prompt/preset. */
+interface EnhancePrepareRecord {
+  id: string;
+  projectPath: string;
+  projectKey: string;
+  projectId: string;
+  shotId: string;
+  displayNo: string;
+  kind: EnhanceKind;
+  derive: RenderDeriveStored;
+  input: RenderInputStored;
+  studioBaseUrl: string;
+  studioVersion: string | null;
+  prompt?: string;
+  upscaler?: UpscalerChoice;
+  scale?: number;
+  label: string;
+  summary: string;
+  ready: boolean;
+  reasons: string[];
+  warnings: string[];
+  view: EnhancePrepareView;
+  createdAt: number;
+  expiresAt: number;
+  consumedBy?: string;
+}
+
 /** One panel view's pick. Only in memory for the life of this server process. */
 export interface PanelSelectionRecord {
   viewId: string;
@@ -385,6 +426,8 @@ export class StoryDeskApp {
   private readonly mediaGrants: MediaGrants;
   /** round 11: one-time prepared submissions (in memory; the job ledger itself is persisted per project) */
   private readonly renderPrepares = new Map<string, RenderPrepareRecord>();
+  /** round 21: one-time prepared dub/upscale derivations (in memory; the job/take ledger is persisted) */
+  private readonly enhancePrepares = new Map<string, EnhancePrepareRecord>();
   /** round 20: serializes batch advancement so concurrent polls never double-dispatch a shot */
   private batchQueue: Promise<void> = Promise.resolve();
 
@@ -409,6 +452,7 @@ export class StoryDeskApp {
           this.drafts.clear();
           this.mediaGrants.clear();
           this.renderPrepares.clear();
+          this.enhancePrepares.clear();
         }
         this.configValue.lastProject = path ?? undefined;
         saveConfig(this.paths, this.configValue);
@@ -720,7 +764,7 @@ export class StoryDeskApp {
           seconds: shot.duration,
           aspect: project.settings.aspect,
           mp: this.localPrefs.videoMp,
-          audioMode: this.localPrefs.audioMode,
+          audioMode: resolvedAudioMode(shot, this.localPrefs),
           renderMode: mode,
           refCount: refPlan.sent.length,
         },
@@ -891,7 +935,7 @@ export class StoryDeskApp {
       promptSource: basics.promptSource,
       duration: ctx.shot.duration,
       aspect,
-      audioMode: this.localPrefs.audioMode,
+      audioMode: resolvedAudioMode(ctx.shot, this.localPrefs),
       mp,
       size,
       frames,
@@ -1023,7 +1067,7 @@ export class StoryDeskApp {
       basics.promptNeg !== inp.promptNeg ||
       ctx.shot.duration !== inp.duration ||
       ctx.project.settings.aspect !== inp.aspect ||
-      this.localPrefs.audioMode !== inp.audioMode ||
+      resolvedAudioMode(ctx.shot, this.localPrefs) !== inp.audioMode ||
       this.localPrefs.videoMp !== inp.mp ||
       basics.renderMode !== (inp.renderMode ?? 'fl2va') ||
       frameChanged(basics.firstFrame, inp.firstFrame ?? null) ||
@@ -1048,6 +1092,9 @@ export class StoryDeskApp {
     if (!take) throw new ApiError('not_found', `找不到要复用的候选 ${takeId}`);
     if (take.shotId !== ctx.shot.id) throw new ApiError('params', '只能复用当前镜头自己的候选参数');
     if (take.projectId && take.projectId !== ctx.project.id) throw new ApiError('params', '这个候选不属于当前工程');
+    if (take.derive) {
+      throw new ApiError('params', '增强候选（配音 / 放大）是从原片派生的，不能按原参数再出一版；请选用原片或重新生成');
+    }
     const src = resolveTakeSource(dir, take);
     if (!src || !existsSync(src)) throw new ApiError('not_ready', '这版候选的原片文件已不在工程目录里，不能复用它的参数');
     const readFrozenImage = (
@@ -1402,6 +1449,396 @@ export class StoryDeskApp {
     return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(projectDir).map((t) => renderTakeView(t, projectDir)) };
   }
 
+  // -------------------------------------------------------------------------
+  // Round 21: 声音与增强 — 配音 (dub) / 放大 (upscale) derive a NEW candidate from an archived take.
+  // The source take is never modified; the new take is recorded in the normal job/take ledger with
+  // its derivation provenance and never changes Shot.selectedTakeId.
+  // -------------------------------------------------------------------------
+
+  private pruneEnhancePrepares(now: number): void {
+    for (const [id, rec] of this.enhancePrepares) {
+      if (rec.expiresAt <= now || (rec.consumedBy && now - rec.createdAt > RENDER_PREPARE_TTL_MS)) this.enhancePrepares.delete(id);
+    }
+    while (this.enhancePrepares.size > 80) {
+      const first = this.enhancePrepares.keys().next().value;
+      if (!first) break;
+      this.enhancePrepares.delete(first);
+    }
+  }
+
+  /** Exact Studio request params for the frozen enhancement; shared by prepare preview and submit. */
+  private enhanceStudioParams(
+    kind: EnhanceKind,
+    opts: { sourcePath: string; prompt?: string; upscaler?: UpscalerChoice; scale?: number; duration?: number },
+  ): Record<string, unknown> {
+    if (kind === 'dub') {
+      return {
+        video_submode: 'dub',
+        dub_video: opts.sourcePath,
+        prompt: opts.prompt ?? '',
+        prompt_neg: '',
+        seconds: opts.duration && opts.duration > 0 ? opts.duration : 5,
+        aspect: '16:9',
+        mp: '0.98',
+        checkpoint: 'auto',
+        lora: 'auto',
+        audio_mode: 'generate',
+        batch_count: 1,
+        seed: -1,
+      };
+    }
+    return {
+      input_path: opts.sourcePath,
+      upscaler: opts.upscaler,
+      scale: opts.scale,
+      quant: 'int8',
+      detail: 1.0,
+      interval: 15,
+      color_fix: 'lab',
+      batch_count: 1,
+      seed: -1,
+    };
+  }
+
+  /** Read-only Studio preview for a dub/upscale operation (never uploads, orders or starts anything). */
+  private async previewEnhance(
+    kind: EnhanceKind,
+    params: Record<string, unknown>,
+  ): Promise<{ ok: boolean; reasons: string[]; warnings: string[] }> {
+    const res = await requestStudioPreviewParams(
+      this.configValue.studio.baseUrl,
+      params,
+      { fetchImpl: this.deps.studioFetch },
+      kind === 'upscale' ? 'upscale' : 'video',
+    );
+    if (!res.ok) return { ok: false, reasons: [`Studio 预检没有完成：${res.error}`], warnings: [] };
+    const p = res.preview;
+    const errors = p.conflicts.filter((c) => c.severity === 'error');
+    const reasons = [...new Set([...p.reasons, ...errors.map((c) => c.message)].map((m) => safeStudioMessage(m)).filter(Boolean))];
+    const warnings = [...new Set(p.conflicts.filter((c) => c.severity === 'warn').map((c) => safeStudioMessage(c.message)).filter(Boolean))];
+    return { ok: p.ready && errors.length === 0, reasons, warnings };
+  }
+
+  private async prepareEnhance(p: Record<string, unknown>): Promise<{ prepare: EnhancePrepareView }> {
+    const rawKind = str(p.kind).trim();
+    if (rawKind !== 'dub' && rawKind !== 'upscale') throw new ApiError('params', '处理方式无效（只能是配音或放大）');
+    const kind = rawKind as EnhanceKind;
+    const ctx = this.resolveShotContext(p);
+    const takeId = str(p.takeId).trim();
+    if (!takeId) throw new ApiError('params', '缺少要处理的候选');
+    const dir = this.requireProjectDir();
+    const take = findRenderTake(dir, takeId);
+    if (!take) throw new ApiError('not_found', `找不到候选 ${takeId}`);
+    if (take.shotId !== ctx.shot.id) throw new ApiError('params', '只能处理当前镜头自己的候选');
+    if (take.projectId && take.projectId !== ctx.project.id) throw new ApiError('params', '这个候选不属于当前工程');
+    const srcAbs = resolveTakeSource(dir, take);
+    if (!srcAbs || !existsSync(srcAbs)) throw new ApiError('not_ready', '这版候选的原片文件已不在工程目录里，无法配音或放大');
+    let bytes: Buffer;
+    try {
+      bytes = readFileSync(srcAbs);
+    } catch {
+      throw new ApiError('not_ready', '读不到这版候选的原片文件');
+    }
+    if (!bytes.length) throw new ApiError('not_ready', '这版候选的原片文件是空的');
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    const sourceVersion = takeVersionOf(loadRenderTakes(dir), take.id);
+    let prompt: string | undefined;
+    let upscalerOpt: ReturnType<typeof upscalerOption> = null;
+    let scale: number | undefined;
+    if (kind === 'dub') {
+      prompt = str(p.prompt).trim();
+      if (!prompt) throw new ApiError('params', '配音需要先写要说的台词（配音文案不能为空）');
+      if (prompt.length > 2000) throw new ApiError('params', '配音文案太长了（最多 2000 字）');
+    } else {
+      upscalerOpt = upscalerOption(str(p.upscaler).trim());
+      if (!upscalerOpt) throw new ApiError('params', '请选择放大方式');
+      scale = upscalerOpt.scale;
+    }
+    const derive: RenderDeriveStored = {
+      kind,
+      sourceTakeId: take.id,
+      sourceFile: take.file,
+      sourceSha256: sha256,
+      sourceBytes: bytes.length,
+      ...(take.width != null ? { sourceWidth: take.width } : {}),
+      ...(take.height != null ? { sourceHeight: take.height } : {}),
+      ...(take.duration != null ? { sourceDuration: take.duration } : {}),
+      ...(sourceVersion != null ? { sourceVersion } : {}),
+      ...(kind === 'dub' ? { prompt } : { upscaler: upscalerOpt!.id, scale }),
+    };
+    const studio = this.configValue.studio;
+    const identity = await probeStudioIdentity(studio.baseUrl, { fetchImpl: this.deps.studioFetch });
+    let studioVersion: string | null = null;
+    let ready = false;
+    let reasons: string[] = [];
+    let warnings: string[] = [];
+    if (!identity.ok) {
+      reasons = [`Studio 没有通过版本核对：${identity.error ?? '未知原因'}`];
+    } else {
+      studioVersion = identity.version;
+      const params = this.enhanceStudioParams(kind, {
+        sourcePath: '<source_video>',
+        prompt,
+        upscaler: upscalerOpt?.id,
+        scale,
+        duration: take.duration,
+      });
+      const pv = await this.previewEnhance(kind, params);
+      ready = pv.ok;
+      reasons = pv.reasons;
+      warnings = pv.warnings;
+    }
+    const label = deriveLabel(kind, sourceVersion, upscalerOpt?.id, scale);
+    const summary = deriveSummary(kind, upscalerOpt?.id, scale);
+    const input: RenderInputStored = {
+      ...structuredClone(take.input),
+      shotId: ctx.shot.id,
+      sceneId: ctx.scene.id,
+      episodeId: ctx.episode.id,
+      displayNo: ctx.displayNo,
+      projectId: ctx.project.id,
+    };
+    const now = Date.now();
+    this.pruneEnhancePrepares(now);
+    const id = newRenderPrepareId();
+    const expiresAt = now + RENDER_PREPARE_TTL_MS;
+    const view: EnhancePrepareView = {
+      prepareId: id,
+      shotId: ctx.shot.id,
+      displayNo: ctx.displayNo,
+      kind,
+      kindLabel: ENHANCE_KIND_LABEL[kind],
+      sourceTakeId: take.id,
+      sourceVersion,
+      sourceAvailable: true,
+      ...(take.duration != null ? { sourceDuration: take.duration } : {}),
+      ...(take.width != null ? { sourceWidth: take.width } : {}),
+      ...(take.height != null ? { sourceHeight: take.height } : {}),
+      sourceBytes: bytes.length,
+      ...(kind === 'dub' ? { prompt } : { upscaler: upscalerOpt!.id, scale, upscalerLabel: upscalerOpt!.short }),
+      label,
+      summary,
+      studioVersion,
+      ready,
+      reasons,
+      warnings,
+      expiresAt: new Date(expiresAt).toISOString(),
+    };
+    const rec: EnhancePrepareRecord = {
+      id,
+      projectPath: ctx.activePath,
+      projectKey: this.projectKey(ctx.activePath),
+      projectId: ctx.project.id,
+      shotId: ctx.shot.id,
+      displayNo: ctx.displayNo,
+      kind,
+      derive,
+      input,
+      studioBaseUrl: studio.baseUrl,
+      studioVersion,
+      ...(kind === 'dub' ? { prompt } : { upscaler: upscalerOpt!.id, scale }),
+      label,
+      summary,
+      ready,
+      reasons,
+      warnings,
+      view,
+      createdAt: now,
+      expiresAt,
+    };
+    this.enhancePrepares.set(id, rec);
+    return { prepare: view };
+  }
+
+  private async submitEnhance(p: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const prepareId = str(p.prepareId).trim();
+    if (!prepareId) throw new ApiError('params', '缺少核对记录（prepareId）');
+    const rec = this.enhancePrepares.get(prepareId);
+    if (!rec) throw new ApiError('stale', '这次核对已过期，请重新核对后再开始');
+    const activePath = this.store.activePath;
+    const project = this.requireActive();
+    if (!activePath || activePath !== rec.projectPath || project.id !== rec.projectId) {
+      throw new ApiError('stale', '工程已切换，请重新核对后再开始');
+    }
+    if (Date.now() > rec.expiresAt) {
+      this.enhancePrepares.delete(prepareId);
+      throw new ApiError('stale', '这次核对已过期，请重新核对后再开始');
+    }
+    const dir = this.requireProjectDir();
+    const baseUrl = this.configValue.studio.baseUrl;
+
+    // idempotent: the same prepared click (double click / retry) never creates a second task
+    if (rec.consumedBy) {
+      const existing = loadRenderJobs(dir).find((j) => j.id === rec.consumedBy);
+      if (existing) {
+        return { job: renderJobView(existing), takes: loadRenderTakes(dir).map((t) => renderTakeView(t, dir)) };
+      }
+      throw new ApiError('stale', '这次核对已过期，请重新核对后再开始');
+    }
+    if (!rec.ready) throw new ApiError('not_ready', `现在还不能开始：${rec.reasons[0] ?? 'Studio 预检未通过'}`);
+
+    // the source take and its exact bytes must still match the frozen digest
+    const sourceTake = findRenderTake(dir, rec.derive.sourceTakeId);
+    const srcAbs = sourceTake ? resolveTakeSource(dir, sourceTake) : null;
+    if (!sourceTake || !srcAbs || !existsSync(srcAbs)) throw new ApiError('stale', '原片文件已不在工程目录里，请重新选择要处理的候选');
+    let srcBytes: Buffer;
+    try {
+      srcBytes = readFileSync(srcAbs);
+    } catch {
+      throw new ApiError('stale', '读不到原片文件，请重新选择要处理的候选');
+    }
+    const srcSha = createHash('sha256').update(srcBytes).digest('hex');
+    if (srcSha !== rec.derive.sourceSha256) throw new ApiError('stale', '原片内容已变化，请重新核对后再开始');
+    if (baseUrl !== rec.studioBaseUrl) throw new ApiError('stale', 'Studio 连接已变化，请重新核对后再开始');
+    const identityNow = await probeStudioIdentity(baseUrl, { fetchImpl: this.deps.studioFetch });
+    if (!identityNow.ok) throw new ApiError('not_ready', `Studio 没有通过版本核对：${identityNow.error ?? '未知原因'}`);
+    if ((identityNow.version ?? '') !== (rec.studioVersion ?? '')) {
+      throw new ApiError(
+        'stale',
+        `Studio 版本已变化（核对时 v${rec.studioVersion ?? '未知'}，现在 v${identityNow.version ?? '未知'}），请重新核对后再开始`,
+      );
+    }
+
+    const jobId = newRenderJobId();
+    rec.consumedBy = jobId;
+    const nowIso = new Date().toISOString();
+    const taskKind = rec.kind === 'upscale' ? ('upscale' as const) : ('video' as const);
+    const intent: StoredRenderJob = {
+      id: jobId,
+      submissionId: newSubmissionId(),
+      projectId: project.id,
+      episodeId: rec.input.episodeId,
+      sceneId: rec.input.sceneId,
+      shotId: rec.shotId,
+      displayNo: rec.input.displayNo,
+      prepareId,
+      stage: 'checking',
+      submissionState: 'none',
+      dispatchedAt: null,
+      taskId: null,
+      taskIds: [],
+      seed: null,
+      takeId: null,
+      input: rec.input,
+      error: null,
+      lookupState: null,
+      lookupNote: null,
+      lookupAt: null,
+      resultUrl: null,
+      outputRel: null,
+      archiveAttempts: 0,
+      needsReview: false,
+      reviewNote: null,
+      studioBaseUrl: rec.studioBaseUrl,
+      studioVersion: rec.studioVersion,
+      ...(taskKind === 'upscale' ? { taskKind } : {}),
+      derive: rec.derive,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+      submittedAt: null,
+      finishedAt: null,
+      archivedAt: null,
+    };
+    // write the intent BEFORE calling Studio; a racing second submit returns this same job
+    const { result: racedJobId } = await updateRenderLedger(dir, (jobs) => {
+      const already = jobs.find((j) => j.prepareId === prepareId && j.derive);
+      if (already) return already.id;
+      jobs.push(intent);
+      return null as string | null;
+    });
+    if (racedJobId) {
+      const existing = loadRenderJobs(dir).find((j) => j.id === racedJobId);
+      if (existing) return { job: renderJobView(existing), takes: loadRenderTakes(dir).map((t) => renderTakeView(t, dir)) };
+    }
+
+    const finishFail = async (message: string, state: RenderSubmissionState = 'none'): Promise<Record<string, unknown>> => {
+      const at = new Date().toISOString();
+      const { jobs } = await updateRenderLedger(dir, (js) => {
+        const j = js.find((x) => x.id === jobId);
+        if (j) {
+          j.stage = 'failed';
+          j.error = message;
+          j.finishedAt = j.finishedAt || at;
+          j.updatedAt = at;
+          if (state !== 'none') j.submissionState = state;
+        }
+      });
+      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(dir).map((t) => renderTakeView(t, dir)) };
+    };
+
+    // 1. upload the frozen source take bytes to Studio (video upload → dub_video / input_path)
+    const up = await uploadFrame({
+      baseUrl,
+      filePath: srcAbs,
+      fileName: `${sourceTake.id}.mp4`,
+      mime: 'video/mp4',
+      fetchImpl: this.deps.studioFetch,
+      label: '原片',
+    });
+    if (!up.ok || !up.path) return finishFail(up.error || '上传原片失败');
+
+    // 2. the exact frozen params for BOTH the preview and the order (Studio sees the same plan)
+    const studioParams = this.enhanceStudioParams(rec.kind, {
+      sourcePath: up.path,
+      prompt: rec.prompt,
+      upscaler: rec.upscaler,
+      scale: rec.scale,
+      duration: rec.derive.sourceDuration,
+    });
+    const previewRes = await requestStudioPreviewParams(baseUrl, studioParams, { fetchImpl: this.deps.studioFetch }, taskKind);
+    if (!previewRes.ok) return finishFail(`Studio 预检失败：${previewRes.error}`);
+    if (!previewRes.preview.ready || previewRes.preview.conflicts.some((c) => c.severity === 'error')) {
+      const why = previewRes.preview.reasons[0] ?? previewRes.preview.conflicts.find((c) => c.severity === 'error')?.message ?? '预检未通过';
+      return finishFail(`Studio 预检未通过：${safeStudioMessage(why)}`);
+    }
+
+    // 3. persist the dispatch receipt BEFORE calling Studio
+    const dispatchedAt = new Date().toISOString();
+    await updateRenderLedger(dir, (js) => {
+      const j = js.find((x) => x.id === jobId);
+      if (j) {
+        j.submissionState = 'dispatching';
+        j.dispatchedAt = dispatchedAt;
+        j.updatedAt = dispatchedAt;
+      }
+    });
+
+    // 4. order with the exact same frozen params (batch_count 1, seed -1 → Studio picks actual seed)
+    const gen = await requestStudioGenerate(baseUrl, studioParams, { fetchImpl: this.deps.studioFetch, task: taskKind });
+    if (!gen.ok) {
+      if (gen.kind === 'rejected') return finishFail(gen.error, 'rejected');
+      const at = new Date().toISOString();
+      const { jobs } = await updateRenderLedger(dir, (js) => {
+        const j = js.find((x) => x.id === jobId);
+        if (j) {
+          j.stage = 'unknown';
+          j.submissionState = 'unknown';
+          j.error = `发送结果未知：${gen.error}。请求已经发出但没有拿到任务编号，不会自动重发；请查看 Studio 队列并人工关联任务编号。`;
+          j.updatedAt = at;
+        }
+      });
+      return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(dir).map((t) => renderTakeView(t, dir)) };
+    }
+    const primary = gen.tasks[0];
+    const at = new Date().toISOString();
+    const { jobs } = await updateRenderLedger(dir, (js) => {
+      const j = js.find((x) => x.id === jobId);
+      if (!j) return;
+      j.taskId = primary.id;
+      j.taskIds = gen.tasks.map((t) => t.id);
+      if (primary.seed != null) j.seed = primary.seed;
+      j.stage = primary.status === 'running' ? 'generating' : primary.status === 'done' ? 'saving' : 'queued';
+      j.submissionState = 'accepted';
+      j.dispatchedAt = j.dispatchedAt || dispatchedAt;
+      j.submittedAt = at;
+      j.lookupState = 'ok';
+      j.lookupNote = null;
+      j.lookupAt = at;
+      j.updatedAt = at;
+    });
+    return { job: renderJobView(jobs.find((x) => x.id === jobId)!), takes: loadRenderTakes(dir).map((t) => renderTakeView(t, dir)) };
+  }
+
   /** Round 12: the shot's current input (for「按旧输入生成」diff, 旧输入 = the frozen job/take snapshot). */
   private currentShotDiffInput(project: Project, projectDir: string, shotId: string, template: RenderJobView['input']): RenderDiffCurrent | null {
     const shot = project.shots[shotId];
@@ -1448,7 +1885,7 @@ export class StoryDeskApp {
       promptNeg: shot.negative ?? '',
       duration: shot.duration,
       aspect,
-      audioMode: this.localPrefs.audioMode,
+      audioMode: resolvedAudioMode(shot, this.localPrefs),
       mp,
       // size/model stay as the snapshot's (this poll does not re-probe Studio's effective values);
       // aspect/mp changes are already diffed on their own
@@ -1482,12 +1919,20 @@ export class StoryDeskApp {
       if (!diffCache.has(shotId)) diffCache.set(shotId, this.currentShotDiffInput(project, projectDir, shotId, template));
       return diffCache.get(shotId) ?? null;
     };
+    // Round 21: derived jobs/takes recompute their source version + availability from the ledger.
+    const deriveViewFor = (d: RenderDeriveStored): RenderDeriveView => {
+      const source = takes.find((t) => t.id === d.sourceTakeId) ?? null;
+      const srcAbs = source ? resolveTakeSource(projectDir, source) : null;
+      const ver = takeVersionOf(takes, d.sourceTakeId) ?? d.sourceVersion ?? null;
+      return renderDeriveView(d, ver, !!srcAbs && existsSync(srcAbs));
+    };
     const jobsView = jobs.map((j) => {
       const view = renderJobView(j, now);
       const orphan = !project.shots[j.shotId];
-      const diff = orphan ? [] : diffRenderInputs(j.input, currentFor(j.shotId, view.input));
+      const diff = orphan || j.derive ? [] : diffRenderInputs(j.input, currentFor(j.shotId, view.input));
       return {
         ...view,
+        ...(j.derive ? { derive: deriveViewFor(j.derive) } : {}),
         displayNo: orphan ? view.displayNo : shotNo.get(j.shotId) ?? view.displayNo,
         orphan,
         inputStale: diff.length > 0,
@@ -1497,8 +1942,14 @@ export class StoryDeskApp {
     const takesView = takes.map((t) => {
       const view = renderTakeView(t, projectDir);
       const orphan = !project.shots[t.shotId];
-      const diff = orphan ? [] : diffRenderInputs(t.input, currentFor(t.shotId, view.input));
-      return { ...view, orphan, inputStale: diff.length > 0, inputDiff: diff };
+      const diff = orphan || t.derive ? [] : diffRenderInputs(t.input, currentFor(t.shotId, view.input));
+      return {
+        ...view,
+        ...(t.derive ? { derive: deriveViewFor(t.derive) } : {}),
+        orphan,
+        inputStale: diff.length > 0,
+        inputDiff: diff,
+      };
     });
     return { jobs: jobsView, takes: takesView };
   }
@@ -1612,7 +2063,8 @@ export class StoryDeskApp {
       const shot = project.shots[shotId];
       if (!shot) continue;
       const displayNo = `${sceneNo || 1}-${i + 1}`;
-      const shotJobs = rendered.jobs.filter((j) => j.shotId === shotId);
+      // Round 21: dub/upscale derived jobs do not regenerate the shot; never treat them as running/blocking
+      const shotJobs = rendered.jobs.filter((j) => j.shotId === shotId && !j.derive);
       const activeJob = shotJobs.find((j) => j.active) ?? null;
       const latest = [...shotJobs].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0] ?? null;
       const hasSelectedTake = !!shot.selectedTakeId;
@@ -1699,7 +2151,7 @@ export class StoryDeskApp {
       if (item.status === 'dispatching' && !item.jobId) {
         const started = item.startedAt || '';
         const candidate = jobs
-          .filter((j) => j.shotId === item.shotId && j.createdAt >= started && !batch.items.some((x) => x !== item && x.jobId === j.id))
+          .filter((j) => j.shotId === item.shotId && !j.derive && j.createdAt >= started && !batch.items.some((x) => x !== item && x.jobId === j.id))
           .sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''))[0];
         if (candidate) {
           item.jobId = candidate.id;
@@ -1782,7 +2234,7 @@ export class StoryDeskApp {
       await persist(item);
       return null;
     }
-    const shotJobs = jobs.filter((j) => j.shotId === item.shotId);
+    const shotJobs = jobs.filter((j) => j.shotId === item.shotId && !j.derive);
     const activeOther = shotJobs.find((j) => j.active);
     if (activeOther) {
       item.status = 'skipped';
@@ -2325,6 +2777,14 @@ export class StoryDeskApp {
       case 'render.retryArchive': {
         // round 12: retry ONLY saving the finished video to the project (never re-render)
         return ok(await this.retryArchive(p));
+      }
+      case 'enhance.prepare': {
+        // round 21: read-only review for a dub/upscale derivation of an archived take
+        return ok(await this.prepareEnhance(p));
+      }
+      case 'enhance.submit': {
+        // round 21: single-use prepare; double clicks return the same derived job, never change selection
+        return ok(await this.submitEnhance(p));
       }
       case 'batch.list':
         return ok(await this.listBatches());

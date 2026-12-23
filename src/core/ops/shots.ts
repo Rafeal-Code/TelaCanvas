@@ -40,6 +40,13 @@ export function updateShot(o: Record<string, unknown>, index: number, ctx: OpCon
     if (items.length) shot.refItems = items;
     else delete shot.refItems;
   }
+  // Round 21: per-shot sound mode; null / empty clears the override (follow local preference)
+  if (patch.audioMode !== undefined) {
+    const audioMode = patch.audioMode === null ? '' : str(patch.audioMode).trim();
+    if (!audioMode) delete shot.audioMode;
+    else if (audioMode === 'generate' || audioMode === 'none') shot.audioMode = audioMode;
+    else warn?.('audioMode', audioMode);
+  }
   if (patch.firstFrame !== undefined) {
     if (patch.firstFrame && p.assets[str(patch.firstFrame)]) shot.firstFrame = str(patch.firstFrame);
     else {

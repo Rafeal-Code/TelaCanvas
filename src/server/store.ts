@@ -167,6 +167,7 @@ export function normalizeProject(value: unknown): Project {
         return items.length ? { refItems: items } : {};
       })(),
       ...(isRenderMode(shot.renderMode) ? { renderMode: shot.renderMode } : {}),
+      ...(shot.audioMode === 'generate' || shot.audioMode === 'none' ? { audioMode: shot.audioMode } : {}),
       firstFrame: optStr(shot.firstFrame),
       lastFrame: optStr(shot.lastFrame),
       // Round 14: optional; old projects without it still open. Validity is checked against the
