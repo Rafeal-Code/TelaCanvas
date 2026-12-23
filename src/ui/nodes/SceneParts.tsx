@@ -81,7 +81,7 @@ export function SceneMeta({ scene }: { scene: Scene }) {
       </Popover>
       <Popover
         trigger={(open) => (
-          <button class={`meta-btn${scene.tag ? '' : ' is-empty'}`} onClick={open} title="标签：闪回 / 梦境 …">
+          <button class={`meta-btn meta-tag${scene.tag ? '' : ' is-empty'}`} onClick={open} title="标签：闪回 / 梦境 …">
             <span class="ellipsis">{scene.tag || '标签'}</span>
           </button>
         )}
@@ -143,7 +143,7 @@ export function CastRow({ scene }: { scene: Scene }) {
       })}
       <Popover
         trigger={(open) => (
-          <button class="chip" onClick={open} title="添加本场人物">
+          <button class="chip cast-add" onClick={open} title="添加本场人物">
             <Icon name="plus" size={11} /> 人物
           </button>
         )}
@@ -327,7 +327,7 @@ export function BlockEditor({ sceneId, page }: { sceneId: string; page?: boolean
               )}
             </Popover>
             {dialogue && (
-              <>
+              <div class="dialogue-meta">
                 <Popover
                   anchorClass="a-speaker"
                   trigger={(open) => (
@@ -349,11 +349,12 @@ export function BlockEditor({ sceneId, page }: { sceneId: string; page?: boolean
                 <input
                   class="aside"
                   placeholder="括注 / 情绪"
+                  aria-label="括注 / 情绪"
                   value={block.aside ?? ''}
                   onInput={(e) => patchBlock(block, { aside: (e.currentTarget as HTMLInputElement).value }, true)}
                   onBlur={() => flushLive()}
                 />
-              </>
+              </div>
             )}
             <AutoGrow
               class="block-text"

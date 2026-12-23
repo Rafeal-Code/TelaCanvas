@@ -447,6 +447,7 @@
   opacity: 0;
   border-radius: 4px;
   margin-left: -4px;
+  transition: opacity 150ms var(--ease-standard);
 }
 
 .block:hover .grip,
@@ -485,6 +486,7 @@
   gap: 0;
   opacity: 0;
   height: 22px;
+  transition: opacity 150ms var(--ease-standard);
 }
 
 .block:hover .acts,
@@ -492,13 +494,13 @@
   opacity: 1;
 }
 
-/* dialogue is two lines: who / how, then what is said (screenplay convention). The empty first
-   column keeps its capsule in line with the other blocks' */
+/* dialogue is two lines: who / how, then what is said (screenplay convention). The text sits in
+   column 3 — the exact same column as other blocks' body text — so dialogue shares their left edge */
 .block.is-dialogue {
-  grid-template-columns: 12px auto auto 1fr auto;
+  grid-template-columns: 12px auto 1fr auto;
   grid-template-areas:
-    '. tag speaker aside acts'
-    'text text text text text';
+    '. tag meta acts'
+    '. .   text .';
 }
 
 .block.is-dialogue .grip {
@@ -509,8 +511,12 @@
   grid-area: tag;
 }
 
-.block.is-dialogue .a-speaker {
-  grid-area: speaker;
+.block.is-dialogue .dialogue-meta {
+  grid-area: meta;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
 }
 
 .block .a-tag,
@@ -537,8 +543,11 @@
   background: var(--sheet);
 }
 
-.block.is-dialogue .aside {
-  grid-area: aside;
+.dialogue-meta .aside {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 72px;
+  max-width: 220px;
 }
 
 .block.is-dialogue .acts {
@@ -547,8 +556,9 @@
 
 .block.is-dialogue .block-text {
   grid-area: text;
-  font-weight: 500;
-  padding-left: 0;
+  font-weight: 400;
+  max-width: 36em;
+  line-height: 1.75;
 }
 
 /* who is speaking: a name, not a type — plain ink. The capsule beside it is the block's only colour */
@@ -710,6 +720,79 @@
 
 .block.is-page .tag {
   margin-top: 2px;
+}
+
+/* ---------- reading manuscript vs. form chrome ---------- */
+/* 阅读稿默认收起编辑控件：只透明（保留占位、不 display:none，不跳动），卡片悬停或聚焦 150ms 淡入 */
+.scene-cast .x,
+.scene-cast .cast-add,
+.scene-meta .meta-tag,
+.block.is-dialogue .aside {
+  opacity: 0;
+  transition: opacity 150ms var(--ease-standard);
+}
+
+article.scene-art:hover .scene-cast .x,
+article.scene-art:focus-within .scene-cast .x,
+.node:hover .scene-cast .x,
+.node:focus-within .scene-cast .x,
+.scene-cast .x:focus,
+.scene-cast .x:focus-visible,
+article.scene-art:hover .scene-cast .cast-add,
+article.scene-art:focus-within .scene-cast .cast-add,
+.node:hover .scene-cast .cast-add,
+.node:focus-within .scene-cast .cast-add,
+.scene-cast .cast-add:focus,
+.scene-cast .cast-add:focus-visible,
+article.scene-art:hover .scene-meta .meta-tag,
+article.scene-art:focus-within .scene-meta .meta-tag,
+.node:hover .scene-meta .meta-tag,
+.node:focus-within .scene-meta .meta-tag,
+.scene-meta .meta-tag:focus,
+.scene-meta .meta-tag:focus-visible,
+article.scene-art:hover .block.is-dialogue .aside,
+article.scene-art:focus-within .block.is-dialogue .aside,
+.node:hover .block.is-dialogue .aside,
+.node:focus-within .block.is-dialogue .aside,
+.block:hover .aside,
+.block:focus-within .aside,
+.block.is-dialogue .aside:focus,
+.block.is-dialogue .aside:focus-visible {
+  opacity: 1;
+}
+
+/* 放在 .block.is-page 之后，确保脚本页对白行高不被 --lh-script 覆盖 */
+.block.is-dialogue .block-text,
+.block.is-page.is-dialogue .block-text {
+  font-weight: 400;
+  max-width: 36em;
+  line-height: 1.75;
+}
+
+/* 触屏与窄屏（≤760px）无稳定悬停，编辑控件常显 */
+@media (hover: none), (pointer: coarse), (max-width: 760px) {
+  .scene-cast .x,
+  .scene-cast .cast-add,
+  .scene-meta .meta-tag,
+  .block.is-dialogue .aside {
+    opacity: 1;
+  }
+}
+
+/* 本集大纲 / 结尾钩子常驻字段标题（label 包裹，点标题即聚焦输入框） */
+.outline-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.outline-label {
+  font-size: var(--text-aux);
+  font-weight: 500;
+  line-height: var(--lh-aux);
+  color: var(--muted);
+  padding-left: 8px;
 }
 
 /* ---------- shot table ---------- */

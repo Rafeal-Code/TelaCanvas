@@ -97,9 +97,15 @@ export function ScriptPage() {
               导出
             </Btn>
           </div>
-          <div class="grid-2" style={{ gap: 8 }}>
-            <AutoGrow class="textarea" value={ep.synopsis} minHeight={52} placeholder="本集大纲：发生了什么" onInput={(v) => liveEpisode('synopsis', v)} onBlur={() => flushLive()} />
-            <AutoGrow class="textarea" value={ep.hook} minHeight={52} placeholder="结尾钩子：停在悬念最强的那一帧" onInput={(v) => liveEpisode('hook', v)} onBlur={() => flushLive()} />
+          <div class="grid-2 episode-outline" style={{ gap: 8 }}>
+            <label class="outline-field">
+              <span class="outline-label">本集大纲</span>
+              <AutoGrow class="textarea" value={ep.synopsis} minHeight={52} aria-label="本集大纲" placeholder="本集大纲：发生了什么" onInput={(v) => liveEpisode('synopsis', v)} onBlur={() => flushLive()} />
+            </label>
+            <label class="outline-field">
+              <span class="outline-label">结尾钩子</span>
+              <AutoGrow class="textarea" value={ep.hook} minHeight={52} aria-label="结尾钩子" placeholder="结尾钩子：停在悬念最强的那一帧" onInput={(v) => liveEpisode('hook', v)} onBlur={() => flushLive()} />
+            </label>
           </div>
         </div>
       </section>
