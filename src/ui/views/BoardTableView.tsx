@@ -72,7 +72,7 @@ export function BoardTableView() {
                 <Icon name="layers" size={14} />
               </button>
             </div>
-            <div style={{ overflow: 'auto', padding: '0 8px 8px' }}>
+            <div style={{ padding: '0 8px 8px', minWidth: 0 }}>
               {list.length ? (
                 <ShotTable scene={scene} />
               ) : (

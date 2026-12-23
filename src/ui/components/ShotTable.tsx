@@ -113,7 +113,7 @@ function RowMore({
   );
 }
 
-export function ShotTable({ scene }: { scene: Scene }) {
+export function ShotTable({ scene, layout = 'table' }: { scene: Scene; layout?: 'table' | 'cards' }) {
   const project = S.project.value!;
   const custom = S.custom.value;
   // "#" is always the leading column; the column with the same id is only meaningful in exports
@@ -123,6 +123,7 @@ export function ShotTable({ scene }: { scene: Scene }) {
   const no = sceneNo(project, scene.id);
   const listId = useMemo(() => `vocab-${scene.id}`, [scene.id]);
   const list = useRef<HTMLDivElement>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(null);
   const focus = S.focus.value;
 
   // arrived here through "jump to shot" (lint report, structure board): scroll the row into view and flash it
@@ -159,11 +160,8 @@ export function ShotTable({ scene }: { scene: Scene }) {
         const over = isOverLimit(project, shot);
         return (
           <div class={`dur${over ? ' is-over' : ''}`} title={over ? `超过上限 ${max} 秒：点右侧剪刀拆成两镜` : `上限 ${max} 秒`}>
-            <input type="number" step="0.5" min="0.5" value={shot.duration} onInput={(e) => patch(shot, { duration: Number((e.currentTarget as HTMLInputElement).value) }, true)} onBlur={() => flushLive()} />
+            <input type="number" step="0.5" min="0.5" value={shot.duration} aria-label="时长（秒）" onInput={(e) => patch(shot, { duration: Number((e.currentTarget as HTMLInputElement).value) }, true)} onBlur={() => flushLive()} />
             <span class="unit">秒</span>
-            <span class="bar">
-              <i style={asStyle({ '--w': `${Math.min(100, (shot.duration / max) * 100)}%` })} />
-            </span>
           </div>
         );
       }
@@ -182,7 +180,7 @@ export function ShotTable({ scene }: { scene: Scene }) {
           <AutoGrow
             class="cell"
             value={shot[c.id]}
-            minHeight={24}
+            minHeight={28}
             placeholder={c.id === 'visual' ? '镜头里看到什么…' : c.id === 'dialogue' ? '台词 / 旁白' : ''}
             onInput={(text) => patch(shot, { [c.id]: text }, true)}
             onBlur={() => flushLive()}
@@ -226,6 +224,88 @@ export function ShotTable({ scene }: { scene: Scene }) {
     }
   };
 
+  const colOf = (id: string): ColumnDef => custom.columns.find((c) => c.id === id) ?? ({ id, label: id, width: 120, on: true } as ColumnDef);
+
+  const rowActions = (shot: Shot, i: number) => (
+    <>
+      <Popover
+        trigger={(open) => (
+          <button class="icon-btn icon-btn-sm" title="拆成两镜" onClick={open}>
+            <Icon name="scissors" size={12} />
+          </button>
+        )}
+      >
+        {(close) => <SplitForm shot={shot} close={close} />}
+      </Popover>
+      <button class="icon-btn icon-btn-sm" title="上移" disabled={i === 0} onClick={() => move(shot, i, -1)}>
+        <Icon name="arrow-up" size={12} />
+      </button>
+      <button class="icon-btn icon-btn-sm" title="下移" disabled={i === shots.length - 1} onClick={() => move(shot, i, 1)}>
+        <Icon name="arrow-down" size={12} />
+      </button>
+      <button class="icon-btn icon-btn-sm danger" title="删除镜头" onClick={() => commit([{ op: 'remove_shot', id: shot.id }])}>
+        <Icon name="x" size={12} />
+      </button>
+    </>
+  );
+
+  // 剧本页右栏镜头列表：同一 ShotTable 组件、同一 cell()/patch/联动，只换版式
+  if (layout === 'cards') {
+    return (
+      <div ref={list} class="shot-list-wrap" onClick={(e) => e.stopPropagation()}>
+        <div class="shot-list">
+          {shots.map((shot, i) => (
+            <div
+              key={shot.id}
+              data-shot={shot.id}
+              class={`shot-item${isOverLimit(project, shot) ? ' is-over' : ''}${selectedId === shot.id ? ' is-selected' : ''}`}
+              onClick={() => setSelectedId(shot.id)}
+            >
+              <div class="shot-item-head">
+                <span class="shot-no" title="镜号">
+                  {no}-{i + 1}
+                </span>
+                <label class="si-field si-dur">
+                  <span class="si-label">时长</span>
+                  {cell(colOf('duration'), shot)}
+                </label>
+                <label class="si-field">
+                  <span class="si-label">景别</span>
+                  {cell(colOf('size'), shot)}
+                </label>
+                <label class="si-field si-move">
+                  <span class="si-label">运镜</span>
+                  {cell(colOf('movement'), shot)}
+                </label>
+                <div class="shot-item-acts" onClick={(e) => e.stopPropagation()}>
+                  {rowActions(shot, i)}
+                </div>
+              </div>
+              <div class="si-line">
+                <span class="si-label">画面</span>
+                {cell(colOf('visual'), shot)}
+              </div>
+              <div class="si-line">
+                <span class="si-label">台词</span>
+                {cell(colOf('dialogue'), shot)}
+              </div>
+            </div>
+          ))}
+          <div class="shot-list-foot">
+            <Btn sm kind="ghost" icon="plus" onClick={() => addShot(shots[shots.length - 1])}>
+              镜头
+            </Btn>
+          </div>
+        </div>
+        <datalist id={listId}>
+          {[...custom.vocab.sizes, ...custom.vocab.angles, ...custom.vocab.movements, ...custom.vocab.transitions].map((v) => (
+            <option key={v} value={v} />
+          ))}
+        </datalist>
+      </div>
+    );
+  }
+
   return (
     <div ref={list} class="shots-wrap" onClick={(e) => e.stopPropagation()}>
       <table class="shots">
@@ -237,14 +317,14 @@ export function ShotTable({ scene }: { scene: Scene }) {
                 {c.label}
               </th>
             ))}
-            <th class="col-acts" aria-label="操作" />
+            <th class="col-acts" aria-label="操作">操作</th>
           </tr>
         </thead>
         <tbody>
           {shots.map((shot, i) => (
             <tr key={shot.id} data-shot={shot.id} class={isOverLimit(project, shot) ? 'is-over' : ''}>
               <td class="col-no">
-                {no}-{i + 1}
+                <span class="row-no">{no}-{i + 1}</span>
               </td>
               {cols.map((c) => (
                 <td key={c.id} class={`col-${c.id}`}>
@@ -252,26 +332,7 @@ export function ShotTable({ scene }: { scene: Scene }) {
                 </td>
               ))}
               <td class="col-acts" style={{ whiteSpace: 'nowrap' }}>
-                <div class="row-acts">
-                  <Popover
-                    trigger={(open) => (
-                      <button class="icon-btn icon-btn-sm" title="拆成两镜" onClick={open}>
-                        <Icon name="scissors" size={12} />
-                      </button>
-                    )}
-                  >
-                    {(close) => <SplitForm shot={shot} close={close} />}
-                  </Popover>
-                  <button class="icon-btn icon-btn-sm" title="上移" disabled={i === 0} onClick={() => move(shot, i, -1)}>
-                    <Icon name="arrow-up" size={12} />
-                  </button>
-                  <button class="icon-btn icon-btn-sm" title="下移" disabled={i === shots.length - 1} onClick={() => move(shot, i, 1)}>
-                    <Icon name="arrow-down" size={12} />
-                  </button>
-                  <button class="icon-btn icon-btn-sm danger" title="删除镜头" onClick={() => commit([{ op: 'remove_shot', id: shot.id }])}>
-                    <Icon name="x" size={12} />
-                  </button>
-                </div>
+                <div class="row-acts">{rowActions(shot, i)}</div>
                 <RowMore shot={shot} index={i} count={shots.length} onMove={(dir) => move(shot, i, dir)} />
               </td>
             </tr>

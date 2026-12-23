@@ -244,7 +244,7 @@ function SceneArticle({
         </div>
         <div class="scene-art-board">
           {shots.length ? (
-            <ShotTable scene={scene} />
+            <ShotTable scene={scene} layout="cards" />
           ) : (
             <div class="empty">
               这场还没有分镜

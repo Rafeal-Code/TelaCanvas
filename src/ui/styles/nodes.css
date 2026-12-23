@@ -740,16 +740,20 @@
   background: var(--sheet-2);
   color: var(--muted);
   font-weight: 500;
+  font-size: 12px;
+  line-height: 20px;
   text-align: left;
-  padding: 7px 8px;
+  padding: 10px 6px;
   border-bottom: 1px solid var(--line);
   white-space: nowrap;
 }
 
 .shots td {
-  padding: 3px 4px;
-  border-bottom: 1px solid var(--line);
+  /* 统一顶对齐、行高 20px、上下 12px 内距：同一行只有一条首行基线 */
+  padding: 12px 6px;
+  line-height: 20px;
   vertical-align: top;
+  border-bottom: 1px solid var(--line);
   background: transparent;
 }
 
@@ -783,7 +787,8 @@
   font-variant-numeric: tabular-nums;
   color: var(--muted);
   white-space: nowrap;
-  padding: 0 2px 0 6px;
+  padding: 12px 2px 12px 6px;
+  line-height: 20px;
 }
 
 .shots td.col-duration {
@@ -797,15 +802,49 @@
 .shots .cell {
   display: block;
   width: 100%;
-  min-height: 24px;
-  padding: 3px 5px;
+  min-height: 28px;
+  padding: 4px 6px;
   border: 0;
   border-radius: 6px;
   background: transparent;
   font-size: var(--text-aux);
-  line-height: var(--lh-aux);
+  line-height: 20px;
   resize: none;
   color: var(--ink);
+}
+
+/* 首行控件统一 28px 框高、20px 行高、4px 上内距：输入框、下拉与多行文本第一行起点完全一致 */
+.shots input.cell {
+  height: 28px;
+}
+.shots .status-select {
+  height: 28px;
+  min-height: 28px;
+  line-height: 20px;
+  font-size: 12px;
+  padding: 4px 22px 4px 6px;
+}
+.shots .row-no {
+  display: block;
+  height: 28px;
+  line-height: 28px;
+  font-size: var(--text-aux);
+}
+.shots .row-acts {
+  display: flex;
+  align-items: center;
+  height: 28px;
+  gap: 0;
+}
+.shots .row-acts .icon-btn-sm {
+  height: 26px;
+}
+.shots .ref-chips {
+  min-height: 28px;
+  align-items: center;
+}
+.shots .frame-chip {
+  height: 28px;
 }
 
 .shots .cell:hover {
@@ -835,12 +874,11 @@ textarea.cell {
   opacity: 1;
 }
 
-/* the action column stays reachable at every panel width: pinned to the right edge of the scroller
-   (the 大表 and the board card share this table), with an opaque cell so it covers what slides under */
+/* 操作列放在表格末尾随内容横向滚动，不再吸附在视口右缘遮挡单元格文字 */
 .shots th.col-acts,
 .shots td.col-acts {
-  position: sticky;
-  right: 0;
+  /* 不再 sticky 吸附在右侧：避免压住横向滚动经过的文字或露出空列 */
+  position: static;
   background: var(--sheet);
   border-left: 1px solid var(--line);
 }
@@ -855,9 +893,7 @@ textarea.cell {
   z-index: 2;
 }
 
-/* the 「⋯」 compact variant exists only in the narrow two-row dock regime (≤760px, see
-   chrome.css): a 44px-ish sticky column with one always-visible button — the wide sticky
-   strip of four hover-only buttons read as a blank column over the 画面 text */
+/* ≤760px 时操作列收起为一个常显的「⋯」按钮 */
 .shots .acts-more {
   display: none;
 }
@@ -887,7 +923,7 @@ textarea.cell {
   }
 
   .shots td.col-acts .icon-btn {
-    margin: 2px auto 0;
+    margin: 3px auto 0;
   }
 }
 
@@ -898,13 +934,15 @@ textarea.cell {
 }
 
 .dur input {
-  width: 40px;
+  width: 44px;
+  height: 28px;
   text-align: right;
   font-variant-numeric: tabular-nums;
-  font-size: var(--text-xs);
+  font-size: 12px;
+  line-height: 20px;
   border: 0;
   background: transparent;
-  padding: 3px 2px;
+  padding: 4px 2px;
   border-radius: 5px;
   -moz-appearance: textfield;
   appearance: textfield;
@@ -922,15 +960,10 @@ textarea.cell {
   box-shadow: var(--control-shadow);
 }
 
-.dur .bar {
-  height: 4px;
-  min-width: 20px;
-  flex: none;
-  width: 20px;
-}
-
-.dur.is-over .bar > i {
-  background: var(--danger);
+.dur.is-over input,
+.dur.is-over .unit {
+  color: var(--danger);
+  font-weight: 600;
 }
 
 .dur .unit {
@@ -1233,4 +1266,155 @@ textarea.cell {
 
 .note-text::placeholder {
   color: light-dark(rgba(74, 58, 18, 0.5), rgba(255, 226, 168, 0.45));
+}
+
+
+/* ---------- 剧本页右栏镜头列表（ShotTable layout="cards"） ---------- */
+.shot-list-wrap {
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.shot-list {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  overflow: hidden;
+}
+
+.shot-item {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--line);
+  background: transparent;
+  cursor: default;
+}
+
+.shot-item.is-selected {
+  background: color-mix(in srgb, var(--key) 5%, transparent);
+  box-shadow: inset 2px 0 0 var(--key);
+}
+
+.shot-item.flash {
+  animation: flash 1.6s var(--ease-standard);
+}
+
+.shot-item-head {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+.shot-no {
+  flex: none;
+  align-self: flex-end;
+  height: 28px;
+  line-height: 28px;
+  min-width: 26px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.si-field {
+  display: flex;
+  flex: 1 1 56px;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.si-field.si-dur {
+  flex: 0 1 76px;
+  min-width: 64px;
+}
+
+.si-label {
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--muted);
+}
+
+.si-line {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.shot-item input.cell {
+  width: 100%;
+  height: 28px;
+  min-height: 28px;
+  padding: 4px 6px;
+  line-height: 20px;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+}
+
+.shot-item textarea.cell {
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  line-height: 20px;
+  font-size: 12px;
+  border-radius: 6px;
+  background: var(--input);
+}
+
+.shot-item .dur {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  height: 28px;
+}
+
+.shot-item .dur input {
+  width: 46px;
+  flex: none;
+  height: 28px;
+  padding: 4px 4px;
+  line-height: 20px;
+  border: 1px solid var(--line);
+  background: transparent;
+}
+
+.shot-item .dur .unit {
+  font-size: 12px;
+  line-height: 20px;
+  color: var(--muted);
+}
+
+.shot-item-acts {
+  display: flex;
+  align-items: center;
+  flex: none;
+  align-self: flex-end;
+  height: 28px;
+  gap: 0;
+  margin-left: auto;
+}
+
+.shot-item-acts .icon-btn-sm {
+  height: 26px;
+  width: 24px;
+}
+
+.shot-list-foot {
+  padding: 6px 8px;
+  border-top: 1px solid var(--line);
 }
