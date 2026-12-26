@@ -1,0 +1,320 @@
+@import 'tailwindcss';
+@import '@xyflow/react/dist/style.css';
+
+/* TelaCanvas theme — modelled on the Updream workspace: monochrome charcoal on near-black,
+   one amber accent, white as the only "primary" colour. Every tunable lives here. */
+@theme {
+  --color-ink-0: #0a0a0a; /* canvas */
+  --color-ink-1: #141414; /* nodes and panels */
+  --color-ink-2: #1a1a1c; /* raised cards */
+  --color-ink-3: #262626; /* inputs, pills */
+  --color-ink-4: #2a2a2c; /* active pills, hover rows */
+  --color-ink-5: #1c1c1e; /* menus */
+  --color-inset: #111111;
+  --color-line: #262626;
+  --color-line-strong: #2e2e2e;
+  --color-fg: #f2f2f2;
+  --color-fg-2: #9a9a9a;
+  --color-fg-3: #6e6e6e;
+  --color-wire: #555555;
+  --color-amber: #f59e0b;
+  --color-amber-soft: #3a2a0a;
+  --color-danger: #e5484d;
+  --color-ok: #30a46c;
+  --color-info: #3b7bff;
+
+  --font-sans:
+    system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+  --font-mono: ui-monospace, 'Cascadia Mono', Consolas, 'SF Mono', monospace;
+
+  --radius-node: 14px;
+  --radius-media: 8px;
+  --radius-panel: 16px;
+
+  --shadow-panel: 0 12px 40px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 255, 255, 0.04);
+  --shadow-menu: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+}
+
+:root {
+  color-scheme: dark;
+  --tc-grid: 24px;
+  --tc-node-width: 440px;
+  --tc-media-width: 320px;
+  --tc-anim-fast: 120ms;
+  --tc-anim: 180ms;
+}
+
+/* Element defaults go in the base layer so that a utility (text-black, text-danger...) on a
+   button wins over them. Unlayered rules would beat every utility. */
+@layer base {
+  html {
+    /* Tailwind's spacing scale is in rem; keep the root at 16px so h-8 really is 32px. */
+    font-size: 100%;
+  }
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    background: var(--color-ink-0);
+    color: var(--color-fg);
+    font-family: var(--font-sans);
+    overscroll-behavior: none;
+  }
+  body {
+    font-size: 14px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+  ::selection {
+    background: rgba(245, 158, 11, 0.35);
+  }
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: #2e2e2e transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-thumb {
+    background: #2e2e2e;
+    border-radius: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  button {
+    cursor: pointer;
+    font: inherit;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  input,
+  textarea,
+  select {
+    font: inherit;
+  }
+  textarea {
+    resize: none;
+  }
+}
+/* Range slider: a thin bar (painted inline with the filled part) and a white round thumb. */
+input[type='range'].tc-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  outline: none;
+}
+input[type='range'].tc-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-fg);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  cursor: pointer;
+}
+input[type='range'].tc-slider::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: none;
+  border-radius: 999px;
+  background: var(--color-fg);
+  cursor: pointer;
+}
+
+.tc-panel {
+  background: var(--color-ink-1);
+  border-radius: var(--radius-panel);
+  box-shadow: var(--shadow-panel);
+}
+
+.tc-fade-in {
+  animation: tc-fade-in var(--tc-anim) ease-out;
+}
+@keyframes tc-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.99);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+/* Generating placeholder: a liquid wave rising from the bottom, like Updream's. */
+.tc-wave {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  border-radius: inherit;
+}
+.tc-wave::before,
+.tc-wave::after {
+  content: '';
+  position: absolute;
+  left: -50%;
+  width: 200%;
+  height: 100%;
+  top: var(--wave-top, 60%);
+  background: #232323;
+  border-radius: 42% 38% 0 0 / 14px 12px 0 0;
+  animation: tc-wave 5s linear infinite;
+}
+.tc-wave::after {
+  background: #2a2a2a;
+  top: calc(var(--wave-top, 60%) + 6px);
+  border-radius: 40% 42% 0 0 / 12px 14px 0 0;
+  animation-duration: 7s;
+  animation-direction: reverse;
+  opacity: 0.7;
+}
+@keyframes tc-wave {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes tc-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+.tc-spin {
+  animation: tc-spin 0.9s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-wave::before,
+  .tc-wave::after,
+  .tc-spin,
+  .tc-fade-in {
+    animation: none;
+  }
+}
+
+/* ---- React Flow overrides: wires, selection, backdrop ---- */
+.react-flow {
+  --xy-background-color: var(--color-ink-0);
+  --xy-edge-stroke-default: var(--color-wire);
+  --xy-edge-stroke-width-default: 1.5;
+  --xy-connectionline-stroke-default: #9a9a9a;
+  --xy-connectionline-stroke-width-default: 1.5;
+  --xy-node-border-radius-default: var(--radius-node);
+  --xy-selection-background-color-default: rgba(255, 255, 255, 0.04);
+  --xy-selection-border-default: 1px solid rgba(255, 255, 255, 0.18);
+  --xy-minimap-background-color-default: #232323;
+  --xy-minimap-mask-background-color-default: rgba(10, 10, 10, 0.6);
+  --xy-controls-button-background-color-default: var(--color-ink-2);
+  --xy-controls-button-color-default: var(--color-fg-2);
+  --xy-controls-button-border-color-default: var(--color-line);
+  --xy-attribution-background-color-default: transparent;
+}
+.react-flow__pane {
+  cursor: default;
+}
+.react-flow__pane.dragging {
+  cursor: grabbing;
+}
+.react-flow__edge.selectable:hover .react-flow__edge-path {
+  stroke: #9a9a9a;
+}
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--color-fg);
+}
+.react-flow__connection-path {
+  stroke-dasharray: 4 3;
+}
+.react-flow__node {
+  border-radius: var(--radius-node);
+}
+.react-flow__node.selected > .tc-selectable {
+  box-shadow:
+    0 0 0 1.5px rgba(255, 255, 255, 0.55),
+    0 14px 44px rgba(0, 0, 0, 0.6);
+}
+.react-flow__node:focus,
+.react-flow__node:focus-visible {
+  outline: none;
+}
+/* The queue pill lives in the bottom-right corner; the React Flow credit sits in the free bottom-left one. */
+.react-flow__attribution {
+  right: auto;
+  left: 8px;
+  bottom: 4px;
+  background: transparent;
+}
+/* "+" output handle: 22px circle with a plus, sitting on the node's right edge. */
+.tc-handle-out {
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: #111;
+  border: 1.5px solid #9a9a9a;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  opacity: 0;
+  transition:
+    opacity var(--tc-anim-fast) ease,
+    transform var(--tc-anim-fast) ease,
+    border-color var(--tc-anim-fast) ease;
+  z-index: 5;
+}
+.tc-node:hover .tc-handle-out,
+.react-flow__node.selected .tc-handle-out,
+.tc-handle-out.validation-error,
+.react-flow__node.dragging .tc-handle-out {
+  opacity: 1;
+}
+.tc-handle-out:hover {
+  border-color: #fff;
+  transform: scale(1.1);
+  background: #1a1a1a;
+}
+/* input anchors: small rings on the left edge of the row they belong to. */
+.tc-handle-in {
+  width: 12px;
+  height: 12px;
+  border-radius: 999px;
+  background: var(--color-ink-1);
+  border: 1.5px solid #6e6e6e;
+  opacity: 0;
+  transition:
+    opacity var(--tc-anim-fast) ease,
+    border-color var(--tc-anim-fast) ease,
+    transform var(--tc-anim-fast) ease;
+  z-index: 5;
+}
+.tc-node:hover .tc-handle-in,
+.react-flow__node.selected .tc-handle-in,
+.tc-handle-in.connected,
+.tc-handle-in.validation-error,
+.tc-handle-in.visible {
+  opacity: 1;
+}
+.tc-handle-in.connected {
+  border-color: #9a9a9a;
+  background: #9a9a9a;
+}
+.tc-handle-in:hover,
+.tc-handle-in.connectionindicator:hover {
+  border-color: var(--color-amber);
+  transform: scale(1.25);
+}
+.react-flow__handle-right {
+  right: -11px;
+  transform: translate(0, -50%);
+}
+.tc-handle-in.react-flow__handle-left {
+  left: -7px;
+}
+.tc-handle-in.validation-error {
+  border-color: var(--color-danger);
+}

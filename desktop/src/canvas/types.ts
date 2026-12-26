@@ -1,0 +1,65 @@
+import type { Edge, Node, NodeProps } from '@xyflow/react';
+import type { CanvasEdge, CanvasNode, NodeDataOf, NodeType } from '../../core/graph';
+import { isMultiPort } from '../../core/node-types';
+
+/** React Flow's default props for custom nodes (data is `Record<string, unknown>`; cast with `nodeData`). */
+export type FlowNodeProps = NodeProps;
+export type FlowNode = Node;
+export type FlowEdge = Edge;
+
+// React Flow keeps its own bookkeeping on the objects it is given (selection, sizes).
+// The variants are cached so a node that did not change keeps its object identity and is not re-rendered.
+const nodeVariants = new WeakMap<CanvasNode, { on: FlowNode; off: FlowNode }>();
+
+function flowNodeOf(node: CanvasNode, selected: boolean): FlowNode {
+  let pair = nodeVariants.get(node);
+  if (!pair) {
+    pair = { on: { ...node, selected: true } as FlowNode, off: { ...node, selected: false } as FlowNode };
+    nodeVariants.set(node, pair);
+  }
+  return selected ? pair.on : pair.off;
+}
+
+/** Document nodes as React Flow sees them, with the selection overlay applied. */
+export function toFlowNodes(nodes: CanvasNode[], selectedIds: readonly string[] = []): FlowNode[] {
+  if (!selectedIds.length) return nodes as unknown as FlowNode[];
+  const picked = new Set(selectedIds);
+  return nodes.map((n) => flowNodeOf(n, picked.has(n.id)));
+}
+
+const edgeVariants = new WeakMap<CanvasEdge, { on: FlowEdge; off: FlowEdge }>();
+
+/**
+ * A multi-input port keeps its slot number in the document ("in:ref:2") but has a
+ * single anchor on the node, so every wire into it is drawn to that anchor.
+ */
+function anchorOf(handle: string | null | undefined, target: CanvasNode | undefined): string | undefined {
+  if (!handle) return undefined;
+  const m = /^in:([a-z]+):\d+$/.exec(handle);
+  return m && target && isMultiPort(target.type, m[1]) ? `in:${m[1]}` : handle;
+}
+
+function flowEdgeOf(edge: CanvasEdge, target: CanvasNode | undefined, selected: boolean): FlowEdge {
+  let pair = edgeVariants.get(edge);
+  if (!pair) {
+    const base = { id: edge.id, type: 'wire', source: edge.source, sourceHandle: edge.sourceHandle ?? 'out', target: edge.target, targetHandle: anchorOf(edge.targetHandle, target) };
+    pair = { on: { ...base, selected: true }, off: { ...base, selected: false } };
+    edgeVariants.set(edge, pair);
+  }
+  return selected ? pair.on : pair.off;
+}
+
+/** Document wires as React Flow sees them, with the selection overlay applied. `nodes` supplies each target's type. */
+export function toFlowEdges(edges: CanvasEdge[], nodes: readonly CanvasNode[], selectedIds: readonly string[] = []): FlowEdge[] {
+  const byId = new Map(nodes.map((n) => [n.id, n] as const));
+  const picked = new Set(selectedIds);
+  return edges.map((e) => flowEdgeOf(e, byId.get(e.target), picked.has(e.id)));
+}
+
+/** The node's data, typed for the node type it declares. */
+export function nodeData<T extends NodeType>(data: Record<string, unknown>, _type: T): NodeDataOf<T> {
+  return data as unknown as NodeDataOf<T>;
+}
+
+/** Drag payload for library items dragged onto the canvas. */
+export const DRAG_MEDIA = 'application/x-telacanvas-media';

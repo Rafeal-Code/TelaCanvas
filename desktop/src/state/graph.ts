@@ -1,0 +1,403 @@
+// The open canvas: document, undo/redo and autosave.
+// Nodes and wires live here as plain data; React Flow reads them and reports changes back.
+
+import { create } from 'zustand';
+import type { CanvasDocument, CanvasEdge, CanvasNode, NodeType, Vec2 } from '../../core/graph';
+import { connect as connectNodes, createNode as makeNode } from '../../core/graph';
+import type { ConnectResult, NodeDataOf } from '../../core/graph';
+import { RPC } from '../../core/contract';
+import { randomId } from '../../core/ids';
+import { getClient, isRpcFailure } from '../bridge';
+
+type Snapshot = { nodes: CanvasNode[]; edges: CanvasEdge[] };
+type Mutator = (g: { nodes: CanvasNode[]; edges: CanvasEdge[] }) => { nodes: CanvasNode[]; edges: CanvasEdge[] };
+
+const HISTORY_LIMIT = 100;
+const GROUP_WINDOW_MS = 700;
+const SAVE_DELAY_MS = 700;
+
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let saveDueAt = 0;
+let clipboard: Snapshot | null = null;
+
+export function scheduleSave(delay = SAVE_DELAY_MS): void {
+  // A later ask (a pan or zoom only needs saving eventually) never pushes an earlier one back:
+  // edits that are already waiting still get written on time.
+  const due = Date.now() + delay;
+  if (saveTimer !== null && saveDueAt <= due) return;
+  if (saveTimer !== null) clearTimeout(saveTimer);
+  saveDueAt = due;
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    void flushSave();
+  }, delay);
+}
+
+// Closing or reloading the page right after an edit: hand the host the canvas before the page goes.
+if (typeof window !== 'undefined') {
+  const flushOnHide = () => {
+    const s = useGraph.getState();
+    if (s.doc && s.dirty) getClient().beacon?.(RPC.projectSave, { doc: s.doc, expectedRevision: s.revision });
+  };
+  window.addEventListener('pagehide', flushOnHide);
+  window.addEventListener('beforeunload', flushOnHide);
+}
+
+function message(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
+}
+
+export interface GraphState {
+  doc: CanvasDocument | null;
+  /** Revision of the file as last written or read by the host. */
+  revision: number;
+  dirty: boolean;
+  saving: boolean;
+  savedAt: string | null;
+  conflict: boolean;
+  lastError: string | null;
+  past: Snapshot[];
+  future: Snapshot[];
+  lastGroup: { key: string; at: number } | null;
+  /** The one node the inspector shows: set when exactly one node is selected. */
+  selectedNodeId: string | null;
+  /** What React Flow shows as selected. Lives here, not in the document, so it is never saved. */
+  selectedIds: string[];
+  selectedEdgeIds: string[];
+
+  load(doc: CanvasDocument, revision: number): void;
+  unload(): void;
+  pushHistory(group?: string): void;
+  mutate(fn: Mutator, opts?: { history?: boolean; group?: string }): void;
+  setNodes(nodes: CanvasNode[], opts?: { history?: boolean }): void;
+  setEdges(edges: CanvasEdge[]): void;
+  setSelected(id: string | null): void;
+  setSelectedIds(ids: string[]): void;
+  setSelectedEdgeIds(ids: string[]): void;
+  updateNodeData<T extends NodeType>(id: string, patch: Partial<NodeDataOf<T>>, opts?: { history?: boolean; group?: string }): void;
+  addNode(type: NodeType, position: Vec2, init?: Partial<NodeDataOf<NodeType>>): CanvasNode | null;
+  addNodes(nodes: CanvasNode[], edges?: CanvasEdge[]): void;
+  /** A new node already wired to `source`'s output, as one undo step (or part of one, with `group`). */
+  addConnected(type: NodeType, position: Vec2, source: string, portId: string, group?: string): { ok: true; node: CanvasNode } | { ok: false; reason: string };
+  removeNodes(ids: string[]): void;
+  connect(source: string, target: string, portId: string, targetHandle?: string | null): ConnectResult;
+  removeEdge(id: string): void;
+  removeEdges(ids: string[]): void;
+  copy(ids: string[]): void;
+  paste(at?: Vec2): CanvasNode[] | null;
+  duplicate(ids: string[]): CanvasNode[];
+  undo(): void;
+  redo(): void;
+  rename(title: string): void;
+  setViewport(viewport: Vec2 & { zoom: number }): void;
+  applyRunVersions(runId: string, nodeId: string, versions: CanvasNode['data']['versions'], inputSig: string): void;
+  reloadFromHost(): Promise<void>;
+  saveNow(): Promise<void>;
+}
+
+function patchNode(nodes: CanvasNode[], id: string, patch: Record<string, unknown>): CanvasNode[] {
+  return nodes.map((n) => (n.id === id ? ({ ...n, data: { ...n.data, ...patch } } as CanvasNode) : n));
+}
+
+export const useGraph = create<GraphState>((set, get) => ({
+  doc: null,
+  revision: 0,
+  dirty: false,
+  saving: false,
+  savedAt: null,
+  conflict: false,
+  lastError: null,
+  past: [],
+  future: [],
+  lastGroup: null,
+  selectedNodeId: null,
+  selectedIds: [],
+  selectedEdgeIds: [],
+
+  load: (doc, revision) => {
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = null;
+    clipboard = null;
+    set({
+      doc,
+      revision,
+      dirty: false,
+      saving: false,
+      savedAt: null,
+      conflict: false,
+      lastError: null,
+      past: [],
+      future: [],
+      lastGroup: null,
+      selectedNodeId: null,
+      selectedIds: [],
+      selectedEdgeIds: [],
+    });
+  },
+
+  unload: () => {
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = null;
+    set({ doc: null, dirty: false, saving: false, conflict: false, lastError: null, past: [], future: [], selectedNodeId: null, selectedIds: [], selectedEdgeIds: [], revision: 0 });
+  },
+
+  pushHistory: (group) => {
+    const { doc, past, lastGroup } = get();
+    if (!doc) return;
+    const at = Date.now();
+    if (group && lastGroup && lastGroup.key === group && at - lastGroup.at < GROUP_WINDOW_MS) {
+      set({ lastGroup: { key: group, at } });
+      return;
+    }
+    set({
+      past: [...past.slice(-(HISTORY_LIMIT - 1)), { nodes: doc.nodes, edges: doc.edges }],
+      future: [],
+      lastGroup: group ? { key: group, at } : null,
+    });
+  },
+
+  mutate: (fn, opts) => {
+    const { doc } = get();
+    if (!doc) return;
+    if (opts?.history !== false) get().pushHistory(opts?.group);
+    const next = fn({ nodes: doc.nodes, edges: doc.edges });
+    set({ doc: { ...doc, ...next, updatedAt: new Date().toISOString() }, dirty: true, conflict: false });
+    scheduleSave();
+  },
+
+  setNodes: (nodes, opts) => {
+    const { doc } = get();
+    if (!doc) return;
+    if (opts?.history) get().pushHistory();
+    set({ doc: { ...doc, nodes, updatedAt: new Date().toISOString() }, dirty: true });
+    scheduleSave();
+  },
+
+  setEdges: (edges) => {
+    const { doc } = get();
+    if (!doc) return;
+    set({ doc: { ...doc, edges, updatedAt: new Date().toISOString() }, dirty: true });
+    scheduleSave();
+  },
+
+  setSelected: (id) => set({ selectedIds: id ? [id] : [], selectedNodeId: id ?? null, selectedEdgeIds: id ? [] : get().selectedEdgeIds }),
+  setSelectedIds: (ids) => set({ selectedIds: ids, selectedNodeId: ids.length === 1 ? ids[0] : null }),
+  setSelectedEdgeIds: (ids) => set({ selectedEdgeIds: ids }),
+
+  updateNodeData: (id, patch, opts) => {
+    const { doc } = get();
+    if (!doc) return;
+    if (opts?.history !== false) get().pushHistory(opts?.group);
+    set({ doc: { ...doc, nodes: patchNode(doc.nodes, id, patch as Record<string, unknown>), updatedAt: new Date().toISOString() }, dirty: true, conflict: false });
+    scheduleSave();
+  },
+
+  addNode: (type, position, init) => {
+    const node = makeNode(type, position, countOf(get().doc, type) + 1);
+    if (init) node.data = { ...node.data, ...init } as CanvasNode['data'];
+    get().mutate((g) => ({ nodes: [...g.nodes, node], edges: g.edges }));
+    return node;
+  },
+
+  addNodes: (nodes, edges = []) => {
+    if (!nodes.length) return;
+    get().mutate((g) => ({ nodes: [...g.nodes, ...nodes], edges: [...g.edges, ...edges] }));
+  },
+
+  addConnected: (type, position, source, portId, group) => {
+    const base = get().doc;
+    if (!base) return { ok: false, reason: '没有打开的画布' };
+    const node = makeNode(type, position, countOf(base, type) + 1);
+    // Try the wiring on a copy first, so a refused connection leaves no half-made node behind.
+    const result = connectNodes({ ...base, nodes: [...base.nodes, node] }, source, node.id, portId);
+    if (!result.ok) return result;
+    get().mutate((g) => ({ nodes: [...g.nodes, node], edges: [...g.edges.filter((e) => e.id !== result.replaced?.id), result.edge] }), { group });
+    return { ok: true, node };
+  },
+
+  removeNodes: (ids) => {
+    const drop = new Set(ids);
+    if (!drop.size) return;
+    get().mutate((g) => ({
+      nodes: g.nodes.filter((n) => !drop.has(n.id)),
+      edges: g.edges.filter((e) => !drop.has(e.source) && !drop.has(e.target)),
+    }));
+    const sel = get().selectedNodeId;
+    set({ selectedIds: get().selectedIds.filter((id) => !drop.has(id)), selectedNodeId: sel && drop.has(sel) ? null : sel });
+  },
+
+  connect: (source, target, portId, targetHandle) => {
+    const { doc } = get();
+    if (!doc) return { ok: false, reason: '没有打开的工程' };
+    const result = connectNodes(doc, source, target, portId, targetHandle);
+    if (!result.ok) return result;
+    get().mutate((g) => ({
+      nodes: g.nodes,
+      edges: [...g.edges.filter((e) => e.id !== result.replaced?.id), result.edge],
+    }));
+    return result;
+  },
+
+  removeEdge: (id) => {
+    get().mutate((g) => ({ nodes: g.nodes, edges: g.edges.filter((e) => e.id !== id) }));
+  },
+
+  removeEdges: (ids) => {
+    const drop = new Set(ids);
+    if (!drop.size) return;
+    get().mutate((g) => ({ nodes: g.nodes, edges: g.edges.filter((e) => !drop.has(e.id)) }));
+    set({ selectedEdgeIds: get().selectedEdgeIds.filter((id) => !drop.has(id)) });
+  },
+
+  copy: (ids) => {
+    const { doc } = get();
+    if (!doc || !ids.length) return;
+    const keep = new Set(ids);
+    clipboard = {
+      nodes: doc.nodes.filter((n) => keep.has(n.id)).map((n) => structuredClone(n)),
+      edges: doc.edges.filter((e) => keep.has(e.source) && keep.has(e.target)),
+    };
+  },
+
+  paste: (at) => {
+    if (!clipboard || !clipboard.nodes.length) return null;
+    const created = cloneNodes(clipboard.nodes, clipboard.edges, at ?? null);
+    get().mutate((g) => ({ nodes: [...g.nodes, ...created.nodes], edges: [...g.edges, ...created.edges] }));
+    return created.nodes;
+  },
+
+  duplicate: (ids) => {
+    const { doc } = get();
+    if (!doc) return [];
+    const keep = new Set(ids);
+    const nodes = doc.nodes.filter((n) => keep.has(n.id));
+    if (!nodes.length) return [];
+    const created = cloneNodes(structuredClone(nodes), doc.edges.filter((e) => keep.has(e.source) && keep.has(e.target)), null);
+    get().mutate((g) => ({ nodes: [...g.nodes, ...created.nodes], edges: [...g.edges, ...created.edges] }));
+    return created.nodes;
+  },
+
+  undo: () => {
+    const { past, future, doc } = get();
+    if (!doc || !past.length) return;
+    const prev = past[past.length - 1];
+    set({ doc: { ...doc, ...prev, updatedAt: new Date().toISOString() }, past: past.slice(0, -1), future: [...future, { nodes: doc.nodes, edges: doc.edges }], dirty: true, lastGroup: null });
+    scheduleSave();
+  },
+
+  redo: () => {
+    const { past, future, doc } = get();
+    if (!doc || !future.length) return;
+    const next = future[future.length - 1];
+    set({ doc: { ...doc, ...next, updatedAt: new Date().toISOString() }, future: future.slice(0, -1), past: [...past, { nodes: doc.nodes, edges: doc.edges }], dirty: true, lastGroup: null });
+    scheduleSave();
+  },
+
+  rename: (title) => {
+    const { doc } = get();
+    if (!doc) return;
+    set({ doc: { ...doc, title: title.trim() || '未命名画布', updatedAt: new Date().toISOString() }, dirty: true });
+    scheduleSave();
+  },
+
+  setViewport: (viewport) => {
+    const { doc } = get();
+    if (!doc) return;
+    // Restoring the saved view on open lands here too; an unchanged view is not an edit.
+    const vp = doc.viewport;
+    if (Math.abs(vp.x - viewport.x) < 0.5 && Math.abs(vp.y - viewport.y) < 0.5 && Math.abs(vp.zoom - viewport.zoom) < 0.001) return;
+    set({ doc: { ...doc, viewport }, dirty: true });
+    scheduleSave(2000);
+  },
+
+  // A result arriving from the engine is not something the user did, so it gets no undo step
+  // (and attaching it again after a missed event must stay harmless).
+  applyRunVersions: (runId, nodeId, versions, inputSig) => {
+    const node = get().doc?.nodes.find((n) => n.id === nodeId);
+    if (!node || !versions.length) return;
+    const fresh = versions.map((v) => ({ ...v, runId }));
+    const kept = node.data.versions.filter((v) => v.runId !== runId);
+    get().mutate(
+      (g) => ({
+        nodes: patchNode(g.nodes, nodeId, {
+          versions: [...kept, ...fresh],
+          // The newest result becomes what the node shows and passes downstream.
+          activeVersionId: fresh[0]?.id ?? node.data.activeVersionId,
+          runId,
+          inputSig,
+        }),
+        edges: g.edges,
+      }),
+      { history: false },
+    );
+  },
+
+  reloadFromHost: async () => {
+    const dir = useHostDir();
+    if (!dir) return;
+    const res = await getClient().call(RPC.projectOpen, { dir });
+    get().load(res.doc, res.revision);
+  },
+
+  saveNow: () => flushSave(),
+}));
+
+function countOf(doc: CanvasDocument | null, type: NodeType): number {
+  if (!doc) return 0;
+  let n = 0;
+  for (const node of doc.nodes) if (node.type === type && !node.data.title.trim()) n++;
+  return n;
+}
+
+export function canPaste(): boolean {
+  return !!clipboard && clipboard.nodes.length > 0;
+}
+
+/** New ids for copied nodes, wires between them remapped, run state cleared, results kept. */
+function cloneNodes(nodes: CanvasNode[], edges: CanvasEdge[], at: Vec2 | null): Snapshot {
+  const map = new Map<string, string>();
+  const out = nodes.map((n) => {
+    const id = randomId('n');
+    map.set(n.id, id);
+    const copy = structuredClone(n) as CanvasNode & { selected?: boolean };
+    delete copy.selected;
+    copy.id = id;
+    copy.data = { ...copy.data, runId: null } as CanvasNode['data'];
+    copy.position = { x: n.position.x + (at ? at.x : 40), y: n.position.y + (at ? at.y : 40) };
+    return copy as CanvasNode;
+  });
+  const outEdges = edges
+    .filter((e) => map.has(e.source) && map.has(e.target))
+    .map((e) => ({ ...e, id: randomId('e', 8), source: map.get(e.source) as string, target: map.get(e.target) as string }));
+  return { nodes: out, edges: outEdges };
+}
+
+// The host store owns the project dir; read it lazily to avoid a circular import.
+let hostDirReader: () => string | null = () => null;
+export function registerHostDirReader(fn: () => string | null): void {
+  hostDirReader = fn;
+}
+function useHostDir(): string | null {
+  return hostDirReader();
+}
+
+async function flushSave(): Promise<void> {
+  const state = useGraph.getState();
+  // Outside a page (unit tests) there is no host to talk to.
+  if (typeof location === 'undefined') return;
+  const doc = state.doc;
+  if (!doc || !state.dirty || state.saving) return;
+  useGraph.setState({ saving: true, lastError: null });
+  try {
+    const res = await getClient().call(RPC.projectSave, { doc, expectedRevision: state.revision });
+    const stillSame = useGraph.getState().doc === doc;
+    useGraph.setState({ saving: false, revision: res.revision, savedAt: res.savedAt, conflict: false, dirty: stillSame ? false : useGraph.getState().dirty });
+  } catch (e) {
+    if (isRpcFailure(e) && e.code === 'revision_conflict') {
+      useGraph.setState({ saving: false, conflict: true, lastError: '画布文件在别处被改动过，请选择保留哪一份' });
+      return;
+    }
+    useGraph.setState({ saving: false, lastError: `保存失败：${message(e)}` });
+  }
+  if (useGraph.getState().dirty) scheduleSave(2500);
+}

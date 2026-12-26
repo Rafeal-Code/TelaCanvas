@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-server/
+.cache/
+e2e/shots/
+e2e/.tmp/
+*.log

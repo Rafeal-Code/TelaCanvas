@@ -1,0 +1,486 @@
+// The generation node: one card per workflow. Mode chips on top, reference slots,
+// a prompt box, a toolbar with a white ↑, and the result (with its versions) below.
+
+import { NodeToolbar, Position } from '@xyflow/react';
+import { ArrowUp, ChevronDown, Dices, Download, Eye, Film, Image as ImageIcon, Plus, Star, Volume2, VolumeX, X } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type { CSSProperties } from 'react';
+import type { NodeType, ShotItem } from '../../../core/graph';
+import type { MediaRef } from '../../../core/media';
+import { activeVersion, inputSignature, isStale, resolveInputs } from '../../../core/graph';
+import type { NodeDataOf } from '../../../core/graph';
+import { compileNode, resolveVideoMode, VIDEO_MODE_LABEL } from '../../../core/recipes';
+import { parseInHandle } from '../../../core/node-types';
+import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP, IMAGE_MP_LABEL, SECOND_PRESETS, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, clampSeconds, snappedSeconds } from '../../../core/options';
+import type { RunRecord } from '../../../core/contract';
+import { RPC } from '../../../core/contract';
+import { cn } from '../../lib/cn';
+import { getClient } from '../../bridge';
+import { InHandle, OutHandle } from '../handles';
+import { MediaView } from '../MediaView';
+import { EmptyHint, NodeLabel, SlotRow, StatusBox, VersionStrip, exportMedia } from '../NodeParts';
+import type { SlotDef } from '../NodeParts';
+import { applyNextStep, stepsFor } from '../nextSteps';
+import { useRuns } from '../../state/runs';
+import { useGraph } from '../../state/graph';
+import { useHost } from '../../state/host';
+import { useShell } from '../../state/shell';
+import { generate } from '../../state/actions';
+import { Button, IconButton, Select } from '../../components/ui';
+import type { FlowNodeProps } from '../types';
+
+export type GenType = Exclude<NodeType, 'text' | 'image' | 'video'>;
+
+interface GenConfig {
+  slots: SlotDef[];
+  emptyHint: string;
+  promptPlaceholder: string;
+}
+
+const GEN_CONFIG: Record<GenType, GenConfig> = {
+  'image.gen': { slots: [{ port: 'ref', label: '参考图', multi: true }], emptyHint: '写好提示词，点右下角的按钮生成', promptPlaceholder: '描述你想画的画面…' },
+  'video.gen': {
+    slots: [
+      { port: 'first', label: '首帧' },
+      { port: 'last', label: '尾帧' },
+      { port: 'ref', label: '参考', multi: true },
+    ],
+    emptyHint: '写好提示词生成；接上首帧、尾帧或参考图会自动切换方式',
+    promptPlaceholder: '描述画面、动作和台词…',
+  },
+  swap: { slots: [{ port: 'guide', label: '原视频' }, { port: 'role', label: '角色图' }, { port: 'ref', label: '补充', multi: true }], emptyHint: '接上「原视频」和「角色图」就能生成', promptPlaceholder: '想额外强调的内容（可不填）…' },
+  inpaint: { slots: [{ port: 'canvas', label: '原图' }, { port: 'mask', label: '蒙版' }], emptyHint: '接上原图和蒙版（白色 = 要重画的地方）', promptPlaceholder: '描述重画区域里应该是什么…' },
+  extend: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，再点右下角的按钮', promptPlaceholder: '接下来发生什么…' },
+  dub: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，再点右下角的按钮', promptPlaceholder: '环境音和台词（谁在说话、说什么）…' },
+  upscale: { slots: [{ port: 'clip', label: '素材' }], emptyHint: '接上一段视频或一张图，再点右下角的按钮', promptPlaceholder: '' },
+  frame: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，再点右下角的按钮', promptPlaceholder: '' },
+  edit: { slots: [{ port: 'clip', label: '视频', multi: true }], emptyHint: '把几段视频连进来（至少两段），再点右下角的按钮', promptPlaceholder: '' },
+  shots: { slots: [{ port: 'first', label: '首帧' }], emptyHint: '在下面写好每个镜头，再点右下角的按钮', promptPlaceholder: '' },
+};
+
+const HAS_PROMPT = new Set<string>(['image.gen', 'video.gen', 'swap', 'inpaint', 'extend', 'dub']);
+const MODE_ORDER = ['auto', 'text', 'first', 'firstlast', 'refs'] as const;
+const EMPTY_INPUTS = { media: {}, text: {} } as ReturnType<typeof resolveInputs>;
+const EXTEND_FRAMES = [
+  { value: 0, label: '自动' },
+  { value: 24, label: '1 秒' },
+  { value: 48, label: '2 秒' },
+  { value: 72, label: '3 秒' },
+  { value: 124, label: '5 秒' },
+];
+const COUNT_OPTIONS = [1, 2, 3, 4].map((n) => ({ value: n, label: `×${n}` }));
+const SCALE_OPTIONS = [2, 3, 4].map((n) => ({ value: n, label: `×${n}` }));
+// The prompt box sits inside the node's 12px padding; the ring still sits astride the node's left edge.
+const PROMPT_HANDLE: CSSProperties = { left: -19, top: '50%' };
+
+export function GenNode({ id, data, selected }: FlowNodeProps) {
+  const type = data.type as GenType;
+  const cfg = GEN_CONFIG[type];
+  // This node subscribes only to itself and to what flows into it, so other nodes moving or changing never re-render it.
+  const node = useGraph((s) => s.doc?.nodes.find((n) => n.id === id)) ?? null;
+  const inputSig = useGraph((s) => (s.doc ? inputSignature(s.doc, id) : ''));
+  const runId = useRuns((s) => s.nodeRun[id]);
+  const run = useRuns((s) => (runId ? s.runs[runId] : undefined)) ?? null;
+  const compiled = useMemo(() => {
+    const doc = useGraph.getState().doc;
+    return doc ? compileNode(doc, id) : null;
+  }, [id, node, inputSig]);
+  const inputs = useMemo(() => {
+    const doc = useGraph.getState().doc;
+    return doc ? resolveInputs(doc, id) : EMPTY_INPUTS;
+  }, [id, inputSig]);
+  const stale = useMemo(() => {
+    const doc = useGraph.getState().doc;
+    return !!doc && !!node && isStale(doc, node);
+  }, [node, inputSig]);
+  // Ports that have a wire, whether or not the node at the other end has produced anything yet.
+  const wiredSig = useGraph((s) => (s.doc ? s.doc.edges.filter((e) => e.target === id).map((e) => e.targetHandle).join('|') : ''));
+  const wiredPorts = useMemo(() => {
+    const set = new Set<string>();
+    for (const handle of wiredSig.split('|')) {
+      const parsed = parseInHandle(handle);
+      if (parsed) set.add(parsed.portId);
+    }
+    return set;
+  }, [wiredSig]);
+  const preview = useShell((s) => s.set);
+  const [nextOpen, setNextOpen] = useState(false);
+  const nextRef = useRef<HTMLDivElement>(null);
+
+  const update = useCallback(
+    <T extends NodeType>(patch: Partial<NodeDataOf<T>>) => useGraph.getState().updateNodeData(id, patch as never, { group: `data:${id}:${Object.keys(patch).join(',')}` }),
+    [id],
+  );
+
+  useEffect(() => {
+    if (!nextOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (nextRef.current && !nextRef.current.contains(e.target as Node)) setNextOpen(false);
+    };
+    window.addEventListener('mousedown', onDown);
+    return () => window.removeEventListener('mousedown', onDown);
+  }, [nextOpen]);
+
+  const d = node?.data as NodeDataOf<GenType> | undefined;
+  const promptText = (d as { prompt?: string } | undefined)?.prompt ?? '';
+  const active = node ? activeVersion(node) : null;
+  const live = !!run && (run.state === 'queued' || run.state === 'running');
+  const problem = run && !live && run.state !== 'done' ? run : null;
+  const versions = node?.data.versions ?? [];
+  const starred = !!(node?.data as { starred?: boolean } | undefined)?.starred;
+  const missing = useMemo(() => {
+    const set = new Set<string>();
+    if (compiled && !compiled.ok) for (const issue of compiled.issues) if (issue.fix?.kind === 'port') set.add(issue.fix.portId);
+    return set;
+  }, [compiled]);
+  const firstIssue = compiled && !compiled.ok ? compiled.issues.find((i) => i.level === 'error') : null;
+  // A required input that is wired but still empty only waits for the node upstream to finish.
+  const waitingFor = firstIssue?.fix?.kind === 'port' && wiredPorts.has(firstIssue.fix.portId) ? firstIssue.fix.portId : null;
+  const waitingOn = waitingFor
+    ? useGraph
+        .getState()
+        .doc?.edges.filter((e) => e.target === id && e.targetHandle?.startsWith(`in:${waitingFor}`))
+        .map((e) => useGraph.getState().doc?.nodes.find((n) => n.id === e.source)?.data.title.trim() || '上游节点')
+    : [];
+  const promptWired = (inputs.text.prompt?.length ?? 0) > 0;
+  const needsPrompt = !!firstIssue && firstIssue.fix?.kind === 'prompt';
+  const modeResolved = type === 'video.gen' && d ? resolveVideoMode(d as NodeDataOf<'video.gen'>, inputs).mode : null;
+
+  const setVersion = (vid: string) => update({ activeVersionId: vid });
+  const removeVersion = (vid: string) => {
+    if (!node || versions.length <= 1) return;
+    const rest = versions.filter((v) => v.id !== vid);
+    update({ versions: rest, activeVersionId: node.data.activeVersionId === vid ? rest[rest.length - 1].id : node.data.activeVersionId });
+  };
+  const retryArchive = async () => {
+    if (!problem) return;
+    try {
+      const res = await getClient().call(RPC.runRetryArchive, { runId: problem.id });
+      useRuns.getState().upsert(res.run);
+    } catch (e) {
+      useHost.getState().toast(e instanceof Error ? e.message : '重试失败', 'error');
+    }
+  };
+
+  return (
+    <div className={cn('tc-node tc-selectable w-[440px] rounded-[14px] bg-ink-1 p-3 ring-1 ring-line shadow-panel', selected && 'tc-selected')}>
+      <div className="flex items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <NodeLabel id={id} type={type} title={d?.title ?? ''} />
+        </div>
+        {stale && (
+          <span className="shrink-0 rounded-md bg-amber-soft px-1.5 py-0.5 text-[11px] text-amber" title="上游换了新的结果，这个节点可以重新生成">
+            上游有更新
+          </span>
+        )}
+      </div>
+
+      {type === 'video.gen' && d && (
+        <div className="mb-2 flex items-center gap-1">
+          {MODE_ORDER.map((m) => (
+            <button
+              key={m}
+              type="button"
+              onClick={() => update({ mode: m })}
+              className={cn(
+                'nodrag h-[26px] rounded-lg px-2.5 text-[12px] transition-colors',
+                (d as NodeDataOf<'video.gen'>).mode === m ? 'bg-ink-4 text-fg' : 'text-fg-2 hover:bg-ink-3 hover:text-fg',
+              )}
+            >
+              {VIDEO_MODE_LABEL[m]}
+            </button>
+          ))}
+          {modeResolved && (d as NodeDataOf<'video.gen'>).mode === 'auto' && (
+            <span className="ml-auto text-[11px] text-fg-3">会按「{VIDEO_MODE_LABEL[modeResolved]}」生成</span>
+          )}
+        </div>
+      )}
+
+      <div className="flex flex-col gap-2">
+        <SlotRow slots={cfg.slots} inputs={inputs} missing={missing} wired={wiredPorts} />
+        {HAS_PROMPT.has(type) && (
+          <div className="relative">
+            <InHandle id="in:prompt" label="提示词（可以接一个文本节点）" style={PROMPT_HANDLE} className={cn(promptWired && 'connected')} />
+            <textarea
+              value={promptText}
+              spellCheck={false}
+              rows={promptText.trim() || promptWired ? 3 : 2}
+              placeholder={promptWired ? '已连入文本节点的提示词，可在这里补充…' : cfg.promptPlaceholder}
+              onChange={(e) => update({ prompt: e.target.value })}
+              onKeyDown={(e) => e.stopPropagation()}
+              onFocus={() => useGraph.getState().setSelected(id)}
+              className={cn(
+                'nodrag nowheel block w-full resize-none rounded-lg bg-ink-2 px-2.5 py-2 text-[13px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none focus:ring-1 focus:ring-line-strong',
+                needsPrompt && 'ring-1 ring-amber/60',
+              )}
+            />
+            <span className="pointer-events-none absolute bottom-1.5 right-2 text-[11px] text-fg-3">{promptText.length}/6000</span>
+          </div>
+        )}
+      </div>
+
+      {type === 'shots' && d && <ShotsEditor shots={(d as NodeDataOf<'shots'>).shots} onChange={(shots) => update({ shots })} />}
+
+      <div className="mt-2.5 flex min-h-8 items-center gap-1 border-t border-line pt-2.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-0.5">
+          <ToolbarFor type={type} data={d} update={update} />
+        </div>
+        {(type === 'image.gen' || type === 'video.gen') && d && (
+          <SeedButton value={(d as NodeDataOf<'image.gen'>).seed} onChange={(seed) => update({ seed } as never)} />
+        )}
+        <GenerateButton live={live} onClick={() => void generate(id)} />
+      </div>
+
+      <div className="mt-3 flex flex-col gap-2">
+        {problem ? (
+          <StatusBox run={problem} onRetry={() => void retryArchive()} onLink={() => useHost.getState().toast('在右侧面板的运行记录里可以按任务号关联', 'info')} />
+        ) : live ? (
+          <StatusBox run={run as RunRecord} />
+        ) : active ? (
+          <>
+            <ResultMedia media={active.media} count={versions.length} onPreview={() => preview({ preview: active.media })} />
+            <VersionStrip versions={versions} activeId={node?.data.activeVersionId ?? null} onPick={setVersion} onRemove={removeVersion} />
+          </>
+        ) : (
+          <EmptyHint message={waitingFor ? `已经连好了，等「${[...new Set(waitingOn)].join('、')}」出结果就能生成` : (firstIssue?.message ?? cfg.emptyHint)} />
+        )}
+      </div>
+
+      <OutHandle style={{ top: '50%' }} />
+
+      {selected && active && (
+        <NodeToolbar isVisible position={Position.Top} align="end" offset={14}>
+          <div className="tc-fade-in flex items-center rounded-[10px] bg-ink-5 p-1 text-[12px] text-fg shadow-menu ring-1 ring-white/5" ref={nextRef}>
+            <ToolButton icon={<Eye size={15} />} label="预览" onClick={() => preview({ preview: active.media })} />
+            <ToolButton icon={<Download size={15} />} label="下载" onClick={() => void exportMedia(active.media)} />
+            <ToolButton icon={<Star size={15} />} label={starred ? '已存入素材库' : '存入素材库'} active={starred} onClick={() => update({ starred: !starred } as never)} />
+            <span className="mx-0.5 h-4 w-px bg-white/10" />
+            <div className="relative">
+              <button type="button" onClick={() => setNextOpen((o) => !o)} className="flex h-8 items-center gap-1 rounded-lg px-2.5 hover:bg-ink-4">
+                接着做 <ChevronDown size={14} className="text-fg-3" />
+              </button>
+              {nextOpen && (
+                <div className="tc-fade-in absolute left-0 top-10 z-20 w-56 rounded-xl bg-ink-5 p-1 shadow-menu ring-1 ring-white/5">
+                  {stepsFor(type).map((step) => (
+                    <button
+                      key={step.id}
+                      type="button"
+                      onClick={() => {
+                        setNextOpen(false);
+                        applyNextStep(id, step);
+                      }}
+                      className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-ink-4"
+                    >
+                      {step.label}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </NodeToolbar>
+      )}
+    </div>
+  );
+}
+
+function ToolButton({ icon, label, active, onClick }: { icon: React.ReactNode; label: string; active?: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className={cn('nodrag flex h-8 items-center gap-1.5 rounded-lg px-2.5 hover:bg-ink-4', active ? 'text-amber' : 'text-fg')}>
+      {icon}
+      {label}
+    </button>
+  );
+}
+
+export function GenerateButton({ live, onClick }: { live: boolean; onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      aria-label={live ? '生成中' : '生成'}
+      title={live ? '生成中…' : '生成（Ctrl + 回车）'}
+      disabled={live}
+      onClick={onClick}
+      className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-fg text-black transition-colors hover:bg-white disabled:opacity-50"
+    >
+      {live ? (
+        <svg className="tc-spin" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden>
+          <circle cx="8" cy="8" r="6" stroke="#00000033" strokeWidth="2" />
+          <path d="M14 8a6 6 0 0 0-6-6" stroke="#000" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      ) : (
+        <ArrowUp size={16} strokeWidth={2.4} />
+      )}
+    </button>
+  );
+}
+
+function SeedButton({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const fixed = value >= 0;
+  return (
+    <IconButton label={fixed ? `种子固定为 ${value}，点击改回随机` : '随机种子，点击固定一个种子（方便复现）'} active={fixed} onClick={() => onChange(fixed ? -1 : Math.floor(Math.random() * 2 ** 31))}>
+      <Dices size={16} />
+    </IconButton>
+  );
+}
+
+type Updater = <T extends NodeType>(patch: Partial<NodeDataOf<T>>) => void;
+
+function ToolbarFor<T extends GenType>({ type, data, update }: { type: T; data: NodeDataOf<T> | undefined; update: Updater }) {
+  if (!data) return null;
+  switch (type) {
+    case 'image.gen': {
+      const d = data as NodeDataOf<'image.gen'>;
+      return (
+        <>
+          <Select ariaLabel="画面比例" value={d.aspect} options={IMAGE_ASPECTS.map((v) => ({ value: v, label: v }))} onChange={(aspect) => update({ aspect })} />
+          <Select ariaLabel="分辨率" value={d.megapixels} options={IMAGE_MP.map((v) => ({ value: v, label: IMAGE_MP_LABEL[v] }))} onChange={(megapixels) => update({ megapixels })} />
+          <Select ariaLabel="生成数量" value={d.count} options={COUNT_OPTIONS} onChange={(count) => update({ count })} />
+        </>
+      );
+    }
+    case 'video.gen': {
+      const d = data as NodeDataOf<'video.gen'>;
+      const secondsOptions = Array.from(new Set([...SECOND_PRESETS, clampSeconds(d.seconds)])).sort((a, b) => a - b).map((s) => ({ value: s, label: `${s} 秒` }));
+      return (
+        <>
+          <Select ariaLabel="画面比例" value={d.aspect} options={VIDEO_ASPECTS.map((v) => ({ value: v, label: v }))} onChange={(aspect) => update({ aspect })} />
+          <Select ariaLabel="清晰度" value={d.mp} options={VIDEO_MP.map((v) => ({ value: v, label: `${v}MP` }))} onChange={(mp) => update({ mp })} />
+          <Select ariaLabel="时长" value={clampSeconds(d.seconds)} options={secondsOptions} onChange={(seconds) => update({ seconds })} />
+          <Select ariaLabel="生成数量" value={d.count} options={COUNT_OPTIONS} onChange={(count) => update({ count })} />
+          <IconButton label={d.audio ? '带声音：点击改成无声' : '无声：点击改成带声音'} onClick={() => update({ audio: !d.audio })}>
+            {d.audio ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </IconButton>
+        </>
+      );
+    }
+    case 'swap': {
+      const d = data as NodeDataOf<'swap'>;
+      return (
+        <>
+          <Select ariaLabel="角色画风" value={d.charType} options={CHAR_TYPES.map((c) => ({ value: c.value, label: c.label }))} onChange={(charType) => update({ charType })} />
+          <Select
+            ariaLabel="处理范围"
+            value={d.durationMode}
+            options={[
+              { value: 'preview_5s', label: '只做前 5 秒' },
+              { value: 'full', label: '整段视频' },
+            ]}
+            onChange={(durationMode) => update({ durationMode })}
+          />
+        </>
+      );
+    }
+    case 'upscale': {
+      const d = data as NodeDataOf<'upscale'>;
+      return (
+        <>
+          <Select ariaLabel="放大模型" value={d.upscaler} options={UPSCALERS.map((u) => ({ value: u.value, label: u.label.split('（')[0] }))} onChange={(upscaler) => update({ upscaler })} />
+          <Select ariaLabel="放大倍数" value={d.scale} options={SCALE_OPTIONS} onChange={(scale) => update({ scale })} />
+        </>
+      );
+    }
+    case 'frame': {
+      const d = data as NodeDataOf<'frame'>;
+      return (
+        <div className="flex items-center gap-0.5">
+          {(
+            [
+              { value: 'first', label: '首帧' },
+              { value: 'last', label: '尾帧' },
+              { value: 'time', label: '指定秒' },
+            ] as const
+          ).map((p) => (
+            <button key={p.value} type="button" onClick={() => update({ position: p.value })} className={cn('nodrag h-7 rounded-lg px-2.5 text-[12px]', d.position === p.value ? 'bg-ink-4 text-fg' : 'text-fg-2 hover:bg-ink-3')}>
+              {p.label}
+            </button>
+          ))}
+          {d.position === 'time' && (
+            <input
+              type="number"
+              min={0}
+              step={0.1}
+              value={d.at}
+              aria-label="第几秒"
+              onChange={(e) => update({ at: Math.max(0, Number(e.target.value) || 0) })}
+              className="nodrag h-7 w-16 rounded-lg bg-ink-2 px-2 text-[12px] text-fg focus:outline-none"
+            />
+          )}
+        </div>
+      );
+    }
+    case 'extend': {
+      const d = data as NodeDataOf<'extend'>;
+      return (
+        <span className="flex items-center gap-1.5 text-[12px] text-fg-3">
+          往后延长
+          <Select ariaLabel="延长时长" value={d.frames} options={EXTEND_FRAMES} onChange={(frames) => update({ frames })} />
+          {d.frames > 0 && <span>≈ {snappedSeconds(d.frames / 24).toFixed(1).replace(/\.0$/, '')} 秒</span>}
+        </span>
+      );
+    }
+    default:
+      return <span className="text-[12px] text-fg-3">更多参数在右侧面板</span>;
+  }
+}
+
+function ResultMedia({ media, count, onPreview }: { media: MediaRef; count: number; onPreview: () => void }) {
+  const ratio = media.width && media.height ? `${media.width} / ${media.height}` : '16 / 9';
+  return (
+    <div className="group/r relative overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line" style={{ aspectRatio: ratio, maxHeight: 300 }}>
+      <MediaView media={media} className="!object-cover" onClick={onPreview} />
+      {media.kind === 'video' && (
+        <div className="pointer-events-none absolute inset-0 grid place-items-center">
+          <span className="grid h-11 w-11 place-items-center rounded-full bg-black/55 text-fg backdrop-blur-sm transition-transform group-hover/r:scale-105">
+            <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
+              <path d="M5 3.2v9.6l8-4.8z" />
+            </svg>
+          </span>
+        </div>
+      )}
+      {count > 1 && (
+        <span className="absolute right-1.5 top-1.5 flex h-5 items-center gap-1 rounded bg-black/60 px-1.5 text-[11px] text-fg">
+          {media.kind === 'video' ? <Film size={11} /> : <ImageIcon size={11} />}
+          {count}
+        </span>
+      )}
+      {media.durationSec ? <span className="absolute bottom-1.5 right-1.5 rounded bg-black/60 px-1.5 text-[11px] leading-[18px] text-fg">{Math.round(media.durationSec)}s</span> : null}
+    </div>
+  );
+}
+
+function ShotsEditor({ shots, onChange }: { shots: ShotItem[]; onChange: (s: ShotItem[]) => void }) {
+  const set = (i: number, patch: Partial<ShotItem>) => onChange(shots.map((s, j) => (j === i ? { ...s, ...patch } : s)));
+  return (
+    <div className="mt-2 flex flex-col gap-1.5">
+      {shots.map((s, i) => (
+        <div key={s.id} className="nodrag flex items-start gap-2 rounded-lg bg-ink-2 p-2">
+          <span className="mt-1.5 w-5 shrink-0 text-center text-[11px] text-fg-3">{i + 1}</span>
+          <textarea
+            value={s.prompt}
+            rows={2}
+            spellCheck={false}
+            placeholder={`第 ${i + 1} 镜的画面和动作…`}
+            onChange={(e) => set(i, { prompt: e.target.value })}
+            onKeyDown={(e) => e.stopPropagation()}
+            className="nowheel min-w-0 flex-1 resize-none bg-transparent text-[12px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none"
+          />
+          <div className="flex shrink-0 flex-col items-end gap-1">
+            <Select ariaLabel="这一镜的时长" value={s.seconds} options={[2.5, 3, 5, 6.58, 10].map((v) => ({ value: v, label: `${v} 秒` }))} onChange={(seconds) => set(i, { seconds })} />
+            <div className="flex items-center gap-1">
+              <button type="button" title={s.chain ? '和上一镜衔接' : '独立镜头'} onClick={() => set(i, { chain: !s.chain })} className={cn('rounded-md px-1.5 text-[11px]', s.chain ? 'bg-ink-4 text-fg' : 'text-fg-3 hover:text-fg-2')}>
+                衔接
+              </button>
+              <button type="button" aria-label="删除这一镜" onClick={() => onChange(shots.filter((_, j) => j !== i))} className="rounded-md p-1 text-fg-3 hover:bg-ink-4 hover:text-danger">
+                <X size={13} />
+              </button>
+            </div>
+          </div>
+        </div>
+      ))}
+      <Button size="xs" variant="ghost" icon={<Plus size={14} />} onClick={() => onChange([...shots, { id: `shot_${Math.random().toString(36).slice(2, 8)}`, prompt: '', seconds: 5, chain: true }])} className="self-start">
+        加一镜
+      </Button>
+    </div>
+  );
+}

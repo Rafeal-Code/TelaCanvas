@@ -1,0 +1,286 @@
+// Pieces shared by the generation nodes: title, reference slots, status box, version strip.
+
+import { Image as ImageIcon, Film, Pencil } from 'lucide-react';
+import { useState } from 'react';
+import type { ComponentType } from 'react';
+import { NODE_LABEL, type NodeType } from '../../core/graph';
+import type { ResolvedInputs, Version } from '../../core/graph';
+import type { MediaRef } from '../../core/media';
+import type { RunRecord } from '../../core/contract';
+import { cn } from '../lib/cn';
+import { InHandle } from './handles';
+import { MediaView, useMedia } from './MediaView';
+import { useGraph } from '../state/graph';
+import { useHost } from '../state/host';
+import { RPC } from '../../core/contract';
+import { getClient } from '../bridge';
+
+export type IconComponent = ComponentType<{ size?: number; className?: string; strokeWidth?: number }>;
+
+const ICONS: Record<NodeType, IconComponent> = {
+  text: () => <span className="grid h-[14px] w-[14px] place-items-center font-mono text-[11px] font-semibold leading-none">T</span>,
+  image: ImageIcon,
+  video: Film,
+  'image.gen': ImageIcon,
+  'video.gen': Film,
+  swap: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <circle cx="6" cy="5.5" r="2.4" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M1.8 13.4c.5-2.3 2.2-3.6 4.2-3.6 1 0 1.9.3 2.7.9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <path d="M10.5 11.5h4M12.5 9.5l2 2-2 2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  inpaint: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <path d="M9.5 3.2 12.8 6.5 7 12.3H3.7V9z" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" />
+      <path d="M12.5 8.5v5M10 11h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  ),
+  extend: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <rect x="1.5" y="4" width="9" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M13 6.5 15 8l-2 1.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ),
+  dub: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <rect x="6" y="1.8" width="4" height="7.4" rx="2" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M3.5 7.5a4.5 4.5 0 0 0 9 0M8 12v2.2" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  ),
+  upscale: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <path d="M2 9.5V14h4.5M9.5 14H14V9.5M14 6.5V2H9.5M6.5 2H2v4.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  ),
+  frame: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <rect x="2" y="3" width="12" height="10" rx="1.6" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M6.5 6.2v3.6l3-1.8z" fill="currentColor" />
+    </svg>
+  ),
+  edit: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <rect x="1.5" y="4.5" width="5.5" height="7" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+      <rect x="9" y="4.5" width="5.5" height="7" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M7.6 2v12" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeDasharray="1.5 1.8" />
+    </svg>
+  ),
+  shots: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <rect x="1.5" y="3.5" width="7" height="9" rx="1.4" stroke="currentColor" strokeWidth="1.4" />
+      <path d="M11 5h3.5M11 8h3.5M11 11h3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+    </svg>
+  ),
+};
+
+export function nodeIcon(type: NodeType): IconComponent {
+  return ICONS[type] ?? ImageIcon;
+}
+
+/** Title line above a node. Double-click (or the pencil) renames; blank falls back to the type name. */
+export function NodeLabel({ id, type, title, muted = false }: { id: string; type: NodeType; title: string; muted?: boolean }) {
+  const [editing, setEditing] = useState(false);
+  const Icon = nodeIcon(type);
+  const shown = title.trim() || NODE_LABEL[type];
+  const commit = (value: string) => {
+    setEditing(false);
+    const next = value.trim();
+    if (next === title.trim()) return;
+    useGraph.getState().updateNodeData(id, { title: next } as never);
+  };
+  if (editing) {
+    return (
+      <input
+        autoFocus
+        defaultValue={title}
+        aria-label="节点名称"
+        className="nodrag mb-1.5 h-6 w-[220px] border-b border-fg-3 bg-transparent px-0.5 text-[13px] text-fg focus:outline-none"
+        onBlur={(e) => commit(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') e.currentTarget.blur();
+          if (e.key === 'Escape') setEditing(false);
+        }}
+      />
+    );
+  }
+  return (
+    <div className={cn('group/label mb-1.5 flex h-5 items-center gap-1.5 px-0.5 text-[13px]', muted ? 'text-fg-3' : 'text-fg-2')}>
+      <Icon size={14} className="shrink-0 text-fg-3" />
+      <button type="button" className="nodrag max-w-[280px] truncate text-left hover:text-fg" onDoubleClick={() => setEditing(true)} title="双击改名">
+        {shown}
+      </button>
+      <button type="button" aria-label="改名" className="nodrag text-fg-3 opacity-0 transition-opacity hover:text-fg group-hover/label:opacity-100" onClick={() => setEditing(true)}>
+        <Pencil size={11} />
+      </button>
+    </div>
+  );
+}
+
+export interface SlotDef {
+  port: string;
+  label: string;
+  multi?: boolean;
+}
+
+/** Reference slots with their input rings stacked on the node's left edge. */
+export function SlotRow({ slots, inputs, missing, wired }: { slots: SlotDef[]; inputs: ResolvedInputs; missing: Set<string>; wired?: Set<string> }) {
+  const [hover, setHover] = useState<string | null>(null);
+  const n = slots.length;
+  if (!n) return null;
+  return (
+    <div className="relative -mx-3 px-3">
+      <div className="flex flex-wrap gap-x-2 gap-y-1">
+        {slots.map((slot) => {
+          const items = inputs.media[slot.port] ?? [];
+          const cells: Array<MediaRef | null> = slot.multi ? [...items.map((i) => i.media), null] : [items[0]?.media ?? null];
+          // Required and not wired at all: flag it. Wired but empty just waits for the node upstream.
+          const required = missing.has(slot.port) && !wired?.has(slot.port);
+          return cells.map((media, j) => (
+            <div
+              key={`${slot.port}-${j}`}
+              className="group/slot flex w-14 flex-col items-center gap-0.5"
+              onMouseEnter={() => setHover(slot.port)}
+              onMouseLeave={() => setHover(null)}
+            >
+              <SlotCell media={media} kind={slot.port === 'guide' || slot.port === 'clip' ? 'video' : 'image'} alert={required && !media} />
+              <span className={cn('max-w-full truncate text-[11px] leading-4', media ? 'text-fg-2' : 'text-fg-3', required && !media && 'text-amber')}>{cells.length > 1 && slot.multi ? `${slot.label}${j + 1}` : slot.label}</span>
+            </div>
+          ));
+        })}
+      </div>
+      {slots.map((slot, i) => {
+        const filled = (inputs.media[slot.port] ?? []).length > 0;
+        return (
+          <InHandle
+            key={slot.port}
+            id={`in:${slot.port}`}
+            label={slot.label}
+            invalid={missing.has(slot.port) && !filled}
+            className={cn(hover === slot.port && 'visible', filled && 'connected', missing.has(slot.port) && !filled && 'visible')}
+            // The row spans the node's full width, so -7 puts the 12px ring astride the node's left edge.
+            style={{ top: `${((i + 0.5) / n) * 100}%`, left: -7 }}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+function SlotCell({ media, kind, alert }: { media: MediaRef | null; kind: 'image' | 'video'; alert?: boolean }) {
+  const { ref } = useMedia(media);
+  if (media) {
+    return (
+      <div className="relative h-14 w-14 overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line">
+        <MediaView media={media} className="h-full w-full object-cover" />
+        {ref?.missing && <div className="absolute inset-0 grid place-items-center bg-black/70 text-[10px] text-fg-2">找不到</div>}
+      </div>
+    );
+  }
+  const Icon = kind === 'video' ? Film : ImageIcon;
+  return (
+    <div className={cn('grid h-14 w-14 place-items-center rounded-lg border border-dashed', alert ? 'border-amber/60 text-amber/80' : 'border-line-strong text-fg-3')}>
+      <Icon size={18} strokeWidth={1.6} />
+    </div>
+  );
+}
+
+/** The 16:9 area that shows progress, a problem, or the current result. */
+export function StatusBox({ run, onRetry, onLink }: { run: RunRecord; onRetry?: () => void; onLink?: () => void }) {
+  const live = run.state === 'queued' || run.state === 'running';
+  const tone = run.state === 'failed' ? 'text-danger' : run.state === 'unknown' || run.state === 'archive_failed' ? 'text-amber' : 'text-fg-2';
+  return (
+    <div className="relative aspect-video overflow-hidden rounded-lg bg-[#191919]">
+      {live && <div className="tc-wave" style={{ ['--wave-top' as string]: run.stage === 'generating' ? '48%' : '68%' }} />}
+      <div className="relative grid h-full place-items-center px-6 text-center">
+        <div>
+          <div className={cn('text-[13px]', tone)}>{run.message}</div>
+          {run.progressText && <div className="mt-1 text-[11px] text-fg-3">{run.progressText}</div>}
+          {run.error?.message && run.state !== 'running' && run.state !== 'queued' && <div className="mt-1.5 line-clamp-3 text-[12px] text-fg-3">{run.error.message}</div>}
+          {(run.state === 'unknown' || run.state === 'archive_failed') && (
+            <div className="nodrag mt-2 flex items-center justify-center gap-2">
+              {onRetry && run.state === 'archive_failed' && (
+                <button type="button" onClick={onRetry} className="rounded-lg bg-ink-3 px-2.5 py-1 text-[12px] text-fg hover:bg-ink-4">
+                  重试保存
+                </button>
+              )}
+              {onLink && (
+                <button type="button" onClick={onLink} className="rounded-lg bg-ink-3 px-2.5 py-1 text-[12px] text-fg hover:bg-ink-4">
+                  关联任务
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export function VersionStrip({ versions, activeId, onPick, onRemove }: { versions: Version[]; activeId: string | null; onPick: (id: string) => void; onRemove?: (id: string) => void }) {
+  if (versions.length < 2) return null;
+  return (
+    <div className="nodrag nowheel flex gap-1.5 overflow-x-auto">
+      {versions.map((v, i) => (
+        <div key={v.id} className="group/v relative shrink-0">
+          <button
+            type="button"
+            onClick={() => onPick(v.id)}
+            title={`V${i + 1}${v.seed !== undefined ? ` · 种子 ${v.seed}` : ''}`}
+            className={cn(
+              'relative block h-11 w-11 overflow-hidden rounded-md bg-ink-2 transition-shadow',
+              v.id === activeId ? 'ring-2 ring-fg' : 'ring-1 ring-line hover:ring-line-strong',
+            )}
+          >
+            <MediaView media={v.media} className="h-full w-full object-cover" />
+            <span className="absolute bottom-0 right-0.5 rounded bg-black/60 px-1 text-[10px] leading-4 text-fg">V{i + 1}</span>
+          </button>
+          {onRemove && versions.length > 1 && (
+            <button
+              type="button"
+              aria-label={`删除 V${i + 1}`}
+              onClick={() => onRemove(v.id)}
+              className="absolute -right-1.5 -top-1.5 hidden h-4 w-4 place-items-center rounded-full bg-ink-4 text-[10px] text-fg-2 hover:bg-danger hover:text-white group-hover/v:grid"
+            >
+              ×
+            </button>
+          )}
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function EmptyHint({ message, action }: { message: string; action?: { label: string; onClick: () => void } }) {
+  return (
+    <div className="grid aspect-video place-items-center rounded-lg border border-dashed border-line-strong px-6 text-center">
+      <div>
+        <div className="text-[12px] text-fg-3">{message}</div>
+        {action && (
+          <button type="button" onClick={action.onClick} className="nodrag mt-2 rounded-lg bg-ink-3 px-2.5 py-1 text-[12px] text-fg hover:bg-ink-4">
+            {action.label}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** "Save a copy somewhere" for a finished result. */
+export async function exportMedia(media: MediaRef): Promise<void> {
+  const host = useHost.getState();
+  try {
+    const res = await getClient().call(RPC.mediaExport, { path: media.path, suggestedName: media.path.split(/[\\/]/).pop() ?? 'export' });
+    if (res.savedAs) host.toast(`已导出到 ${res.savedAs}`, 'ok');
+  } catch (e) {
+    host.toast(e instanceof Error ? e.message : '导出失败', 'error');
+  }
+}
+
+export async function revealMedia(media: MediaRef): Promise<void> {
+  try {
+    await getClient().call(RPC.mediaReveal, { path: media.path });
+  } catch (e) {
+    useHost.getState().toast(e instanceof Error ? e.message : '找不到文件位置', 'error');
+  }
+}

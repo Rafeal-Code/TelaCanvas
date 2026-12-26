@@ -1,0 +1,213 @@
+// Host facts the whole app needs: settings, engine status, which project is open, toasts.
+
+import { create } from 'zustand';
+import type { AppSettings, EngineStatus, ProjectSummary, RpcError } from '../../core/contract';
+import { RPC } from '../../core/contract';
+import { getClient, isRpcFailure } from '../bridge';
+import { registerHostDirReader, useGraph } from './graph';
+import { useRuns } from './runs';
+
+export type ToastKind = 'info' | 'ok' | 'error';
+export interface Toast {
+  id: number;
+  kind: ToastKind;
+  text: string;
+}
+
+export interface HostState {
+  boot: 'idle' | 'loading' | 'ready' | 'error';
+  bootError: { message: string; noToken: boolean } | null;
+  appVersion: string;
+  settings: AppSettings | null;
+  ffmpeg: { ok: boolean; version: string | null } | null;
+  pickers: boolean;
+  engine: EngineStatus | null;
+  engineStarting: boolean;
+  projectDir: string | null;
+  projectTitle: string;
+  projects: ProjectSummary[];
+  toasts: Toast[];
+
+  bootstrap(): Promise<void>;
+  refreshProjects(): Promise<void>;
+  refreshEngine(fresh?: boolean): Promise<void>;
+  startEngine(): Promise<void>;
+  openStudio(): Promise<void>;
+  saveSettings(patch: Partial<AppSettings>): Promise<void>;
+  openProject(dir: string): Promise<void>;
+  createProject(title: string): Promise<void>;
+  closeProject(): Promise<void>;
+  setProjectTitle(title: string): void;
+  toast(text: string, kind?: ToastKind): void;
+  dismissToast(id: number): void;
+}
+
+let toastSeq = 0;
+
+function fail(e: unknown): string {
+  if (isRpcFailure(e)) return e.message;
+  return e instanceof Error ? e.message : String(e);
+}
+
+export const useHost = create<HostState>((set, get) => ({
+  boot: 'idle',
+  bootError: null,
+  appVersion: '',
+  settings: null,
+  ffmpeg: null,
+  pickers: true,
+  engine: null,
+  engineStarting: false,
+  projectDir: null,
+  projectTitle: '',
+  projects: [],
+  toasts: [],
+
+  bootstrap: async () => {
+    if (get().boot === 'loading') return;
+    set({ boot: 'loading', bootError: null });
+    try {
+      const b = await getClient().call(RPC.appBootstrap, {});
+      set({
+        boot: 'ready',
+        appVersion: b.appVersion,
+        settings: b.settings,
+        ffmpeg: b.ffmpeg,
+        pickers: b.pickers,
+        engine: b.engine,
+      });
+      await get().refreshProjects();
+      const last = b.settings.lastProjectDir;
+      if (last) {
+        try {
+          await get().openProject(last);
+          return;
+        } catch {
+          // The last project is gone; fall through to the newest one.
+        }
+      }
+      const first = get().projects[0];
+      if (first) await get().openProject(first.dir);
+    } catch (e) {
+      const noToken = isRpcFailure(e) && e.code === 'no-token';
+      set({ boot: 'error', bootError: { message: fail(e), noToken } });
+    }
+  },
+
+  refreshProjects: async () => {
+    try {
+      const res = await getClient().call(RPC.projectList, {});
+      set({ projects: res.items });
+    } catch {
+      /* listing is best effort */
+    }
+  },
+
+  refreshEngine: async (fresh = false) => {
+    try {
+      const res = await getClient().call(RPC.engineStatus, { fresh });
+      set({ engine: res.status });
+    } catch (e) {
+      if (isRpcFailure(e) && (e.code === 'unavailable' || e.code === 'no-token')) {
+        set({ engine: null });
+        return;
+      }
+      set({
+        engine: {
+          state: 'not-running',
+          baseUrl: get().settings?.studioBaseUrl ?? '',
+          studioVersion: null,
+          engineVersion: null,
+          compatible: true,
+          systemBusy: false,
+          pending: 0,
+          active: false,
+          progressText: null,
+          gpu: null,
+          modelsDir: null,
+          canLaunch: false,
+          message: fail(e),
+          checkedAt: new Date().toISOString(),
+        },
+      });
+    }
+  },
+
+  startEngine: async () => {
+    if (get().engineStarting) return;
+    set({ engineStarting: true });
+    try {
+      const res = await getClient().call(RPC.engineStart, {});
+      set({ engine: res.status, engineStarting: false });
+    } catch (e) {
+      set({ engineStarting: false });
+      get().toast(`启动引擎失败：${fail(e)}`, 'error');
+    }
+  },
+
+  openStudio: async () => {
+    try {
+      await getClient().call(RPC.engineOpen, {});
+    } catch (e) {
+      get().toast(fail(e), 'error');
+    }
+  },
+
+  saveSettings: async (patch) => {
+    try {
+      const res = await getClient().call(RPC.settingsSet, { patch });
+      set({ settings: res.settings });
+    } catch (e) {
+      get().toast(`设置没保存上：${fail(e)}`, 'error');
+      throw e;
+    }
+  },
+
+  openProject: async (dir) => {
+    const res = await getClient().call(RPC.projectOpen, { dir });
+    useGraph.getState().load(res.doc, res.revision);
+    useRuns.getState().load(res.runs);
+    set({ projectDir: res.dir, projectTitle: res.doc.title });
+    void get().refreshEngine();
+  },
+
+  createProject: async (title) => {
+    const res = await getClient().call(RPC.projectCreate, { title });
+    useGraph.getState().load(res.doc, res.revision);
+    useRuns.getState().load([]);
+    set({ projectDir: res.dir, projectTitle: res.doc.title });
+    void get().refreshProjects();
+  },
+
+  closeProject: async () => {
+    await useGraph.getState().saveNow();
+    useGraph.getState().unload();
+    useRuns.getState().load([]);
+    set({ projectDir: null, projectTitle: '' });
+    try {
+      await getClient().call(RPC.projectClose, {});
+    } catch {
+      /* the host may already have nothing open */
+    }
+  },
+
+  setProjectTitle: (title) => {
+    useGraph.getState().rename(title);
+    set({ projectTitle: title });
+  },
+
+  toast: (text, kind = 'info') => {
+    const id = ++toastSeq;
+    set({ toasts: [...get().toasts.slice(-3), { id, kind, text }] });
+    setTimeout(() => get().dismissToast(id), kind === 'error' ? 7000 : 3600);
+  },
+
+  dismissToast: (id) => set({ toasts: get().toasts.filter((t) => t.id !== id) }),
+}));
+
+registerHostDirReader(() => useHost.getState().projectDir);
+
+export function describeRpcError(e: unknown): { code: RpcError['code'] | string; message: string } {
+  if (isRpcFailure(e)) return { code: e.code, message: e.message };
+  return { code: 'internal', message: fail(e) };
+}

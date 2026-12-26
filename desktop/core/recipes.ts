@@ -1,0 +1,413 @@
+// Recipes turn a node plus whatever is wired into it into a RunPlan.
+// This is the "invisible workflow": the user only sees nodes and wires.
+
+import type { CanvasDocument, CanvasNode, ResolvedInputs } from './graph';
+import { composePrompt, inputSignature, nodeTitle, resolveInputs } from './graph';
+import type { FfmpegPlan, Json, RunPlan, TelaPlan } from './contract';
+import type { MediaRef } from './media';
+import type { VideoGenData } from './graph';
+import { MAX_EDIT_CLIPS, clampCount, clampSeconds, normalizeSeed } from './options';
+import { asciiSlug, timeStamp } from './ids';
+
+export type IssueFix = { kind: 'prompt' } | { kind: 'port'; portId: string } | { kind: 'source' } | { kind: 'shots' };
+export interface Issue {
+  level: 'error' | 'warning';
+  message: string;
+  fix?: IssueFix;
+}
+export type CompileResult = { ok: true; plan: RunPlan; warnings: Issue[] } | { ok: false; issues: Issue[] };
+
+export const MAX_PROMPT_CHARS = 6000;
+
+function first<T>(list: T[] | undefined): T | undefined {
+  return list && list.length ? list[0] : undefined;
+}
+
+function outName(node: CanvasNode): string {
+  return `tc_${asciiSlug(nodeTitle(node).replace(/\s+/g, '_'), 'out')}_${node.id}_${timeStamp()}`;
+}
+
+function seedParams(seed: number, count: number): Record<string, Json> {
+  const s = normalizeSeed(seed);
+  return { seed: s, batch_count: clampCount(count), batch_seed_mode: s >= 0 && count > 1 ? 'increment' : 'random' };
+}
+
+function promptOf(inputs: ResolvedInputs, own: string): string {
+  return composePrompt(inputs, own).slice(0, MAX_PROMPT_CHARS);
+}
+
+function needPrompt(prompt: string, what: string): Issue | null {
+  if (prompt.trim()) return null;
+  return { level: 'error', message: `先在节点里写${what}提示词，或者连一个文本节点进来`, fix: { kind: 'prompt' } };
+}
+
+function missingMedia(portLabel: string, portId: string): Issue {
+  return { level: 'error', message: `还没有接「${portLabel}」：把一个节点的输出连到这个输入上`, fix: { kind: 'port', portId } };
+}
+
+function missingFile(path: string): Issue {
+  return { level: 'error', message: `素材文件找不到：${path.split(/[\\/]/).pop() ?? path}`, fix: { kind: 'source' } };
+}
+
+function checkMedia(portLabel: string, portId: string, ref: MediaRef | undefined, required: boolean): Issue[] {
+  if (!ref) return required ? [missingMedia(portLabel, portId)] : [];
+  return ref.missing ? [missingFile(ref.path)] : [];
+}
+
+/** Every media input becomes an upload with a stable key; the plan refers to it as "@@key@@". */
+class Uploads {
+  private keys = new Map<string, string>();
+  readonly list: Array<{ key: string; path: string }> = [];
+
+  ref(key: string, media: MediaRef | undefined): string | undefined {
+    if (!media) return undefined;
+    const existing = this.keys.get(media.path);
+    if (existing) return `@@${existing}@@`;
+    this.keys.set(media.path, key);
+    this.list.push({ key, path: media.path });
+    return `@@${key}@@`;
+  }
+
+  /** Placeholder per media, skipping files already registered (a file wired twice is sent once). */
+  list1(prefix: string, media: MediaRef[]): string[] {
+    const out: string[] = [];
+    for (const m of media) {
+      const token = this.ref(`${prefix}${out.length}`, m);
+      if (token && !out.includes(token)) out.push(token);
+    }
+    return out;
+  }
+
+  /** For required inputs that were validated before compiling. */
+  must(key: string, media: MediaRef | undefined): string {
+    const token = this.ref(key, media);
+    if (!token) throw new Error(`missing required input "${key}"`);
+    return token;
+  }
+}
+
+export type VideoMode = 'text' | 'first' | 'firstlast' | 'refs';
+
+/** Which Tela video workflow the node maps to, given what is wired in. */
+export function resolveVideoMode(data: VideoGenData, inputs: ResolvedInputs): { mode: VideoMode; submode: 'standard' | 'fl2va' | 'multiref'; issue: Issue | null } {
+  const hasFirst = !!first(inputs.media.first);
+  const hasLast = !!first(inputs.media.last);
+  const refs = inputs.media.ref ?? [];
+  if (data.mode === 'auto') {
+    if (hasFirst || hasLast) return { mode: hasFirst && hasLast ? 'firstlast' : 'first', submode: 'fl2va', issue: null };
+    if (refs.length) return { mode: 'refs', submode: 'multiref', issue: null };
+    return { mode: 'text', submode: 'standard', issue: null };
+  }
+  if (data.mode === 'first' || data.mode === 'firstlast') {
+    if (!hasFirst) return { mode: data.mode, submode: 'fl2va', issue: missingMedia('首帧', 'first') };
+    if (data.mode === 'firstlast' && !hasLast) return { mode: data.mode, submode: 'fl2va', issue: missingMedia('尾帧', 'last') };
+    return { mode: data.mode, submode: 'fl2va', issue: null };
+  }
+  if (data.mode === 'refs') {
+    if (!refs.length) return { mode: data.mode, submode: 'multiref', issue: missingMedia('参考', 'ref') };
+    return { mode: data.mode, submode: 'multiref', issue: null };
+  }
+  return { mode: 'text', submode: 'standard', issue: null };
+}
+
+export const VIDEO_MODE_LABEL: Record<VideoMode | 'auto', string> = {
+  auto: '自动',
+  text: '文生视频',
+  first: '首帧',
+  firstlast: '首尾帧',
+  refs: '多参考',
+};
+
+export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult {
+  const node = doc.nodes.find((n) => n.id === nodeId);
+  if (!node) return { ok: false, issues: [{ level: 'error', message: '节点不存在' }] };
+  const inputs = resolveInputs(doc, nodeId);
+  const base = { nodeId: node.id, nodeType: node.type, title: nodeTitle(node), inputSig: inputSignature(doc, nodeId) };
+  const d = node.data;
+  const warnings: Issue[] = [];
+  const up = new Uploads();
+  const finish = (plan: (TelaPlan | FfmpegPlan) & { prompt: string }): CompileResult => ({ ok: true, plan: { ...base, ...plan } as RunPlan, warnings });
+
+  switch (d.type) {
+    case 'text':
+    case 'image':
+    case 'video':
+      return { ok: false, issues: [{ level: 'error', message: '这个节点只是素材，不需要生成' }] };
+
+    case 'image.gen': {
+      const prompt = promptOf(inputs, d.prompt);
+      const issues: Issue[] = [];
+      for (const r of inputs.media.ref ?? []) if (r.media.missing) issues.push(missingFile(r.media.path));
+      const need = needPrompt(prompt, '');
+      if (need) issues.push(need);
+      if (issues.length) return { ok: false, issues };
+      const refs = up.list1('ref', (inputs.media.ref ?? []).map((r) => r.media));
+      return finish({
+        kind: 'tela',
+        task: 'image',
+        prompt,
+        uploads: up.list,
+        versions: clampCount(d.count),
+        outputs: 'images',
+        params: {
+          image_submode: 'standard',
+          prompt,
+          ...(d.negative.trim() ? { prompt_neg: d.negative.trim() } : {}),
+          aspect: d.aspect,
+          megapixels: d.megapixels,
+          ...(refs.length ? { ref_images: refs } : {}),
+          checkpoint: 'auto',
+          lora: 'none',
+          image_vae: 'auto',
+          out_name: outName(node),
+          ...seedParams(d.seed, d.count),
+        },
+      });
+    }
+
+    case 'video.gen': {
+      const prompt = promptOf(inputs, d.prompt);
+      const resolved = resolveVideoMode(d, inputs);
+      const issues: Issue[] = [];
+      if (resolved.issue) issues.push(resolved.issue);
+      const need = needPrompt(prompt, '');
+      if (need) issues.push(need);
+      for (const key of ['first', 'last'] as const) issues.push(...checkMedia('', key, first(inputs.media[key])?.media, false));
+      for (const r of inputs.media.ref ?? []) if (r.media.missing) issues.push(missingFile(r.media.path));
+      if (resolved.mode === 'text' && ((inputs.media.ref?.length ?? 0) > 0 || inputs.media.first || inputs.media.last)) {
+        warnings.push({ level: 'warning', message: '当前是「文生视频」，连着的首帧 / 尾帧 / 参考不会用到' });
+      }
+      if (resolved.submode === 'multiref' && (inputs.media.first || inputs.media.last)) {
+        warnings.push({ level: 'warning', message: '多参考模式下，连着的首帧 / 尾帧不会用到' });
+      }
+      if (issues.length) return { ok: false, issues };
+      const seconds = clampSeconds(d.seconds);
+      const firstRef = resolved.submode === 'fl2va' ? up.ref('first', first(inputs.media.first)?.media) : undefined;
+      const lastRef = resolved.submode === 'fl2va' ? up.ref('last', first(inputs.media.last)?.media) : undefined;
+      const refs = resolved.submode === 'multiref' ? up.list1('ref', (inputs.media.ref ?? []).map((r) => r.media)) : [];
+      return finish({
+        kind: 'tela',
+        task: 'video',
+        prompt,
+        uploads: up.list,
+        versions: clampCount(d.count),
+        outputs: 'videos',
+        params: {
+          video_submode: resolved.submode,
+          prompt,
+          ...(d.negative.trim() ? { prompt_neg: d.negative.trim() } : {}),
+          aspect: d.aspect,
+          mp: d.mp,
+          seconds,
+          audio_mode: d.audio ? 'generate' : 'none',
+          ...(firstRef ? { first_frame: firstRef } : {}),
+          ...(lastRef ? { last_frame: lastRef } : {}),
+          ...(refs.length ? { ref_items: refs } : {}),
+          checkpoint: 'auto',
+          lora: 'auto',
+          out_name: outName(node),
+          ...seedParams(d.seed, d.count),
+        },
+      });
+    }
+
+    case 'swap': {
+      const prompt = promptOf(inputs, d.prompt);
+      const guide = first(inputs.media.guide)?.media;
+      const role = first(inputs.media.role)?.media;
+      const issues = [...checkMedia('原视频', 'guide', guide, true), ...checkMedia('角色图', 'role', role, true)];
+      for (const r of inputs.media.ref ?? []) if (r.media.missing) issues.push(missingFile(r.media.path));
+      if (issues.length) return { ok: false, issues };
+      const extra = up.list1('ref', (inputs.media.ref ?? []).map((r) => r.media));
+      return finish({
+        kind: 'tela',
+        task: 'swap',
+        prompt,
+        uploads: up.list,
+        versions: 1,
+        outputs: 'swaps',
+        params: {
+          swap_engine: 'ref2va',
+          guide_video: up.must('guide', guide),
+          role_image: up.must('role', role),
+          ...(extra.length ? { extra_ref_images: extra } : {}),
+          is_turnaround: d.turnaround,
+          keep_bg: d.keepBg,
+          char_type: d.charType,
+          ...(d.roleDesc.trim() ? { role_desc: d.roleDesc.trim() } : {}),
+          ...(d.targetDesc.trim() ? { target_desc: d.targetDesc.trim() } : {}),
+          ...(prompt ? { custom_prompt: prompt } : {}),
+          duration_mode: d.durationMode,
+          aspect: 'auto',
+          size: 'auto',
+          checkpoint: 'auto',
+          lora: 'auto',
+          out_name: outName(node),
+          ...seedParams(-1, 1),
+        },
+      });
+    }
+
+    case 'inpaint': {
+      const prompt = promptOf(inputs, d.prompt);
+      const canvas = first(inputs.media.canvas)?.media;
+      const mask = first(inputs.media.mask)?.media;
+      const issues = [...checkMedia('原图', 'canvas', canvas, true), ...checkMedia('蒙版', 'mask', mask, true)];
+      if (issues.length) return { ok: false, issues };
+      return finish({
+        kind: 'tela',
+        task: 'image',
+        prompt,
+        uploads: up.list,
+        versions: clampCount(1),
+        outputs: 'images',
+        params: {
+          image_submode: 'inpaint',
+          prompt,
+          canvas_path: up.must('canvas', canvas),
+          mask_path: up.must('mask', mask),
+          mask_invert: false,
+          mask_grow: Math.round(d.maskGrow),
+          mask_feather: Math.round(d.maskFeather),
+          denoise: d.denoise,
+          facefix: false,
+          checkpoint: 'auto',
+          lora: 'none',
+          image_vae: 'auto',
+          out_name: outName(node),
+          ...seedParams(-1, 1),
+        },
+      });
+    }
+
+    case 'extend': {
+      const prompt = promptOf(inputs, d.prompt);
+      const clip = first(inputs.media.clip)?.media;
+      const issues = checkMedia('原视频', 'clip', clip, true);
+      if (issues.length) return { ok: false, issues };
+      return finish({
+        kind: 'tela',
+        task: 'video',
+        prompt,
+        uploads: up.list,
+        versions: 1,
+        outputs: 'videos',
+        params: {
+          video_submode: 'extend',
+          extend_clip: up.must('clip', clip),
+          extend_frames: Math.max(0, Math.round(d.frames)),
+          extend_soft: d.soft,
+          extend_no_audio: d.noAudio,
+          ...(prompt ? { prompt } : {}),
+          seconds: d.frames > 0 ? clampSeconds(d.frames / 24) : 5,
+          checkpoint: 'auto',
+          lora: 'auto',
+          out_name: outName(node),
+          ...seedParams(-1, 1),
+        },
+      });
+    }
+
+    case 'dub': {
+      const prompt = promptOf(inputs, d.prompt);
+      const clip = first(inputs.media.clip)?.media;
+      const issues = checkMedia('原视频', 'clip', clip, true);
+      if (issues.length) return { ok: false, issues };
+      return finish({
+        kind: 'tela',
+        task: 'video',
+        prompt,
+        uploads: up.list,
+        versions: 1,
+        outputs: 'videos',
+        params: {
+          video_submode: 'dub',
+          dub_video: up.must('clip', clip),
+          ...(prompt ? { prompt } : {}),
+          audio_mode: 'generate',
+          checkpoint: 'auto',
+          lora: 'auto',
+          out_name: outName(node),
+          ...seedParams(-1, 1),
+        },
+      });
+    }
+
+    case 'upscale': {
+      const clip = first(inputs.media.clip)?.media;
+      const issues = checkMedia('素材', 'clip', clip, true);
+      if (issues.length) return { ok: false, issues };
+      return finish({
+        kind: 'tela',
+        task: 'upscale',
+        prompt: '',
+        uploads: up.list,
+        versions: 1,
+        outputs: 'upscales',
+        params: {
+          input_path: up.must('clip', clip),
+          upscaler: d.upscaler,
+          scale: d.scale,
+          quant: 'int8',
+          color_fix: 'lab',
+          crf: 16,
+          out_name: outName(node),
+          ...seedParams(-1, 1),
+        },
+      });
+    }
+
+    case 'frame': {
+      const clip = first(inputs.media.clip)?.media;
+      const issues = checkMedia('原视频', 'clip', clip, true);
+      if (issues.length) return { ok: false, issues };
+      return finish({
+        kind: 'ffmpeg',
+        op: 'extractFrame',
+        prompt: '',
+        input: clip?.path ?? '',
+        position: d.position,
+        at: Math.max(0, d.at),
+      });
+    }
+
+    case 'edit': {
+      const clips = (inputs.media.clip ?? []).map((r) => r.media);
+      const issues: Issue[] = clips.length ? [] : [missingMedia('视频', 'clip')];
+      if (clips.length === 1) issues.push({ level: 'error', message: '至少连两段视频才能拼接', fix: { kind: 'port', portId: 'clip' } });
+      for (const c of clips) if (c.missing) issues.push(missingFile(c.path));
+      if (issues.length) return { ok: false, issues };
+      return finish({ kind: 'ffmpeg', op: 'concat', prompt: '', inputs: clips.slice(0, MAX_EDIT_CLIPS).map((c) => c.path), normalizeAudio: d.normalizeAudio });
+    }
+
+    case 'shots': {
+      const shots = d.shots.filter((s) => s.prompt.trim());
+      if (!shots.length) return { ok: false, issues: [{ level: 'error', message: '至少写一个镜头的提示词', fix: { kind: 'shots' } }] };
+      const firstFrame = first(inputs.media.first)?.media;
+      const issues = checkMedia('首帧', 'first', firstFrame, false);
+      if (issues.length) return { ok: false, issues };
+      return finish({
+        kind: 'tela',
+        task: 'video',
+        prompt: shots.map((s) => s.prompt.trim()).join('\n'),
+        uploads: up.list,
+        versions: shots.length,
+        outputs: 'videos',
+        params: {
+          video_submode: 'shots',
+          shots: shots.map((s) => ({ prompt: s.prompt.trim(), seconds: clampSeconds(s.seconds), chain: s.chain })),
+          shots_follow_first: d.followFirst,
+          shots_split_export: true,
+          aspect: d.aspect,
+          mp: d.mp,
+          ...(firstFrame ? { first_frame: up.ref('first', firstFrame) } : {}),
+          checkpoint: 'auto',
+          lora: 'auto',
+          audio_mode: 'generate',
+          out_name: outName(node),
+          ...seedParams(-1, 1),
+        },
+      });
+    }
+  }
+}

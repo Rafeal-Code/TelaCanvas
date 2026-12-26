@@ -1,0 +1,448 @@
+// The infinite canvas: wires, drops, context menus, keyboard, zoom.
+
+import { Background, BackgroundVariant, ReactFlow, useReactFlow } from '@xyflow/react';
+import { ClipboardPaste, Film, Image as ImageIcon, Maximize2 } from 'lucide-react';
+import type { FinalConnectionState, OnConnectStartParams, OnEdgesChange, OnNodesChange } from '@xyflow/react';
+import { useCallback, useEffect, useMemo, useRef } from 'react';
+import type { DragEvent, MouseEvent as ReactMouseEvent } from 'react';
+import type { NodeType } from '../../core/graph';
+import { createNode, landingHandle, wouldCycle } from '../../core/graph';
+import { MENU_NODE_TYPES, NODE_META, parseInHandle, typesCompatible } from '../../core/node-types';
+import type { PortType } from '../../core/node-types';
+import type { MediaRef } from '../../core/media';
+import { fileName } from '../../core/media';
+import { useGraph } from '../state/graph';
+import { canPaste } from '../state/graph';
+import { useHost } from '../state/host';
+import { useShell } from '../state/shell';
+import { rememberRefs } from '../state/media';
+import { useRuns } from '../state/runs';
+import { generate, generateChain } from '../state/actions';
+import { WireEdge } from './WireEdge';
+import { GenNode } from './nodes/GenNode';
+import { MediaSourceNode, TextNode, pickMedia } from './SimpleNodes';
+import { DRAG_MEDIA, toFlowEdges, toFlowNodes } from './types';
+import type { CanvasNode } from '../../core/graph';
+import type { FlowEdge, FlowNode } from './types';
+import { ContextMenu } from './ContextMenu';
+import { QuickAdd } from './QuickAdd';
+import { ZoomBar } from './ZoomBar';
+import { nodeIcon } from './NodeParts';
+import { fitToNodes, fitWhenMeasured, panelInsets, SHELL_INSETS } from './fit';
+import type { MenuItem } from '../state/shell';
+
+const nodeTypes = {
+  text: TextNode,
+  image: MediaSourceNode,
+  video: MediaSourceNode,
+  'image.gen': GenNode,
+  'video.gen': GenNode,
+  swap: GenNode,
+  inpaint: GenNode,
+  extend: GenNode,
+  dub: GenNode,
+  upscale: GenNode,
+  frame: GenNode,
+  edit: GenNode,
+  shots: GenNode,
+};
+
+const edgeTypes = { wire: WireEdge };
+
+type ConnectionLike = { source: string; target: string; targetHandle?: string | null };
+
+function stem(path: string): string {
+  return fileName(path).replace(/\.[a-z]+$/i, '');
+}
+
+function pointerPoint(event: MouseEvent | TouchEvent): { x: number; y: number } {
+  if ('clientX' in event) return { x: event.clientX, y: event.clientY };
+  const touch = event.changedTouches[0] ?? event.touches[0];
+  return { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
+}
+
+export function FlowCanvas() {
+  const doc = useGraph((s) => s.doc);
+  const selectedIds = useGraph((s) => s.selectedIds);
+  const selectedEdgeIds = useGraph((s) => s.selectedEdgeIds);
+  const projectDir = useHost((s) => s.projectDir);
+  const rf = useReactFlow();
+  const dragStart = useRef<OnConnectStartParams | null>(null);
+  const docId = doc?.id ?? null;
+
+  const nodes = useMemo(() => (doc ? toFlowNodes(doc.nodes, selectedIds) : []), [doc, selectedIds]);
+  const edges = useMemo(() => (doc ? toFlowEdges(doc.edges, doc.nodes, selectedEdgeIds) : []), [doc, selectedEdgeIds]);
+
+  // A newly opened project brings its own viewport; one that was never panned or zoomed is fitted to its nodes.
+  useEffect(() => {
+    const current = useGraph.getState().doc;
+    if (!docId || !projectDir || !current) return;
+    const vp = current.viewport;
+    const untouched = vp.x === 0 && vp.y === 0 && vp.zoom === 1;
+    if (!untouched || current.nodes.length === 0) {
+      void rf.setViewport(vp);
+      return;
+    }
+    // Nodes report their size a frame or two after they mount; fit once they have.
+    fitWhenMeasured(rf, undefined, { maxZoom: 0.9 });
+  }, [docId, projectDir, rf]);
+
+  // Selecting a node opens the parameter card; slide the canvas just enough that the node stays in view.
+  const selectedOne = selectedIds.length === 1 ? selectedIds[0] : null;
+  // A node changes size while it generates and when its result arrives; re-check the view then.
+  const selectedRunState = useRuns((s) => {
+    const runId = s.nodeRun[selectedOne ?? ''];
+    return runId ? (s.runs[runId]?.state ?? '') : '';
+  });
+  useEffect(() => {
+    if (!selectedOne) return;
+    let cancelled = false;
+    const startedAt = performance.now();
+    // A node reports its size a frame or two after it mounts, so this may have to try again.
+    const bringIntoView = (): boolean => {
+      const node = useGraph.getState().doc?.nodes.find((n) => n.id === selectedOne);
+      const size = rf.getInternalNode(selectedOne)?.measured;
+      if (!node) return true;
+      if (!size?.width || !size.height) return performance.now() - startedAt > 2000;
+      const corner = rf.flowToScreenPosition(node.position);
+      const { left, right } = panelInsets();
+      const shift = { x: 0, y: 0 };
+      if (corner.x + size.width > window.innerWidth - right) shift.x = window.innerWidth - right - (corner.x + size.width);
+      if (corner.x + shift.x < left) shift.x = left - corner.x;
+      if (corner.y + size.height > window.innerHeight - SHELL_INSETS.bottom) shift.y = window.innerHeight - SHELL_INSETS.bottom - (corner.y + size.height);
+      if (corner.y + shift.y < SHELL_INSETS.top) shift.y = SHELL_INSETS.top - corner.y;
+      if (shift.x || shift.y) {
+        const vp = rf.getViewport();
+        void rf.setViewport({ x: vp.x + shift.x, y: vp.y + shift.y, zoom: vp.zoom }, { duration: 220 });
+      }
+      return true;
+    };
+    if (bringIntoView()) return;
+    const timer = setInterval(() => {
+      if (cancelled || bringIntoView()) clearInterval(timer);
+    }, 40);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [selectedOne, selectedRunState, rf]);
+
+  // React Flow reports what it would change; the document only takes moves and selection from it.
+  const onNodesChange: OnNodesChange<FlowNode> = useCallback((changes) => {
+    const g = useGraph.getState();
+    const current = g.doc;
+    if (!current) return;
+    let nodes = current.nodes;
+    let where: Map<string, number> | null = null;
+    const picked = new Set(g.selectedIds);
+    let selectionChanged = false;
+    for (const change of changes.toArray()) {
+      if (change.type === 'position') {
+        if (!change.position) continue;
+        // Positions are looked up by node id; nothing is added or removed, so one index serves the batch.
+        where ??= new Map(nodes.map((n, i) => [n.id, i] as const));
+        const at = where.get(change.id);
+        if (at === undefined) continue;
+        if (nodes === current.nodes) nodes = nodes.slice();
+        nodes[at] = { ...nodes[at], position: { x: change.position.x, y: change.position.y } };
+      } else if (change.type === 'select') {
+        if (change.selected ? !picked.has(change.id) : picked.has(change.id)) {
+          if (change.selected) picked.add(change.id);
+          else picked.delete(change.id);
+          selectionChanged = true;
+        }
+      }
+      // Sizes and React Flow's own bookkeeping are not part of the document.
+    }
+    if (nodes !== current.nodes) g.setNodes(nodes);
+    if (selectionChanged) g.setSelectedIds([...picked]);
+  }, []);
+
+  const onEdgesChange: OnEdgesChange<FlowEdge> = useCallback((changes) => {
+    const current = useGraph.getState().selectedEdgeIds;
+    const picked = new Set(current);
+    let changed = false;
+    for (const change of changes.toArray()) {
+      if (change.type !== 'select') continue;
+      if (change.selected ? !picked.has(change.id) : picked.has(change.id)) {
+        if (change.selected) picked.add(change.id);
+        else picked.delete(change.id);
+        changed = true;
+      }
+    }
+    if (changed) useGraph.getState().setSelectedEdgeIds([...picked]);
+  }, []);
+
+  const onConnect = useCallback((c: ConnectionLike) => {
+    const g = useGraph.getState();
+    const parsed = c.targetHandle ? parseInHandle(c.targetHandle) : null;
+    if (!parsed) return;
+    const result = g.connect(c.source, c.target, parsed.portId, c.targetHandle ?? null);
+    if (!result.ok) useHost.getState().toast(result.reason, 'error');
+  }, []);
+
+  const onConnectStart = useCallback((_e: unknown, params: OnConnectStartParams) => {
+    dragStart.current = params.handleType === 'source' ? params : null;
+  }, []);
+
+  // A wire dropped on empty canvas opens the "what next?" picker at that spot.
+  const onConnectEnd = useCallback(
+    (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
+      const started = dragStart.current;
+      dragStart.current = null;
+      // Dropped onto a handle or a node (valid or not): not a drop on empty canvas.
+      if (!started?.nodeId || state.isValid || state.toNode || state.toHandle) return;
+      const source = useGraph.getState().doc?.nodes.find((n) => n.id === started.nodeId);
+      if (!source) return;
+      const point = pointerPoint(event);
+      const world = rf.screenToFlowPosition(point);
+      useShell.getState().set({
+        quickAdd: {
+          x: point.x,
+          y: point.y,
+          sourceId: source.id,
+          sourceType: source.type,
+          outputType: NODE_META[source.type].ports.find((p) => p.dir === 'out')?.type ?? ('media' as PortType),
+          // The new node hangs off the drop point: its left edge (where its inputs are) lands there.
+          worldX: world.x,
+          worldY: world.y - 60,
+        },
+      });
+    },
+    [rf],
+  );
+
+  const isValidConnection = useCallback((c: ConnectionLike) => {
+    const doc = useGraph.getState().doc;
+    if (!doc) return false;
+    const source = doc.nodes.find((n) => n.id === c.source);
+    const target = doc.nodes.find((n) => n.id === c.target);
+    const parsed = c.targetHandle ? parseInHandle(c.targetHandle) : null;
+    if (!source || !target || !parsed) return false;
+    if (!typesCompatible(source.type, target.type, parsed.portId)) return false;
+    if (wouldCycle(doc, source.id, target.id)) return false;
+    return landingHandle(doc, target.id, target.type, parsed.portId, c.targetHandle ?? null) !== null;
+  }, []);
+
+  const onNodeContextMenu = useCallback((e: ReactMouseEvent, node: FlowNode) => {
+    e.preventDefault();
+    const g = useGraph.getState();
+    const doc = g.doc;
+    if (!doc) return;
+    const current = g.selectedIds;
+    const ids = current.includes(node.id) ? [...current] : [node.id];
+    if (ids.length === 1) g.setSelected(node.id);
+    const isSource = node.type === 'text' || node.type === 'image' || node.type === 'video';
+    const starred = (node.data as { starred?: boolean }).starred;
+    const hasResult = ((node.data as { versions?: unknown[] }).versions?.length ?? 0) > 0;
+    const items: MenuItem[] = [];
+    if (isSource) {
+      if (node.type !== 'text') {
+        items.push({
+          id: 'replace',
+          label: node.type === 'video' ? '换一段视频' : '换一张图片',
+          onSelect: () => void pickMedia([node.type === 'video' ? 'video' : 'image']).then((picked) => picked[0] && g.updateNodeData(node.id, { source: picked[0] } as never)),
+        });
+      }
+    } else {
+      items.push(
+        { id: 'run', label: ids.length > 1 ? `生成这 ${ids.length} 个节点` : '生成', onSelect: () => ids.forEach((id) => void generate(id)) },
+        { id: 'chain', label: '连同后面的一起生成', onSelect: () => void generateChain(node.id, true) },
+      );
+    }
+    if (node.type === 'image' || hasResult) {
+      items.push({ id: 'star', label: starred ? '从素材库移除' : '存入素材库', onSelect: () => g.updateNodeData(node.id, { starred: !starred } as never) });
+    }
+    items.push(
+      { id: 'copy', label: '复制', onSelect: () => g.copy(ids) },
+      { id: 'dup', label: '创建副本', onSelect: () => g.duplicate(ids) },
+      { id: 'delete', label: ids.length > 1 ? `删除这 ${ids.length} 个节点` : '删除节点', danger: true, separatorAbove: true, onSelect: () => g.removeNodes(ids) },
+    );
+    useShell.getState().openContextMenu({ x: e.clientX, y: e.clientY, items });
+  }, []);
+
+  const onEdgeContextMenu = useCallback((e: ReactMouseEvent, edge: FlowEdge) => {
+    e.preventDefault();
+    const g = useGraph.getState();
+    const ids = g.selectedEdgeIds.includes(edge.id) ? [...g.selectedEdgeIds] : [edge.id];
+    g.setSelectedEdgeIds(ids);
+    useShell.getState().openContextMenu({
+      x: e.clientX,
+      y: e.clientY,
+      items: [{ id: 'cut', label: ids.length > 1 ? `删除这 ${ids.length} 条连线` : '删除这条连线', danger: true, onSelect: () => g.removeEdges(ids) }],
+    });
+  }, []);
+
+  const onPaneContextMenu = useCallback(
+    (e: ReactMouseEvent | MouseEvent) => {
+      e.preventDefault();
+      const evt = 'nativeEvent' in e ? e.nativeEvent : e;
+      const g = useGraph.getState();
+      const world = rf.screenToFlowPosition({ x: evt.clientX, y: evt.clientY });
+      const add = (type: NodeType) => {
+        const created = g.addNode(type, world);
+        if (created) g.setSelected(created.id);
+      };
+      const upload = (kind: 'image' | 'video') =>
+        void pickMedia([kind], true).then((items) => {
+          if (!items.length) return;
+          g.addNodes(
+            items.map((m, i) => {
+              const n = createNode(kind, { x: world.x + i * 24, y: world.y + i * 24 });
+              return { ...n, data: { ...n.data, source: m, title: stem(m.path) } } as CanvasNode;
+            }),
+          );
+        });
+      const nodeItems = MENU_NODE_TYPES.map<MenuItem>((t, i) => {
+        const Icon = nodeIcon(t);
+        // A rule above each group of the catalogue (素材 / 图片 / 视频 / 处理).
+        const separatorAbove = i === 0 || NODE_META[MENU_NODE_TYPES[i - 1]].category !== NODE_META[t].category;
+        return { id: `add-${t}`, label: `${NODE_META[t].label}节点`, icon: <Icon size={15} />, separatorAbove, onSelect: () => add(t) };
+      });
+      const items: MenuItem[] = [
+        { id: 'upload-image', label: '上传图片…', icon: <ImageIcon size={15} />, onSelect: () => upload('image') },
+        { id: 'upload-video', label: '上传视频…', icon: <Film size={15} />, onSelect: () => upload('video') },
+        ...nodeItems,
+        { id: 'fit', label: '适应屏幕', icon: <Maximize2 size={15} />, separatorAbove: true, onSelect: () => void fitToNodes(rf) },
+        { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: !canPaste(), onSelect: () => void g.paste() },
+      ];
+      useShell.getState().openContextMenu({ x: evt.clientX, y: evt.clientY, items });
+    },
+    [rf],
+  );
+
+  const onDragOver = useCallback((e: DragEvent) => {
+    if (e.dataTransfer.types.includes(DRAG_MEDIA)) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+    }
+  }, []);
+
+  const onDrop = useCallback(
+    (e: DragEvent) => {
+      const raw = e.dataTransfer.getData(DRAG_MEDIA);
+      if (!raw) {
+        if (e.dataTransfer.files?.length) useHost.getState().toast('请用左侧的「上传」按钮选择文件：这样直接读原文件，不会复制一份', 'info');
+        return;
+      }
+      e.preventDefault();
+      try {
+        const media = JSON.parse(raw) as MediaRef;
+        const type = media.kind === 'video' ? 'video' : media.kind === 'image' ? 'image' : null;
+        if (!type) return;
+        rememberRefs([media]);
+        const world = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
+        const created = useGraph.getState().addNode(type, world, { source: media, title: stem(media.path) } as never);
+        if (created) useGraph.getState().setSelected(created.id);
+      } catch {
+        /* not our payload */
+      }
+    },
+    [rf],
+  );
+
+  // Keyboard: delete, undo/redo, copy/paste, generate. Ignored while typing in a field.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+      const shell = useShell.getState();
+      if (e.key === 'Escape' && !typing) {
+        shell.set({ contextMenu: null, quickAdd: null, preview: null });
+        return;
+      }
+      const g = useGraph.getState();
+      const mod = e.ctrlKey || e.metaKey;
+      if (typing) {
+        if (e.key === 'Enter' && mod && g.selectedNodeId) void generate(g.selectedNodeId);
+        return;
+      }
+      if (!g.doc) return;
+      const selected = g.selectedIds;
+      const key = e.key.toLowerCase();
+      if (mod && key === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) g.redo();
+        else g.undo();
+      } else if (mod && key === 'y') {
+        e.preventDefault();
+        g.redo();
+      } else if (mod && key === 'c') {
+        if (selected.length) g.copy(selected);
+      } else if (mod && key === 'v') {
+        const created = g.paste();
+        if (!created) useHost.getState().toast('还没有复制过节点');
+      } else if (mod && key === 'd') {
+        e.preventDefault();
+        if (selected.length) g.duplicate(selected);
+      } else if (e.key === 'Delete' || e.key === 'Backspace') {
+        if (selected.length) g.removeNodes(selected);
+        else if (g.selectedEdgeIds.length) g.removeEdges(g.selectedEdgeIds);
+      } else if (e.key === 'Enter' && mod && selected.length) {
+        selected.forEach((sid) => void generate(sid));
+      } else if (!mod && key === 'f') {
+        void fitToNodes(rf);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [rf]);
+
+  const onMoveEnd = useCallback((_e: unknown, vp: { x: number; y: number; zoom: number }) => {
+    useGraph.getState().setViewport(vp);
+  }, []);
+
+  const onNodeDragStart = useCallback(() => {
+    useGraph.getState().pushHistory();
+  }, []);
+
+  return (
+    <div className="relative h-full w-full" data-testid="canvas">
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        nodeTypes={nodeTypes}
+        edgeTypes={edgeTypes}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        onConnect={onConnect}
+        onConnectStart={onConnectStart}
+        onConnectEnd={onConnectEnd}
+        isValidConnection={isValidConnection}
+        onNodeContextMenu={onNodeContextMenu}
+        onEdgeContextMenu={onEdgeContextMenu}
+        onPaneContextMenu={onPaneContextMenu}
+        onPaneClick={() => useShell.getState().set({ contextMenu: null, quickAdd: null })}
+        onDragOver={onDragOver}
+        onDrop={onDrop}
+        onMoveEnd={onMoveEnd}
+        onNodeDragStart={onNodeDragStart}
+        deleteKeyCode={null}
+        multiSelectionKeyCode="Shift"
+        selectionKeyCode="Control"
+        selectionOnDrag={false}
+        panOnDrag={[1, 2]}
+        minZoom={0.08}
+        maxZoom={2.5}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1.3} color="#1e1e1e" />
+      </ReactFlow>
+      {/* Overlays sit beside the canvas, not inside it: React Flow pans and zooms its own children. */}
+      {nodes.length === 0 && projectDir !== null && <EmptyCanvasHint />}
+      <ZoomBar />
+      <ContextMenu />
+      <QuickAdd />
+    </div>
+  );
+}
+
+function EmptyCanvasHint() {
+  return (
+    <div className="pointer-events-none absolute inset-0 grid place-items-center">
+      <div className="text-center text-[18px] text-[#6b6b6b]">
+        右键新建节点开始创作
+        <div className="mt-2 text-[13px] text-[#4a4a4a]">拖动节点右侧的「+」可以拉出连线，接到下一个节点</div>
+      </div>
+    </div>
+  );
+}

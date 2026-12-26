@@ -1,0 +1,148 @@
+// Application shell: canvas in the middle, floating panels around it.
+
+import { ReactFlowProvider } from '@xyflow/react';
+import { useEffect } from 'react';
+import type { HostEvent } from '../core/contract';
+import { getClient, hasAccess } from './bridge';
+import { FlowCanvas } from './canvas/FlowCanvas';
+import { Lightbox } from './canvas/MediaView';
+import { Inspector } from './panels/Inspector';
+import { LeftPanel } from './panels/LeftPanel';
+import { LeftRail, QueuePill, TopBar } from './panels/Chrome';
+import { ProjectDialog, SettingsDialog, Toasts } from './panels/Dialogs';
+import { useGraph } from './state/graph';
+import { useHost } from './state/host';
+import { useRuns } from './state/runs';
+import { reconcileRuns, refetchRuns } from './state/sync';
+import { useShell } from './state/shell';
+
+export default function App() {
+  return (
+    <ReactFlowProvider>
+      <Shell />
+    </ReactFlowProvider>
+  );
+}
+
+function Shell() {
+  const boot = useHost((s) => s.boot);
+  const bootError = useHost((s) => s.bootError);
+  const projectDir = useHost((s) => s.projectDir);
+
+  useEffect(() => {
+    if (!hasAccess()) {
+      useHost.setState({ boot: 'error', bootError: { message: '缺少访问钥匙：请从 TelaCanvas 启动时给出的完整地址打开（地址末尾带着 #k=…）', noToken: true } });
+      return;
+    }
+    void useHost.getState().bootstrap();
+  }, []);
+
+  useEffect(() => {
+    if (!hasAccess()) return;
+    const client = getClient();
+    client.onReconnect = () => void refetchRuns();
+    const unsubscribe = client.subscribe(onHostEvent);
+    // Whatever way a run's state arrives, its result is attached to the node from one place.
+    const unsubscribeRuns = useRuns.subscribe(reconcileRuns);
+    // Coming back to the window is a cheap moment to catch up, in case the event stream stalled silently.
+    const onFocus = () => void refetchRuns();
+    window.addEventListener('focus', onFocus);
+    return () => {
+      unsubscribe();
+      unsubscribeRuns();
+      window.removeEventListener('focus', onFocus);
+    };
+  }, []);
+
+  if (boot === 'error') return <BootError message={bootError?.message ?? '启动失败'} />;
+  if (boot !== 'ready') return <BootSplash />;
+
+  return (
+    <div className="relative h-full w-full select-none overflow-hidden bg-ink-0 text-fg">
+      <FlowCanvas />
+      <TopBar />
+      <LeftRail />
+      <LeftPanel />
+      <Inspector />
+      <QueuePill />
+      <Toasts />
+      <Lightbox />
+      <SettingsDialog />
+      <ProjectDialog />
+      {projectDir === null && <NoProjectCard />}
+    </div>
+  );
+}
+
+/** Shown until a project is open: start something new, or pick up an earlier one. */
+function NoProjectCard() {
+  const hasProjects = useHost((s) => s.projects.length > 0);
+  const open = (mode: 'new' | 'open') => useShell.getState().set({ projectDialog: mode });
+  return (
+    <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
+      <div className="tc-panel tc-fade-in pointer-events-auto flex w-[380px] flex-col gap-3 p-6 text-center" data-testid="no-project">
+        <div className="text-[17px] font-medium">开始做一个新作品</div>
+        <div className="text-[12px] leading-relaxed text-fg-3">
+          {hasProjects ? '新建一个画布，或者接着做以前的作品。' : '一个画布就是一个作品：把图片、视频和生成节点连起来。你原来的素材只会被读取，不会被复制。'}
+        </div>
+        <button type="button" onClick={() => open('new')} className="h-10 w-full rounded-[12px] bg-fg text-[14px] font-medium text-black hover:bg-white">
+          新建画布
+        </button>
+        {hasProjects && (
+          <button type="button" onClick={() => open('open')} className="h-10 w-full rounded-[12px] bg-ink-3 text-[14px] text-fg hover:bg-ink-4">
+            打开以前的画布
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function onHostEvent(event: HostEvent): void {
+  switch (event.event) {
+    case 'run.updated':
+      // Attaching a finished result happens in the run-store subscription (see state/sync.ts).
+      useRuns.getState().upsert(event.data.run);
+      break;
+    case 'engine.status':
+      useHost.setState({ engine: event.data.status });
+      break;
+    case 'settings.changed':
+      useHost.setState({ settings: event.data.settings });
+      break;
+    case 'project.changed': {
+      const g = useGraph.getState();
+      if (g.dirty) useGraph.setState({ conflict: true, lastError: '画布文件在别处被改动过，请选择保留哪一份' });
+      else void g.reloadFromHost();
+      break;
+    }
+  }
+}
+
+function BootSplash() {
+  return (
+    <div className="grid h-full w-full place-items-center bg-ink-0 text-fg-2">
+      <div className="flex items-center gap-3 text-[13px]">
+        <span className="tc-spin inline-block h-4 w-4 rounded-full border-2 border-line-strong border-t-fg" />
+        正在连接本地服务…
+      </div>
+    </div>
+  );
+}
+
+function BootError({ message }: { message: string }) {
+  return (
+    <div className="grid h-full w-full place-items-center bg-ink-0 px-6 text-fg">
+      <div className="tc-panel flex max-w-[520px] flex-col gap-3 p-6">
+        <div className="text-[16px] font-medium">TelaCanvas 没能启动</div>
+        <div className="text-[13px] leading-relaxed text-fg-2">{message}</div>
+        <div className="text-[12px] leading-relaxed text-fg-3">
+          重新打开的方法：在 desktop 文件夹里运行 <code className="rounded bg-ink-3 px-1.5 py-0.5 font-mono text-[11px]">npm start</code>，然后用它打印出来的地址打开。
+        </div>
+        <button type="button" onClick={() => location.reload()} className="h-9 self-start rounded-[10px] bg-fg px-4 text-[13px] font-medium text-black hover:bg-white">
+          重试
+        </button>
+      </div>
+    </div>
+  );
+}

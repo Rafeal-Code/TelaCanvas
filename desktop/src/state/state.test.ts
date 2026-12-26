@@ -1,0 +1,208 @@
+// State-layer behaviour that is easy to get subtly wrong: selection overlay on wires,
+// attaching finished runs exactly once, undo grouping, and "add a node already wired".
+
+import { beforeEach, describe, expect, it } from 'vitest';
+import type { RunRecord } from '../../core/contract';
+import type { CanvasDocument, CanvasNode, NodeDataOf, NodeType, Version } from '../../core/graph';
+import { connect, createDocument, createNode } from '../../core/graph';
+import { toFlowEdges, toFlowNodes } from '../canvas/types';
+import { useGraph } from './graph';
+import { useRuns } from './runs';
+import { reconcileRuns } from './sync';
+
+function withData<T extends NodeType>(type: T, data: Partial<NodeDataOf<T>>, x = 0, y = 0): CanvasNode {
+  return { ...createNode(type, { x, y }), data: { ...createNode(type, { x, y }).data, ...data } } as CanvasNode;
+}
+
+function imageNode(path: string, x = 0, y = 0): CanvasNode {
+  return withData('image', { source: { path, kind: 'image', width: 64, height: 64 } }, x, y);
+}
+
+function version(id: string, runId: string, createdAt: string): Version {
+  return { id, runId, index: 0, createdAt, media: { path: `out/${id}.mp4`, kind: 'video' }, source: 'generated', seed: 7 };
+}
+
+function run(id: string, nodeId: string, createdAt: string, versions: Version[], state: RunRecord['state'] = 'done'): RunRecord {
+  return {
+    id,
+    nodeId,
+    nodeType: 'video.gen',
+    title: '镜头 1',
+    state,
+    stage: state === 'done' ? 'finished' : 'generating',
+    createdAt,
+    updatedAt: createdAt,
+    startedAt: createdAt,
+    finishedAt: state === 'done' ? createdAt : null,
+    plan: { kind: 'ffmpeg', op: 'extractFrame', input: 'a.mp4', position: 'last', at: 0, nodeId, nodeType: 'video.gen', title: '镜头 1', inputSig: `sig:${id}`, prompt: '' },
+    message: '',
+    progressText: null,
+    taskIds: [],
+    versions,
+    error: null,
+    dispatchedAt: createdAt,
+    elapsedSec: 1,
+    pendingOutputs: [],
+  };
+}
+
+function open(nodes: CanvasNode[], edges: CanvasDocument['edges'] = []): void {
+  useGraph.getState().load({ ...createDocument('测试画布', 'p_test'), nodes, edges }, 1);
+  useRuns.getState().load([]);
+}
+
+beforeEach(() => {
+  open([]);
+});
+
+describe('wires as React Flow sees them', () => {
+  it('draws every wire into a multi-input port to the port anchor, keeping the slot in the document', () => {
+    const a = imageNode('a.png');
+    const b = withData('video.gen', { prompt: 'x' }, 500);
+    const doc = { nodes: [a, b], edges: [] };
+    const first = connect(doc, a.id, b.id, 'ref');
+    const second = connect({ nodes: doc.nodes, edges: [first.ok ? first.edge : doc.edges[0]] }, a.id, b.id, 'ref');
+    expect(first.ok && second.ok).toBe(true);
+    if (!first.ok || !second.ok) return;
+    expect([first.edge.targetHandle, second.edge.targetHandle]).toEqual(['in:ref:0', 'in:ref:1']);
+    const drawn = toFlowEdges([first.edge, second.edge], doc.nodes);
+    expect(drawn.map((e) => e.targetHandle)).toEqual(['in:ref', 'in:ref']);
+    expect(drawn.every((e) => e.type === 'wire' && e.sourceHandle === 'out')).toBe(true);
+  });
+
+  it('leaves single-input handles alone and marks the selected wire', () => {
+    const a = imageNode('a.png');
+    const b = withData('video.gen', { prompt: 'x' }, 500);
+    const wired = connect({ nodes: [a, b], edges: [] }, a.id, b.id, 'first');
+    expect(wired.ok).toBe(true);
+    if (!wired.ok) return;
+    expect(toFlowEdges([wired.edge], [a, b])[0].targetHandle).toBe('in:first');
+    expect(toFlowEdges([wired.edge], [a, b], [wired.edge.id])[0].selected).toBe(true);
+    expect(toFlowEdges([wired.edge], [a, b])[0].selected).toBe(false);
+  });
+
+  it('shows only the selected nodes as selected, without touching the document', () => {
+    const a = imageNode('a.png');
+    const b = imageNode('b.png', 400);
+    const shown = toFlowNodes([a, b], [b.id]);
+    expect(shown.map((n) => n.selected)).toEqual([false, true]);
+    expect('selected' in a).toBe(false);
+    // Unselected nodes keep their object identity, so React Flow does not re-create them.
+    expect(toFlowNodes([a, b])[0]).toBe(a);
+  });
+});
+
+describe('attaching finished runs', () => {
+  it('puts a finished result on its node when the canvas has not seen it, newest last and active', () => {
+    const node = withData('video.gen', { prompt: 'x' });
+    open([node]);
+    useRuns.getState().load([run('r1', node.id, '2026-01-01T00:00:00.000Z', [version('v1', 'r1', '2026-01-01T00:00:05.000Z')])]);
+    reconcileRuns();
+    const after = useGraph.getState().doc?.nodes[0].data;
+    expect(after?.versions.map((v) => v.id)).toEqual(['v1']);
+    expect(after?.activeVersionId).toBe('v1');
+    expect(after?.runId).toBe('r1');
+    expect(after?.inputSig).toBe('sig:r1');
+
+    useRuns.getState().load([useRuns.getState().runs.r1, run('r2', node.id, '2026-01-01T00:01:00.000Z', [version('v2', 'r2', '2026-01-01T00:01:05.000Z')])]);
+    reconcileRuns();
+    const latest = useGraph.getState().doc?.nodes[0].data;
+    expect(latest?.versions.map((v) => v.id)).toEqual(['v1', 'v2']);
+    expect(latest?.activeVersionId).toBe('v2');
+  });
+
+  it('attaches each run once, does not undo an undo, and leaves removed older results removed', () => {
+    const node = withData('video.gen', { prompt: 'x' });
+    open([node]);
+    const r1 = run('r1', node.id, '2026-01-01T00:00:00.000Z', [version('v1', 'r1', '2026-01-01T00:00:05.000Z')]);
+    const r2 = run('r2', node.id, '2026-01-01T00:01:00.000Z', [version('v2', 'r2', '2026-01-01T00:01:05.000Z')]);
+    useRuns.getState().load([r1, r2]);
+    reconcileRuns();
+    const settled = useGraph.getState().doc;
+    expect(settled?.nodes[0].data.versions.length).toBe(2);
+    // Running again over the same list changes nothing (no save, no re-render).
+    reconcileRuns();
+    expect(useGraph.getState().doc).toBe(settled);
+
+    // The user deletes the older result on purpose.
+    useGraph.getState().updateNodeData(node.id, { versions: [version('v2', 'r2', '2026-01-01T00:01:05.000Z')] });
+    reconcileRuns();
+    expect(useGraph.getState().doc?.nodes[0].data.versions.map((v) => v.id)).toEqual(['v2']);
+
+    // A result arriving is not a user edit: it takes no undo step.
+    expect(useGraph.getState().past.length).toBe(1);
+  });
+
+  it('ignores runs that are still going or failed, and runs whose node is gone', () => {
+    const node = withData('video.gen', { prompt: 'x' });
+    open([node]);
+    useRuns.getState().load([
+      run('live', node.id, '2026-01-01T00:00:00.000Z', [], 'running'),
+      run('dead', 'n_missing', '2026-01-01T00:00:01.000Z', [version('v9', 'dead', '2026-01-01T00:00:09.000Z')]),
+      run('failed', node.id, '2026-01-01T00:00:02.000Z', [], 'failed'),
+    ]);
+    const before = useGraph.getState().doc;
+    reconcileRuns();
+    expect(useGraph.getState().doc).toBe(before);
+  });
+});
+
+describe('undo', () => {
+  it('takes related steps made together as one, and separate steps apart', () => {
+    const g = useGraph.getState();
+    g.mutate((s) => ({ nodes: [...s.nodes, imageNode('a.png')], edges: s.edges }), { group: 'shortcut' });
+    g.mutate((s) => ({ nodes: [...s.nodes, imageNode('b.png', 400)], edges: s.edges }), { group: 'shortcut' });
+    g.mutate((s) => ({ nodes: [...s.nodes, imageNode('c.png', 800)], edges: s.edges }));
+    expect(useGraph.getState().doc?.nodes.length).toBe(3);
+    useGraph.getState().undo();
+    expect(useGraph.getState().doc?.nodes.map((n) => n.data.title)).toEqual(['', '']);
+    useGraph.getState().undo();
+    expect(useGraph.getState().doc?.nodes.length).toBe(0);
+  });
+});
+
+describe('adding a node that is already wired', () => {
+  it('lands in the first free slot and is one undo step', () => {
+    const a = imageNode('a.png');
+    const b = imageNode('b.png', 0, 300);
+    open([a, b]);
+    const first = useGraph.getState().addConnected('video.gen', { x: 500, y: 0 }, a.id, 'ref');
+    expect(first?.ok).toBe(true);
+    if (!first?.ok) return;
+    const second = useGraph.getState().connect(b.id, first.node.id, 'ref');
+    expect(second.ok).toBe(true);
+    expect(useGraph.getState().doc?.edges.map((e) => e.targetHandle)).toEqual(['in:ref:0', 'in:ref:1']);
+    expect(useGraph.getState().past.length).toBe(2);
+    // Selecting the new node is left to the caller, like with `addNode`.
+    expect(useGraph.getState().selectedIds).toEqual([]);
+  });
+
+  it('refuses what the wiring rules refuse, and leaves nothing behind', () => {
+    const a = imageNode('a.png');
+    open([a]);
+    const refused = useGraph.getState().addConnected('upscale', { x: 500, y: 0 }, a.id, 'no-such-port');
+    expect(refused?.ok).toBe(false);
+    // The same node cannot feed itself, and a wire back upstream would close a loop.
+    const gen = useGraph.getState().addConnected('video.gen', { x: 500, y: 0 }, a.id, 'first');
+    const loop = gen?.ok ? useGraph.getState().addConnected('upscale', { x: 900, y: 0 }, gen.node.id, 'clip') : null;
+    expect(loop?.ok).toBe(true);
+    if (!gen?.ok || !loop?.ok) return;
+    const back = useGraph.getState().connect(loop.node.id, gen.node.id, 'first');
+    expect(back.ok).toBe(false);
+    expect(back.ok === false && back.reason).toBe('这样连会绕成一个圈');
+    expect(useGraph.getState().doc?.nodes.length).toBe(3);
+    expect(useGraph.getState().doc?.edges.length).toBe(2);
+  });
+
+  it('a two-node shortcut undoes as a whole', () => {
+    const a = withData('video', { source: { path: 'clip.mp4', kind: 'video' } });
+    open([a]);
+    const group = 'next-step';
+    const frame = useGraph.getState().addConnected('frame', { x: 500, y: 0 }, a.id, 'clip', group);
+    const next = frame?.ok ? useGraph.getState().addConnected('video.gen', { x: 900, y: 0 }, frame.node.id, 'first', group) : undefined;
+    expect(next?.ok).toBe(true);
+    expect(useGraph.getState().doc?.nodes.length).toBe(3);
+    useGraph.getState().undo();
+    expect(useGraph.getState().doc?.nodes.length).toBe(1);
+  });
+});
