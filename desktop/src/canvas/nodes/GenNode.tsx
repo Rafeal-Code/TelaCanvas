@@ -3,7 +3,7 @@
 
 import { NodeToolbar, Position } from '@xyflow/react';
 import { ArrowUp, ChevronDown, Dices, Download, Eye, Film, Image as ImageIcon, Plus, Star, Volume2, VolumeX, X } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo } from 'react';
 import type { CSSProperties } from 'react';
 import type { NodeType, ShotItem } from '../../../core/graph';
 import type { MediaRef } from '../../../core/media';
@@ -23,6 +23,7 @@ import type { SlotDef } from '../NodeParts';
 import { applyNextStep, stepsFor } from '../nextSteps';
 import { useRuns } from '../../state/runs';
 import { useGraph } from '../../state/graph';
+import { toggleFavorite } from '../../state/favorites';
 import { useHost } from '../../state/host';
 import { useLinkTarget } from '../../state/linkDrag';
 import { useShell } from '../../state/shell';
@@ -105,22 +106,11 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
     return set;
   }, [wiredSig]);
   const preview = useShell((s) => s.set);
-  const [nextOpen, setNextOpen] = useState(false);
-  const nextRef = useRef<HTMLDivElement>(null);
-
   const update = useCallback(
     <T extends NodeType>(patch: Partial<NodeDataOf<T>>) => useGraph.getState().updateNodeData(id, patch as never, { group: `data:${id}:${Object.keys(patch).join(',')}` }),
     [id],
   );
 
-  useEffect(() => {
-    if (!nextOpen) return;
-    const onDown = (e: MouseEvent) => {
-      if (nextRef.current && !nextRef.current.contains(e.target as Node)) setNextOpen(false);
-    };
-    window.addEventListener('mousedown', onDown);
-    return () => window.removeEventListener('mousedown', onDown);
-  }, [nextOpen]);
 
   const d = node?.data as NodeDataOf<GenType> | undefined;
   const promptText = (d as { prompt?: string } | undefined)?.prompt ?? '';
@@ -128,7 +118,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
   const live = !!run && (run.state === 'queued' || run.state === 'running');
   const problem = run && !live && run.state !== 'done' ? run : null;
   const versions = node?.data.versions ?? [];
-  const starred = !!(node?.data as { starred?: boolean } | undefined)?.starred;
+  const starred = !!useHost(s => s.settings?.favorites?.some(item=>item.path===active?.media.path));
   const missing = useMemo(() => {
     const set = new Set<string>();
     if (compiled && !compiled.ok) for (const issue of compiled.issues) if (issue.fix?.kind === 'port') set.add(issue.fix.portId);
@@ -143,7 +133,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
         .doc?.edges.filter((e) => e.target === id && e.targetHandle?.startsWith(`in:${waitingFor}`))
         .map((e) => useGraph.getState().doc?.nodes.find((n) => n.id === e.source)?.data.title.trim() || '上游节点')
     : [];
-  const promptWired = (inputs.text.prompt?.length ?? 0) > 0;
+  const promptWired = wiredPorts.has('prompt');
   // While a wire is dragged over this node, the input it would land on is shown.
   const link = useLinkTarget(id);
   const linkClass = useLinkClass(id);
@@ -187,7 +177,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
               type="button"
               onClick={() => update({ mode: m })}
               className={cn(
-                'nodrag h-[26px] rounded-lg px-2.5 text-[12px] transition-colors',
+                'nodrag h-[30px] rounded-lg px-2.5 text-[12px] transition-colors',
                 (d as NodeDataOf<'video.gen'>).mode === m ? 'bg-ink-4 text-fg' : 'text-fg-2 hover:bg-ink-3 hover:text-fg',
               )}
             >
@@ -195,7 +185,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
             </button>
           ))}
           {modeResolved && (d as NodeDataOf<'video.gen'>).mode === 'auto' && (
-            <span className="ml-auto text-[11px] text-fg-3">会按「{VIDEO_MODE_LABEL[modeResolved]}」生成</span>
+            <span className="ml-auto text-[11px] text-fg-3">使用{VIDEO_MODE_LABEL[modeResolved]}</span>
           )}
         </div>
       )}
@@ -211,10 +201,20 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
               rows={promptText.trim() || promptWired ? 3 : 2}
               placeholder={promptWired ? '已连入文本节点的提示词，可在这里补充…' : cfg.promptPlaceholder}
               onChange={(e) => update({ prompt: e.target.value })}
-              onKeyDown={(e) => e.stopPropagation()}
-              onFocus={() => useGraph.getState().setSelected(id)}
+              onKeyDown={(e) => {
+                e.stopPropagation();
+                if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  if (!e.repeat && !live) void generate(id);
+                }
+              }}
+              onFocus={(e) => {
+                // Avoid moving the focused field out from under a pointer click.
+                if (!e.currentTarget.matches(':active')) useGraph.getState().setSelected(id);
+              }}
+              onClick={(e) => { e.stopPropagation(); useGraph.getState().setSelected(id); }}
               className={cn(
-                'nodrag nowheel block w-full resize-none rounded-lg bg-ink-2 px-2.5 py-2 text-[13px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none focus:ring-1 focus:ring-line-strong',
+                'nodrag nowheel block w-full resize-none rounded-lg bg-ink-2 px-3 pt-2.5 pb-6 text-[14px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none focus:ring-1 focus:ring-line-strong',
                 needsPrompt && 'ring-1 ring-amber/60',
                 link?.ok && link.portId === 'prompt' && 'tc-field-drop',
               )}
@@ -237,16 +237,21 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
       </div>
 
       <div className="mt-3 flex flex-col gap-2">
-        {problem ? (
-          <StatusBox run={problem} onRetry={() => void retryArchive()} onLink={() => useHost.getState().toast('在右侧面板的运行记录里可以按任务号关联', 'info')} />
-        ) : live ? (
+        {problem && (
+          <StatusBox run={problem} onRetry={() => void retryArchive()} onLink={() => {
+            useGraph.getState().setSelected(id);
+            useShell.getState().set({ inspectorOpen: true });
+            useHost.getState().toast('在参数面板的运行记录里关联任务号');
+          }} />
+        )}
+        {live ? (
           <StatusBox run={run as RunRecord} />
         ) : active ? (
           <>
             <ResultMedia media={active.media} count={versions.length} onPreview={() => preview({ preview: active.media })} />
             <VersionStrip versions={versions} activeId={node?.data.activeVersionId ?? null} onPick={setVersion} onRemove={removeVersion} />
           </>
-        ) : (
+        ) : !problem && (
           <EmptyHint message={waitingFor ? `已经连好了，等「${[...new Set(waitingOn)].join('、')}」出结果就能生成` : (firstIssue?.message ?? cfg.emptyHint)} />
         )}
       </div>
@@ -255,33 +260,30 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
 
       {selected && active && (
         <NodeToolbar isVisible position={Position.Top} align="end" offset={14}>
-          <div className="tc-fade-in flex items-center rounded-[10px] bg-ink-5 p-1 text-[12px] text-fg shadow-menu ring-1 ring-white/5" ref={nextRef}>
+          <div className="tc-fade-in flex items-center rounded-[10px] bg-ink-5 p-1 text-[12px] text-fg shadow-menu ring-1 ring-white/5">
             <ToolButton icon={<Eye size={15} />} label="预览" onClick={() => preview({ preview: active.media })} />
             <ToolButton icon={<Download size={15} />} label="下载" onClick={() => void exportMedia(active.media)} />
-            <ToolButton icon={<Star size={15} />} label={starred ? '已存入素材库' : '存入素材库'} active={starred} onClick={() => update({ starred: !starred } as never)} />
+            <ToolButton icon={<Star size={15} />} label={starred ? '已存入素材库' : '存入素材库'} active={starred} onClick={() => void toggleFavorite(active.media,node?.data.title)} />
             <span className="mx-0.5 h-4 w-px bg-white/10" />
-            <div className="relative">
-              <button type="button" onClick={() => setNextOpen((o) => !o)} className="flex h-8 items-center gap-1 rounded-lg px-2.5 hover:bg-ink-4">
-                接着做 <ChevronDown size={14} className="text-fg-3" />
-              </button>
-              {nextOpen && (
-                <div className="tc-fade-in absolute left-0 top-10 z-20 w-56 rounded-xl bg-ink-5 p-1 shadow-menu ring-1 ring-white/5">
-                  {stepsFor(type).map((step) => (
-                    <button
-                      key={step.id}
-                      type="button"
-                      onClick={() => {
-                        setNextOpen(false);
-                        applyNextStep(id, step);
-                      }}
-                      className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] text-fg hover:bg-ink-4"
-                    >
-                      {step.label}
-                    </button>
-                  ))}
-                </div>
-              )}
-            </div>
+            <button
+              type="button"
+              aria-haspopup="menu"
+              onClick={(e) => {
+                const rect = e.currentTarget.getBoundingClientRect();
+                useShell.getState().openContextMenu({
+                  x: rect.left,
+                  y: rect.bottom + 6,
+                  items: stepsFor(type).map(step => ({
+                    id: step.id,
+                    label: step.label,
+                    onSelect: () => applyNextStep(id, step),
+                  })),
+                });
+              }}
+              className="flex h-8 items-center gap-1 rounded-lg px-2.5 hover:bg-ink-4"
+            >
+              接着做 <ChevronDown size={14} className="text-fg-3" />
+            </button>
           </div>
         </NodeToolbar>
       )}
@@ -450,7 +452,7 @@ function ResultMedia({ media, count, onPreview }: { media: MediaRef; count: numb
           {count}
         </span>
       )}
-      {media.durationSec ? <span className="absolute bottom-1.5 right-1.5 rounded bg-black/60 px-1.5 text-[11px] leading-[18px] text-fg">{Math.round(media.durationSec)}s</span> : null}
+      {media.durationSec ? <span className="absolute bottom-1.5 right-1.5 rounded bg-black/60 px-1.5 text-[11px] leading-[18px] text-fg">{media.durationSec < 1 ? '<1' : Math.round(media.durationSec)}s</span> : null}
     </div>
   );
 }

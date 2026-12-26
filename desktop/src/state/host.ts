@@ -4,7 +4,8 @@ import { create } from 'zustand';
 import type { AppSettings, EngineStatus, ProjectSummary, RpcError } from '../../core/contract';
 import { RPC } from '../../core/contract';
 import { getClient, isRpcFailure } from '../bridge';
-import { registerHostDirReader, useGraph } from './graph';
+import { saveBeforeSwitch, registerHostDirReader, useGraph } from './graph';
+import { resetPosters } from './media';
 import { useRuns } from './runs';
 
 export type ToastKind = 'info' | 'ok' | 'error';
@@ -188,7 +189,9 @@ export const useHost = create<HostState>((set, get) => ({
   },
 
   openProject: async (dir) => {
+    await saveBeforeSwitch();
     const res = await getClient().call(RPC.projectOpen, { dir });
+    resetPosters();
     useGraph.getState().load(res.doc, res.revision);
     useRuns.getState().load(res.runs);
     set({ projectDir: res.dir, projectTitle: res.doc.title });
@@ -197,7 +200,9 @@ export const useHost = create<HostState>((set, get) => ({
   },
 
   createProject: async (title) => {
+    await saveBeforeSwitch();
     const res = await getClient().call(RPC.projectCreate, { title });
+    resetPosters();
     useGraph.getState().load(res.doc, res.revision);
     useRuns.getState().load([]);
     set({ projectDir: res.dir, projectTitle: res.doc.title });
@@ -206,7 +211,7 @@ export const useHost = create<HostState>((set, get) => ({
   },
 
   closeProject: async () => {
-    await useGraph.getState().saveNow();
+    await saveBeforeSwitch();
     useGraph.getState().unload();
     useRuns.getState().load([]);
     set({ projectDir: null, projectTitle: '' });
@@ -219,6 +224,7 @@ export const useHost = create<HostState>((set, get) => ({
   },
 
   setProjectTitle: (title) => {
+    title = title.trim() || '未命名画布';
     useGraph.getState().rename(title);
     set({ projectTitle: title });
     showTitle(title, true);

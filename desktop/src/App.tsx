@@ -8,7 +8,7 @@ import { FlowCanvas } from './canvas/FlowCanvas';
 import { Lightbox } from './canvas/MediaView';
 import { Inspector } from './panels/Inspector';
 import { LeftPanel } from './panels/LeftPanel';
-import { LeftRail, QueuePill, TopBar } from './panels/Chrome';
+import { QueuePill, TopBar } from './panels/Chrome';
 import { ProjectDialog, SettingsDialog, Toasts } from './panels/Dialogs';
 import { useGraph } from './state/graph';
 import { useHost } from './state/host';
@@ -61,10 +61,11 @@ function Shell() {
     <div className="relative h-full w-full select-none overflow-hidden bg-ink-0 text-fg">
       <FlowCanvas />
       <TopBar />
-      <LeftRail />
-      <LeftPanel />
-      <Inspector />
-      <QueuePill />
+      {projectDir && <>
+        <LeftPanel key={projectDir} />
+        <Inspector />
+        <QueuePill />
+      </>}
       <Toasts />
       <Lightbox />
       <SettingsDialog />
@@ -80,10 +81,10 @@ function NoProjectCard() {
   const open = (mode: 'new' | 'open') => useShell.getState().set({ projectDialog: mode });
   return (
     <div className="pointer-events-none absolute inset-0 z-10 grid place-items-center">
-      <div className="tc-panel tc-fade-in pointer-events-auto flex w-[380px] flex-col gap-3 p-6 text-center" data-testid="no-project">
-        <div className="text-[17px] font-medium">开始做一个新作品</div>
+      <div className="tc-panel tc-fade-in pointer-events-auto flex w-[380px] max-w-[92vw] flex-col gap-3 p-6 text-center" data-testid="no-project">
+        <div className="text-[17px] font-medium">创建你的画布</div>
         <div className="text-[12px] leading-relaxed text-fg-3">
-          {hasProjects ? '新建一个画布，或者接着做以前的作品。' : '一个画布就是一个作品：把图片、视频和生成节点连起来。你原来的素材只会被读取，不会被复制。'}
+          {hasProjects ? '新建一个画布，或者接着做以前的作品。' : '从一句提示词或一张图片开始，连接节点生成视频。'}
         </div>
         <button type="button" onClick={() => open('new')} className="h-10 w-full rounded-[12px] bg-fg text-[14px] font-medium text-black hover:bg-white">
           新建画布

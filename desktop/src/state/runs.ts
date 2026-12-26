@@ -43,6 +43,8 @@ export const useRuns = create<RunsState>((set, get) => ({
 
   upsert: (run) => {
     const { runs, nodeRun } = get();
+    // The submit response can arrive after a newer update on the event stream.
+    if (runs[run.id]?.updatedAt > run.updatedAt) return;
     const currentId = nodeRun[run.nodeId];
     const current = currentId ? runs[currentId] : undefined;
     set({
@@ -53,11 +55,9 @@ export const useRuns = create<RunsState>((set, get) => ({
 
   remove: (id) => {
     const runs = { ...get().runs };
-    const run = runs[id];
+    if (!runs[id]) return;
     delete runs[id];
-    const nodeRun = { ...get().nodeRun };
-    if (run && nodeRun[run.nodeId] === id) delete nodeRun[run.nodeId];
-    set({ runs, nodeRun });
+    set({ runs, nodeRun: newestPerNode(runs) });
   },
 
   submit: async (plan) => {

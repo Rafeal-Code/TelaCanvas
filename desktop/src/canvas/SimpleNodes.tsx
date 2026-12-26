@@ -2,6 +2,8 @@
 
 import { Image as ImageIcon, Film } from 'lucide-react';
 import { useCallback, useEffect, useRef } from 'react';
+import type { ReactFlowInstance } from '@xyflow/react';
+import { createNode, type CanvasNode } from '../../core/graph';
 import type { ImageData, TextData, VideoData } from '../../core/graph';
 import type { MediaRef } from '../../core/media';
 import { fileName } from '../../core/media';
@@ -11,7 +13,8 @@ import { cn } from '../lib/cn';
 import { OutHandle } from './handles';
 import { MediaView, useMedia } from './MediaView';
 import { NodeLabel, LinkCallout, useLinkClass } from './NodeParts';
-import { mediaBox } from './place';
+import { fitWhenMeasured } from './fit';
+import { mediaBox, mediaNodeSize, PLACE_GAP } from './place';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
 import { rememberRefs, ensurePoster } from '../state/media';
@@ -36,15 +39,30 @@ export async function pickMedia(kinds: Array<'image' | 'video' | 'audio'>, multi
   }
 }
 
-/** New source nodes for picked files land around `at` (flow coordinates), nudged apart so they are all visible. */
-export function placeMedia(items: MediaRef[], at: { x: number; y: number }): void {
-  if (!items.length) return;
+/** One import is one undo step. Lay out rows using the actual image proportions. */
+export function placeMedia(items: MediaRef[], at: { x: number; y: number }, rf: ReactFlowInstance): void {
   const g = useGraph.getState();
-  items.forEach((m, i) => {
+  if (!items.length || !g.doc) return;
+  const columns = Math.ceil(Math.sqrt(items.length));
+  let x = at.x, y = at.y, rowHeight = 0;
+  const nodes = items.map((m, i) => {
+    if (i && i % columns === 0) {
+      y += rowHeight + PLACE_GAP;
+      x = at.x;
+      rowHeight = 0;
+    }
     ensurePoster(m.path, m);
-    const created = g.addNode(m.kind === 'video' ? 'video' : 'image', { x: at.x + i * 36, y: at.y + i * 36 }, { source: m } as never);
-    if (created && i === 0) g.setSelected(created.id);
+    const node = createNode(m.kind === 'video' ? 'video' : 'image', { x, y });
+    const size = mediaNodeSize(m);
+    rowHeight = Math.max(rowHeight, size.h);
+    x += size.w + PLACE_GAP;
+    return { ...node, data: { ...node.data, source: m, title: fileName(m.path).replace(/\.[a-z0-9]+$/i, '') } } as CanvasNode;
   });
+  g.addNodes(nodes);
+  const ids = nodes.map(n => n.id);
+  g.setSelectedIds(ids);
+  g.setSelectedEdgeIds([]);
+  if (nodes.length > 1) fitWhenMeasured(rf, ids);
 }
 
 function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
@@ -131,6 +149,11 @@ function TextNode({ id, data, selected }: FlowNodeProps) {
       <NodeLabel id={id} type="text" title={d.title} />
       <textarea
         ref={ref}
+        onFocus={(e) => {
+          // Pointer selection waits for click so the viewport cannot pan between down and up.
+          if (!e.currentTarget.matches(':active')) useGraph.getState().setSelected(id);
+        }}
+        onClick={(e) => { e.stopPropagation(); useGraph.getState().setSelected(id); }}
         value={d.text}
         spellCheck={false}
         placeholder="写一段提示词或台词，连到别的节点…"

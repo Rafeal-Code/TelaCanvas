@@ -1,13 +1,15 @@
 // The infinite canvas: wires, drops, context menus, keyboard, zoom.
 
-import { Background, BackgroundVariant, ReactFlow, useConnection, useReactFlow } from '@xyflow/react';
+import { Background, BackgroundVariant, MiniMap, ReactFlow, useConnection, useReactFlow } from '@xyflow/react';
+import { LeftRail } from '../panels/Chrome';
 import { ClipboardPaste, Film, Image as ImageIcon, Maximize2 } from 'lucide-react';
 import type { FinalConnectionState, OnConnectStartParams, OnEdgesChange, OnNodesChange } from '@xyflow/react';
-import { useCallback, useEffect, useMemo, useRef } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, MouseEvent as ReactMouseEvent } from 'react';
 import type { NodeType } from '../../core/graph';
-import { NODE_LABEL } from '../../core/graph';
-import { choosePort, createNode, landingHandle, wouldCycle } from '../../core/graph';
+import { toggleFavorite } from '../state/favorites';
+import { activeVersion, NODE_LABEL } from '../../core/graph';
+import { choosePort, landingHandle, wouldCycle } from '../../core/graph';
 import { MENU_NODE_TYPES, NODE_META, parseInHandle, portById, typesCompatible } from '../../core/node-types';
 import type { PortType } from '../../core/node-types';
 import type { MediaRef } from '../../core/media';
@@ -20,7 +22,7 @@ import { useShell } from '../state/shell';
 import { rememberRefs } from '../state/media';
 import { useRuns } from '../state/runs';
 import { generate, generateChain } from '../state/actions';
-import { WireEdge, hoverEdge, setEdgeZoom, unhoverEdge } from './WireEdge';
+import { WireEdge } from './WireEdge';
 import { GenNode } from './nodes/GenNode';
 import { MediaSourceNode, TextNode, pickMedia, placeMedia } from './SimpleNodes';
 import { DRAG_MEDIA, DRAG_MEDIA_LABEL, toFlowEdges, toFlowNodes } from './types';
@@ -81,6 +83,28 @@ export function FlowCanvas() {
   const selectedEdgeIds = useGraph((s) => s.selectedEdgeIds);
   const projectDir = useHost((s) => s.projectDir);
   const rf = useReactFlow();
+  const [map, setMap] = useState(() => localStorage.getItem('tc-map') === '1');
+  const leftOpen = useShell((s) => s.leftOpen);
+  const inspectorOpen = useShell((s) => s.inspectorOpen);
+  useEffect(() => {
+    let previousWidth = innerWidth;
+    const resize = () => {
+      if (previousWidth === innerWidth) return;
+      const shell = useShell.getState();
+      // Compact layouts may temporarily hide panels. Don't overwrite the user's desktop choice.
+      if (innerWidth < 880) {
+        if (previousWidth >= 880) useShell.setState({ inspectorOpen: false, leftOpen: false });
+      } else {
+        useShell.setState({ inspectorOpen: shell.desktopInspector && (innerWidth >= 1200 || !shell.leftOpen) });
+      }
+      previousWidth = innerWidth;
+      if (useGraph.getState().doc?.nodes.length) void fitToNodes(rf, undefined, { duration: 0 });
+    };
+    let timer: ReturnType<typeof setTimeout>;
+    const defer = () => { clearTimeout(timer); timer = setTimeout(resize, 160); };
+    window.addEventListener('resize', defer);
+    return () => { window.removeEventListener('resize', defer); clearTimeout(timer); };
+  }, [rf]);
   const dragStart = useRef<OnConnectStartParams | null>(null);
   const docId = doc?.id ?? null;
 
@@ -118,17 +142,24 @@ export function FlowCanvas() {
       const size = rf.getInternalNode(selectedOne)?.measured;
       if (!node) return true;
       // A fit in progress brings every node into view already; sliding now would only cut it short.
-      if (isFitting()) return true;
+      if (isFitting()) return performance.now() - startedAt > 3000;
       if (!size?.width || !size.height) return performance.now() - startedAt > 2000;
       const corner = rf.flowToScreenPosition(node.position);
       const { left, right } = panelInsets();
+      const vp = rf.getViewport();
+      const width = size.width * vp.zoom;
+      const height = size.height * vp.zoom;
+      const top = SHELL_INSETS.top + 46;
+      if (window.innerWidth < 880 && width > window.innerWidth - left - right) {
+        void fitToNodes(rf, [selectedOne], { duration: 180 });
+        return true;
+      }
       const shift = { x: 0, y: 0 };
-      if (corner.x + size.width > window.innerWidth - right) shift.x = window.innerWidth - right - (corner.x + size.width);
+      if (corner.x + width > window.innerWidth - right) shift.x = window.innerWidth - right - (corner.x + width);
       if (corner.x + shift.x < left) shift.x = left - corner.x;
-      if (corner.y + size.height > window.innerHeight - SHELL_INSETS.bottom) shift.y = window.innerHeight - SHELL_INSETS.bottom - (corner.y + size.height);
-      if (corner.y + shift.y < SHELL_INSETS.top) shift.y = SHELL_INSETS.top - corner.y;
+      if (corner.y + height > window.innerHeight - SHELL_INSETS.bottom) shift.y = window.innerHeight - SHELL_INSETS.bottom - (corner.y + height);
+      if (corner.y + shift.y < top) shift.y = top - corner.y;
       if (shift.x || shift.y) {
-        const vp = rf.getViewport();
         void rf.setViewport({ x: vp.x + shift.x, y: vp.y + shift.y, zoom: vp.zoom }, { duration: 220 });
       }
       return true;
@@ -141,7 +172,7 @@ export function FlowCanvas() {
       cancelled = true;
       clearInterval(timer);
     };
-  }, [selectedOne, selectedRunState, rf]);
+  }, [selectedOne, selectedRunState, leftOpen, inspectorOpen, rf]);
 
   // React Flow reports what it would change; the document only takes moves and selection from it.
   const onNodesChange: OnNodesChange<FlowNode> = useCallback((changes) => {
@@ -220,8 +251,11 @@ export function FlowCanvas() {
       const host = useHost.getState();
       const point = pointerPoint(event);
       const under = nodeUnderPoint(point);
+      if (under === started.nodeId || event.type === 'touchcancel') return;
+      const surface = document.elementFromPoint(point.x, point.y);
+      if (!surface?.closest('.react-flow')) return;
       if (started.handleType === 'source') {
-        if (!under || under === started.nodeId) {
+        if (!under) {
           const source = doc.nodes.find((n) => n.id === started.nodeId);
           if (!source) return;
           const world = rf.screenToFlowPosition(point);
@@ -251,7 +285,7 @@ export function FlowCanvas() {
       // Pulled from an input ring: letting go on a node wires that node into this input.
       const parsed = parseInHandle(started.handleId ?? '');
       if (!parsed) return;
-      if (!under || under === started.nodeId) {
+      if (!under) {
         const target = doc.nodes.find((n) => n.id === started.nodeId);
         if (!target) return;
         const world = rf.screenToFlowPosition(point);
@@ -289,6 +323,7 @@ export function FlowCanvas() {
   }, []);
 
   const onNodeContextMenu = useCallback((e: ReactMouseEvent, node: FlowNode) => {
+    if ((e.target as Element).closest('textarea,input,[contenteditable=true]')) return;
     e.preventDefault();
     const g = useGraph.getState();
     const doc = g.doc;
@@ -297,8 +332,9 @@ export function FlowCanvas() {
     const ids = current.includes(node.id) ? [...current] : [node.id];
     if (ids.length === 1) g.setSelected(node.id);
     const isSource = node.type === 'text' || node.type === 'image' || node.type === 'video';
-    const starred = (node.data as { starred?: boolean }).starred;
-    const hasResult = ((node.data as { versions?: unknown[] }).versions?.length ?? 0) > 0;
+    const actual = doc.nodes.find(n => n.id === node.id);
+    const media = actual && ('source' in actual.data ? actual.data.source : activeVersion(actual)?.media);
+    const starred = useHost.getState().settings?.favorites?.some(item=>item.path===media?.path);
     const items: MenuItem[] = [];
     if (isSource) {
       if (node.type !== 'text') {
@@ -314,8 +350,8 @@ export function FlowCanvas() {
         { id: 'chain', label: '连同后面的一起生成', onSelect: () => void generateChain(node.id, true) },
       );
     }
-    if (node.type === 'image' || hasResult) {
-      items.push({ id: 'star', label: starred ? '从素材库移除' : '存入素材库', onSelect: () => g.updateNodeData(node.id, { starred: !starred } as never) });
+    if (media && media.kind !== 'audio') {
+      items.push({ id: 'star', label: starred ? '从素材库移除' : '存入素材库', onSelect: () => void toggleFavorite(media,actual?.data.title) });
     }
     items.push(
       { id: 'copy', label: '复制', onSelect: () => g.copy(ids) },
@@ -327,35 +363,31 @@ export function FlowCanvas() {
 
   const onEdgeContextMenu = useCallback((e: ReactMouseEvent, edge: FlowEdge) => {
     e.preventDefault();
+    e.stopPropagation();
     const g = useGraph.getState();
-    const ids = g.selectedEdgeIds.includes(edge.id) ? [...g.selectedEdgeIds] : [edge.id];
+    const ids = [edge.id];
+    g.setSelected(null);
     g.setSelectedEdgeIds(ids);
     useShell.getState().openContextMenu({
       x: e.clientX,
       y: e.clientY,
-      items: [{ id: 'cut', label: ids.length > 1 ? `删除这 ${ids.length} 条连线` : '删除这条连线', danger: true, onSelect: () => g.removeEdges(ids) }],
+      items: [{ id: 'cut', label: '删除这条连线', danger: true, onSelect: () => g.removeEdges(ids) }],
     });
   }, []);
 
   /** The "add something here" menu (uploads, the node catalogue, fit, paste) at a screen point. */
   const openPaneMenu = useCallback(
-    (clientX: number, clientY: number) => {
+    (clientX: number, clientY: number, center = false) => {
+      if (!useGraph.getState().doc) return;
       const g = useGraph.getState();
-      const world = rf.screenToFlowPosition({ x: clientX, y: clientY });
+      const area = center && visibleArea(rf);
+      const world = area ? { x: area.x + area.w / 2 - 210, y: area.y + area.h / 2 - 150 } : rf.screenToFlowPosition({ x: clientX, y: clientY });
       const add = (type: NodeType) => {
         const created = g.addNode(type, world);
         if (created) g.setSelected(created.id);
       };
       const upload = (kind: 'image' | 'video') =>
-        void pickMedia([kind], true).then((items) => {
-          if (!items.length) return;
-          g.addNodes(
-            items.map((m, i) => {
-              const n = createNode(kind, { x: world.x + i * 24, y: world.y + i * 24 });
-              return { ...n, data: { ...n.data, source: m, title: stem(m.path) } } as CanvasNode;
-            }),
-          );
-        });
+        void pickMedia([kind], true).then((items) => placeMedia(items, world, rf));
       const nodeItems = MENU_NODE_TYPES.map<MenuItem>((t, i) => {
         const Icon = nodeIcon(t);
         // A rule above each group of the catalogue (素材 / 图片 / 视频 / 处理).
@@ -367,7 +399,7 @@ export function FlowCanvas() {
         { id: 'upload-video', label: '上传视频…', icon: <Film size={15} />, onSelect: () => upload('video') },
         ...nodeItems,
         { id: 'fit', label: '适应屏幕', icon: <Maximize2 size={15} />, separatorAbove: true, onSelect: () => void fitToNodes(rf) },
-        { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: !canPaste(), onSelect: () => void g.paste() },
+        { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: !canPaste(), onSelect: () => void g.paste(world) },
       ];
       useShell.getState().openContextMenu({ x: clientX, y: clientY, items });
     },
@@ -408,6 +440,7 @@ export function FlowCanvas() {
       const raw = e.dataTransfer.getData(DRAG_MEDIA);
       const host = useHost.getState();
       const point = { x: e.clientX, y: e.clientY };
+      if (!useGraph.getState().doc) { e.preventDefault(); host.toast('请先新建或打开画布'); return; }
       if (!raw) {
         // A page never learns where a dragged file lives on disk. Rather than copy it behind the
         // user's back, the native picker opens for the same kind of file: picking it there links
@@ -426,7 +459,7 @@ export function FlowCanvas() {
         }
         const list = [...kinds];
         host.toast('浏览器拿不到拖进来的文件在哪：在弹出的窗口里再选一次同一个文件，画布就会直接读原文件', 'info');
-        void pickMedia(list, true).then((items) => placeMedia(items, rf.screenToFlowPosition(point)));
+        void pickMedia(list, true).then((items) => placeMedia(items, rf.screenToFlowPosition(point), rf));
         return;
       }
       e.preventDefault();
@@ -471,17 +504,23 @@ export function FlowCanvas() {
   // Keyboard: delete, undo/redo, copy/paste, generate. Ignored while typing in a field.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.isComposing) return;
       const t = e.target as HTMLElement | null;
       const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
       const shell = useShell.getState();
+      if (shell.preview && e.key === 'Escape') shell.set({ preview: null });
+      if (shell.projectDialog || shell.settingsOpen || shell.preview || shell.contextMenu || shell.quickAdd || t?.closest('[role="dialog"],[role="listbox"],[role="menu"]')) return;
       if (e.key === 'Escape' && !typing) {
-        shell.set({ contextMenu: null, quickAdd: null, preview: null });
+        if (shell.queueOpen) shell.set({ queueOpen: false });
+        else if (shell.inspectorOpen && innerWidth < 880) shell.set({ inspectorOpen: false });
+        else if (shell.leftOpen) shell.set({ leftOpen: false });
+        else { useGraph.getState().setSelected(null); useGraph.getState().setSelectedEdgeIds([]); }
         return;
       }
       const g = useGraph.getState();
       const mod = e.ctrlKey || e.metaKey;
       if (typing) {
-        if (e.key === 'Enter' && mod && g.selectedNodeId) void generate(g.selectedNodeId);
+        // Text fields own their shortcuts, including prompt generation.
         return;
       }
       if (!g.doc) return;
@@ -504,20 +543,27 @@ export function FlowCanvas() {
         if (selected.length) g.duplicate(selected);
       } else if (e.key === 'Delete' || e.key === 'Backspace') {
         if (selected.length) g.removeNodes(selected);
-        else if (g.selectedEdgeIds.length) g.removeEdges(g.selectedEdgeIds);
       } else if (e.key === 'Enter' && mod && selected.length) {
         selected.forEach((sid) => void generate(sid));
       } else if (!mod && key === 'f') {
         void fitToNodes(rf);
       }
     };
+    const onSave = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 's' || !useGraph.getState().doc) return;
+      e.preventDefault();
+      if (!e.repeat && !e.isComposing) void useGraph.getState().saveNow();
+    };
+    window.addEventListener('keydown', onSave, true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('keydown', onSave, true);
+      window.removeEventListener('keydown', onKey);
+    };
   }, [rf]);
 
   const onMoveEnd = useCallback((_e: unknown, vp: { x: number; y: number; zoom: number }) => {
     useGraph.getState().setViewport(vp);
-    setEdgeZoom(vp.zoom);
   }, []);
 
   const onNodeDragStart = useCallback(() => {
@@ -539,9 +585,6 @@ export function FlowCanvas() {
         isValidConnection={isValidConnection}
         onNodeContextMenu={onNodeContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
-        onEdgeMouseEnter={(_, edge) => hoverEdge(edge.id, undefined, rf.getZoom())}
-        onEdgeMouseMove={(e, edge) => hoverEdge(edge.id, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }), rf.getZoom())}
-        onEdgeMouseLeave={(_, edge) => unhoverEdge(edge.id)}
         onPaneContextMenu={onPaneContextMenu}
         onPaneClick={onPaneClick}
         onDragOver={onDragOver}
@@ -552,18 +595,27 @@ export function FlowCanvas() {
         multiSelectionKeyCode="Shift"
         selectionKeyCode="Control"
         selectionOnDrag={false}
-        panOnDrag={[1, 2]}
+        panOnDrag={[0, 1, 2]}
+        zoomOnDoubleClick={false}
         // Rings are small; let go near one and the wire snaps to it instead of falling on the node.
         connectionRadius={28}
         minZoom={0.08}
         maxZoom={2.5}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1.3} color="#1e1e1e" />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1.3} color="#32353b" />
+        {map && nodes.length > 0 && <MiniMap pannable zoomable ariaLabel="画布小地图"
+          className="tc-map" style={{right: inspectorOpen && selectedIds.length ? 332 : 16, bottom: 68, margin: 0, width: 184, height: 118}}
+          bgColor="#1c1e23" maskColor="rgba(4,5,8,.62)" maskStrokeColor="#b4bbc8" maskStrokeWidth={2}
+          nodeBorderRadius={6} nodeColor={n => n.selected ? '#ffc067' : n.type === 'video' || n.type === 'video.gen' ? '#99abc7' : '#888f9b'}
+          onClick={(_,p) => void rf.setCenter(p.x,p.y,{zoom:rf.getZoom(),duration:180})} />}
         <LinkDragTracker />
       </ReactFlow>
       {/* Overlays sit beside the canvas, not inside it: React Flow pans and zooms its own children. */}
       {nodes.length === 0 && projectDir !== null && <EmptyCanvasHint />}
-      <ZoomBar />
+      {projectDir && <>
+        <LeftRail onAdd={(x,y) => openPaneMenu(x,y,true)} />
+        <ZoomBar map={map} toggleMap={() => { localStorage.setItem('tc-map',map?'0':'1'); setMap(!map); }} />
+      </>}
       <ContextMenu />
       <QuickAdd />
     </div>
@@ -613,11 +665,31 @@ function LinkDragTracker() {
 }
 
 function EmptyCanvasHint() {
+  const rf = useReactFlow();
+  const leftOpen = useShell((s) => s.leftOpen);
+  const add = (type: NodeType) => {
+    const area = visibleArea(rf);
+    if (!area) return;
+    const g = useGraph.getState();
+    const created = g.addNode(type, { x: area.x + area.w / 2 - 210, y: area.y + area.h / 2 - 150 });
+    if (created) {
+      g.setSelected(created.id);
+      fitWhenMeasured(rf, [created.id], { duration: 180 });
+    }
+  };
   return (
-    <div className="pointer-events-none absolute inset-0 grid place-items-center">
-      <div className="text-center text-[18px] text-[#6b6b6b]">
-        右键新建节点开始创作
-        <div className="mt-2 text-[13px] text-[#4a4a4a]">从节点右边的「+」拉出连线，拖到下一个节点上松手就能连上</div>
+    <div className="tc-start pointer-events-none absolute inset-y-0 right-0 grid place-items-center" style={{ left: leftOpen ? panelInsets().left : 84 }}>
+      <div className="text-center">
+        <div className="mb-5 text-[20px] font-medium tracking-wide">从这里开始创作</div>
+        <div className="flex flex-wrap justify-center gap-2">
+          {(['image.gen', 'video.gen', 'text'] as const).map((type, i) => {
+            const Icon = nodeIcon(type);
+            return <button key={type} onClick={() => add(type)} className="tc-panel pointer-events-auto flex h-11 items-center gap-2 px-4 text-[14px] transition-colors">
+              <Icon size={17} />{['生成图片', '生成视频', '添加文本'][i]}
+            </button>;
+          })}
+        </div>
+        <p className="mt-5 text-[13px] text-fg-3">双击或右键添加节点，也可以拖入图片和视频</p>
       </div>
     </div>
   );

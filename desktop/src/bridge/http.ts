@@ -19,7 +19,7 @@ export class HttpRpcClient implements RpcClient {
   async call<M extends RpcName>(method: M, params: RpcParams[M]): Promise<RpcResult[M]> {
     const controller = new AbortController();
     // Starting the engine can take a minute or two (opening its page may have to start it); a file dialog stays open for as long as the user needs.
-    const limit = method === RPC.engineStart || method === RPC.engineOpen ? 180_000 : method === RPC.nodePreflight ? 60_000 : method.startsWith('dialog.') || method === RPC.mediaExport ? 1_800_000 : 30_000;
+    const limit = method === RPC.engineStart || method === RPC.engineOpen || method === RPC.modelApply ? 180_000 : method === RPC.nodePreflight ? 60_000 : method.startsWith('dialog.') || method === RPC.mediaExport ? 1_800_000 : 30_000;
     const timer = setTimeout(() => controller.abort(), limit);
     try {
       const res = await fetch(`${this.baseUrl}/rpc`, {
@@ -38,7 +38,11 @@ export class HttpRpcClient implements RpcClient {
         if (res.status === 401) throw new RpcFailure('no-token', '访问钥匙不对，请从启动时给出的地址打开');
         throw new RpcFailure('unavailable', '本地服务返回了无法识别的内容', `HTTP ${res.status}`);
       }
-      if (!env.ok) throw new RpcFailure(env.error.code, env.error.message, env.error.detail);
+      if (!env.ok) {
+        const outdated = env.error.code === 'bad_request' && (env.error.message.startsWith('未知的请求：') || env.error.message === '未知的设置项：favorites');
+        if (outdated) throw new RpcFailure('unavailable', '画布服务版本较旧。请先保存画布，关闭原来的 TelaCanvas 服务窗口，再运行 start-telacanvas.bat。无需修改 Studio 地址。');
+        throw new RpcFailure(env.error.code, env.error.message, env.error.detail);
+      }
       return env.result;
     } catch (e) {
       if (e instanceof RpcFailure) throw e;

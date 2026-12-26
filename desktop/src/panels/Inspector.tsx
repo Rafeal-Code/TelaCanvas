@@ -12,7 +12,7 @@ import type { Issue } from '../../core/recipes';
 import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP, IMAGE_MP_LABEL, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, VIDEO_MP_LABEL, clampCount, clampSeconds, snappedFrames, snappedSeconds } from '../../core/options';
 import { getClient } from '../bridge';
 import { cn } from '../lib/cn';
-import { relTime } from '../lib/format';
+import { relTime, runSummary } from '../lib/format';
 import { Button, Field, Row, Select, Slider, Switch, TextArea, TextInput } from '../components/ui';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
@@ -503,12 +503,18 @@ function RunRow({ runId }: { runId: string }) {
       <div className="flex items-center justify-between">
         <span className={cn('', tone)}>
           {run.state === 'queued' || run.state === 'running' ? '● ' : run.state === 'done' ? '✓ ' : '! '}
-          {run.message}
+          {runSummary(run)}
         </span>
         <span className="text-fg-3">{relTime(run.createdAt)}</span>
       </div>
-      {run.error?.detail && <div className="mt-1 line-clamp-3 text-[11px] text-fg-3">{run.error.detail}</div>}
-      {run.taskIds.length > 0 && <div className="mt-0.5 truncate font-mono text-[10px] text-fg-3">Studio 任务 {run.taskIds.join(', ')}</div>}
+      {(run.error || run.taskIds.length > 0) && (
+        <details className="mt-1 select-text text-[12px] text-fg-3">
+          <summary className="cursor-pointer">任务详情</summary>
+          {Array.from(new Set([run.message, run.error?.message, run.error?.detail])).map(text =>
+            text && text !== runSummary(run) ? <p key={text} className="mt-1 break-words">{text}</p> : null)}
+          {run.taskIds.length > 0 && <div className="break-all">Studio 任务 {run.taskIds.join(', ')}</div>}
+        </details>
+      )}
       {run.state === 'unknown' && (
         <div className="mt-1.5">
           {link ? (

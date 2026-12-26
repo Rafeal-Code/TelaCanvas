@@ -3,7 +3,7 @@
 
 import { create } from 'zustand';
 import type { CanvasDocument, CanvasEdge, CanvasNode, NodeType, Vec2 } from '../../core/graph';
-import { connect as connectNodes, connectToNode, createNode as makeNode } from '../../core/graph';
+import { NODE_LABEL, connect as connectNodes, connectToNode, createNode as makeNode } from '../../core/graph';
 import type { ConnectResult, NodeDataOf, PortChoice } from '../../core/graph';
 import { RPC } from '../../core/contract';
 import { randomId } from '../../core/ids';
@@ -37,7 +37,7 @@ export function scheduleSave(delay = SAVE_DELAY_MS): void {
 if (typeof window !== 'undefined') {
   const flushOnHide = () => {
     const s = useGraph.getState();
-    if (s.doc && s.dirty) getClient().beacon?.(RPC.projectSave, { doc: s.doc, expectedRevision: s.revision });
+    if (s.doc && s.dirty && !s.conflict) getClient().beacon?.(RPC.projectSave, { doc: s.doc, expectedRevision: s.revision });
   };
   window.addEventListener('pagehide', flushOnHide);
   window.addEventListener('beforeunload', flushOnHide);
@@ -96,6 +96,7 @@ export interface GraphState {
   setViewport(viewport: Vec2 & { zoom: number }): void;
   applyRunVersions(runId: string, nodeId: string, versions: CanvasNode['data']['versions'], inputSig: string): void;
   reloadFromHost(): Promise<void>;
+  keepLocal(): Promise<void>;
   saveNow(): Promise<void>;
 }
 
@@ -165,7 +166,7 @@ export const useGraph = create<GraphState>((set, get) => ({
     if (!doc) return;
     if (opts?.history !== false) get().pushHistory(opts?.group);
     const next = fn({ nodes: doc.nodes, edges: doc.edges });
-    set({ doc: { ...doc, ...next, updatedAt: new Date().toISOString() }, dirty: true, conflict: false });
+    set({ doc: { ...doc, ...next, updatedAt: new Date().toISOString() }, dirty: true });
     scheduleSave();
   },
 
@@ -192,12 +193,12 @@ export const useGraph = create<GraphState>((set, get) => ({
     const { doc } = get();
     if (!doc) return;
     if (opts?.history !== false) get().pushHistory(opts?.group);
-    set({ doc: { ...doc, nodes: patchNode(doc.nodes, id, patch as Record<string, unknown>), updatedAt: new Date().toISOString() }, dirty: true, conflict: false });
+    set({ doc: { ...doc, nodes: patchNode(doc.nodes, id, patch as Record<string, unknown>), updatedAt: new Date().toISOString() }, dirty: true });
     scheduleSave();
   },
 
   addNode: (type, position, init) => {
-    const node = makeNode(type, position, countOf(get().doc, type) + 1);
+    const node = makeNode(type, position, nextNumber(get().doc, type));
     if (init) node.data = { ...node.data, ...init } as CanvasNode['data'];
     get().mutate((g) => ({ nodes: [...g.nodes, node], edges: g.edges }));
     return node;
@@ -211,7 +212,7 @@ export const useGraph = create<GraphState>((set, get) => ({
   addConnected: (type, position, source, portId, group) => {
     const base = get().doc;
     if (!base) return { ok: false, reason: '没有打开的画布' };
-    const node = makeNode(type, position, countOf(base, type) + 1);
+    const node = makeNode(type, position, nextNumber(base, type));
     // Try the wiring on a copy first, so a refused connection leaves no half-made node behind.
     const result = connectNodes({ ...base, nodes: [...base.nodes, node] }, source, node.id, portId);
     if (!result.ok) return result;
@@ -222,7 +223,7 @@ export const useGraph = create<GraphState>((set, get) => ({
   addFeeding: (type, position, target, portId, handleId, init) => {
     const base = get().doc;
     if (!base) return { ok: false, reason: '没有打开的画布' };
-    const node = makeNode(type, position, countOf(base, type) + 1);
+    const node = makeNode(type, position, nextNumber(base, type));
     if (init) node.data = { ...node.data, ...init } as CanvasNode['data'];
     // The wiring is tried on a copy first, as in addConnected, so a refusal leaves no stray node.
     const result = connectNodes({ ...base, nodes: [...base.nodes, node] }, node.id, target, portId, handleId);
@@ -238,8 +239,8 @@ export const useGraph = create<GraphState>((set, get) => ({
       nodes: g.nodes.filter((n) => !drop.has(n.id)),
       edges: g.edges.filter((e) => !drop.has(e.source) && !drop.has(e.target)),
     }));
-    const sel = get().selectedNodeId;
-    set({ selectedIds: get().selectedIds.filter((id) => !drop.has(id)), selectedNodeId: sel && drop.has(sel) ? null : sel });
+    const current = get();
+    if (current.doc) set(retainedSelection(current, current.doc));
   },
 
   connect: (source, target, portId, targetHandle) => {
@@ -290,6 +291,8 @@ export const useGraph = create<GraphState>((set, get) => ({
     if (!clipboard || !clipboard.nodes.length) return null;
     const created = cloneNodes(clipboard.nodes, clipboard.edges, at ?? null);
     get().mutate((g) => ({ nodes: [...g.nodes, ...created.nodes], edges: [...g.edges, ...created.edges] }));
+    get().setSelectedIds(created.nodes.map(n => n.id));
+    get().setSelectedEdgeIds([]);
     return created.nodes;
   },
 
@@ -301,6 +304,8 @@ export const useGraph = create<GraphState>((set, get) => ({
     if (!nodes.length) return [];
     const created = cloneNodes(structuredClone(nodes), doc.edges.filter((e) => keep.has(e.source) && keep.has(e.target)), null);
     get().mutate((g) => ({ nodes: [...g.nodes, ...created.nodes], edges: [...g.edges, ...created.edges] }));
+    get().setSelectedIds(created.nodes.map(n => n.id));
+    get().setSelectedEdgeIds([]);
     return created.nodes;
   },
 
@@ -308,7 +313,7 @@ export const useGraph = create<GraphState>((set, get) => ({
     const { past, future, doc } = get();
     if (!doc || !past.length) return;
     const prev = past[past.length - 1];
-    set({ doc: { ...doc, ...prev, updatedAt: new Date().toISOString() }, past: past.slice(0, -1), future: [...future, { nodes: doc.nodes, edges: doc.edges }], dirty: true, lastGroup: null });
+    set({ ...retainedSelection(get(), prev), doc: { ...doc, ...prev, updatedAt: new Date().toISOString() }, past: past.slice(0, -1), future: [...future, { nodes: doc.nodes, edges: doc.edges }], dirty: true, lastGroup: null });
     scheduleSave();
   },
 
@@ -316,7 +321,7 @@ export const useGraph = create<GraphState>((set, get) => ({
     const { past, future, doc } = get();
     if (!doc || !future.length) return;
     const next = future[future.length - 1];
-    set({ doc: { ...doc, ...next, updatedAt: new Date().toISOString() }, future: future.slice(0, -1), past: [...past, { nodes: doc.nodes, edges: doc.edges }], dirty: true, lastGroup: null });
+    set({ ...retainedSelection(get(), next), doc: { ...doc, ...next, updatedAt: new Date().toISOString() }, future: future.slice(0, -1), past: [...past, { nodes: doc.nodes, edges: doc.edges }], dirty: true, lastGroup: null });
     scheduleSave();
   },
 
@@ -343,37 +348,65 @@ export const useGraph = create<GraphState>((set, get) => ({
     const node = get().doc?.nodes.find((n) => n.id === nodeId);
     if (!node || !versions.length) return;
     const fresh = versions.map((v) => ({ ...v, runId }));
-    const kept = node.data.versions.filter((v) => v.runId !== runId);
-    get().mutate(
-      (g) => ({
-        nodes: patchNode(g.nodes, nodeId, {
-          versions: [...kept, ...fresh],
-          // The newest result becomes what the node shows and passes downstream.
-          activeVersionId: fresh[0]?.id ?? node.data.activeVersionId,
+    // The result belongs to the node in every editing snapshot. Keep each snapshot's
+    // own prompt, wiring and earlier versions, including intentional removals.
+    const attach = (snapshot: Snapshot): Snapshot => {
+      const target = snapshot.nodes.find(n => n.id === nodeId);
+      if (!target) return snapshot;
+      return {
+        edges: snapshot.edges,
+        nodes: patchNode(snapshot.nodes, nodeId, {
+          versions: [...target.data.versions.filter(v => v.runId !== runId), ...fresh],
+          activeVersionId: fresh[0].id,
           runId,
           inputSig,
         }),
-        edges: g.edges,
-      }),
-      { history: false },
-    );
+      };
+    };
+    const { doc, past, future } = get();
+    if (!doc) return;
+    set({
+      doc: { ...doc, ...attach(doc), updatedAt: new Date().toISOString() },
+      past: past.map(attach),
+      future: future.map(attach),
+      dirty: true,
+    });
+    scheduleSave();
   },
 
   reloadFromHost: async () => {
     const dir = useHostDir();
     if (!dir) return;
     const res = await getClient().call(RPC.projectOpen, { dir });
-    get().load(res.doc, res.revision);
+    if (dir === useHostDir()) get().load(res.doc, res.revision);
   },
 
+  keepLocal: async () => {
+    const dir = useHostDir();
+    const current = get();
+    if (!dir || !current.conflict || !current.doc || current.saving) return;
+    // Rebase only after explicit confirmation. A further edit on disk still fails the revision check.
+    const disk = await getClient().call(RPC.projectOpen, { dir });
+    if (dir !== useHostDir() || current.doc.id !== disk.doc.id || current.doc.id !== get().doc?.id || !get().conflict) {
+      throw new Error('画布已切换，请重新检查文件');
+    }
+    set({ revision: disk.revision, conflict: false });
+    await flushSave();
+  },
   saveNow: () => flushSave(),
 }));
 
-function countOf(doc: CanvasDocument | null, type: NodeType): number {
-  if (!doc) return 0;
-  let n = 0;
-  for (const node of doc.nodes) if (node.type === type && !node.data.title.trim()) n++;
-  return n;
+function nextNumber(doc: CanvasDocument | null, type: NodeType): number {
+  const titles = new Set(doc?.nodes.filter(n => n.type === type).map(n => n.data.title));
+  let index = 1;
+  while (titles.has(NODE_LABEL[type] + ' ' + index)) index++;
+  return index;
+}
+
+function retainedSelection(state: GraphState, snapshot: Snapshot) {
+  const selectedIds = state.selectedIds.filter(id => snapshot.nodes.some(n => n.id === id));
+  const selectedEdgeIds = state.selectedEdgeIds.filter(id => snapshot.edges.some(e => e.id === id));
+  return { selectedIds, selectedNodeId: selectedIds.length === 1 ? selectedIds[0] : null, selectedEdgeIds };
 }
 
 export function canPaste(): boolean {
@@ -383,6 +416,8 @@ export function canPaste(): boolean {
 /** New ids for copied nodes, wires between them remapped, run state cleared, results kept. */
 function cloneNodes(nodes: CanvasNode[], edges: CanvasEdge[], at: Vec2 | null): Snapshot {
   const map = new Map<string, string>();
+  const dx = at ? at.x - Math.min(...nodes.map(n => n.position.x)) : 40;
+  const dy = at ? at.y - Math.min(...nodes.map(n => n.position.y)) : 40;
   const out = nodes.map((n) => {
     const id = randomId('n');
     map.set(n.id, id);
@@ -390,7 +425,7 @@ function cloneNodes(nodes: CanvasNode[], edges: CanvasEdge[], at: Vec2 | null): 
     delete copy.selected;
     copy.id = id;
     copy.data = { ...copy.data, runId: null } as CanvasNode['data'];
-    copy.position = { x: n.position.x + (at ? at.x : 40), y: n.position.y + (at ? at.y : 40) };
+    copy.position = { x: n.position.x + dx, y: n.position.y + dy };
     return copy as CanvasNode;
   });
   const outEdges = edges
@@ -408,18 +443,35 @@ function useHostDir(): string | null {
   return hostDirReader();
 }
 
+let pendingSave: Promise<void> | null = null;
+
 async function flushSave(): Promise<void> {
+  if (pendingSave) await pendingSave;
+  if (!pendingSave) pendingSave = writeSnapshot().finally(() => { pendingSave = null; });
+  await pendingSave;
+}
+
+export async function saveBeforeSwitch(): Promise<void> {
+  if (!useGraph.getState().dirty) return;
+  await flushSave();
+  const state = useGraph.getState();
+  if (state.dirty) throw new Error(state.lastError || '画布仍有未保存的更改，请稍后再试');
+}
+
+async function writeSnapshot(): Promise<void> {
   const state = useGraph.getState();
   // Outside a page (unit tests) there is no host to talk to.
   if (typeof location === 'undefined') return;
   const doc = state.doc;
-  if (!doc || !state.dirty || state.saving) return;
+  if (!doc || !state.dirty || state.saving || state.conflict) return;
   useGraph.setState({ saving: true, lastError: null });
   try {
     const res = await getClient().call(RPC.projectSave, { doc, expectedRevision: state.revision });
+    if (useGraph.getState().doc?.id !== doc.id) return;
     const stillSame = useGraph.getState().doc === doc;
     useGraph.setState({ saving: false, revision: res.revision, savedAt: res.savedAt, conflict: false, dirty: stillSame ? false : useGraph.getState().dirty });
   } catch (e) {
+    if (useGraph.getState().doc?.id !== doc.id) return;
     if (isRpcFailure(e) && e.code === 'revision_conflict') {
       useGraph.setState({ saving: false, conflict: true, lastError: '画布文件在别处被改动过，请选择保留哪一份' });
       return;

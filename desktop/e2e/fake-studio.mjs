@@ -52,7 +52,7 @@ export function makeTinyClip(dest, seconds = 0.4, size = '320x180') {
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-pix_fmt', 'yuv420p',
         '-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart', dest,
       ],
-      { stdio: 'pipe' },
+      { windowsHide: true, stdio: 'pipe' },
     );
     return dest;
   } catch {
@@ -62,7 +62,7 @@ export function makeTinyClip(dest, seconds = 0.4, size = '320x180') {
 
 export function makeTinyImage(dest, size = '320x180') {
   try {
-    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-threads', '1', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=1:duration=1`, '-frames:v', '1', dest], { stdio: 'pipe' });
+    execFileSync('ffmpeg', ['-v', 'error', '-nostdin', '-y', '-threads', '1', '-f', 'lavfi', '-i', `testsrc2=size=${size}:rate=1:duration=1`, '-frames:v', '1', dest], { windowsHide: true, stdio: 'pipe' });
     return dest;
   } catch {
     return null;
@@ -208,9 +208,11 @@ export async function startFakeStudio(opts = {}) {
     };
   };
 
+  const modelConfig = {model_download_source:'auto'};
+  const catalogItem = {id:'test_image',name:'测试图像模型',filename:'sample.safetensors',size_gb:1,installed:false};
   const statusBody = () => ({
     version: state.version,
-    config: { models_dir: 'C:\\fake\\models', llm_api_key: FAKE_SECRET, mcp_lan_token: FAKE_LAN_TOKEN, mcp_lan_enabled: false },
+    config: { ...modelConfig, models_dir: 'C:\\fake\\models', llm_api_key: FAKE_SECRET, mcp_lan_token: FAKE_LAN_TOKEN, mcp_lan_enabled: false },
     llm_enabled: true,
     env: {
       root_dir: FAKE_ROOT,
@@ -223,7 +225,7 @@ export async function startFakeStudio(opts = {}) {
       doctor: { tela_exists: true, tela_version: '0.5.26', gpu_name: 'NVIDIA GeForce RTX 4060 Laptop GPU', vram_total_gb: 8, vram_free_gb: 5.2 },
       driver: { driver_version: '591.74' },
     },
-    models: { catalog: [], incompatible_dit: [] },
+    models: { catalog: [catalogItem], incompatible_dit: [] },
     queue: queueSnapshot(),
     mcp: { enabled: false, token: FAKE_LAN_TOKEN },
     task: { running: !!queueSnapshot().active, task_type: '', title: '', progress_text: queueSnapshot().active?.progress_text ?? '', elapsed_sec: 0, elapsed_text: '', last_error: '', last_result: null, download_items: [] },
@@ -322,6 +324,16 @@ export async function startFakeStudio(opts = {}) {
         res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' });
         res.end('<!doctype html><title>fake Tela Studio</title><p>fake</p>');
         return;
+      }
+      if (method === 'POST' && url === '/api/settings') {
+        const spec = JSON.parse((await readRaw(req)).toString());
+        modelConfig.model_download_source=spec.model_download_source;
+        json(200,{ok:true});return;
+      }
+      if (method === 'POST' && url === '/api/download-models') {
+        const spec = JSON.parse((await readRaw(req)).toString());
+        catalogItem.installed = spec.model_ids?.[0]===catalogItem.id && spec.download_source==='modelscope';
+        json(200,{ok:catalogItem.installed});return;
       }
       if (method === 'GET' && url === '/api/status') {
         state.statusCalls++;

@@ -21,6 +21,7 @@ export function FloatingMenu({ x, y, items, onClose, testId, header }: { x: numb
     const el = ref.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
+    if (!el.contains(document.activeElement)) el.querySelector<HTMLButtonElement>('[role="menuitem"]:enabled')?.focus({ preventScroll: true });
     const left = Math.min(x, window.innerWidth - rect.width - 8);
     const top = Math.min(y, window.innerHeight - rect.height - 8);
     setPos({ left: Math.max(8, left), top: Math.max(8, top) });
@@ -32,18 +33,26 @@ export function FloatingMenu({ x, y, items, onClose, testId, header }: { x: numb
       if (ref.current && !ref.current.contains(e.target as Node)) onClose();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape' && !e.isComposing) {
+        e.preventDefault();
+        e.stopPropagation();
+        onClose();
+      }
     };
-    const onWheel = () => onClose();
+    const onWheel = (e: WheelEvent) => {
+      if (!ref.current?.contains(e.target as Node)) onClose();
+    };
     window.addEventListener('pointerdown', onDown, true);
-    window.addEventListener('keydown', onKey);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('wheel', onWheel, { passive: true, capture: true });
     window.addEventListener('resize', onClose);
+    window.addEventListener('blur', onClose);
     return () => {
       window.removeEventListener('pointerdown', onDown, true);
-      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keydown', onKey, true);
       window.removeEventListener('wheel', onWheel, true);
       window.removeEventListener('resize', onClose);
+      window.removeEventListener('blur', onClose);
     };
   }, [items, onClose]);
 
@@ -53,8 +62,19 @@ export function FloatingMenu({ x, y, items, onClose, testId, header }: { x: numb
       ref={ref}
       data-testid={testId}
       role="menu"
+      onContextMenu={(event) => event.preventDefault()}
+      onKeyDown={(event) => {
+        const keys = ['ArrowDown', 'ArrowUp', 'Home', 'End'];
+        if (!keys.includes(event.key)) return;
+        event.preventDefault();
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:enabled'));
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === 'Home' ? 0 : event.key === 'End' ? buttons.length - 1 :
+          (index + (event.key === 'ArrowDown' ? 1 : -1) + buttons.length) % buttons.length;
+        buttons[next]?.focus();
+      }}
       style={{ left: pos.left, top: pos.top }}
-      className="tc-fade-in fixed z-[85] min-w-[200px] max-w-[300px] rounded-xl bg-ink-5 p-1.5 text-fg shadow-menu ring-1 ring-white/5"
+      className="tc-fade-in fixed z-[85] max-h-[calc(100dvh-16px)] overflow-y-auto overscroll-contain min-w-[200px] max-w-[300px] rounded-xl bg-ink-5 p-1.5 text-fg shadow-menu ring-1 ring-white/5"
     >
       {header}
       {items.map((item) => (

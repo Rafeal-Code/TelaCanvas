@@ -1,3 +1,17 @@
+import type { RunRecord } from '../../core/contract';
+
+export function runSummary(run: Pick<RunRecord, 'state' | 'message' | 'error'>): string {
+  if (run.state !== 'failed') return run.message;
+  const raw = [run.message, run.error?.message, run.error?.detail].join(' ');
+  if (/host RAM|RAM headroom|system memory|--ram-budget/i.test(raw)) {
+    return '系统内存不足，生成失败。请缩短视频时长或降低分辨率后重试。';
+  }
+  if (/CUDA out of memory|out of (?:GPU )?memory|VRAM/i.test(raw)) {
+    return '显存不足，生成失败。请降低分辨率或减少生成数量后重试。';
+  }
+  return run.message || run.error?.message || '生成失败，请查看运行记录。';
+}
+
 export function fmtSec(sec: number | null | undefined): string {
   if (sec === null || sec === undefined || !Number.isFinite(sec)) return '';
   if (sec < 60) return `${Math.round(sec)} 秒`;

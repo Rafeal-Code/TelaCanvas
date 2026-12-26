@@ -1,6 +1,6 @@
 // HTTP client for the local Tela Studio (FastAPI on 127.0.0.1, no auth, no CORS).
 // Only loopback addresses are accepted. Nothing here cancels, deletes or pauses a Studio task:
-// the client exposes upload, preview, generate, queue, history and output download only.
+// The model manager also supports catalog downloads and two whitelisted Studio preferences.
 
 import { createReadStream } from 'node:fs';
 import { open, rename, stat, unlink, type FileHandle } from 'node:fs/promises';
@@ -147,6 +147,17 @@ export class TelaClient {
   // -------------------------------------------------------------------------
   // GET /api/status — raw body, only for the engine's whitelist projection
   // -------------------------------------------------------------------------
+
+  async applyModels(dir: string, source: string, ids: string[]) {
+    const download = ids.length > 0;
+    const response = await this.request(download ? '/api/download-models' : '/api/settings', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(download ? { model_ids: ids, download_source: source } : { models_dir: dir, model_download_source: source }),
+    }, 60000);
+    const result = obj(await this.readJson(response));
+    if (!response.ok || result.ok !== true) throw new TelaUnreachable(scrubStudioText(result.detail, 240) || 'Studio 未确认操作，请重新检测');
+    return { ok: true };
+  }
 
   async status(): Promise<StatusProbe> {
     let res: Response;

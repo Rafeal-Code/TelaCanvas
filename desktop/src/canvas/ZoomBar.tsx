@@ -1,12 +1,12 @@
 // Bottom-centre pill: zoom, fit, undo/redo (Updream's zoom bar).
 
 import { useReactFlow, useViewport } from '@xyflow/react';
-import { Maximize2, Redo2, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
+import { Map, Maximize2, Redo2, Undo2, ZoomIn, ZoomOut } from 'lucide-react';
 import { IconButton } from '../components/ui';
 import { useGraph } from '../state/graph';
 import { fitToNodes } from './fit';
 
-export function ZoomBar() {
+export function ZoomBar({ map, toggleMap }: { map: boolean; toggleMap: () => void }) {
   const { zoom } = useViewport();
   const rf = useReactFlow();
   const canUndo = useGraph((s) => s.past.length > 0);
@@ -28,6 +28,9 @@ export function ZoomBar() {
         <Maximize2 size={17} />
       </IconButton>
       <span className="mx-1 h-5 w-px bg-white/10" />
+      <IconButton label={map ? '隐藏小地图' : '显示小地图'} onClick={toggleMap}>
+        <Map size={17} className={map ? 'text-amber' : ''} />
+      </IconButton>
       <IconButton label="撤销 (Ctrl+Z)" onClick={() => useGraph.getState().undo()} disabled={!canUndo}>
         <Undo2 size={17} />
       </IconButton>

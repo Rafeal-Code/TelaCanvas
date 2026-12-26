@@ -67,7 +67,7 @@ export function Lightbox() {
           <img src={src} alt="" className="max-h-[86vh] max-w-[88vw]" />
         )}
         <div className="flex items-center gap-3 border-t border-line px-4 py-2 text-[12px] text-fg-3">
-          <span className="truncate">{preview.path}</span>
+          <span className="truncate" title={preview.path}>{preview.path.split(/[\\/]/).pop()}</span>
           {preview.width ? <span>{preview.width}×{preview.height}</span> : null}
         </div>
       </div>

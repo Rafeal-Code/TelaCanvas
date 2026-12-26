@@ -55,7 +55,7 @@ writeFileSync(
   JSON.stringify({ projectsDir: join(tmp, 'projects'), studioBaseUrl: STUDIO, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 1 }, null, 2),
 );
 
-const host = spawn(process.execPath, [bundle, '--port=0', `--data=${join(tmp, 'data')}`, '--no-open'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const host = spawn(process.execPath, [bundle, '--port=0', `--data=${join(tmp, 'data')}`, '--no-open'], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 let hostLog = '';
 host.stdout.on('data', (d) => (hostLog += d));
 host.stderr.on('data', (d) => (hostLog += d));
@@ -110,6 +110,7 @@ async function waitForResult(node, nodeId, timeoutMs) {
       return { done: true, run, afterMs: Date.now() - started };
     }
     if (run && (run.state === 'failed' || run.state === 'unknown' || run.state === 'archive_failed')) return { done: false, run, afterMs: Date.now() - started };
+    if (!run && Date.now() - started > 60_000) break;
     await sleep(3000);
   }
   const shown = (await node.innerText().catch(() => '')).split('\n').filter(Boolean).slice(-6).join(' / ');
@@ -128,7 +129,7 @@ try {
   await page.getByRole('button', { name: '新建画布' }).click();
   await page.getByPlaceholder('比如：基石 · 夜港栈桥').fill('Real engine run');
   await page.locator('[role="dialog"]').getByRole('button', { name: '新建', exact: true }).click();
-  await appear(page.getByText('右键新建节点开始创作'));
+  await appear(page.getByText('从这里开始创作'));
 
   // 1. a picture
   await page.mouse.click(640, 560, { button: 'right' });
@@ -144,6 +145,7 @@ try {
   await shot('real-01-image.png');
   check('真实生图完成', image.done, why(image));
 
+  if (!image.done) throw new Error('图片未完成，停止提交视频');
   // 2. a short video with that picture as its first frame (pull a wire from the picture onto
   //    empty canvas and pick "use it as the first frame", as a user would)
   await sleep(600);
@@ -169,6 +171,10 @@ try {
   await shot('real-02-video.png');
   check('真实视频完成（按首帧生成 2.5 秒）', video.done, why(video));
 
+  if (video.done) {
+    const media = video.run.versions[0]?.media;
+    check('生成视频已归档', !!media && existsSync(resolve(tmp, 'projects', readdirSync(join(tmp,'projects'))[0], media.path)));
+  }
   check('浏览器控制台没有报错', consoleErrors.length === 0, [...new Set(consoleErrors)].slice(0, 5).join(' | '));
   succeeded = results.every((r) => r.pass);
 } catch (err) {
@@ -183,7 +189,7 @@ try {
   await browser.close().catch(() => undefined);
   host.kill();
   await sleep(300);
-  if (succeeded) rmSync(tmp, { recursive: true, force: true });
+  if (succeeded && !process.env.TELA_KEEP_TEST) rmSync(tmp, { recursive: true, force: true });
   else console.log(`kept the test project for inspection: ${join(tmp, 'projects', readdirSync(join(tmp, 'projects'))[0] ?? '')}`);
 }
 

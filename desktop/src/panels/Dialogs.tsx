@@ -5,6 +5,7 @@ import { useEffect, useState } from 'react';
 import type { AppSettings, ProjectSummary } from '../../core/contract';
 import { RPC } from '../../core/contract';
 import { getClient, isMockMode } from '../bridge';
+import { StudioPanel } from './StudioPanel';
 import { cn } from '../lib/cn';
 import { relTime } from '../lib/format';
 import { Button, Field, Modal, TextInput } from '../components/ui';
@@ -13,6 +14,7 @@ import { useShell } from '../state/shell';
 
 export function SettingsDialog() {
   const open = useShell((s) => s.settingsOpen);
+  const tab = useShell(s => s.settingsTab);
   const settings = useHost((s) => s.settings);
   const version = useHost((s) => s.appVersion);
   const [draft, setDraft] = useState<AppSettings | null>(null);
@@ -31,8 +33,8 @@ export function SettingsDialog() {
       open={open}
       onOpenChange={(o) => useShell.getState().set({ settingsOpen: o })}
       title="设置"
-      width={560}
-      footer={
+      width={760}
+      footer={tab === 'general' && (
         <>
           <Button variant="ghost" onClick={() => useShell.getState().set({ settingsOpen: false })}>
             取消
@@ -41,9 +43,12 @@ export function SettingsDialog() {
             保存
           </Button>
         </>
-      }
+      )}
     >
-      <div className="flex flex-col gap-4">
+      <nav className="sticky top-0 z-10 mb-4 flex gap-1 border-b border-line bg-ink-1 pb-2">
+        {(['general','models','hardware'] as const).map((id,i) => <button key={id} aria-pressed={tab===id} className={cn('rounded-lg px-3 py-2 text-[13px]', tab===id ? 'bg-ink-4 text-fg' : 'text-fg-3 hover:text-fg')} onClick={(e) => { e.currentTarget.parentElement!.parentElement!.scrollTop=0; useShell.getState().set({settingsTab:id}); }}>{['常规','模型下载','环境检测'][i]}</button>)}
+      </nav>
+      {tab !== 'general' ? <StudioPanel tab={tab}/> : <div className="flex flex-col gap-4">
         <section>
           <h3 className="mb-2 text-[13px] font-medium text-fg-2">Tela Studio</h3>
           <div className="flex flex-col gap-3">
@@ -96,7 +101,7 @@ export function SettingsDialog() {
           TelaCanvas {version}
           {isMockMode() ? ' · 演示模式（#mock=1）' : ''} · 引擎由本机 Tela Studio 提供
         </div>
-      </div>
+      </div>}
     </Modal>
   );
 }
@@ -117,6 +122,7 @@ export function ProjectDialog() {
   }, [mode]);
 
   const create = async () => {
+    if (busy) return;
     setBusy(true);
     try {
       await useHost.getState().createProject(title.trim() || '未命名画布');
@@ -156,7 +162,7 @@ export function ProjectDialog() {
           </>
         ) : (
           <>
-            <span className="mr-auto text-[12px] text-fg-3">工程都放在 {projectsDir}</span>
+            <span title={projectsDir} className="mr-auto min-w-0 truncate text-[12px] text-fg-3">保存位置 · {projectsDir.split(/[\\/]/).pop()}</span>
             <Button variant="ghost" icon={<ExternalLink size={14} />} onClick={() => void getClient().call(RPC.projectReveal, {})}>
               打开工程文件夹
             </Button>
@@ -170,7 +176,7 @@ export function ProjectDialog() {
       {tab === 'new' ? (
         <div className="flex flex-col gap-3">
           <Field label="给画布起个名字">
-            <TextInput autoFocus value={title} placeholder="比如：基石 · 夜港栈桥" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void create()} />
+            <TextInput autoFocus value={title} placeholder="比如：基石 · 夜港栈桥" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => !e.nativeEvent.isComposing && e.key === 'Enter' && void create()} />
           </Field>
           <p className="text-[12px] text-fg-3">每个画布是一个文件夹，里面放画布本身和生成出来的图片、视频。你原有的素材不会被复制进来。</p>
         </div>
@@ -199,7 +205,7 @@ function ProjectRow({ p, active, busy, onOpen }: { p: ProjectSummary; active: bo
       </span>
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[14px] text-fg">{p.title}</span>
-        <span className="block truncate font-mono text-[11px] text-fg-3">{p.dir}</span>
+        <span title={p.dir} className="block truncate text-[12px] text-fg-3">{p.dir.split(/[\\/]/).pop()}</span>
       </span>
       <span className="shrink-0 text-[11px] text-fg-3">{active ? '当前' : relTime(p.updatedAt)}</span>
     </button>
@@ -210,7 +216,7 @@ export function Toasts() {
   const toasts = useHost((s) => s.toasts);
   if (!toasts.length) return null;
   return (
-    <div className="pointer-events-none absolute bottom-[64px] left-1/2 z-[60] flex -translate-x-1/2 flex-col items-center gap-2">
+    <div className="pointer-events-none absolute bottom-[64px] left-1/2 z-[90] flex -translate-x-1/2 flex-col items-center gap-2">
       {toasts.map((t) => (
         <div
           key={t.id}

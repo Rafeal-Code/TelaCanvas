@@ -180,6 +180,7 @@ export interface AppSettings {
   studioDir: string | null;
   ffmpegPath: string | null;
   libraryRoots: string[];
+  favorites?: {path:string; label:string; group:string}[];
   recentProjects: string[];
   lastProjectDir: string | null;
   /** Seconds between two Studio status polls while a run is in flight. */
@@ -234,6 +235,9 @@ export const RPC = {
   mediaReveal: 'media.reveal',
   mediaOpen: 'media.open',
   libraryList: 'library.list',
+  modelProgress: 'model.progress',
+  systemReport: 'system.report',
+  modelApply: 'model.apply',
   engineStatus: 'engine.status',
   engineStart: 'engine.start',
   engineOpen: 'engine.open',
@@ -265,6 +269,9 @@ export interface RpcParams {
   [RPC.mediaReveal]: { path: string };
   [RPC.mediaOpen]: { path: string };
   [RPC.libraryList]: { root: string; sub?: string };
+  [RPC.modelProgress]: Record<string, never>;
+  [RPC.systemReport]: Record<string, never>;
+  [RPC.modelApply]: { dir: string; source: string; ids: string[] };
   [RPC.engineStatus]: { fresh?: boolean };
   [RPC.engineStart]: Record<string, never>;
   [RPC.engineOpen]: Record<string, never>;
@@ -277,6 +284,15 @@ export interface RpcParams {
   [RPC.runLinkTask]: { runId: string; taskId: string };
 }
 
+export interface ModelInfo {
+  id: string; name: string; category: string; description: string; size: number; installed: boolean; precision: string; filename: string;
+}
+export interface SystemReport {
+  cpu: string; threads: number; os: string; ram: number; free: number;
+  studio: string; gpu: EngineStatus['gpu']; driver: string; cuda: string; blas: boolean | null; ffmpeg: boolean | null;
+  dir: string; available: number | null; source: string; recommended: string;
+  image: boolean; video: boolean; catalog: ModelInfo[]; busy: boolean; downloading: boolean; progress: string; error: string;
+}
 export interface LibraryEntry {
   path: string;
   name: string;
@@ -310,6 +326,9 @@ export interface RpcResult {
   [RPC.mediaReveal]: Record<string, never>;
   [RPC.mediaOpen]: Record<string, never>;
   [RPC.libraryList]: { folders: Array<{ name: string; path: string }>; items: LibraryEntry[]; truncated: boolean };
+  [RPC.modelProgress]: { active: boolean; progressText: string | null };
+  [RPC.systemReport]: SystemReport;
+  [RPC.modelApply]: { ok: boolean };
   [RPC.engineStatus]: { status: EngineStatus };
   [RPC.engineStart]: { status: EngineStatus };
   [RPC.engineOpen]: EngineOpenResult;

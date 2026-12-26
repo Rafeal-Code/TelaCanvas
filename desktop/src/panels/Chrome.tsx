@@ -1,15 +1,13 @@
 // Everything around the canvas: top bar, left rail, queue pill.
 
 import { useReactFlow } from '@xyflow/react';
-import { Clock3, FolderOpen, History, Menu, PanelRight, Scissors, Settings, Upload, X } from 'lucide-react';
+import { Clock3, FolderOpen, History, Menu, PanelRight, Plus, Scissors, Settings, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { EngineStatus } from '../../core/contract';
-import type { MediaRef } from '../../core/media';
-import type { Vec2 } from '../../core/graph';
 import { isMockMode } from '../bridge';
 import { cn } from '../lib/cn';
-import { fmtSec, relTime } from '../lib/format';
+import { fmtSec, relTime, runSummary } from '../lib/format';
 import { IconButton, Spinner } from '../components/ui';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
@@ -18,7 +16,7 @@ import { useShell } from '../state/shell';
 import type { LeftTab } from '../state/shell';
 import { MediaThumb } from '../canvas/MediaView';
 import { pickMedia, placeMedia } from '../canvas/SimpleNodes';
-import { fitToNodes } from '../canvas/fit';
+import { fitToNodes, visibleArea } from '../canvas/fit';
 
 const TABS: Array<{ id: LeftTab; label: string; icon: ReactNode }> = [
   { id: 'assets', label: '素材库', icon: <FolderOpen size={20} /> },
@@ -27,7 +25,7 @@ const TABS: Array<{ id: LeftTab; label: string; icon: ReactNode }> = [
 ];
 
 export function TopBar() {
-  const title = useHost((s) => s.projectTitle);
+  const title = useGraph((s) => s.doc?.title ?? '');
   const projectOpen = useHost((s) => s.projectDir !== null);
   const engine = useHost((s) => s.engine);
   const engineStarting = useHost((s) => s.engineStarting);
@@ -48,10 +46,25 @@ export function TopBar() {
     const onDown = (e: PointerEvent) => {
       if (engineRef.current && !engineRef.current.contains(e.target as Node)) setEngineOpen(false);
     };
+    const dismiss = (e: KeyboardEvent) => { if (e.key === 'Escape') setEngineOpen(false); };
     window.addEventListener('pointerdown', onDown, true);
-    return () => window.removeEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', dismiss);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', dismiss);
+    };
   }, [engineOpen]);
 
+  const resolveConflict = async (keep: boolean) => {
+    if (!window.confirm(keep ? '用当前画布覆盖磁盘上最新的版本？' : '重新读取磁盘版本？当前未保存的改动会丢失。')) return;
+    const g = useGraph.getState();
+    try {
+      if (keep) await g.keepLocal();
+      else await g.reloadFromHost();
+    } catch (err) {
+      useHost.getState().toast(err instanceof Error ? err.message : '处理冲突失败，请重试', 'error');
+    }
+  };
   const dot = engine?.state === 'connected' ? 'bg-ok' : starting ? 'bg-amber' : engine?.state === 'incompatible' || engine?.state === 'port-conflict' ? 'bg-danger' : 'bg-fg-3';
   const engineText = starting
     ? '引擎启动中…'
@@ -66,8 +79,8 @@ export function TopBar() {
             : '引擎未启动';
 
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-3 px-4">
-      <div className="tc-panel pointer-events-auto flex h-10 items-center gap-1 rounded-xl bg-ink-1 pl-1.5 pr-3">
+    <div className="tc-top pointer-events-none absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-3 px-4">
+      <div className="tc-panel pointer-events-auto flex min-w-0 h-10 items-center gap-1 rounded-xl bg-ink-1 pl-1.5 pr-3">
         <IconButton label="新建 / 打开画布" onClick={() => setShell({ projectDialog: 'open' })}>
           <Menu size={18} />
         </IconButton>
@@ -76,32 +89,33 @@ export function TopBar() {
             autoFocus
             defaultValue={title}
             aria-label="工程名称"
-            className="h-7 w-[220px] bg-transparent text-[14px] text-fg focus:outline-none"
+            className="h-7 min-w-0 w-[220px] bg-transparent text-[14px] text-fg focus:outline-none"
             onBlur={(e) => {
               setEditing(false);
               useHost.getState().setProjectTitle(e.target.value);
             }}
             onKeyDown={(e) => {
+              if (e.nativeEvent.isComposing) return;
               if (e.key === 'Enter') e.currentTarget.blur();
               if (e.key === 'Escape') setEditing(false);
             }}
           />
         ) : (
-          <button type="button" disabled={!projectOpen} onDoubleClick={() => setEditing(true)} title="双击改名" className="max-w-[260px] truncate text-[14px] text-fg disabled:cursor-default">
+          <button type="button" disabled={!projectOpen} onClick={() => setEditing(true)} title="点击改名" className="max-w-[260px] truncate text-[14px] text-fg disabled:cursor-default">
             {projectOpen ? title || '未命名画布' : '还没有打开画布'}
           </button>
         )}
       </div>
 
-      <div className="pointer-events-auto flex min-w-0 items-center gap-2 text-[12px] text-fg-3">
+      <div data-alert={!!(conflict || lastError)} className="tc-save pointer-events-auto flex min-w-0 items-center gap-2 text-[12px] text-fg-3">
         {!projectOpen ? null : conflict ? (
           <span className="flex items-center gap-2 rounded-lg bg-amber-soft px-2.5 py-1 text-amber">
             画布文件在别处被改过
-            <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => void useGraph.getState().reloadFromHost()}>
-              读那一版
+            <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => void resolveConflict(false)}>
+              读取磁盘版本
             </button>
-            <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => void useGraph.getState().saveNow()}>
-              用我这版
+            <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => void resolveConflict(true)}>
+              保留当前版本
             </button>
           </span>
         ) : lastError ? (
@@ -115,31 +129,34 @@ export function TopBar() {
         )}
       </div>
 
-      <div className="pointer-events-auto ml-auto flex items-center gap-2">
-        {isMockMode() && <span className="rounded-md bg-amber-soft px-2 py-0.5 text-[12px] text-amber">演示模式 · 不调用引擎</span>}
+      <div className="pointer-events-auto ml-auto shrink-0 flex items-center gap-2">
+        {isMockMode() && <span className="tc-demo rounded-md bg-amber-soft px-2 py-0.5 text-[12px] text-amber">演示模式 · 不调用引擎</span>}
         <div ref={engineRef} className="relative">
           <button
             type="button"
             data-testid="engine-pill"
             onClick={() => setEngineOpen((o) => !o)}
             className={cn('tc-panel flex h-9 items-center gap-2 rounded-full px-3.5 text-[13px] text-fg transition-colors hover:bg-ink-2', engineOpen && 'bg-ink-2')}
-            title={engine?.message}
+            aria-label={engineText} title={engine?.message}
           >
             <span className={cn('h-2 w-2 rounded-full', dot, starting && 'animate-pulse')} />
-            {engineText}
+            <span className="tc-engine-text">{engineText}</span>
             {engine && engine.pending > 0 ? <span className="text-fg-3">· 排队 {engine.pending}</span> : null}
           </button>
-          {engineOpen && <EnginePopover engine={engine} starting={starting} />}
+          {engineOpen && <EnginePopover close={() => setEngineOpen(false)} engine={engine} starting={starting} />}
         </div>
         <IconButton
           label={inspectorOpen ? '收起右侧参数面板' : '展开右侧参数面板（选中节点后显示它的参数）'}
-          active={inspectorOpen}
+          active={inspectorOpen} disabled={!projectOpen}
           className="tc-panel h-9 w-9 rounded-full bg-ink-1 hover:bg-ink-2"
-          onClick={() => setShell({ inspectorOpen: !inspectorOpen })}
+          onClick={() => {
+            if (!useGraph.getState().selectedIds.length) useHost.getState().toast(inspectorOpen ? '已关闭自动展开参数面板' : '选中节点后将显示参数');
+            setShell({ inspectorOpen: !inspectorOpen });
+          }}
         >
           <PanelRight size={18} />
         </IconButton>
-        <IconButton label="设置" className="tc-panel h-9 w-9 rounded-full bg-ink-1 hover:bg-ink-2" onClick={() => setShell({ settingsOpen: true })}>
+        <IconButton label="设置" className="tc-panel h-9 w-9 rounded-full bg-ink-1 hover:bg-ink-2" onClick={() => setShell({ settingsOpen: true, settingsTab: 'general' })}>
           <Settings size={18} />
         </IconButton>
       </div>
@@ -147,7 +164,7 @@ export function TopBar() {
   );
 }
 
-function EnginePopover({ engine, starting }: { engine: EngineStatus | null; starting: boolean }) {
+function EnginePopover({ engine, starting, close }: { close: () => void; engine: EngineStatus | null; starting: boolean }) {
   const host = useHost();
   const setShell = useShell((s) => s.set);
   const [opening, setOpening] = useState(false);
@@ -201,8 +218,10 @@ function EnginePopover({ engine, starting }: { engine: EngineStatus | null; star
         </dl>
       )}
       <div className="mt-4 flex flex-wrap gap-2">
+        <button className={secondary} onClick={() => { close(); setShell({ settingsOpen: true, settingsTab: 'models' }); }}>模型下载</button>
+        <button className={secondary} onClick={() => { close(); setShell({ settingsOpen: true, settingsTab: 'hardware' }); }}>环境检测</button>
         {needsSettings ? (
-          <button type="button" onClick={() => setShell({ settingsOpen: true })} className={primary}>
+          <button type="button" onClick={() => setShell({ settingsOpen: true, settingsTab: 'general' })} className={primary}>
             去设置
           </button>
         ) : (
@@ -230,21 +249,30 @@ function EnginePopover({ engine, starting }: { engine: EngineStatus | null; star
   );
 }
 
-export function LeftRail() {
+export function LeftRail({ onAdd }: { onAdd: (x: number, y: number) => void }) {
   const tab = useShell((s) => s.leftTab);
   const open = useShell((s) => s.leftOpen);
   const rf = useReactFlow();
   const onUpload = () =>
-    void pickMedia(['image', 'video'], true).then((items) => placeUploaded(items, rf.screenToFlowPosition({ x: window.innerWidth / 2 - 160, y: window.innerHeight / 2 - 120 })));
+    void pickMedia(['image', 'video'], true).then((items) => {
+      if (!items.length) return;
+      if (innerWidth < 880) useShell.getState().set({ leftOpen: false });
+      const area = visibleArea(rf);
+      if (area) placeMedia(items, { x: area.x + area.w / 2 - 160, y: area.y + area.h / 2 - 120 }, rf);
+    });
   return (
-    <div className="tc-panel absolute left-4 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[26px] bg-ink-1 px-1.5 py-2 ring-1 ring-line">
+    <div className="tc-rail tc-panel absolute left-4 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[26px] bg-ink-1 px-1.5 py-2 ring-1 ring-line">
+      <IconButton label="添加节点" className="h-10 w-10 rounded-xl bg-fg text-ink-0 hover:bg-white hover:text-black"
+        onClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); onAdd(rect.right + 16, rect.top); }}>
+        <Plus size={20} />
+      </IconButton>
       <IconButton label="上传图片 / 视频" className="h-11 w-11 rounded-2xl [&_svg]:h-5 [&_svg]:w-5" onClick={onUpload}>
         <Upload size={20} />
       </IconButton>
       <span className="my-0.5 h-px w-6 bg-line" />
       {TABS.map((t) => (
         <IconButton
-          key={t.id}
+          key={t.id} data-testid={'rail-' + t.id}
           label={t.label}
           active={open && tab === t.id}
           className="h-11 w-11 rounded-2xl data-[active=true]:bg-ink-4 [&_svg]:h-5 [&_svg]:w-5"
@@ -260,13 +288,6 @@ export function LeftRail() {
   );
 }
 
-/** New source nodes land around `at`; the library panel opens so they are at hand. */
-function placeUploaded(items: MediaRef[], at: Vec2): void {
-  if (!items.length) return;
-  placeMedia(items, at);
-  useShell.getState().set({ leftTab: 'assets', leftOpen: true });
-}
-
 export function QueuePill() {
   const active = useRuns(selectActiveCount);
   const list = useRuns(selectRunList);
@@ -275,9 +296,9 @@ export function QueuePill() {
   const unsettled = list.filter((r) => r.state === 'unknown' || r.state === 'archive_failed').length;
   if (!active && !unsettled && !open) return null;
   return (
-    <div className="absolute bottom-4 right-4 z-30 flex flex-col items-end gap-2">
+    <div className="tc-queue absolute bottom-4 right-4 z-30 flex flex-col items-end gap-2">
       {open && (
-        <div className="tc-fade-in tc-panel max-h-[46vh] w-[360px] overflow-hidden rounded-2xl">
+        <div className="tc-fade-in tc-panel max-h-[46vh] w-[360px] max-w-[94vw] overflow-hidden rounded-2xl">
           <div className="flex items-center justify-between px-4 pb-2 pt-3">
             <span className="text-[14px] font-medium">任务队列</span>
             <IconButton label="收起" onClick={() => setOpen(false)}>
@@ -314,6 +335,7 @@ function QueueRow({ runId }: { runId: string }) {
     <button
       type="button"
       onClick={() => {
+        useShell.getState().set({ queueOpen: false });
         useGraph.getState().setSelected(run.nodeId);
         void fitToNodes(rf, [run.nodeId]);
       }}
@@ -331,7 +353,7 @@ function QueueRow({ runId }: { runId: string }) {
       <span className="min-w-0 flex-1">
         <span className="block truncate text-[13px] text-fg">{run.title}</span>
         <span className={cn('block truncate text-[12px]', tone)}>
-          {run.message}
+          {runSummary(run)}
           {run.state === 'done' && run.elapsedSec ? ` · ${fmtSec(run.elapsedSec)}` : ''}
         </span>
       </span>

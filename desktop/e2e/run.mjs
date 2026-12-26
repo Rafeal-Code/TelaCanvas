@@ -47,10 +47,10 @@ mkdirSync(join(tmp, 'data'), { recursive: true });
 mkdirSync(join(tmp, 'projects'), { recursive: true });
 writeFileSync(
   join(tmp, 'data', 'settings.json'),
-  JSON.stringify({ projectsDir: join(tmp, 'projects'), studioBaseUrl: fake.baseUrl, studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 1 }, null, 2),
+  JSON.stringify({ projectsDir: join(tmp, 'projects'), studioBaseUrl: fake.baseUrl, studioDir: null, ffmpegPath: null, libraryRoots: [join(tmp,'assets')], recentProjects: [], lastProjectDir: null, pollSeconds: 1 }, null, 2),
 );
 
-const host = spawn(process.execPath, [bundle, '--port=0', `--data=${join(tmp, 'data')}`, '--no-open'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+const host = spawn(process.execPath, [bundle, '--port=0', `--data=${join(tmp, 'data')}`, '--no-open'], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
 let hostLog = '';
 host.stdout.on('data', (d) => (hostLog += d));
 host.stderr.on('data', (d) => (hostLog += d));
@@ -70,7 +70,7 @@ const url = await new Promise((resolveUrl, rejectUrl) => {
 // Starting again on the same data folder must not bring up a second service on the next port:
 // it hands back the address of the one that is running and exits.
 {
-  const again = spawn(process.execPath, [bundle, '--port=0', `--data=${join(tmp, 'data')}`, '--no-open'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  const again = spawn(process.execPath, [bundle, '--port=0', `--data=${join(tmp, 'data')}`, '--no-open'], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   let out = '';
   again.stdout.on('data', (d) => (out += d));
   again.stderr.on('data', (d) => (out += d));
@@ -134,12 +134,42 @@ try {
   await page.getByRole('button', { name: '新建画布' }).click();
   await page.getByPlaceholder('比如：基石 · 夜港栈桥').fill('E2E 夜港栈桥');
   await page.locator('[role="dialog"]').getByRole('button', { name: '新建', exact: true }).click();
-  await appear(page.getByText('右键新建节点开始创作'));
-  check('新建画布后标题显示在顶栏', (await page.getByTitle('双击改名').textContent()) === 'E2E 夜港栈桥');
+  await appear(page.getByText('双击或右键添加节点'));
+  check('新建画布后标题显示在顶栏', (await page.getByTitle('点击改名').textContent()) === 'E2E 夜港栈桥');
+
+  for (const [width, height] of [[390,810], [1366,650], [2048,1160]]) {
+    await page.setViewportSize({ width, height });
+    await sleep(250);
+    const inside = await page.locator('.tc-top button,.tc-rail button,.tc-start button,[data-testid="zoom-bar"]').evaluateAll(els => els.every(el => {
+      const r = el.getBoundingClientRect();
+      return r.left >= 0 && r.right <= innerWidth && r.bottom <= innerHeight && r.top >= 0 && el.contains(document.elementFromPoint(r.x+r.width/2, r.y+r.height/2));
+    }));
+    check('画布工具均可见且无遮挡 ' + width, inside);
+    await shot('canvas-' + width + '.png');
+    await page.getByRole('button', {name:'添加节点',exact:true}).click();
+    const menu = page.getByTestId('context-menu');
+    await appear(menu);
+    await menu.hover();
+    await page.mouse.wheel(0, 500);
+    await sleep(250);
+    await page.keyboard.press('End');
+    check('滚动菜单保持打开并可用键盘跳到末项 ' + width, await menu.evaluate(el => el.contains(document.activeElement) && el.scrollTop + el.clientHeight >= el.scrollHeight - 80));
+    await page.keyboard.press('Escape');
+  }
+  await page.setViewportSize({width:1600,height:900});
+  await sleep(300);
+  check('从窄屏恢复桌面时还原参数面板偏好', await page.getByRole('button',{name:'收起右侧参数面板'}).isVisible());
+  await page.getByRole('button', { name: '生成图片', exact: true }).click();
+  await appear(page.locator('.react-flow__node'));
+  await sleep(600);
+  await page.getByRole('button', {name:'撤销 (Ctrl+Z)'}).click();
+  await appear(page.getByText('从这里开始创作'));
+  ok('空画布可以直接生图，撤销后恢复空画布');
 
   // 3. add an image node from the canvas menu and give it a prompt
   await page.mouse.click(700, 780, { button: 'right' });
   await appear(page.getByTestId('context-menu'));
+  await sleep(220);
   await shot('02-add-menu.png');
   await page.getByRole('menuitem', { name: '生图节点' }).click();
   const imageNode = page.locator('.react-flow__node').first();
@@ -161,7 +191,7 @@ try {
   }
 
   // 4. generate the picture on the (fake) engine
-  await imageNode.getByRole('button', { name: '生成', exact: true }).click();
+  await imageNode.locator('textarea').first().press('Control+Enter');
   await appear(imageNode.locator('img[src*="/media"]'), 60_000);
   await sleep(600);
   await shot('03-image-done.png');
@@ -235,7 +265,7 @@ try {
     await page.mouse.move(hb.x + 40, hb.y + 30, { steps: 4 });
     await page.mouse.move(to.x, to.y, { steps: 14 });
     await sleep(350);
-    return page.getByTestId('link-callout').first().textContent().catch(() => null);
+    return page.getByTestId('link-callout').first().textContent({timeout: 600}).catch(() => null);
   };
 
   // 5. pull a wire from the finished picture onto empty canvas and pick "use it as the first frame"
@@ -261,6 +291,16 @@ try {
   await sleep(800);
   await shot('05-video-done.png');
   ok('视频节点：按首帧生成了视频');
+
+  await videoNode.locator('textarea').first().click();
+  await sleep(360);
+  check('点击提示词后仍选中正确的节点', await page.getByTestId('inspector').isVisible() && (await videoNode.getAttribute('class')).includes('selected'));
+  await page.getByRole('button',{name:'接着做'}).first().click({timeout:5000});
+  await appear(page.getByTestId('context-menu'),4000);
+  await page.keyboard.press('Escape');
+  check('Esc 只关闭接着做菜单，保留节点选择', !await page.getByTestId('context-menu').isVisible() && await page.getByTestId('inspector').isVisible());
+  await videoNode.locator('textarea').first().click({button:'right'});
+  check('在提示词框右键不弹出节点操作', !await page.getByTestId('context-menu').isVisible());
 
   // 7. let a wire go on a node itself, not on one of its rings: it goes to the input that fits.
   //    (Zoomed out first, so the two nodes already here leave room for the ones added below.)
@@ -333,10 +373,7 @@ try {
         const s = new DOMPoint(q.x, q.y).matrixTransform(p.getScreenCTM());
         return { x: s.x, y: s.y };
       }, frac);
-      const clear = await page.evaluate((q) => {
-        const top = document.elementsFromPoint(q.x, q.y)[0];
-        return !!top && top.closest('.react-flow__edge') !== null;
-      }, pt);
+      const clear = await el.evaluate((edge, q) => document.elementFromPoint(q.x, q.y)?.closest('.react-flow__edge') === edge, pt);
       if (clear) {
         await page.mouse.move(pt.x, pt.y);
         return pt;
@@ -348,9 +385,11 @@ try {
   // 10. double-click on empty canvas opens the same "add something" menu as right-click
   {
     const at = await blankPoint([[1180, 170], [1050, 170], [900, 170], [620, 240], [1180, 480]]);
+    const zoom = await page.getByTestId('zoom-bar').textContent();
     await page.mouse.dblclick(at.x, at.y);
     await appear(page.getByTestId('context-menu'), 5000);
-    ok('双击空白处也能打开「新建节点」菜单');
+    await sleep(320);
+    check('双击空白处只打开菜单，不改变画布缩放', zoom === await page.getByTestId('zoom-bar').textContent());
     await page.keyboard.press('Escape');
     await sleep(250);
   }
@@ -365,7 +404,9 @@ try {
     await imageNode.click({ button: 'right' });
     await appear(page.getByTestId('context-menu'));
     await page.getByRole('menuitem', { name: '存入素材库' }).click();
+    if (!await page.getByTestId('left-tab-assets').isVisible()) await page.getByTestId('rail-assets').click();
     await page.getByTestId('left-tab-assets').click();
+    await page.locator('.tc-library').getByRole('button',{name:'图片',exact:true}).click();
     const cellSelector = 'button[draggable="true"][title*="· 结果"]';
     await appear(page.locator(cellSelector).first(), 10_000);
     const target = await videoNode.boundingBox();
@@ -389,16 +430,37 @@ try {
       }
     }
     check('并且已经接进视频节点（首帧、尾帧、提示词都占了，落到「参考」）', wire?.targetHandle?.startsWith('in:ref') === true && (await page.locator('.react-flow__edge').count()) === edgesBefore + 1, JSON.stringify(wire));
-    // Hovering a wire shows a cross at its middle; the cross takes the wire apart, and undo brings it back.
     const free = await hoverWire(wire.id);
-    await appear(page.getByTestId('wire-cut'), 5000);
-    await shot('11-wire-hover-cross.png');
-    await page.getByTestId('wire-cut').click();
-    await sleep(500);
-    check('鼠标放到连线上会出现「×」，点它就断开', !!free && (await page.locator('.react-flow__edge').count()) === edgesBefore, String(await page.locator('.react-flow__edge').count()));
+    if (!free) throw new Error('没有找到可点击的目标连线');
+    const wireEl = page.locator('.react-flow__edge[data-id="' + wire.id + '"]');
+    const noCross = async () => (await page.locator('[data-testid="wire-cut"],[aria-label="断开这条连线"]').count()) === 0;
+    await sleep(180);
+    check('悬停连线没有删除叉号', await noCross());
+    await page.mouse.click(free.x, free.y);
+    await page.mouse.move(800, 50);
+    await sleep(400);
+    check('选中连线再移开鼠标没有悬浮叉号', await noCross() && await wireEl.count() === 1);
+    const openDelete = async () => {
+      const pt = await hoverWire(wire.id);
+      if (!pt) throw new Error('找不到目标连线');
+      await page.mouse.click(pt.x, pt.y, {button:'right'});
+      const item = page.getByRole('menuitem', { name:'删除这条连线', exact:true });
+      await appear(item, 4000);
+      return item;
+    };
+    await openDelete();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Delete');
+    check('取消菜单和按删除键都不误删连线', !await page.getByTestId('context-menu').isVisible() && await wireEl.count() === 1);
+    const item = await openDelete();
+    await sleep(250);
+    await shot('11-wire-context.png');
+    await item.click();
+    await sleep(350);
+    check('右键删除只断开目标连线，保留节点', !await wireEl.count() && await page.locator('.react-flow__edge').count() === edgesBefore && await page.locator('.react-flow__node').count() === nodesBefore + 1);
     await page.keyboard.press('Control+z');
     await sleep(600);
-    check('断开的连线能撤销回来', (await page.locator('.react-flow__edge').count()) === edgesBefore + 1, String(await page.locator('.react-flow__edge').count()));
+    check('断开的连线能撤销回来', await wireEl.count() === 1 && await noCross() && (await page.locator('.react-flow__edge').count()) === edgesBefore + 1, String(await page.locator('.react-flow__edge').count()));
     await shot('10-library-drop-on-node.png');
   }
 
@@ -477,6 +539,97 @@ try {
   check('素材只记路径，工程里没有复制任何原文件', sources.length > 0 && sources.every((p) => existsSync(p) && p.toLowerCase().startsWith(ownOutputs)), sources.join(', '));
 
   check('浏览器标签页写着画布的名字', (await page.title()) === 'E2E 夜港栈桥 · TelaCanvas', await page.title());
+  await page.getByLabel('显示小地图').click();
+  await appear(page.locator('.tc-map'));
+  const lib=page.locator('.tc-library');
+  await page.getByTestId('rail-assets').click();
+  await lib.getByText('我的收藏',{exact:true}).click();
+  await appear(lib.locator('article img').first());
+  await lib.getByLabel('设置素材分类').first().selectOption('场景');
+  await lib.getByLabel('收藏分类').selectOption('场景');
+  await appear(lib.locator('article img').first());
+  await lib.locator('article button[draggable=true]').first().click();
+  await appear(page.getByRole('dialog',{name:'预览'}));
+  await page.keyboard.press('Escape');
+  ok('收藏重载、分类筛选和预览');
+  await lib.getByText('当前画布',{exact:true}).click();
+  await sleep(600);
+  await shot('library-map.png');
+  await lib.getByPlaceholder('搜索素材名称').fill('不存在的素材');
+  await appear(lib.getByText('没有匹配的素材'));
+  const dir = join(tmp,'assets');
+  mkdirSync(join(dir,'角色'),{recursive:true});
+  const img=readFileSync(join(projectDir,'outputs','images',images[0]));
+  for(let i=1;i<=85;i++)writeFileSync(join(dir,'场景'+i+'.png'),img);
+  await lib.getByText('本地文件夹',{exact:true}).click();
+  await lib.getByRole('button',{name:dir,exact:true}).click();
+  await appear(lib.getByText('角色',{exact:true}));
+  await lib.getByText(/加载更多/).click();
+  check('文件夹分页加载',await lib.locator('article').count()===85);
+  await lib.getByPlaceholder('搜索素材名称').fill('场景85');
+  await appear(lib.locator('article img'));
+  check('本地文件名搜索',await lib.locator('article').count()===1);
+  await lib.getByLabel('收起面板').click();
+  await page.getByLabel('隐藏小地图').click();
+  ok('素材搜索和小地图开关');
+  await page.getByRole('button',{name:'设置',exact:true}).click();
+  const dialog=page.getByRole('dialog');
+  // Chromium reports the deliberately injected HTTP 400 as a console error.
+  const beforeMismatch = consoleErrors.length;
+  let simulateOldHost = true;
+  const oldHost = async route => {
+    if (simulateOldHost && route.request().postDataJSON()?.method === 'system.report') {
+      simulateOldHost = false;
+      await route.fulfill({status:400,json:{ok:false,error:{code:'bad_request',message:'未知的请求：system.report'}}});
+    } else await route.continue();
+  };
+  await page.route('**/rpc',oldHost);
+  await dialog.getByText('环境检测',{exact:true}).click();
+  await appear(dialog.getByText(/画布服务版本较旧/));
+  check('旧画布服务明确提示重启，不误报 Studio 未连接',!(await dialog.innerText()).includes('Studio 未连接'));
+  await page.unroute('**/rpc',oldHost);
+  if (!simulateOldHost && consoleErrors[beforeMismatch]?.includes('status of 400 (Bad Request)')) consoleErrors.splice(beforeMismatch,1);
+  await dialog.getByText('重新检测',{exact:true}).click();
+  await appear(dialog.getByText('处理器',{exact:true}));
+  await dialog.getByText('模型下载',{exact:true}).click();
+  await dialog.getByLabel('下载源',{exact:true}).selectOption('modelscope');
+  await dialog.getByText('应用配置',{exact:true}).click();
+  await appear(dialog.getByText('模型配置已应用'));
+  await dialog.getByRole('checkbox').check();
+  await dialog.getByText('开始下载',{exact:true}).click();
+  await appear(dialog.getByText('已安装',{exact:true}).last(),10000);
+  await page.waitForSelector('label input[type=checkbox]:checked:disabled',{timeout:10000});
+  ok('环境检测、保存下载源、提交与回读安装状态');
+  await page.keyboard.press('Escape');
+  await page.setViewportSize({width:390,height:810});
+  await sleep(400);
+  await page.getByRole('button',{name:'新建 / 打开画布'}).click();
+  await page.getByRole('dialog').getByText('新建画布',{exact:true}).click();
+  await page.getByPlaceholder('比如：基石 · 夜港栈桥').fill('窄屏项目');
+  await page.getByRole('dialog').getByRole('button',{name:'新建',exact:true}).click();
+  await page.getByRole('button', {name:'生成视频',exact:true}).click();
+  const narrowNode = page.locator('.react-flow__node').first();
+  await appear(narrowNode);
+  await sleep(1000);
+  const bounds = await narrowNode.boundingBox();
+  check('窄屏视频节点完整可见',bounds.x >= 0 && bounds.x + bounds.width <= 390 && bounds.y >= 118 && bounds.y + bounds.height < 743, JSON.stringify(bounds));
+  await shot('mobile-node.png');
+  await narrowNode.locator('textarea').first().fill('切换前的最后一次输入');
+  await page.getByRole('button',{name:'新建 / 打开画布'}).click();
+  await page.getByRole('dialog').getByText('E2E 夜港栈桥',{exact:true}).first().click();
+  await appear(page.getByTitle('点击改名').filter({hasText:'E2E'}));
+  await page.getByRole('button',{name:'新建 / 打开画布'}).click();
+  await page.getByRole('dialog').getByText('窄屏项目',{exact:true}).first().click();
+  await appear(page.getByTitle('点击改名').filter({hasText:'窄屏项目'}));
+  check('切换工程再打开保留最后输入',await narrowNode.locator('textarea').first().inputValue() === '切换前的最后一次输入');
+  await page.getByTestId('rail-assets').click();
+  await lib.getByText('我的收藏',{exact:true}).click();
+  await lib.locator('article img').first().waitFor({timeout:6000});
+  await page.waitForFunction(()=>document.querySelector('article img')?.naturalWidth>0,null,{timeout:6000});
+  await lib.getByTitle('添加到画布').first().click();
+  await appear(page.locator('.react-flow__node-image'));
+  ok('跨项目收藏可以重新加载并放置');
+  check('模型和硬件响应不含 Studio 密钥',secretHits.length===0);
   check('浏览器控制台没有报错', consoleErrors.length === 0, [...new Set(consoleErrors)].slice(0, 5).join(' | '));
 } catch (err) {
   fail('流程中途出错', String(err?.message ?? err).split('\n').slice(0, 6).join(' '));

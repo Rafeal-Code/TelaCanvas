@@ -10,6 +10,7 @@ import { RPC } from '../core/contract';
 import type { AppSettings, Bootstrap, HostEvent, Json, PreflightResult, ProjectOpened, RunPlan } from '../core/contract';
 import { fileExists, isAbsPath, safeBasename } from './fsx';
 import { describeFfmpeg, MediaAllowlist, MediaService } from './media';
+import { systemReport, applyModels } from './models';
 import { Engine, type Spawner } from './engine';
 import { resolveTools } from './ffmpeg';
 import { listLibrary } from './library';
@@ -259,6 +260,14 @@ export class HostApp {
         return listLibrary(p, { allowlist: this.allowlist });
 
       // -- engine -----------------------------------------------------------------
+      case RPC.modelProgress: {
+        const t = await this.engine.light();
+        return {active:t.active || t.systemBusy || t.pending > 0, progressText:t.progressText};
+      }
+      case RPC.systemReport:
+        return systemReport(this.engine.createClient());
+      case RPC.modelApply:
+        return applyModels(this.engine.createClient(), p, () => this.runner.hasActive());
       case RPC.engineStatus:
         return { status: await this.engine.getStatus(optBoolean(p, 'fresh') ?? false) };
       case RPC.engineStart:
@@ -303,6 +312,7 @@ export class HostApp {
     const open = this.projects.open;
     if (open) {
       this.allowlist.clear();
+      this.allowlist.addMany(this.settings.current.favorites?.map(item => item.path) ?? []);
       this.allowlist.addMany(mediaPathsOf(open.doc));
       for (const run of open.runs.list()) for (const v of run.versions) this.allowlist.addMany([v.media.path, v.media.poster]);
       this.runner.resume();

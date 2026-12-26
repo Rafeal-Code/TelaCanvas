@@ -193,7 +193,7 @@ export function Modal({ open, onOpenChange, title, children, footer, width = 520
     <Dialog.Root open={open} onOpenChange={onOpenChange}>
       <Dialog.Portal>
         <Dialog.Overlay className="tc-fade-in fixed inset-0 z-[70] bg-black/60 backdrop-blur-[2px]" />
-        <Dialog.Content style={{ width }} className="tc-fade-in fixed left-1/2 top-1/2 z-[71] max-h-[86vh] w-[92vw] -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl bg-ink-1 p-0 text-fg shadow-panel focus:outline-none">
+        <Dialog.Content style={{ width }} className="tc-fade-in fixed left-1/2 top-1/2 z-[71] flex max-h-[90dvh] max-w-[94vw] flex-col -translate-x-1/2 -translate-y-1/2 overflow-hidden rounded-2xl bg-ink-1 p-0 text-fg shadow-panel focus:outline-none">
           <div className="flex items-center justify-between px-5 pb-3 pt-4">
             <div className="min-w-0">
               <Dialog.Title className="truncate text-[15px] font-medium">{title}</Dialog.Title>
@@ -205,7 +205,7 @@ export function Modal({ open, onOpenChange, title, children, footer, width = 520
               </IconButton>
             </Dialog.Close>
           </div>
-          <div className="max-h-[64vh] overflow-y-auto px-5 pb-5">{children}</div>
+          <div className="min-h-0 overflow-y-auto px-5 pb-5">{children}</div>
           {footer && <div className="flex items-center justify-end gap-2 border-t border-line px-5 py-3">{footer}</div>}
         </Dialog.Content>
       </Dialog.Portal>

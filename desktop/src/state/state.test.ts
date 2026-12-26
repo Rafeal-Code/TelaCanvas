@@ -6,6 +6,7 @@ import type { RunRecord } from '../../core/contract';
 import type { CanvasDocument, CanvasNode, NodeDataOf, NodeType, Version } from '../../core/graph';
 import { connect, createDocument, createNode } from '../../core/graph';
 import { toFlowEdges, toFlowNodes } from '../canvas/types';
+import { runSummary } from '../lib/format';
 import { useGraph } from './graph';
 import { useRuns } from './runs';
 import { reconcileRuns } from './sync';
@@ -93,6 +94,18 @@ describe('wires as React Flow sees them', () => {
 });
 
 describe('attaching finished runs', () => {
+  it('keeps a newer completion over a delayed response and restores the previous run on removal', () => {
+    const store = useRuns.getState();
+    const previous = run('older', 'n1', '2026-01-01T00:00:00Z', []);
+    const started = run('latest', 'n1', '2026-01-01T01:00:00Z', [], 'running');
+    store.load([previous, started]);
+    store.upsert({ ...started, state: 'done', updatedAt: '2026-01-01T01:01:00Z' });
+    store.upsert(started);
+    expect(useRuns.getState().runs.latest.state).toBe('done');
+    store.remove('latest');
+    expect(useRuns.getState().nodeRun.n1).toBe('older');
+  });
+
   it('puts a finished result on its node when the canvas has not seen it, newest last and active', () => {
     const node = withData('video.gen', { prompt: 'x' });
     open([node]);
@@ -131,6 +144,18 @@ describe('attaching finished runs', () => {
 
     // A result arriving is not a user edit: it takes no undo step.
     expect(useGraph.getState().past.length).toBe(1);
+  });
+
+  it('undoing a prompt edit must not discard a result delivered during editing', () => {
+    const node = withData('video.gen', { prompt: 'before' });
+    open([node]);
+    const g = useGraph.getState();
+    g.updateNodeData(node.id, { prompt: 'after' });
+    g.applyRunVersions('r1', node.id, [version('v1', 'r1', '2026-01-01T00:00:05.000Z')], 'sig');
+    g.undo();
+    expect(useGraph.getState().doc?.nodes[0].data).toMatchObject({ prompt: 'before', activeVersionId: 'v1' });
+    g.redo();
+    expect(useGraph.getState().doc?.nodes[0].data).toMatchObject({ prompt: 'after', activeVersionId: 'v1' });
   });
 
   it('ignores runs that are still going or failed, and runs whose node is gone', () => {
@@ -249,5 +274,40 @@ describe('a wire dropped on a node', () => {
     const bad = useGraph.getState().addFeeding('text', { x: 0, y: 300 }, v.node.id, 'first', 'in:first');
     expect(bad?.ok).toBe(false);
     expect(useGraph.getState().doc?.nodes.length).toBe(2);
+  });
+});
+
+describe('canvas editing regressions', () => {
+  it('distinguishes host memory limits from GPU memory failures', () => {
+    const fail = (message: string) => runSummary({state:'failed', message, error:null});
+    expect(fail('needs 0.08 GiB host RAM, no headroom')).toContain('系统内存');
+    expect(fail('CUDA out of memory')).toContain('显存');
+    expect(fail('找不到首帧')).toBe('找不到首帧');
+  });
+
+  it('numbers generators without colliding after a deletion', () => {
+    open([]);
+    const g = useGraph.getState();
+    const at = { x: 0, y: 0 };
+    const a = g.addNode('image.gen', at)!;
+    const b = g.addNode('image.gen', at)!;
+    expect(a.data.title).not.toBe(b.data.title);
+    g.removeNodes([a.id]);
+    expect(g.addNode('image.gen', at)!.data.title).not.toBe(b.data.title);
+  });
+
+  it('anchors group paste at the pointer, selects the copies and clears stale selection on undo', () => {
+    const a = imageNode('a', 340, 210);
+    const b = imageNode('b', 210, 290);
+    open([a, b]);
+    const g = useGraph.getState();
+    g.copy([a.id, b.id]);
+    const copies = g.paste({ x: -90, y: 55 })!;
+    expect(copies.map(n => n.position)).toEqual([{ x: 40, y: 55 }, { x: -90, y: 135 }]);
+    expect(useGraph.getState().selectedIds).toEqual(copies.map(n => n.id));
+    g.undo();
+    expect(useGraph.getState().selectedIds).toEqual([]);
+    g.redo();
+    expect(useGraph.getState().doc?.nodes).toHaveLength(4);
   });
 });

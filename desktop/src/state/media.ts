@@ -6,7 +6,11 @@ import { RPC } from '../../core/contract';
 import { getClient } from '../bridge';
 
 const refs = new Map<string, MediaRef>();
-const pending = new Set<string>();
+let pending = new Set<string>();
+export function resetPosters(){
+  refs.clear();
+  pending = new Set<string>();
+}
 const listeners = new Set<() => void>();
 
 function emit(): void {
@@ -29,18 +33,20 @@ export function ensurePoster(path: string | null | undefined, known?: MediaRef):
     emit();
   }
   if (pending.has(path)) return;
-  pending.add(path);
+  const batch = pending;
+  batch.add(path);
   getClient()
     .call(RPC.mediaPoster, { path })
     .then((res) => {
-      pending.delete(path);
+      if(batch!==pending)return;
+      batch.delete(path);
       if (res.ref) {
         refs.set(path, res.ref);
         emit();
       }
     })
     .catch(() => {
-      pending.delete(path);
+      batch.delete(path);
     });
 }
 

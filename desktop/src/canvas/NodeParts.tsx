@@ -12,6 +12,8 @@ import type { RunRecord } from '../../core/contract';
 import { cn } from '../lib/cn';
 import { InHandle } from './handles';
 import { MediaView, useMedia } from './MediaView';
+import { runSummary } from '../lib/format';
+import { useShell } from '../state/shell';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
 import { useLinkTarget } from '../state/linkDrag';
@@ -122,6 +124,7 @@ export function NodeLabel({ id, type, title, muted = false }: { id: string; type
         className="nodrag mb-1.5 h-6 w-[220px] border-b border-fg-3 bg-transparent px-0.5 text-[13px] text-fg focus:outline-none"
         onBlur={(e) => commit(e.target.value)}
         onKeyDown={(e) => {
+          if (e.nativeEvent.isComposing) return;
           if (e.key === 'Enter') e.currentTarget.blur();
           if (e.key === 'Escape') setEditing(false);
         }}
@@ -180,8 +183,8 @@ export function SlotRow({ slots, inputs, missing, wired, dropPort }: { slots: Sl
             key={slot.port}
             id={`in:${slot.port}`}
             label={slot.label}
-            invalid={missing.has(slot.port) && !filled}
-            className={cn(hover === slot.port && 'visible', filled && 'connected', missing.has(slot.port) && !filled && 'visible')}
+            invalid={missing.has(slot.port) && !wired?.has(slot.port) && !filled}
+            className={cn(hover === slot.port && 'visible', (filled || wired?.has(slot.port)) && 'connected', missing.has(slot.port) && !filled && 'visible')}
             // The row spans the node's full width, so -7 puts the 12px ring astride the node's left edge.
             style={{ top: `${((i + 0.5) / n) * 100}%`, left: -7 }}
           />
@@ -212,15 +215,22 @@ function SlotCell({ media, kind, alert, drop }: { media: MediaRef | null; kind: 
 /** The 16:9 area that shows progress, a problem, or the current result. */
 export function StatusBox({ run, onRetry, onLink }: { run: RunRecord; onRetry?: () => void; onLink?: () => void }) {
   const live = run.state === 'queued' || run.state === 'running';
+  const summary = runSummary(run);
+  const details = Array.from(new Set([run.message, run.error?.message, run.error?.detail])).filter(text => text && text !== summary);
   const tone = run.state === 'failed' ? 'text-danger' : run.state === 'unknown' || run.state === 'archive_failed' ? 'text-amber' : 'text-fg-2';
   return (
-    <div className="relative aspect-video overflow-hidden rounded-lg bg-[#191919]">
+    <div className={cn('relative rounded-lg bg-ink-2', live ? 'aspect-video overflow-hidden' : 'nodrag nowheel max-h-52 overflow-y-auto py-3')}>
       {live && <div className="tc-wave" style={{ ['--wave-top' as string]: run.stage === 'generating' ? '48%' : '68%' }} />}
-      <div className="relative grid h-full place-items-center px-6 text-center">
+      <div className="relative grid h-full place-items-center px-4 text-center [overflow-wrap:anywhere]">
         <div>
-          <div className={cn('text-[13px]', tone)}>{run.message}</div>
-          {run.progressText && <div className="mt-1 text-[11px] text-fg-3">{run.progressText}</div>}
-          {run.error?.message && run.state !== 'running' && run.state !== 'queued' && <div className="mt-1.5 line-clamp-3 text-[12px] text-fg-3">{run.error.message}</div>}
+          <div className={cn('text-[13px]', tone)}>{summary}</div>
+          {live && run.progressText && <div className="mt-1 text-[11px] text-fg-3">{run.progressText}</div>}
+          {!live && details.length > 0 && (
+            <details className="mt-2 select-text text-[12px] text-fg-2">
+              <summary className="cursor-pointer">错误详情</summary>
+              {details.map(text => <p key={text} className="mt-1 text-left">{text}</p>)}
+            </details>
+          )}
           {(run.state === 'unknown' || run.state === 'archive_failed') && (
             <div className="nodrag mt-2 flex items-center justify-center gap-2">
               {onRetry && run.state === 'archive_failed' && (
@@ -244,13 +254,28 @@ export function StatusBox({ run, onRetry, onLink }: { run: RunRecord; onRetry?: 
 export function VersionStrip({ versions, activeId, onPick, onRemove }: { versions: Version[]; activeId: string | null; onPick: (id: string) => void; onRemove?: (id: string) => void }) {
   if (versions.length < 2) return null;
   return (
-    <div className="nodrag nowheel flex gap-1.5 overflow-x-auto">
+    <div className="nodrag nowheel flex gap-1.5 overflow-x-auto p-0.5">
       {versions.map((v, i) => (
         <div key={v.id} className="group/v relative shrink-0">
           <button
             type="button"
+            aria-haspopup={onRemove ? 'menu' : undefined}
+            aria-pressed={activeId === v.id}
+            onContextMenu={(e) => {
+              if (!onRemove) return;
+              e.stopPropagation();
+              e.preventDefault();
+              useShell.getState().openContextMenu({
+                x: e.clientX,
+                y: e.clientY,
+                items: [
+                  { id: 'pick', label: '使用 V' + (i + 1), disabled: activeId === v.id, onSelect: () => onPick(v.id) },
+                  { id: 'remove', label: '移除版本 V' + (i + 1), danger: true, onSelect: () => onRemove(v.id) },
+                ],
+              });
+            }}
             onClick={() => onPick(v.id)}
-            title={`V${i + 1}${v.seed !== undefined ? ` · 种子 ${v.seed}` : ''}`}
+            title={`V${i + 1}${onRemove ? ' · 右键管理版本' : ''}${v.seed !== undefined ? ` · 种子 ${v.seed}` : ''}`}
             className={cn(
               'relative block h-11 w-11 overflow-hidden rounded-md bg-ink-2 transition-shadow',
               v.id === activeId ? 'ring-2 ring-fg' : 'ring-1 ring-line hover:ring-line-strong',
@@ -259,16 +284,6 @@ export function VersionStrip({ versions, activeId, onPick, onRemove }: { version
             <MediaView media={v.media} className="h-full w-full object-cover" />
             <span className="absolute bottom-0 right-0.5 rounded bg-black/60 px-1 text-[10px] leading-4 text-fg">V{i + 1}</span>
           </button>
-          {onRemove && versions.length > 1 && (
-            <button
-              type="button"
-              aria-label={`删除 V${i + 1}`}
-              onClick={() => onRemove(v.id)}
-              className="absolute -right-1.5 -top-1.5 hidden h-4 w-4 place-items-center rounded-full bg-ink-4 text-[10px] text-fg-2 hover:bg-danger hover:text-white group-hover/v:grid"
-            >
-              ×
-            </button>
-          )}
         </div>
       ))}
     </div>
@@ -277,7 +292,7 @@ export function VersionStrip({ versions, activeId, onPick, onRemove }: { version
 
 export function EmptyHint({ message, action }: { message: string; action?: { label: string; onClick: () => void } }) {
   return (
-    <div className="grid aspect-video place-items-center rounded-lg border border-dashed border-line-strong px-6 text-center">
+    <div className="flex min-h-9 items-center rounded-lg bg-ink-2 px-3 py-2">
       <div>
         <div className="text-[12px] text-fg-3">{message}</div>
         {action && (

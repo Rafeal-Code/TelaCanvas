@@ -321,6 +321,8 @@ export class MockRpcClient implements RpcClient {
           truncated: false,
         };
       }
+      case RPC.systemReport:
+        return {cpu:'演示处理器',threads:16,ram:32,free:20,os:'演示模式',gpu:this.status().gpu,driver:'—',cuda:'—',ffmpeg:true,blas:null,studio:'演示模式',dir:'',source:'auto',catalog:[],recommended:'',available:null};
       case RPC.engineStatus:
       case RPC.engineStart:
         return { status: this.status() };

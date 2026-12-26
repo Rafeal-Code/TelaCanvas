@@ -46,6 +46,8 @@ export interface ShellState {
   leftTab: LeftTab;
   leftOpen: boolean;
   inspectorOpen: boolean;
+  desktopInspector: boolean;
+  settingsTab: 'general' | 'models' | 'hardware';
   settingsOpen: boolean;
   projectDialog: 'new' | 'open' | null;
   queueOpen: boolean;
@@ -56,16 +58,31 @@ export interface ShellState {
   openContextMenu(menu: ContextMenuState | null): void;
 }
 
-export const useShell = create<ShellState>((set) => ({
+export const useShell = create<ShellState>((set, get) => ({
   leftTab: 'assets',
-  leftOpen: true,
-  inspectorOpen: true,
+  leftOpen: false,
+  desktopInspector: true,
+  inspectorOpen: typeof window === 'undefined' || window.innerWidth >= 880,
+  settingsTab: 'general',
   settingsOpen: false,
   projectDialog: null,
   queueOpen: false,
   preview: null,
   contextMenu: null,
   quickAdd: null,
-  set: (partial) => set(partial),
+  set: (partial) => {
+    const width = typeof window === 'undefined' ? Infinity : window.innerWidth;
+    if (width >= 880 && partial.inspectorOpen !== undefined) {
+      partial = { ...partial, desktopInspector: partial.inspectorOpen };
+    }
+    if (width < 1200) {
+      if (width >= 880 && partial.leftOpen === false && partial.inspectorOpen === undefined) {
+        partial = { ...partial, inspectorOpen: get().desktopInspector };
+      }
+      if (partial.leftOpen) partial = { ...partial, inspectorOpen: false };
+      if (partial.inspectorOpen) partial = { ...partial, leftOpen: false };
+    }
+    set(partial);
+  },
   openContextMenu: (menu) => set({ contextMenu: menu, quickAdd: null }),
 }));

@@ -2,6 +2,7 @@
 // overrides key by key, and every change is written atomically and announced to listeners.
 
 import { existsSync } from 'node:fs';
+import { mediaKindFromPath } from '../core/media';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { DEFAULT_POLL_SECONDS } from '../core/contract';
@@ -45,7 +46,7 @@ export function defaultSettings(opts: DefaultSettingsOptions = {}): AppSettings 
   };
 }
 
-const KEYS: ReadonlyArray<keyof AppSettings> = ['projectsDir', 'studioBaseUrl', 'studioDir', 'ffmpegPath', 'libraryRoots', 'recentProjects', 'lastProjectDir', 'pollSeconds'];
+const KEYS: ReadonlyArray<keyof AppSettings> = ['projectsDir', 'studioBaseUrl', 'studioDir', 'ffmpegPath', 'libraryRoots', 'favorites', 'recentProjects', 'lastProjectDir', 'pollSeconds'];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -99,6 +100,13 @@ export function applyPatch(current: AppSettings, raw: unknown): AppSettings {
         break;
       case 'ffmpegPath':
         next.ffmpegPath = absPathOrNull(v, key);
+        break;
+      case 'favorites':
+        if (!Array.isArray(v)) throw badRequest('收藏格式不正确');
+        next.favorites = v.map(item => {
+          if (!isPlainObject(item) || typeof item.path !== 'string' || !isAbsolute(item.path) || !['image','video'].includes(mediaKindFromPath(item.path) || '') || typeof item.label !== 'string' || typeof item.group !== 'string') throw badRequest('收藏素材格式不正确');
+          return {path:item.path, label:item.label, group:item.group};
+        });
         break;
       case 'libraryRoots':
         next.libraryRoots = stringList(v, key);

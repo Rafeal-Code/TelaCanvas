@@ -45,6 +45,8 @@ async function ensureEngine(): Promise<boolean> {
 }
 
 /** Queue one node and return its run, or null (with a message saying why) if it could not be queued. */
+const submitting = new Set<string>();
+
 async function startRun(node: CanvasNode): Promise<RunRecord | null> {
   const host = useHost.getState();
   const name = node.data.title.trim() ? `「${node.data.title.trim()}」` : '这个节点';
@@ -53,25 +55,37 @@ async function startRun(node: CanvasNode): Promise<RunRecord | null> {
     host.toast(`${name}正在生成中，等它出结果再试`);
     return null;
   }
-  const compiled = compileNode(useGraph.getState().doc!, node.id);
+  if (submitting.has(node.id)) return null;
+  const project = useGraph.getState().doc;
+  if (!project) return null;
+  const compiled = compileNode(project, node.id);
   if (!compiled.ok) {
     host.toast(`${name}还不能生成：${firstError(compiled.issues)?.message ?? ''}`, 'error');
     return null;
   }
+  submitting.add(node.id);
   try {
     if (!(await ensureEngine())) return null;
     // The plan names files on disk; make sure the canvas on disk matches what is on screen.
     await useGraph.getState().saveNow();
+    const saved = useGraph.getState();
+    if (saved.doc?.id !== project.id || saved.dirty || saved.conflict) {
+      host.toast(saved.lastError || '画布尚未保存或已切换，请确认后重试', 'error');
+      return null;
+    }
     const pre = await getClient().call(RPC.nodePreflight, { plan: compiled.plan });
     if (!pre.ready) {
       host.toast(`${name}还不能生成：${pre.blockers[0] ?? '环境没就绪'}`, 'error');
       return null;
     }
     for (const w of pre.warnings) host.toast(w);
+    if (project.id !== useGraph.getState().doc?.id) return null;
     return await useRuns.getState().submit(compiled.plan);
   } catch (e) {
     host.toast(`提交失败：${describe(e)}`, 'error');
     return null;
+  } finally {
+    submitting.delete(node.id);
   }
 }
 
