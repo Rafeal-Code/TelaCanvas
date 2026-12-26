@@ -3,19 +3,27 @@
 //   2. supervisor         -> restarts the host on 127.0.0.1:17880 whenever the bundle changes
 //   3. vite dev server    -> the renderer on 127.0.0.1:17879 (proxies /rpc /events /media /healthz)
 // It opens nothing; both URLs are printed.
+// The dev host gets its own data folder (.cache/dev-data), so it never shares a record, settings
+// or a port takeover with the TelaCanvas the user runs on this machine.
 import { spawn, execFile } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { createServer as createViteServer } from 'vite';
 import { context } from 'esbuild';
 import { bundleOptions, outfile, root } from './build-server.mjs';
+
+// execFile on its own hands back the child process; only the promisified form resolves with its output.
+const run = promisify(execFile);
 
 const HOST_PORT = 17880;
 const UI_PORT = 17879;
 const RESTART_DEBOUNCE_MS = 200;
 const CRASH_BACKOFF_MS = 1500;
 const MAX_QUICK_CRASHES = 5;
+const DEV_DATA = join(root, '.cache', 'dev-data');
+const RECORD_FILE = join(DEV_DATA, 'host.json');
 
 const log = (scope, message) => console.log(`[dev:${scope}] ${message}`);
 
@@ -24,7 +32,7 @@ export async function pidsOnPort(port) {
   if (process.platform !== 'win32') return [];
   let stdout = '';
   try {
-    ({ stdout } = await execFile('netstat', ['-ano', '-p', 'tcp'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }));
+    ({ stdout } = await run('netstat', ['-ano', '-p', 'tcp'], { windowsHide: true, maxBuffer: 8 * 1024 * 1024 }));
   } catch {
     return [];
   }
@@ -37,38 +45,79 @@ export async function pidsOnPort(port) {
   return [...pids];
 }
 
+const alive = (pid) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** What answers /healthz on `port`: the body, or null when nothing usable does. */
+async function probe(port) {
+  try {
+    const res = await fetch(`http://127.0.0.1:${port}/healthz`, { signal: AbortSignal.timeout(1500), redirect: 'error' });
+    if (!res.ok) return null;
+    return await res.json();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether the recorded host is the one this dev setup started and it is still up: it answers
+ * /healthz with its own instance id and its pid holds the recorded port.
+ */
+async function isOurHost(record) {
+  const body = await probe(record.port);
+  if (body?.app !== 'telacanvas' || body.instance !== record.instance) return false;
+  return (await pidsOnPort(record.port)).includes(String(record.pid));
+}
+
 function taskkill(pid) {
+  // No /T on purpose: a process tree kill would reach the engine that host launched, and
+  // that engine is never ours to stop.
   return new Promise((done) => {
-    execFile('taskkill', ['/PID', pid, '/F', '/T'], { windowsHide: true }, () => done());
+    execFile('taskkill', ['/PID', pid, '/F'], { windowsHide: true }, () => done());
   });
 }
 
 /**
- * Make sure the host port is free. The only process it will ever stop is a TelaCanvas host this
- * project started itself (the pid it wrote to .cache/server.json); anything else on the port is
- * left alone and reported.
+ * Make sure the host port is free. The only process it will ever stop is the dev host from an
+ * earlier run, and only once it has proved to be just that (same instance id, still holding the
+ * port). A record whose pid now belongs to something else is left alone. When anything else
+ * holds the port the dev host is not started at all, so the vite proxy never points at a stranger.
  */
 export async function freePort(port) {
-  const file = join(root, '.cache', 'server.json');
-  let stale = null;
+  let record = null;
   try {
-    const info = JSON.parse(readFileSync(file, 'utf8'));
-    if (info?.port === port && Number.isInteger(info.pid) && info.pid > 0 && info.pid !== process.pid) stale = info;
+    record = JSON.parse(readFileSync(RECORD_FILE, 'utf8'));
   } catch {
     /* no record: nothing of ours is known to be running */
   }
-  if (!stale) {
-    const others = await pidsOnPort(port);
-    if (others.length) log('host', `port ${port} is used by another program (pid ${others.join(', ')}); the host will pick the next port`);
-    return true;
+  const pid = record?.pid;
+  if (Number.isInteger(pid) && pid > 0 && pid !== process.pid && alive(pid)) {
+    if (record.port !== port) {
+      log('host', `the dev host from last time is on port ${record.port} (pid ${pid}); leaving it alone`);
+    } else if (typeof record.instance !== 'string' || !(await isOurHost(record))) {
+      log('host', `pid ${pid} holds port ${port} but is not the dev host we started; leaving it alone`);
+    } else {
+      log('host', `stopping the dev host from last time (pid ${pid})`);
+      await taskkill(pid);
+      for (let i = 0; i < 10; i++) {
+        if (!(await pidsOnPort(port)).length) return true;
+        await new Promise((done) => setTimeout(done, 400));
+      }
+    }
   }
-  log('host', `stopping the stale TelaCanvas host from last time (pid ${stale.pid})`);
-  await taskkill(stale.pid);
-  for (let i = 0; i < 10; i++) {
-    if (!(await pidsOnPort(port)).length) return true;
-    await new Promise((done) => setTimeout(done, 400));
+  const others = await pidsOnPort(port);
+  if (others.length) {
+    const who = (await probe(port))?.app === 'telacanvas' ? 'another TelaCanvas host' : 'another program';
+    log('host', `port ${port} is used by ${who} (pid ${others.join(', ')}); the dev host is not started until it is free`);
+    return false;
   }
-  return false;
+  return true;
 }
 
 export class Supervisor {
@@ -111,7 +160,7 @@ export class Supervisor {
   }
 
   spawn() {
-    const child = spawn(process.execPath, [outfile, `--port=${HOST_PORT}`, '--no-open'], {
+    const child = spawn(process.execPath, [outfile, `--port=${HOST_PORT}`, `--data=${DEV_DATA}`, '--no-open'], {
       cwd: root,
       stdio: 'inherit',
       detached: false,
@@ -141,15 +190,16 @@ export class Supervisor {
   }
 }
 
-async function readHostUrl() {
-  const file = join(root, '.cache', 'server.json');
+/** The address of the host this run started; only its own pid in the record counts. */
+async function readHostUrl(supervisor) {
   for (let i = 0; i < 40; i++) {
-    if (existsSync(file)) {
+    const pid = supervisor.child?.pid;
+    if (pid) {
       try {
-        const info = JSON.parse(readFileSync(file, 'utf8'));
-        if (info?.port && info?.token) return `http://127.0.0.1:${info.port}/#k=${info.token}`;
+        const info = JSON.parse(readFileSync(RECORD_FILE, 'utf8'));
+        if (info?.pid === pid && info?.port && info?.token) return `http://127.0.0.1:${info.port}/#k=${info.token}`;
       } catch {
-        /* half-written; retry */
+        /* not written yet, or half-written; retry */
       }
     }
     await new Promise((done) => setTimeout(done, 250));
@@ -177,7 +227,7 @@ async function main() {
   });
   await vite.listen();
   const uiUrl = vite.resolvedUrls?.local?.[0] ?? `http://127.0.0.1:${UI_PORT}/`;
-  const hostUrl = await readHostUrl();
+  const hostUrl = await readHostUrl(supervisor);
   const token = hostUrl ? hostUrl.split('#k=')[1] : null;
 
   console.log('');

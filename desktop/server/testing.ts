@@ -1,7 +1,7 @@
 // Shared fixtures for the server tests: temp dirs, the in-process fake Studio, a HostApp wired
 // to it, tiny media files and a "wait until the run reaches a state" helper.
 
-import { execFile } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -35,7 +35,8 @@ let ffmpegOk: boolean | null = null;
 export function hasFfmpeg(): boolean {
   if (ffmpegOk === null) {
     try {
-      execFile('ffmpeg', ['-version'], { windowsHide: true });
+      // synchronous on purpose: the answer has to be final by the time this returns
+      execFileSync('ffmpeg', ['-version'], { windowsHide: true, stdio: 'ignore', timeout: 20_000 });
       ffmpegOk = true;
     } catch {
       ffmpegOk = false;
@@ -51,10 +52,11 @@ export function sharedVideoClip(): string {
     const dir = tempDir('telacanvas-clip');
     const file = join(dir, 'clip.mp4');
     if (hasFfmpeg()) {
-      execFile(
+      // synchronous so the file is complete before anybody serves it
+      execFileSync(
         'ffmpeg',
         ['-v', 'error', '-nostdin', '-y', '-threads', '1', '-f', 'lavfi', '-i', 'testsrc2=size=320x180:rate=24:duration=0.4', '-f', 'lavfi', '-i', 'sine=frequency=440:duration=0.4', '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '30', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '48k', '-movflags', '+faststart', file],
-        { windowsHide: true },
+        { windowsHide: true, stdio: 'ignore', timeout: 60_000 },
       );
       sharedClip = file;
     } else {
