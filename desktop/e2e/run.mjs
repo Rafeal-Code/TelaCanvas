@@ -99,6 +99,17 @@ try {
   await shot('01-no-project.png');
   ok('首屏：没有打开画布时给出「新建画布」');
 
+  // the top bar's buttons sit over the canvas and must take clicks themselves
+  await page.getByTestId('engine-pill').click();
+  await appear(page.getByText(/Tela Studio 已连接|Tela Studio 没有在运行/), 5000);
+  ok('顶栏「引擎」按钮可以点开');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(700, 820);
+  await page.getByRole('button', { name: '设置', exact: true }).click();
+  await appear(page.getByRole('dialog').getByText('Tela Studio', { exact: true }), 5000);
+  ok('顶栏「设置」按钮可以点开');
+  await page.keyboard.press('Escape');
+
   // 2. create a project
   await page.getByRole('button', { name: '新建画布' }).click();
   await page.getByPlaceholder('比如：基石 · 夜港栈桥').fill('E2E 夜港栈桥');

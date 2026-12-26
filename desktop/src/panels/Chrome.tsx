@@ -114,7 +114,7 @@ export function TopBar() {
         )}
       </div>
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="pointer-events-auto ml-auto flex items-center gap-2">
         {isMockMode() && <span className="rounded-md bg-amber-soft px-2 py-0.5 text-[12px] text-amber">演示模式 · 不调用引擎</span>}
         <div ref={engineRef} className="relative">
           <button
