@@ -2,15 +2,19 @@
 // One Node process, one loopback port: static renderer build + /rpc + /events + /media + /healthz.
 // A fresh random token is minted at every start; the printed URL carries it in the fragment so
 // the renderer can authenticate without the token ever appearing in a request log.
+// One data folder has at most one host: a start that finds the host from last time still alive
+// just opens it, and stops nothing.
 
 import { randomBytes } from 'node:crypto';
-import { mkdirSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { RPC } from '../core/contract';
 import { HostApp } from './app';
 import { createHttpServer, type HostHttpServer } from './http';
+import { clearHostRecord, hostUrl, newInstanceId, runningHost, writeHostRecord, type HostRecord } from './instance';
 import { logError, logInfo, setVerbose } from './log';
+import { defaultDataDir } from './settings';
 import { windowsShell } from './shell';
 
 export const DEFAULT_PORT = 17880;
@@ -102,16 +106,9 @@ export const USAGE = `TelaCanvas 宿主服务
   --static=<文件夹>  界面构建产物（默认 dist）
   --project=<文件夹> 启动时打开的工程
   --no-open          不自动打开浏览器
-  --verbose          打印详细日志`;
+  --verbose          打印详细日志
 
-/** The desktop folder: server/ and dist-server/ both sit one level below it. */
-export function projectRoot(metaUrl = import.meta.url): string {
-  return resolve(dirname(fileURLToPath(metaUrl)), '..');
-}
-
-export function newToken(): string {
-  return randomBytes(16).toString('hex');
-}
+同一个数据文件夹同一时间只会有一个服务：上一次启动的那个还在运行时，这次启动只会打开它。`;
 
 /** Listen on `preferred`, or the next free port when it is taken. */
 export async function listenOn(server: Server, preferred: number): Promise<number> {
@@ -155,28 +152,31 @@ export interface RunningHost {
 export interface StartOptions {
   /** test seam: opens the browser */
   openUrl?: (url: string) => void;
-  /** where `.cache/server.json` is written (default: `<desktop>/.cache`) */
-  rootDir?: string;
+  /** test seam: fetch, for the engine and for nothing else here */
+  fetchImpl?: typeof fetch;
+  /** test seam: this run's instance id (default: random) */
+  instance?: string;
   /** print the URL line (default: yes) */
   announce?: boolean;
   out?: (line: string) => void;
 }
 
+export function newToken(): string {
+  return randomBytes(16).toString('hex');
+}
+
 export async function startHost(args: CliArgs, opts: StartOptions = {}): Promise<RunningHost> {
   setVerbose(args.verbose);
   const token = newToken();
-  const app = new HostApp({ dataDir: args.dataDir ?? undefined, openUrl: opts.openUrl });
-  const host: HostHttpServer = createHttpServer({ app, token, staticDir: args.staticDir });
+  const instance = opts.instance ?? newInstanceId();
+  const app = new HostApp({ dataDir: args.dataDir ?? undefined, openUrl: opts.openUrl, fetchImpl: opts.fetchImpl });
+  const host: HostHttpServer = createHttpServer({ app, token, staticDir: args.staticDir, instance });
   const port = await listenOn(host.server, args.port);
-  const url = `http://${HOST}:${port}/#k=${token}`;
+  const url = hostUrl({ port, token });
 
-  const root = opts.rootDir ?? projectRoot();
-  try {
-    mkdirSync(join(root, '.cache'), { recursive: true });
-    writeFileSync(join(root, '.cache', 'server.json'), `${JSON.stringify({ port, token, pid: process.pid, startedAt: new Date().toISOString() }, null, 2)}\n`);
-  } catch (err) {
-    logError('main', 'could not write .cache/server.json', err);
-  }
+  const record: HostRecord = { port, token, pid: process.pid, startedAt: new Date().toISOString(), instance };
+  const recordError = writeHostRecord(app.settings.dir, record);
+  if (recordError) logError('main', 'could not write the host record', recordError);
 
   const out = opts.out ?? ((line: string) => process.stdout.write(`${line}\n`));
   if (opts.announce !== false) out(`TELACANVAS_URL=${url}`);
@@ -192,6 +192,7 @@ export async function startHost(args: CliArgs, opts: StartOptions = {}): Promise
       logInfo('main', 'shutting down');
       await app.shutdown();
       await host.close();
+      clearHostRecord(app.settings.dir, instance);
       logInfo('main', 'bye');
     })();
     return closing;
@@ -199,8 +200,33 @@ export async function startHost(args: CliArgs, opts: StartOptions = {}): Promise
   return { server: host.server, port, token, url, close };
 }
 
+export interface MainOptions {
+  /** test seams */
+  fetchImpl?: typeof fetch;
+  openUrl?: (url: string) => void;
+  out?: (line: string) => void;
+}
+
+/** Ask the running host to open a project; a refusal goes to the console and changes nothing else. */
+async function askToOpen(record: HostRecord, dir: string, opts: MainOptions): Promise<void> {
+  const warn = (message: string) => process.stderr.write(`${message}\n`);
+  try {
+    const res = await (opts.fetchImpl ?? fetch)(`http://127.0.0.1:${record.port}/rpc`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${record.token}` },
+      body: JSON.stringify({ method: RPC.projectOpen, params: { dir } }),
+      signal: AbortSignal.timeout(30_000),
+      redirect: 'error',
+    });
+    const body = (await res.json().catch(() => null)) as { ok?: boolean; error?: { message?: string } } | null;
+    if (!res.ok || !body?.ok) warn(`没能打开工程：${body?.error?.message ?? `服务没有答应（${res.status}）`}`);
+  } catch (err) {
+    warn(`没能打开工程：${err instanceof Error ? err.message : String(err)}`);
+  }
+}
+
 /** Run from the command line; resolves with the process exit code. */
-export async function main(argv: string[] = process.argv.slice(2), env: Record<string, string | undefined> = process.env): Promise<number> {
+export async function main(argv: string[] = process.argv.slice(2), env: Record<string, string | undefined> = process.env, opts: MainOptions = {}): Promise<number> {
   let args: CliArgs;
   try {
     args = parseArgs(argv, env);
@@ -209,6 +235,19 @@ export async function main(argv: string[] = process.argv.slice(2), env: Record<s
     process.stderr.write(`${message}\n`);
     return err instanceof Help ? 0 : 2;
   }
+  const out = opts.out ?? ((line: string) => process.stdout.write(`${line}\n`));
+
+  // The host from last time is still running on this data folder: bring it forward. Nothing is
+  // stopped to make room, so a generation in flight there keeps going.
+  const running = await runningHost(args.dataDir ?? defaultDataDir(env), { fetchImpl: opts.fetchImpl });
+  if (running) {
+    if (args.project) await askToOpen(running, args.project, opts);
+    if (args.open) (opts.openUrl ?? ((u: string) => windowsShell.openUrl(u)))(hostUrl(running));
+    out(`TELACANVAS_URL=${hostUrl(running)}`);
+    out('TelaCanvas 已经在运行，打开的就是那一个。');
+    return 0;
+  }
+
   let host: RunningHost | null = null;
   let forced = false;
   const shutdown = (signal: string) => {
@@ -234,7 +273,7 @@ export async function main(argv: string[] = process.argv.slice(2), env: Record<s
     void shutdown('uncaught');
   });
   try {
-    host = await startHost(args);
+    host = await startHost(args, { fetchImpl: opts.fetchImpl, openUrl: opts.openUrl, out });
   } catch (err) {
     logError('main', 'could not start', err);
     process.stderr.write(`启动失败：${err instanceof Error ? err.message : String(err)}\n`);

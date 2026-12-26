@@ -67,6 +67,26 @@ const url = await new Promise((resolveUrl, rejectUrl) => {
   }, 100);
 });
 
+// Starting again on the same data folder must not bring up a second service on the next port:
+// it hands back the address of the one that is running and exits.
+{
+  const again = spawn(process.execPath, [bundle, '--port=0', `--data=${join(tmp, 'data')}`, '--no-open'], { cwd: root, stdio: ['ignore', 'pipe', 'pipe'] });
+  let out = '';
+  again.stdout.on('data', (d) => (out += d));
+  again.stderr.on('data', (d) => (out += d));
+  const code = await new Promise((done, reject) => {
+    const timer = setTimeout(() => {
+      again.kill();
+      reject(new Error(`the second start did not exit:\n${out}`));
+    }, 15000);
+    again.on('exit', (c) => {
+      clearTimeout(timer);
+      done(c);
+    });
+  });
+  check('重复启动不会再开一个服务，而是回到已经在跑的那个', code === 0 && out.includes(`TELACANVAS_URL=${url}`) && /已经在运行/.test(out), `exit ${code}`);
+}
+
 const browser = await chromium.launch({ executablePath: EDGE, headless: true, args: ['--disable-gpu', '--disable-extensions', '--hide-scrollbars', '--force-color-profile=srgb'] });
 const page = await browser.newPage({ viewport: { width: 1600, height: 900 }, deviceScaleFactor: 1 });
 const consoleErrors = [];

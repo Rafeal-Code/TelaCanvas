@@ -2,7 +2,7 @@
 //   POST /rpc     token required, JSON in, { ok, result | error } out, 8 MB body limit
 //   GET  /events  token required, SSE with a 20 s heartbeat
 //   GET  /media   token required, single byte range, only allowlisted paths (else 403)
-//   GET  /healthz no token, just liveness
+//   GET  /healthz no token, just liveness (and the instance id of this run)
 //   GET  /...     the renderer build from dist/ (never traverses outside it)
 
 import { timingSafeEqual } from 'node:crypto';
@@ -314,6 +314,8 @@ export interface HttpServerOptions {
   token: string;
   staticDir: string;
   heartbeatMs?: number;
+  /** this run's instance id, echoed by /healthz so a later start can tell who is alive */
+  instance?: string;
 }
 
 export interface HostHttpServer {
@@ -323,7 +325,7 @@ export interface HostHttpServer {
 }
 
 export function createHttpServer(opts: HttpServerOptions): HostHttpServer {
-  const { app, token } = opts;
+  const { app, token, instance } = opts;
   const staticRoot = resolve(opts.staticDir);
   const hub = new SseHub(app, opts.heartbeatMs);
   const unsubscribe = app.onEvent((event) => hub.broadcast(event));
@@ -335,7 +337,7 @@ export function createHttpServer(opts: HttpServerOptions): HostHttpServer {
     if (!isLoopbackHost(req)) return sendError(res, 403, '只接受本机访问');
 
     if (path === '/healthz') {
-      return sendJson(res, 200, { ok: true, app: 'telacanvas', version: app.appVersion });
+      return sendJson(res, 200, { ok: true, app: 'telacanvas', version: app.appVersion, ...(instance ? { instance } : {}) });
     }
 
     if (path === '/rpc') {
