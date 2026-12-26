@@ -16,9 +16,8 @@ import { useHost } from '../state/host';
 import { selectActiveCount, selectRunList, useRuns } from '../state/runs';
 import { useShell } from '../state/shell';
 import type { LeftTab } from '../state/shell';
-import { ensurePoster } from '../state/media';
 import { MediaThumb } from '../canvas/MediaView';
-import { pickMedia } from '../canvas/SimpleNodes';
+import { pickMedia, placeMedia } from '../canvas/SimpleNodes';
 import { fitToNodes } from '../canvas/fit';
 
 const TABS: Array<{ id: LeftTab; label: string; icon: ReactNode }> = [
@@ -31,7 +30,9 @@ export function TopBar() {
   const title = useHost((s) => s.projectTitle);
   const projectOpen = useHost((s) => s.projectDir !== null);
   const engine = useHost((s) => s.engine);
-  const starting = useHost((s) => s.engineStarting);
+  const engineStarting = useHost((s) => s.engineStarting);
+  // The host also starts the engine on its own when asked to open Studio's page; its status says so.
+  const starting = engineStarting || engine?.state === 'starting';
   const dirty = useGraph((s) => s.dirty);
   const saving = useGraph((s) => s.saving);
   const conflict = useGraph((s) => s.conflict);
@@ -148,33 +149,83 @@ export function TopBar() {
 
 function EnginePopover({ engine, starting }: { engine: EngineStatus | null; starting: boolean }) {
   const host = useHost();
+  const setShell = useShell((s) => s.set);
+  const [opening, setOpening] = useState(false);
+  const state = engine?.state;
+  const connected = state === 'connected';
+  // A Studio of another version still has a page worth opening.
+  const incompatible = state === 'incompatible';
+  const needsSettings = state === 'not-found' || state === 'port-conflict';
+  const busy = starting || opening;
+  const title = connected
+    ? 'Tela Studio 已连接'
+    : incompatible
+      ? 'Tela Studio 的版本不兼容'
+      : starting
+        ? '正在启动 Tela Studio…'
+        : state === 'port-conflict'
+          ? 'Studio 的端口被别的程序占了'
+          : state === 'not-found'
+            ? '找不到 Tela Studio'
+            : 'Tela Studio 没有在运行';
+  // One button does the obvious thing: Studio is brought up first when it is down, then its page opens.
+  const open = async () => {
+    setOpening(true);
+    try {
+      await host.openStudio();
+    } finally {
+      setOpening(false);
+    }
+  };
+  const primary = 'h-8 rounded-[10px] bg-fg px-3 text-[13px] font-medium text-black hover:bg-white disabled:opacity-40';
+  const secondary = 'h-8 rounded-[10px] bg-ink-3 px-3 text-[13px] text-fg hover:bg-ink-4 disabled:opacity-40';
+
   return (
-    <div className="tc-fade-in absolute right-0 top-11 w-[320px] rounded-2xl bg-ink-1 p-4 text-fg shadow-panel">
-      <div className="text-[14px] font-medium">{engine?.state === 'connected' ? 'Tela Studio 已连接' : starting ? '正在启动 Tela Studio…' : 'Tela Studio 没有在运行'}</div>
-      <div className="mt-1 text-[12px] leading-relaxed text-fg-3">{engine?.message}</div>
-      <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[12px]">
-        <dt className="text-fg-3">Studio</dt>
-        <dd className="text-fg-2">{engine?.studioVersion ?? '—'}</dd>
-        <dt className="text-fg-3">引擎</dt>
-        <dd className="text-fg-2">{engine?.engineVersion ?? '—'}</dd>
-        <dt className="text-fg-3">显卡</dt>
-        <dd className="text-fg-2">{engine?.gpu ? `${engine.gpu.name} · 空闲 ${engine.gpu.vramFreeGb.toFixed(1)} / ${engine.gpu.vramTotalGb.toFixed(0)} GB` : '—'}</dd>
-        <dt className="text-fg-3">地址</dt>
-        <dd className="truncate font-mono text-[11px] text-fg-2">{engine?.baseUrl}</dd>
-      </dl>
+    <div className="tc-fade-in absolute right-0 top-11 w-[340px] rounded-2xl bg-ink-1 p-4 text-fg shadow-panel" data-testid="engine-popover">
+      <div className="flex items-center gap-2 text-[14px] font-medium">
+        {busy && <Spinner className="h-3.5 w-3.5" />}
+        {title}
+      </div>
+      <div className="mt-1 whitespace-pre-line text-[12px] leading-relaxed text-fg-3">{engine?.message}</div>
+      {engine?.detail && <div className="mt-1.5 whitespace-pre-line text-[12px] leading-relaxed text-fg-2">{engine.detail}</div>}
+      {engine && (connected || incompatible) && (
+        <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[12px]">
+          <dt className="text-fg-3">Studio</dt>
+          <dd className="text-fg-2">{engine.studioVersion ?? '—'}</dd>
+          <dt className="text-fg-3">引擎</dt>
+          <dd className="text-fg-2">{engine.engineVersion ?? '—'}</dd>
+          <dt className="text-fg-3">显卡</dt>
+          <dd className="text-fg-2">{engine.gpu ? `${engine.gpu.name} · 空闲 ${engine.gpu.vramFreeGb.toFixed(1)} / ${engine.gpu.vramTotalGb.toFixed(0)} GB` : '—'}</dd>
+          <dt className="text-fg-3">地址</dt>
+          <dd className="truncate font-mono text-[11px] text-fg-2">{engine.baseUrl}</dd>
+        </dl>
+      )}
       <div className="mt-4 flex flex-wrap gap-2">
-        {engine?.state !== 'connected' && (
-          <button type="button" disabled={starting || !engine?.canLaunch} onClick={() => void host.startEngine()} className="h-8 rounded-[10px] bg-fg px-3 text-[13px] font-medium text-black hover:bg-white disabled:opacity-40">
-            {starting ? '启动中…' : '启动引擎'}
+        {needsSettings ? (
+          <button type="button" onClick={() => setShell({ settingsOpen: true })} className={primary}>
+            去设置
           </button>
+        ) : (
+          <>
+            {!connected && !incompatible && (
+              <button type="button" disabled={busy || !engine?.canLaunch} onClick={() => void host.startEngine()} className={primary}>
+                {starting ? '启动中…' : '启动引擎'}
+              </button>
+            )}
+            <button type="button" data-testid="engine-open" disabled={busy || (!connected && !incompatible && !engine?.canLaunch)} onClick={() => void open()} className={connected || incompatible ? primary : secondary}>
+              {opening ? '正在打开…' : connected || incompatible ? '打开 Studio 界面' : '启动并打开 Studio'}
+            </button>
+          </>
         )}
-        <button type="button" onClick={() => void host.refreshEngine(true)} className="h-8 rounded-[10px] bg-ink-3 px-3 text-[13px] text-fg hover:bg-ink-4">
+        <button type="button" disabled={busy} onClick={() => void host.refreshEngine(true)} className={secondary}>
           重新检测
         </button>
-        <button type="button" onClick={() => void host.openStudio()} className="h-8 rounded-[10px] bg-ink-3 px-3 text-[13px] text-fg hover:bg-ink-4">
-          打开 Studio 界面
-        </button>
       </div>
+      {engine?.canLaunch && (
+        <button type="button" onClick={() => void host.revealStudio()} className="mt-3 text-[12px] text-fg-3 hover:text-fg">
+          打开 Tela 安装文件夹
+        </button>
+      )}
     </div>
   );
 }
@@ -209,15 +260,10 @@ export function LeftRail() {
   );
 }
 
-/** New source nodes land around `at`, nudged apart so they are all visible. */
+/** New source nodes land around `at`; the library panel opens so they are at hand. */
 function placeUploaded(items: MediaRef[], at: Vec2): void {
   if (!items.length) return;
-  const g = useGraph.getState();
-  items.forEach((m, i) => {
-    ensurePoster(m.path, m);
-    const created = g.addNode(m.kind === 'video' ? 'video' : 'image', { x: at.x + i * 36, y: at.y + i * 36 }, { source: m } as never);
-    if (created && i === 0) g.setSelected(created.id);
-  });
+  placeMedia(items, at);
   useShell.getState().set({ leftTab: 'assets', leftOpen: true });
 }
 

@@ -21,7 +21,7 @@ import { rememberRefs } from '../state/media';
 import { selectRunList, useRuns } from '../state/runs';
 import { useShell } from '../state/shell';
 import { MediaThumb, useMedia } from '../canvas/MediaView';
-import { DRAG_MEDIA } from '../canvas/types';
+import { DRAG_MEDIA, DRAG_MEDIA_LABEL } from '../canvas/types';
 import { fitToNodes, fitWhenMeasured } from '../canvas/fit';
 import { buildShotNodes } from '../lib/scriptToCanvas';
 
@@ -86,8 +86,9 @@ export function LeftPanel() {
   );
 }
 
-function startMediaDrag(e: DragEvent, media: MediaRef) {
+function startMediaDrag(e: DragEvent, media: MediaRef, label: string) {
   e.dataTransfer.setData(DRAG_MEDIA, JSON.stringify(media));
+  e.dataTransfer.setData(DRAG_MEDIA_LABEL, label);
   e.dataTransfer.effectAllowed = 'copy';
 }
 
@@ -242,7 +243,7 @@ function LibraryCell({ media, label, starred, onPlace, onLocate }: { media: Medi
     <button
       type="button"
       draggable
-      onDragStart={(e) => startMediaDrag(e, media)}
+      onDragStart={(e) => startMediaDrag(e, media, label)}
       onClick={() => (onLocate ? onLocate() : onPlace(media))}
       onDoubleClick={() => onPlace(media)}
       title={`${label}\n单击${onLocate ? '在画布上定位' : '放到画布'}，双击拖拽都可以放到画布`}

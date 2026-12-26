@@ -264,8 +264,9 @@ export class HostApp {
       case RPC.engineStart:
         return { status: await this.engine.start() };
       case RPC.engineOpen:
-        this.engine.open();
-        return {};
+        return this.engine.open();
+      case RPC.engineReveal:
+        return { dir: this.engine.reveal() };
 
       // -- runs ---------------------------------------------------------------------
       case RPC.nodePreflight:

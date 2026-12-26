@@ -18,12 +18,13 @@ import { cn } from '../../lib/cn';
 import { getClient } from '../../bridge';
 import { InHandle, OutHandle } from '../handles';
 import { MediaView } from '../MediaView';
-import { EmptyHint, NodeLabel, SlotRow, StatusBox, VersionStrip, exportMedia } from '../NodeParts';
+import { EmptyHint, LinkCallout, NodeLabel, SlotRow, StatusBox, VersionStrip, exportMedia, useLinkClass } from '../NodeParts';
 import type { SlotDef } from '../NodeParts';
 import { applyNextStep, stepsFor } from '../nextSteps';
 import { useRuns } from '../../state/runs';
 import { useGraph } from '../../state/graph';
 import { useHost } from '../../state/host';
+import { useLinkTarget } from '../../state/linkDrag';
 import { useShell } from '../../state/shell';
 import { generate } from '../../state/actions';
 import { Button, IconButton, Select } from '../../components/ui';
@@ -143,6 +144,9 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
         .map((e) => useGraph.getState().doc?.nodes.find((n) => n.id === e.source)?.data.title.trim() || '上游节点')
     : [];
   const promptWired = (inputs.text.prompt?.length ?? 0) > 0;
+  // While a wire is dragged over this node, the input it would land on is shown.
+  const link = useLinkTarget(id);
+  const linkClass = useLinkClass(id);
   const needsPrompt = !!firstIssue && firstIssue.fix?.kind === 'prompt';
   const modeResolved = type === 'video.gen' && d ? resolveVideoMode(d as NodeDataOf<'video.gen'>, inputs).mode : null;
 
@@ -163,7 +167,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
   };
 
   return (
-    <div className={cn('tc-node tc-selectable w-[440px] rounded-[14px] bg-ink-1 p-3 ring-1 ring-line shadow-panel', selected && 'tc-selected')}>
+    <div className={cn('tc-node tc-selectable w-[440px] rounded-[14px] bg-ink-1 p-3 ring-1 ring-line shadow-panel', selected && 'tc-selected', linkClass)}>
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <NodeLabel id={id} type={type} title={d?.title ?? ''} />
@@ -197,7 +201,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
       )}
 
       <div className="flex flex-col gap-2">
-        <SlotRow slots={cfg.slots} inputs={inputs} missing={missing} wired={wiredPorts} />
+        <SlotRow slots={cfg.slots} inputs={inputs} missing={missing} wired={wiredPorts} dropPort={link?.ok ? link.portId : null} />
         {HAS_PROMPT.has(type) && (
           <div className="relative">
             <InHandle id="in:prompt" label="提示词（可以接一个文本节点）" style={PROMPT_HANDLE} className={cn(promptWired && 'connected')} />
@@ -212,6 +216,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
               className={cn(
                 'nodrag nowheel block w-full resize-none rounded-lg bg-ink-2 px-2.5 py-2 text-[13px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none focus:ring-1 focus:ring-line-strong',
                 needsPrompt && 'ring-1 ring-amber/60',
+                link?.ok && link.portId === 'prompt' && 'tc-field-drop',
               )}
             />
             <span className="pointer-events-none absolute bottom-1.5 right-2 text-[11px] text-fg-3">{promptText.length}/6000</span>
@@ -280,6 +285,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
           </div>
         </NodeToolbar>
       )}
+      <LinkCallout id={id} type={type} />
     </div>
   );
 }

@@ -5,7 +5,7 @@ import { z } from 'zod';
 import type { MediaRef } from './media';
 import { randomId } from './ids';
 import { IMAGE_ASPECTS, IMAGE_MP, VIDEO_ASPECTS, VIDEO_MP } from './options';
-import { inPorts, parseInHandle, typesCompatible } from './node-types';
+import { inPorts, outPort, parseInHandle, typesCompatible } from './node-types';
 
 export const NODE_TYPES = [
   'text',
@@ -606,4 +606,47 @@ export function connect(doc: Pick<CanvasDocument, 'nodes' | 'edges'>, source: st
   }
   const edge: CanvasEdge = { id: randomId('e', 8), source, sourceHandle: 'out', target, targetHandle: handle };
   return { ok: true, edge, replaced };
+}
+
+export type PortChoice = { ok: true; portId: string; replaced: boolean } | { ok: false; reason: string; alreadyLinked: boolean };
+
+/**
+ * Which input of `target` a wire from `source` should take when it is simply dropped on the
+ * node: the first input that fits and is free, exact type before the loose "media" ones, each in
+ * the order the inputs are listed. Only when every fitting input already has a wire does it take
+ * the first single-input one over that wire (a full multi-input is never replaced).
+ */
+export function choosePort(doc: Pick<CanvasDocument, 'nodes' | 'edges'>, source: string, target: string): PortChoice {
+  const src = doc.nodes.find((n) => n.id === source);
+  const dst = doc.nodes.find((n) => n.id === target);
+  if (!src || !dst) return { ok: false, reason: '节点不存在', alreadyLinked: false };
+  if (source === target) return { ok: false, reason: '不能连到自己', alreadyLinked: false };
+  if (wouldCycle(doc, source, target)) return { ok: false, reason: '这样连会绕成一个圈', alreadyLinked: false };
+  const out = outPort(src.type).type;
+  const fits = inPorts(dst.type).filter((p) => typesCompatible(src.type, dst.type, p.id));
+  if (!fits.length) {
+    const wantsList = inPorts(dst.type).map((p) => p.label).join('、');
+    return { ok: false, reason: wantsList ? `「${NODE_LABEL[src.type]}」接不到「${NODE_LABEL[dst.type]}」，它要的是${wantsList}` : `「${NODE_LABEL[dst.type]}」不接受输入`, alreadyLinked: false };
+  }
+  // One wire between two nodes is all there ever needs to be; more slots of the same source help nobody.
+  if (doc.edges.some((e) => e.source === source && e.target === target)) return { ok: false, reason: '已经连着了', alreadyLinked: true };
+  const ordered = [...fits.filter((p) => p.type === out), ...fits.filter((p) => p.type !== out)];
+  const wiredTo = (portId: string) => doc.edges.some((e) => e.target === target && (e.targetHandle ?? '').startsWith(`in:${portId}`));
+  for (const p of ordered) {
+    if (!wiredTo(p.id) || p.multi) {
+      if (landingHandle(doc, target, dst.type, p.id, null)) return { ok: true, portId: p.id, replaced: false };
+    }
+  }
+  const first = ordered.find((p) => !p.multi);
+  if (first) return { ok: true, portId: first.id, replaced: true };
+  return { ok: false, reason: `「${NODE_LABEL[dst.type]}」的输入都接满了`, alreadyLinked: false };
+}
+
+/** Wire `source`'s output into whichever input of `target` `choosePort` picks. */
+export function connectToNode(doc: Pick<CanvasDocument, 'nodes' | 'edges'>, source: string, target: string): PortChoice & { edge?: CanvasEdge; replacedEdge?: CanvasEdge | null } {
+  const choice = choosePort(doc, source, target);
+  if (!choice.ok) return choice;
+  const result = connect(doc, source, target, choice.portId, null);
+  if (!result.ok) return { ok: false, reason: result.reason, alreadyLinked: false };
+  return { ...choice, edge: result.edge, replacedEdge: result.replaced };
 }

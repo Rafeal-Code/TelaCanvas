@@ -1,10 +1,12 @@
 // Pieces shared by the generation nodes: title, reference slots, status box, version strip.
 
 import { Image as ImageIcon, Film, Pencil } from 'lucide-react';
+import { NodeToolbar, Position } from '@xyflow/react';
 import { useState } from 'react';
 import type { ComponentType } from 'react';
 import { NODE_LABEL, type NodeType } from '../../core/graph';
 import type { ResolvedInputs, Version } from '../../core/graph';
+import { portById } from '../../core/node-types';
 import type { MediaRef } from '../../core/media';
 import type { RunRecord } from '../../core/contract';
 import { cn } from '../lib/cn';
@@ -12,6 +14,7 @@ import { InHandle } from './handles';
 import { MediaView, useMedia } from './MediaView';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
+import { useLinkTarget } from '../state/linkDrag';
 import { RPC } from '../../core/contract';
 import { getClient } from '../bridge';
 
@@ -78,6 +81,27 @@ export function nodeIcon(type: NodeType): IconComponent {
   return ICONS[type] ?? ImageIcon;
 }
 
+/** The node's frame while a dragged wire is over it: lit up when it would connect, red when it cannot. */
+export function useLinkClass(id: string): string {
+  const link = useLinkTarget(id);
+  return link ? (link.ok ? 'tc-link-ok' : 'tc-link-no') : '';
+}
+
+/** "Let go and it lands on 首帧" (or why it cannot), shown above the node a wire is dragged over. */
+export function LinkCallout({ id, type }: { id: string; type: NodeType }) {
+  const link = useLinkTarget(id);
+  if (!link) return null;
+  const label = link.portId ? (portById(type, link.portId)?.label ?? '') : '';
+  const text = link.ok ? (link.replace ? `松开：把「${label}」换成这一条` : `松开：接到「${label}」`) : link.reason;
+  return (
+    <NodeToolbar isVisible position={Position.Top} align="start" offset={12}>
+      <div data-testid="link-callout" className={cn('tc-fade-in whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[12px] font-medium shadow-menu', link.ok ? 'bg-fg text-black' : 'bg-danger text-white')}>
+        {text}
+      </div>
+    </NodeToolbar>
+  );
+}
+
 /** Title line above a node. Double-click (or the pencil) renames; blank falls back to the type name. */
 export function NodeLabel({ id, type, title, muted = false }: { id: string; type: NodeType; title: string; muted?: boolean }) {
   const [editing, setEditing] = useState(false);
@@ -123,8 +147,8 @@ export interface SlotDef {
   multi?: boolean;
 }
 
-/** Reference slots with their input rings stacked on the node's left edge. */
-export function SlotRow({ slots, inputs, missing, wired }: { slots: SlotDef[]; inputs: ResolvedInputs; missing: Set<string>; wired?: Set<string> }) {
+/** Reference slots with their input rings stacked on the node's left edge. `dropPort` is the slot a dragged wire would land on. */
+export function SlotRow({ slots, inputs, missing, wired, dropPort }: { slots: SlotDef[]; inputs: ResolvedInputs; missing: Set<string>; wired?: Set<string>; dropPort?: string | null }) {
   const [hover, setHover] = useState<string | null>(null);
   const n = slots.length;
   if (!n) return null;
@@ -143,7 +167,7 @@ export function SlotRow({ slots, inputs, missing, wired }: { slots: SlotDef[]; i
               onMouseEnter={() => setHover(slot.port)}
               onMouseLeave={() => setHover(null)}
             >
-              <SlotCell media={media} kind={slot.port === 'guide' || slot.port === 'clip' ? 'video' : 'image'} alert={required && !media} />
+              <SlotCell media={media} kind={slot.port === 'guide' || slot.port === 'clip' ? 'video' : 'image'} alert={required && !media} drop={dropPort === slot.port && (!slot.multi || media === null)} />
               <span className={cn('max-w-full truncate text-[11px] leading-4', media ? 'text-fg-2' : 'text-fg-3', required && !media && 'text-amber')}>{cells.length > 1 && slot.multi ? `${slot.label}${j + 1}` : slot.label}</span>
             </div>
           ));
@@ -167,11 +191,11 @@ export function SlotRow({ slots, inputs, missing, wired }: { slots: SlotDef[]; i
   );
 }
 
-function SlotCell({ media, kind, alert }: { media: MediaRef | null; kind: 'image' | 'video'; alert?: boolean }) {
+function SlotCell({ media, kind, alert, drop }: { media: MediaRef | null; kind: 'image' | 'video'; alert?: boolean; drop?: boolean }) {
   const { ref } = useMedia(media);
   if (media) {
     return (
-      <div className="relative h-14 w-14 overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line">
+      <div className={cn('relative h-14 w-14 overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line', drop && 'tc-slot-drop')}>
         <MediaView media={media} className="h-full w-full object-cover" />
         {ref?.missing && <div className="absolute inset-0 grid place-items-center bg-black/70 text-[10px] text-fg-2">找不到</div>}
       </div>
@@ -179,7 +203,7 @@ function SlotCell({ media, kind, alert }: { media: MediaRef | null; kind: 'image
   }
   const Icon = kind === 'video' ? Film : ImageIcon;
   return (
-    <div className={cn('grid h-14 w-14 place-items-center rounded-lg border border-dashed', alert ? 'border-amber/60 text-amber/80' : 'border-line-strong text-fg-3')}>
+    <div className={cn('grid h-14 w-14 place-items-center rounded-lg border border-dashed', alert ? 'border-amber/60 text-amber/80' : 'border-line-strong text-fg-3', drop && 'tc-slot-drop')}>
       <Icon size={18} strokeWidth={1.6} />
     </div>
   );

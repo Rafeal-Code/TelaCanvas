@@ -1,34 +1,38 @@
 // The infinite canvas: wires, drops, context menus, keyboard, zoom.
 
-import { Background, BackgroundVariant, ReactFlow, useReactFlow } from '@xyflow/react';
+import { Background, BackgroundVariant, ReactFlow, useConnection, useReactFlow } from '@xyflow/react';
 import { ClipboardPaste, Film, Image as ImageIcon, Maximize2 } from 'lucide-react';
 import type { FinalConnectionState, OnConnectStartParams, OnEdgesChange, OnNodesChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef } from 'react';
 import type { DragEvent, MouseEvent as ReactMouseEvent } from 'react';
 import type { NodeType } from '../../core/graph';
-import { createNode, landingHandle, wouldCycle } from '../../core/graph';
-import { MENU_NODE_TYPES, NODE_META, parseInHandle, typesCompatible } from '../../core/node-types';
+import { NODE_LABEL } from '../../core/graph';
+import { choosePort, createNode, landingHandle, wouldCycle } from '../../core/graph';
+import { MENU_NODE_TYPES, NODE_META, parseInHandle, portById, typesCompatible } from '../../core/node-types';
 import type { PortType } from '../../core/node-types';
 import type { MediaRef } from '../../core/media';
 import { fileName } from '../../core/media';
 import { useGraph } from '../state/graph';
 import { canPaste } from '../state/graph';
 import { useHost } from '../state/host';
+import { useLinkDrag } from '../state/linkDrag';
 import { useShell } from '../state/shell';
 import { rememberRefs } from '../state/media';
 import { useRuns } from '../state/runs';
 import { generate, generateChain } from '../state/actions';
-import { WireEdge } from './WireEdge';
+import { WireEdge, hoverEdge, setEdgeZoom, unhoverEdge } from './WireEdge';
 import { GenNode } from './nodes/GenNode';
-import { MediaSourceNode, TextNode, pickMedia } from './SimpleNodes';
-import { DRAG_MEDIA, toFlowEdges, toFlowNodes } from './types';
+import { MediaSourceNode, TextNode, pickMedia, placeMedia } from './SimpleNodes';
+import { DRAG_MEDIA, DRAG_MEDIA_LABEL, toFlowEdges, toFlowNodes } from './types';
 import type { CanvasNode } from '../../core/graph';
 import type { FlowEdge, FlowNode } from './types';
 import { ContextMenu } from './ContextMenu';
 import { QuickAdd } from './QuickAdd';
+import { nodeWidthGuess } from './nextSteps';
+import { mediaNodeSize, spotBeside } from './place';
 import { ZoomBar } from './ZoomBar';
 import { nodeIcon } from './NodeParts';
-import { fitToNodes, fitWhenMeasured, panelInsets, SHELL_INSETS } from './fit';
+import { fitToNodes, fitWhenMeasured, isFitting, panelInsets, visibleArea, SHELL_INSETS } from './fit';
 import type { MenuItem } from '../state/shell';
 
 const nodeTypes = {
@@ -59,6 +63,16 @@ function pointerPoint(event: MouseEvent | TouchEvent): { x: number; y: number } 
   if ('clientX' in event) return { x: event.clientX, y: event.clientY };
   const touch = event.changedTouches[0] ?? event.touches[0];
   return { x: touch?.clientX ?? 0, y: touch?.clientY ?? 0 };
+}
+
+/** The canvas node under a screen point, by React Flow's own `data-id`; null over empty canvas. */
+function nodeUnderPoint(point: { x: number; y: number }): string | null {
+  const stack: Element[] = typeof document.elementsFromPoint === 'function' ? document.elementsFromPoint(point.x, point.y) : [];
+  for (const el of stack) {
+    const node = el.closest('.react-flow__node');
+    if (node) return node.getAttribute('data-id');
+  }
+  return null;
 }
 
 export function FlowCanvas() {
@@ -103,6 +117,8 @@ export function FlowCanvas() {
       const node = useGraph.getState().doc?.nodes.find((n) => n.id === selectedOne);
       const size = rf.getInternalNode(selectedOne)?.measured;
       if (!node) return true;
+      // A fit in progress brings every node into view already; sliding now would only cut it short.
+      if (isFitting()) return true;
       if (!size?.width || !size.height) return performance.now() - startedAt > 2000;
       const corner = rf.flowToScreenPosition(node.position);
       const { left, right } = panelInsets();
@@ -182,32 +198,80 @@ export function FlowCanvas() {
   }, []);
 
   const onConnectStart = useCallback((_e: unknown, params: OnConnectStartParams) => {
-    dragStart.current = params.handleType === 'source' ? params : null;
+    dragStart.current = params;
   }, []);
 
-  // A wire dropped on empty canvas opens the "what next?" picker at that spot.
+  /**
+   * The wire was let go without landing on one of the node's rings. Over a node, it goes to the
+   * input that fits (an image dropped on a video node becomes its first frame, and so on); over
+   * empty canvas it opens the "what next?" picker there.
+   */
   const onConnectEnd = useCallback(
     (event: MouseEvent | TouchEvent, state: FinalConnectionState) => {
       const started = dragStart.current;
       dragStart.current = null;
-      // Dropped onto a handle or a node (valid or not): not a drop on empty canvas.
-      if (!started?.nodeId || state.isValid || state.toNode || state.toHandle) return;
-      const source = useGraph.getState().doc?.nodes.find((n) => n.id === started.nodeId);
-      if (!source) return;
+      useLinkDrag.getState().set(null);
+      if (!started?.nodeId) return;
+      // Landed on a ring: React Flow has made the connection already.
+      if (state.isValid === true) return;
+      const g = useGraph.getState();
+      const doc = g.doc;
+      if (!doc) return;
+      const host = useHost.getState();
       const point = pointerPoint(event);
-      const world = rf.screenToFlowPosition(point);
-      useShell.getState().set({
-        quickAdd: {
-          x: point.x,
-          y: point.y,
-          sourceId: source.id,
-          sourceType: source.type,
-          outputType: NODE_META[source.type].ports.find((p) => p.dir === 'out')?.type ?? ('media' as PortType),
-          // The new node hangs off the drop point: its left edge (where its inputs are) lands there.
-          worldX: world.x,
-          worldY: world.y - 60,
-        },
-      });
+      const under = nodeUnderPoint(point);
+      if (started.handleType === 'source') {
+        if (!under || under === started.nodeId) {
+          const source = doc.nodes.find((n) => n.id === started.nodeId);
+          if (!source) return;
+          const world = rf.screenToFlowPosition(point);
+          useShell.getState().set({
+            quickAdd: {
+              dir: 'out',
+              x: point.x,
+              y: point.y,
+              sourceId: source.id,
+              sourceType: source.type,
+              outputType: NODE_META[source.type].ports.find((p) => p.dir === 'out')?.type ?? ('media' as PortType),
+              // The new node hangs off the drop point: its left edge (where its inputs are) lands there.
+              worldX: world.x,
+              worldY: world.y - 60,
+            },
+          });
+          return;
+        }
+        const result = g.link(started.nodeId, under);
+        if (!result.ok) {
+          host.toast(result.reason, result.alreadyLinked ? 'info' : 'error');
+          return;
+        }
+        if (result.replaced) host.toast(`已把「${portById(doc.nodes.find((n) => n.id === under)?.type ?? 'video.gen', result.portId)?.label ?? '原来的连线'}」换成这一条`, 'info');
+        return;
+      }
+      // Pulled from an input ring: letting go on a node wires that node into this input.
+      const parsed = parseInHandle(started.handleId ?? '');
+      if (!parsed) return;
+      if (!under || under === started.nodeId) {
+        const target = doc.nodes.find((n) => n.id === started.nodeId);
+        if (!target) return;
+        const world = rf.screenToFlowPosition(point);
+        useShell.getState().set({
+          quickAdd: {
+            dir: 'in',
+            x: point.x,
+            y: point.y,
+            targetId: target.id,
+            targetType: target.type,
+            portId: parsed.portId,
+            handleId: started.handleId ?? null,
+            worldX: world.x,
+            worldY: world.y,
+          },
+        });
+        return;
+      }
+      const result = g.connect(under, started.nodeId, parsed.portId, started.handleId ?? null);
+      if (!result.ok) host.toast(result.reason, 'error');
     },
     [rf],
   );
@@ -273,12 +337,11 @@ export function FlowCanvas() {
     });
   }, []);
 
-  const onPaneContextMenu = useCallback(
-    (e: ReactMouseEvent | MouseEvent) => {
-      e.preventDefault();
-      const evt = 'nativeEvent' in e ? e.nativeEvent : e;
+  /** The "add something here" menu (uploads, the node catalogue, fit, paste) at a screen point. */
+  const openPaneMenu = useCallback(
+    (clientX: number, clientY: number) => {
       const g = useGraph.getState();
-      const world = rf.screenToFlowPosition({ x: evt.clientX, y: evt.clientY });
+      const world = rf.screenToFlowPosition({ x: clientX, y: clientY });
       const add = (type: NodeType) => {
         const created = g.addNode(type, world);
         if (created) g.setSelected(created.id);
@@ -306,13 +369,35 @@ export function FlowCanvas() {
         { id: 'fit', label: '适应屏幕', icon: <Maximize2 size={15} />, separatorAbove: true, onSelect: () => void fitToNodes(rf) },
         { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: !canPaste(), onSelect: () => void g.paste() },
       ];
-      useShell.getState().openContextMenu({ x: evt.clientX, y: evt.clientY, items });
+      useShell.getState().openContextMenu({ x: clientX, y: clientY, items });
     },
     [rf],
   );
 
+  const onPaneContextMenu = useCallback(
+    (e: ReactMouseEvent | MouseEvent) => {
+      e.preventDefault();
+      const evt = 'nativeEvent' in e ? e.nativeEvent : e;
+      openPaneMenu(evt.clientX, evt.clientY);
+    },
+    [openPaneMenu],
+  );
+
+  // Right-click or double-click on empty canvas opens the same menu; a single click closes whatever is open.
+  const onPaneClick = useCallback(
+    (e: ReactMouseEvent) => {
+      if (e.detail === 2) {
+        openPaneMenu(e.clientX, e.clientY);
+        return;
+      }
+      useShell.getState().set({ contextMenu: null, quickAdd: null });
+    },
+    [openPaneMenu],
+  );
+
   const onDragOver = useCallback((e: DragEvent) => {
-    if (e.dataTransfer.types.includes(DRAG_MEDIA)) {
+    // Library items carry our own payload; anything else that can be dragged may be a file from Explorer.
+    if (e.dataTransfer.types.includes(DRAG_MEDIA) || e.dataTransfer.types.includes('Files')) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
     }
@@ -321,19 +406,61 @@ export function FlowCanvas() {
   const onDrop = useCallback(
     (e: DragEvent) => {
       const raw = e.dataTransfer.getData(DRAG_MEDIA);
+      const host = useHost.getState();
+      const point = { x: e.clientX, y: e.clientY };
       if (!raw) {
-        if (e.dataTransfer.files?.length) useHost.getState().toast('请用左侧的「上传」按钮选择文件：这样直接读原文件，不会复制一份', 'info');
+        // A page never learns where a dragged file lives on disk. Rather than copy it behind the
+        // user's back, the native picker opens for the same kind of file: picking it there links
+        // the original, as the upload button does.
+        const files = [...(e.dataTransfer.files ?? [])];
+        if (!files.length) return;
+        e.preventDefault();
+        const kinds = new Set<'image' | 'video'>();
+        for (const f of files) {
+          if (/\.(png|jpe?g|webp|bmp|avif)$/i.test(f.name)) kinds.add('image');
+          else if (/\.(mp4|mov|webm|mkv|m4v)$/i.test(f.name)) kinds.add('video');
+        }
+        if (!kinds.size) {
+          host.toast('这里只收图片和视频', 'info');
+          return;
+        }
+        const list = [...kinds];
+        host.toast('浏览器拿不到拖进来的文件在哪：在弹出的窗口里再选一次同一个文件，画布就会直接读原文件', 'info');
+        void pickMedia(list, true).then((items) => placeMedia(items, rf.screenToFlowPosition(point)));
         return;
       }
       e.preventDefault();
       try {
         const media = JSON.parse(raw) as MediaRef;
+        // The library's own name for the item beats the file name on the node it becomes.
+        const title = e.dataTransfer.getData(DRAG_MEDIA_LABEL).trim() || stem(media.path);
         const type = media.kind === 'video' ? 'video' : media.kind === 'image' ? 'image' : null;
         if (!type) return;
         rememberRefs([media]);
-        const world = rf.screenToFlowPosition({ x: e.clientX, y: e.clientY });
-        const created = useGraph.getState().addNode(type, world, { source: media, title: stem(media.path) } as never);
-        if (created) useGraph.getState().setSelected(created.id);
+        const g = useGraph.getState();
+        // Dropped on a generating node: the new source node goes beside it, on the side that is free, already wired in.
+        const underId = nodeUnderPoint(point);
+        const target = underId ? g.doc?.nodes.find((n) => n.id === underId) : undefined;
+        const world = rf.screenToFlowPosition(point);
+        if (target && target.type !== 'text' && target.type !== 'image' && target.type !== 'video') {
+          // Each node's box in flow coordinates: where it sits, as wide and tall as it is drawn (a guess until measured).
+          const boxOf = (n: CanvasNode) => {
+            const m = rf.getInternalNode(n.id)?.measured;
+            return { x: n.position.x, y: n.position.y, w: m?.width ?? nodeWidthGuess(n.type), h: m?.height ?? 320 };
+          };
+          const at = spotBeside(boxOf(target), mediaNodeSize(media), (g.doc?.nodes ?? []).filter((n) => n.id !== target.id).map(boxOf), visibleArea(rf));
+          const created = g.addNode(type, at, { source: media, title } as never);
+          if (!created) return;
+          const linked = g.link(created.id, target.id);
+          if (linked.ok) {
+            host.toast(`已接到「${target.data.title.trim() || NODE_LABEL[target.type]}」的「${portById(target.type, linked.portId)?.label}」`, 'ok');
+          } else {
+            host.toast(linked.reason, 'info');
+          }
+          return;
+        }
+        const created = g.addNode(type, world, { source: media, title } as never);
+        if (created) g.setSelected(created.id);
       } catch {
         /* not our payload */
       }
@@ -390,6 +517,7 @@ export function FlowCanvas() {
 
   const onMoveEnd = useCallback((_e: unknown, vp: { x: number; y: number; zoom: number }) => {
     useGraph.getState().setViewport(vp);
+    setEdgeZoom(vp.zoom);
   }, []);
 
   const onNodeDragStart = useCallback(() => {
@@ -411,8 +539,11 @@ export function FlowCanvas() {
         isValidConnection={isValidConnection}
         onNodeContextMenu={onNodeContextMenu}
         onEdgeContextMenu={onEdgeContextMenu}
+        onEdgeMouseEnter={(_, edge) => hoverEdge(edge.id, undefined, rf.getZoom())}
+        onEdgeMouseMove={(e, edge) => hoverEdge(edge.id, rf.screenToFlowPosition({ x: e.clientX, y: e.clientY }), rf.getZoom())}
+        onEdgeMouseLeave={(_, edge) => unhoverEdge(edge.id)}
         onPaneContextMenu={onPaneContextMenu}
-        onPaneClick={() => useShell.getState().set({ contextMenu: null, quickAdd: null })}
+        onPaneClick={onPaneClick}
         onDragOver={onDragOver}
         onDrop={onDrop}
         onMoveEnd={onMoveEnd}
@@ -422,10 +553,13 @@ export function FlowCanvas() {
         selectionKeyCode="Control"
         selectionOnDrag={false}
         panOnDrag={[1, 2]}
+        // Rings are small; let go near one and the wire snaps to it instead of falling on the node.
+        connectionRadius={28}
         minZoom={0.08}
         maxZoom={2.5}
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1.3} color="#1e1e1e" />
+        <LinkDragTracker />
       </ReactFlow>
       {/* Overlays sit beside the canvas, not inside it: React Flow pans and zooms its own children. */}
       {nodes.length === 0 && projectDir !== null && <EmptyCanvasHint />}
@@ -436,12 +570,54 @@ export function FlowCanvas() {
   );
 }
 
+/**
+ * Follows the pointer while a wire is dragged and publishes where the wire would land, so that
+ * only the node under the pointer re-renders (and can light up the input it would take).
+ */
+function LinkDragTracker() {
+  const connection = useConnection();
+  useEffect(() => {
+    const store = useLinkDrag.getState();
+    if (!connection.inProgress || !connection.fromNode || !connection.pointer) {
+      store.set(null);
+      return;
+    }
+    const doc = useGraph.getState().doc;
+    if (!doc) return;
+    const from = connection.fromNode.id;
+    if (connection.isValid === true && connection.toHandle) {
+      // Snapped to one of the rings: that is exactly where the wire will go.
+      const parsed = parseInHandle(connection.toHandle.id ?? '');
+      store.set(parsed && connection.fromHandle.type === 'source' ? { nodeId: connection.toHandle.nodeId, portId: parsed.portId, replace: false, ok: true, reason: null } : null);
+      return;
+    }
+    const pane = document.querySelector('.react-flow')?.getBoundingClientRect();
+    if (!pane) return;
+    const under = nodeUnderPoint({ x: connection.pointer.x + pane.left, y: connection.pointer.y + pane.top });
+    if (!under || under === from) {
+      store.set(null);
+      return;
+    }
+    if (connection.fromHandle.type === 'source') {
+      const choice = choosePort(doc, from, under);
+      store.set(choice.ok ? { nodeId: under, portId: choice.portId, replace: choice.replaced, ok: true, reason: null } : { nodeId: under, portId: null, replace: false, ok: false, reason: choice.reason });
+      return;
+    }
+    const parsed = parseInHandle(connection.fromHandle.id ?? '');
+    const target = doc.nodes.find((n) => n.id === from);
+    const source = doc.nodes.find((n) => n.id === under);
+    const fits = !!parsed && !!target && !!source && typesCompatible(source.type, target.type, parsed.portId) && !wouldCycle(doc, under, from);
+    store.set({ nodeId: under, portId: parsed?.portId ?? null, replace: false, ok: fits, reason: fits ? null : `接不到「${portById(target?.type ?? 'video.gen', parsed?.portId ?? '')?.label ?? '这个输入'}」` });
+  }, [connection]);
+  return null;
+}
+
 function EmptyCanvasHint() {
   return (
     <div className="pointer-events-none absolute inset-0 grid place-items-center">
       <div className="text-center text-[18px] text-[#6b6b6b]">
         右键新建节点开始创作
-        <div className="mt-2 text-[13px] text-[#4a4a4a]">拖动节点右侧的「+」可以拉出连线，接到下一个节点</div>
+        <div className="mt-2 text-[13px] text-[#4a4a4a]">从节点右边的「+」拉出连线，拖到下一个节点上松手就能连上</div>
       </div>
     </div>
   );

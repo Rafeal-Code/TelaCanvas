@@ -318,3 +318,20 @@ input[type='range'].tc-slider::-moz-range-thumb {
 .tc-handle-in.validation-error {
   border-color: var(--color-danger);
 }
+
+/* A wire dragged over a node: the frame lights up, and so does the input it would land on. */
+.tc-link-ok {
+  box-shadow:
+    0 0 0 2px var(--color-fg),
+    0 0 0 9px rgb(242 242 242 / 10%),
+    0 12px 40px rgb(0 0 0 / 55%);
+}
+.tc-link-no {
+  box-shadow:
+    0 0 0 2px var(--color-danger),
+    0 0 0 9px rgb(229 72 77 / 12%);
+}
+.tc-slot-drop,
+.tc-field-drop {
+  box-shadow: 0 0 0 2px var(--color-fg);
+}

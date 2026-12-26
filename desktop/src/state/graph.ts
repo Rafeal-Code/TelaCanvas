@@ -3,8 +3,8 @@
 
 import { create } from 'zustand';
 import type { CanvasDocument, CanvasEdge, CanvasNode, NodeType, Vec2 } from '../../core/graph';
-import { connect as connectNodes, createNode as makeNode } from '../../core/graph';
-import type { ConnectResult, NodeDataOf } from '../../core/graph';
+import { connect as connectNodes, connectToNode, createNode as makeNode } from '../../core/graph';
+import type { ConnectResult, NodeDataOf, PortChoice } from '../../core/graph';
 import { RPC } from '../../core/contract';
 import { randomId } from '../../core/ids';
 import { getClient, isRpcFailure } from '../bridge';
@@ -79,8 +79,12 @@ export interface GraphState {
   addNodes(nodes: CanvasNode[], edges?: CanvasEdge[]): void;
   /** A new node already wired to `source`'s output, as one undo step (or part of one, with `group`). */
   addConnected(type: NodeType, position: Vec2, source: string, portId: string, group?: string): { ok: true; node: CanvasNode } | { ok: false; reason: string };
+  /** A new node whose output already feeds `target`'s input, as one undo step. */
+  addFeeding(type: NodeType, position: Vec2, target: string, portId: string, handleId: string | null, init?: Partial<NodeDataOf<NodeType>>): { ok: true; node: CanvasNode } | { ok: false; reason: string };
   removeNodes(ids: string[]): void;
   connect(source: string, target: string, portId: string, targetHandle?: string | null): ConnectResult;
+  /** Wire `source` into whichever input of `target` fits: for a wire dropped on a node rather than on one of its rings. */
+  link(source: string, target: string): PortChoice;
   removeEdge(id: string): void;
   removeEdges(ids: string[]): void;
   copy(ids: string[]): void;
@@ -215,6 +219,18 @@ export const useGraph = create<GraphState>((set, get) => ({
     return { ok: true, node };
   },
 
+  addFeeding: (type, position, target, portId, handleId, init) => {
+    const base = get().doc;
+    if (!base) return { ok: false, reason: '没有打开的画布' };
+    const node = makeNode(type, position, countOf(base, type) + 1);
+    if (init) node.data = { ...node.data, ...init } as CanvasNode['data'];
+    // The wiring is tried on a copy first, as in addConnected, so a refusal leaves no stray node.
+    const result = connectNodes({ ...base, nodes: [...base.nodes, node] }, node.id, target, portId, handleId);
+    if (!result.ok) return result;
+    get().mutate((g) => ({ nodes: [...g.nodes, node], edges: [...g.edges.filter((e) => e.id !== result.replaced?.id), result.edge] }));
+    return { ok: true, node };
+  },
+
   removeNodes: (ids) => {
     const drop = new Set(ids);
     if (!drop.size) return;
@@ -238,6 +254,17 @@ export const useGraph = create<GraphState>((set, get) => ({
     return result;
   },
 
+  link: (source, target) => {
+    const { doc } = get();
+    if (!doc) return { ok: false, reason: '没有打开的工程', alreadyLinked: false };
+    const result = connectToNode(doc, source, target);
+    if (!result.ok || !result.edge) return result;
+    get().mutate((g) => ({
+      nodes: g.nodes,
+      edges: [...g.edges.filter((e) => e.id !== result.replacedEdge?.id), result.edge as CanvasEdge],
+    }));
+    return result;
+  },
   removeEdge: (id) => {
     get().mutate((g) => ({ nodes: g.nodes, edges: g.edges.filter((e) => e.id !== id) }));
   },

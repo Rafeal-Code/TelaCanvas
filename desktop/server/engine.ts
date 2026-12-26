@@ -4,15 +4,15 @@
 // never copied, cached or logged. Nothing here stops a Studio process.
 
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EngineStatus, HostEvent } from '../core/contract';
+import type { EngineOpenResult, EngineState, EngineStatus, HostEvent } from '../core/contract';
 import { normalizeBaseUrl, nowIso, sleep } from './fsx';
 import { logInfo, logWarn } from './log';
 import { RpcFailure } from './rpc';
 import type { SettingsStore } from './settings';
 import { windowsShell } from './shell';
-import { TelaClient, TelaUnreachable, describeFetchError, type FetchImpl, type StatusProbe } from './tela-client';
+import { scrubStudioText, TelaClient, TelaUnreachable, describeFetchError, type FetchImpl, type StatusProbe } from './tela-client';
 
 const CACHE_MS = 2_000;
 const ACTIVE_POLL_MS = 5_000;
@@ -25,6 +25,8 @@ const IDLE_POLL_MS = 20_000;
 const FULL_STATUS_MS = 60_000;
 const START_POLL_MS = 2_000;
 const START_TIMEOUT_MS = 120_000;
+/** What Studio prints while it starts, kept for the "why did it not come up" message. One start per file. */
+const START_LOG_FILE = 'studio-start.log';
 
 export type Spawner = (command: string, args: string[], opts: SpawnOptions) => ChildProcess;
 
@@ -38,6 +40,8 @@ export interface EngineOptions {
   spawnImpl?: Spawner;
   /** test seam: opens the Studio page in a browser */
   openUrl?: (url: string) => void;
+  /** test seam: opens a folder in Explorer */
+  openDir?: (dir: string) => void;
   /** test seam: pauses used while waiting for the engine to come up */
   sleep?: (ms: number) => Promise<void>;
   /** test seam: how long start() waits for Studio (default 120 s) */
@@ -77,8 +81,14 @@ export function projectStatus(baseUrl: string, status: Record<string, unknown>, 
   const pendingRaw = num(queue.pending_count);
   const ffmpegOk = env.ffmpeg_ok;
   let message = `引擎就绪 · Studio ${version ?? '未知版本'}`;
-  if (!compatible) message = `Studio 版本是 ${version ?? '未知'}，画布目前只配合 0.5.x 使用，请把 Studio 升级到 0.5.x`;
-  else if (ffmpegOk === false) message = `${message}（Studio 没检测到 FFmpeg，生成会失败）`;
+  let detail: string | null = null;
+  if (!compatible) {
+    message = `Studio 版本是 ${version ?? '未知'}，画布目前只配合 0.5.x 使用，请把 Studio 升级到 0.5.x`;
+    detail = '在 Tela 文件夹里运行 Studio 自带的更新，或者到「设置」里确认选的是最新的安装文件夹。';
+  } else if (ffmpegOk === false) {
+    message = `${message}（Studio 没检测到 FFmpeg，生成会失败）`;
+    detail = '到「设置」里填 FFmpeg 的位置，或者在 Tela 文件夹里重新运行一次安装脚本。';
+  }
   return {
     state: compatible ? 'connected' : 'incompatible',
     baseUrl,
@@ -96,8 +106,22 @@ export function projectStatus(baseUrl: string, status: Record<string, unknown>, 
     modelsDir: str(obj(status.config).models_dir) || null,
     canLaunch,
     message,
+    detail,
     checkedAt: nowIso(),
   };
+}
+
+/** The last lines of a console log, as one line: colour codes, keys and local paths removed. */
+export function logTail(text: string, maxLines = 4): string | null {
+  const lines = text
+    // eslint-disable-next-line no-control-regex
+    .replace(/\u001b\[[0-9;]*[A-Za-z]/g, '')
+    .split(/\r?\n/)
+    // A path in a log line usually runs to the end of the line, spaces included; so does its mask.
+    .map((line) => line.replace(/[A-Za-z]:[\\/].*$/, '[本机路径]'))
+    .map((line) => scrubStudioText(line, 160))
+    .filter((line) => line && !/^=+$/.test(line));
+  return lines.length ? lines.slice(-maxLines).join(' ⏎ ') : null;
 }
 
 export class Engine {
@@ -108,13 +132,18 @@ export class Engine {
   private readonly fetchImpl: FetchImpl | undefined;
   private readonly spawnImpl: Spawner;
   private readonly openUrl: (url: string) => void;
+  private readonly openDir: ((dir: string) => void) | undefined;
   private readonly pause: (ms: number) => Promise<void>;
   private readonly startTimeoutMs: number;
   private cache: { at: number; status: EngineStatus } | null = null;
   private starting: Promise<EngineStatus> | null = null;
+  /** The start call in flight, whoever asked for it. */
+  private startCall: Promise<EngineStatus> | null = null;
   private pollTimer: NodeJS.Timeout | null = null;
   private lastSignature = '';
   private stopped = false;
+  /** Why the launch command itself failed, when it did (arrives a tick after spawn). */
+  private launchError: string | null = null;
 
   constructor(opts: EngineOptions) {
     this.settings = opts.settings;
@@ -123,6 +152,7 @@ export class Engine {
     this.fetchImpl = opts.fetchImpl;
     this.spawnImpl = opts.spawnImpl ?? defaultSpawn;
     this.openUrl = opts.openUrl ?? ((url) => windowsShell.openUrl(url));
+    this.openDir = opts.openDir;
     this.pause = opts.sleep ?? sleep;
     this.startTimeoutMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
     // Only a change of address or install folder can make the known status wrong; the recent-project
@@ -151,6 +181,28 @@ export class Engine {
 
   createClient(): TelaClient {
     return new TelaClient(this.baseUrl, { fetchImpl: this.fetchImpl });
+  }
+
+  /** A status with everything not known set to "no"; `over` supplies what is known. */
+  private statusOf(state: EngineState, over: Partial<EngineStatus> = {}): EngineStatus {
+    return {
+      state,
+      baseUrl: this.baseUrl,
+      studioVersion: null,
+      engineVersion: null,
+      compatible: false,
+      systemBusy: false,
+      pending: 0,
+      active: false,
+      progressText: null,
+      gpu: null,
+      modelsDir: null,
+      canLaunch: this.canLaunch,
+      message: '',
+      detail: null,
+      checkedAt: nowIso(),
+      ...over,
+    };
   }
 
   /**
@@ -182,63 +234,39 @@ export class Engine {
   }
 
   private startingStatus(): EngineStatus {
-    return {
-      state: 'starting',
-      baseUrl: this.baseUrl,
-      studioVersion: null,
-      engineVersion: null,
-      compatible: false,
-      systemBusy: false,
-      pending: 0,
-      active: false,
-      progressText: null,
-      gpu: null,
-      modelsDir: null,
-      canLaunch: this.canLaunch,
+    return this.statusOf('starting', {
       message: '正在启动引擎…第一次启动要加载模型，最多等 2 分钟',
-      checkedAt: nowIso(),
-    };
+      detail: '通常半分钟到两分钟。等的时候可以继续编辑画布，引擎好了这里会变成「引擎就绪」。',
+    });
   }
 
   private offline(baseUrl: string, detail: string): EngineStatus {
-    const canLaunch = this.canLaunch;
     logInfo('engine', `studio offline: ${detail}`);
-    return {
-      state: canLaunch ? 'not-running' : 'not-found',
+    const canLaunch = this.canLaunch;
+    return this.statusOf(canLaunch ? 'not-running' : 'not-found', {
       baseUrl,
-      studioVersion: null,
-      engineVersion: null,
-      compatible: false,
-      systemBusy: false,
-      pending: 0,
-      active: false,
-      progressText: null,
-      gpu: null,
-      modelsDir: null,
-      canLaunch,
       message: canLaunch ? '引擎没在运行，点「启动引擎」' : '没有找到 Tela Studio 的安装目录，请到设置里选择',
-      checkedAt: nowIso(),
-    };
+      detail: canLaunch ? '也可以直接去生成：画布会自动帮你启动引擎。' : '到「设置」里选 Tela 的安装文件夹（里面要有 studio 文件夹和 启动TelaStudio.bat）。',
+    });
   }
 
   private conflict(baseUrl: string, detail: string): EngineStatus {
     logInfo('engine', `port conflict: ${detail}`);
-    return {
-      state: 'port-conflict',
+    return this.statusOf('port-conflict', {
       baseUrl,
-      studioVersion: null,
-      engineVersion: null,
-      compatible: false,
-      systemBusy: false,
-      pending: 0,
-      active: false,
-      progressText: null,
-      gpu: null,
-      modelsDir: null,
-      canLaunch: this.canLaunch,
       message: '这个端口上跑的不是 Tela Studio，可能被别的程序占用了',
-      checkedAt: nowIso(),
-    };
+      detail: '到「设置」里把 Studio 地址换成别的端口，或者关掉占用它的程序，再点「重新检测」。',
+    });
+  }
+
+  /** Studio did not answer in time, or the launch command failed: say which, and what Studio itself printed. */
+  private startFailed(baseUrl: string): EngineStatus {
+    const lines: string[] = [];
+    if (this.launchError) lines.push(`启动命令没能执行：${this.launchError}`);
+    const tail = this.readStartLog();
+    if (tail) lines.push(`Studio 自己停在：${tail}`);
+    lines.push(`等了 ${Math.round(this.startTimeoutMs / 1000)} 秒 Studio 还没准备好。可以打开 Tela 文件夹，双击「启动TelaStudio.bat」看它报什么错；它启动好以后回到这里点「重新检测」。`);
+    return this.statusOf(this.canLaunch ? 'not-running' : 'not-found', { baseUrl, message: '引擎没能启动起来', detail: lines.join('\n') });
   }
 
   private async probe(): Promise<EngineStatus> {
@@ -255,12 +283,29 @@ export class Engine {
     return this.offline(baseUrl, probe.detail);
   }
 
-  /** Launch Tela Studio and wait (up to 2 minutes) until it answers. Emits engine.status on the way. */
+  /** True when something already answers on the port: launching another Studio would not help. */
+  private answered(status: EngineStatus): boolean {
+    return status.state === 'connected' || status.state === 'incompatible' || status.state === 'port-conflict';
+  }
+
+  /**
+   * Launch Tela Studio and wait (up to 2 minutes) until it answers. Emits engine.status on the
+   * way. Resolves with the status even when Studio never came up; only "there is nothing to
+   * launch" is an error. Calls that overlap are one launch: the first one is awaited by all.
+   */
   async start(): Promise<EngineStatus> {
-    if (this.starting) return this.starting;
+    // Claimed before the first await, so two calls in the same tick cannot both get past it.
+    this.startCall ??= this.startOnce().finally(() => {
+      this.startCall = null;
+    });
+    return this.startCall;
+  }
+
+  private async startOnce(): Promise<EngineStatus> {
     const current = await this.getStatus(true);
-    if (current.state === 'connected') return current;
+    if (this.answered(current)) return current;
     if (!this.canLaunch) throw new RpcFailure('unavailable', '没有找到 Tela Studio 的安装目录，请到设置里选择');
+    this.launchError = null;
     this.starting = this.launchAndWait();
     try {
       return await this.starting;
@@ -269,30 +314,46 @@ export class Engine {
     }
   }
 
+  /**
+   * Show Studio's page in the default browser, bringing Studio up first when it is down. A page
+   * nothing would answer is never opened: when Studio could not be made ready, `opened` is false
+   * and the status says why.
+   */
+  async open(): Promise<EngineOpenResult> {
+    let status: EngineStatus;
+    try {
+      status = await this.start();
+    } catch (err) {
+      // Nothing to launch from: tell the page instead of throwing at it.
+      return { status: await this.getStatus(), opened: false, reason: err instanceof RpcFailure ? err.message : String(err) };
+    }
+    if (!this.answered(status) || status.state === 'port-conflict') return { status, opened: false, reason: status.message };
+    this.openUrl(`${this.baseUrl}/`);
+    return { status, opened: true, reason: null };
+  }
+
   private async launchAndWait(): Promise<EngineStatus> {
     this.emitStatus(this.startingStatus());
     this.launchStudio();
     const deadline = Date.now() + this.startTimeoutMs;
+    let status: EngineStatus = this.startingStatus();
     while (!this.stopped && Date.now() < deadline) {
       await this.pause(START_POLL_MS);
       if (this.stopped) break;
-      const status = await this.probe();
-      if (status.state === 'connected') {
-        this.cache = { at: Date.now(), status };
-        this.emitStatus(status);
-        return status;
-      }
-      if (status.state === 'port-conflict') {
-        // Something else answered on the port: waiting longer will not help.
+      status = await this.probe();
+      if (this.answered(status)) {
         this.cache = { at: Date.now(), status };
         this.emitStatus(status);
         return status;
       }
     }
-    const status = await this.probe();
+    status = this.stopped ? status : await this.probe();
     if (!this.stopped) {
-      this.cache = { at: Date.now(), status };
-      this.emitStatus(status);
+      // Something answered, but not a usable Studio: that is its own message. Otherwise it never came up.
+      const final = this.answered(status) ? status : this.startFailed(status.baseUrl);
+      this.cache = { at: Date.now(), status: final };
+      this.emitStatus(final);
+      return final;
     }
     return status;
   }
@@ -302,21 +363,70 @@ export class Engine {
     const dir = this.settings.current.studioDir;
     if (!dir) return;
     const port = new URL(this.baseUrl).port || '80';
-    const env = { ...process.env, TELA_NO_BROWSER: '1', TELA_PORT: port, PYTHONUTF8: '1' };
-    const opts: SpawnOptions = { cwd: dir, detached: true, stdio: 'ignore', windowsHide: true, env };
+    // PYTHONUNBUFFERED: what Studio prints reaches the log as it happens, so a start that hangs
+    // still leaves its last words there.
+    const env = { ...process.env, TELA_NO_BROWSER: '1', TELA_PORT: port, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' };
+    // Studio starts without a console window; what it would have printed goes to a log instead.
+    const logFd = this.openStartLog();
+    const opts: SpawnOptions = { cwd: dir, detached: true, stdio: logFd === null ? 'ignore' : ['ignore', logFd, logFd], windowsHide: true, env };
     const python = join(dir, 'studio', '.venv', 'Scripts', 'python.exe');
     try {
       const child = existsSync(python) ? this.spawnImpl(python, ['-m', 'studio.app'], opts) : this.spawnImpl('cmd.exe', ['/c', `"${join(dir, '启动TelaStudio.bat')}"`], opts);
-      child.on('error', (err) => logWarn('engine', `launch failed: ${err.message}`));
+      child.on('error', (err) => {
+        this.launchError = err.message;
+        logWarn('engine', `launch failed: ${err.message}`);
+      });
       child.unref();
     } catch (err) {
-      logWarn('engine', `launch failed: ${err instanceof Error ? err.message : String(err)}`);
+      this.launchError = err instanceof Error ? err.message : String(err);
+      logWarn('engine', `launch failed: ${this.launchError}`);
+    } finally {
+      // The child has its own handle now; ours is only needed for the spawn.
+      if (logFd !== null) closeSync(logFd);
     }
   }
 
-  /** Show Tela Studio's own page in the default browser. */
-  open(): void {
-    this.openUrl(`${this.baseUrl}/`);
+  private startLogFile(): string {
+    return join(this.settings.dir, 'logs', START_LOG_FILE);
+  }
+
+  private openStartLog(): number | null {
+    try {
+      mkdirSync(join(this.settings.dir, 'logs'), { recursive: true });
+      // "w": the file always describes the latest start.
+      return openSync(this.startLogFile(), 'w');
+    } catch {
+      return null;
+    }
+  }
+
+  /** The last lines of the newest start log (secrets and paths removed), or null when there is none. */
+  readStartLog(): string | null {
+    let text: string;
+    try {
+      const file = this.startLogFile();
+      const fd = openSync(file, 'r');
+      try {
+        const size = statSync(file).size;
+        const start = Math.max(0, size - 4000);
+        const buf = Buffer.alloc(size - start);
+        const read = readSync(fd, buf, 0, buf.length, start);
+        text = buf.subarray(0, read).toString('utf8');
+      } finally {
+        closeSync(fd);
+      }
+    } catch {
+      return null;
+    }
+    return logTail(text);
+  }
+
+  /** Show the Tela install folder in Explorer, where 启动TelaStudio.bat lives; the folder, or null when none is set. */
+  reveal(): string | null {
+    const dir = this.settings.current.studioDir;
+    if (!dir) return null;
+    (this.openDir ?? ((d: string) => windowsShell.openFile(d)))(dir);
+    return dir;
   }
 
   // -------------------------------------------------------------------------

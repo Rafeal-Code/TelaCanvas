@@ -25,17 +25,22 @@ export interface ContextMenuState {
   items: MenuItem[];
 }
 
-export interface QuickAddState {
+/**
+ * A wire let go on empty canvas: pick what to attach to its dragged end. `dir` is `out` when the
+ * wire was pulled from a node's output (the new node goes after it) and `in` when it was pulled
+ * from an input ring (the new node goes before it and feeds that input).
+ */
+export type QuickAddState = {
   /** Screen position where the wire was released. */
   x: number;
   y: number;
-  sourceId: string;
-  sourceType: NodeType;
-  outputType: PortType;
-  /** World position for the new node. */
+  /** World position of the drop; the new node is placed clear of it. */
   worldX: number;
   worldY: number;
-}
+} & (
+  | { dir: 'out'; sourceId: string; sourceType: NodeType; outputType: PortType }
+  | { dir: 'in'; targetId: string; targetType: NodeType; portId: string; handleId: string | null }
+);
 
 export interface ShellState {
   leftTab: LeftTab;

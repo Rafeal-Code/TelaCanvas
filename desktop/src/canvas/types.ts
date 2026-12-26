@@ -63,3 +63,5 @@ export function nodeData<T extends NodeType>(data: Record<string, unknown>, _typ
 
 /** Drag payload for library items dragged onto the canvas. */
 export const DRAG_MEDIA = 'application/x-telacanvas-media';
+/** Its label, so the node made from it carries the name the library showed. */
+export const DRAG_MEDIA_LABEL = 'application/x-telacanvas-media-label';

@@ -34,7 +34,10 @@ export const windowsShell: Shell = {
     launch('explorer.exe', [`"${path}"`], { windowsVerbatimArguments: true });
   },
   openUrl(url: string): void {
-    launch('cmd.exe', ['/c', 'start', '', `"${url}"`], { windowsVerbatimArguments: true });
+    // rundll32 hands the address to whatever opens http links on this machine. ("cmd /c start" wants
+    // an empty window title before the address, and an empty argument does not survive the hand-over,
+    // so the address ended up as the title of a hidden window and no browser ever opened.)
+    launch('rundll32.exe', ['url.dll,FileProtocolHandler', url]);
   },
 };
 

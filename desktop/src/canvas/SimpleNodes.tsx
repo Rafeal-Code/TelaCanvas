@@ -10,15 +10,14 @@ import { getClient } from '../bridge';
 import { cn } from '../lib/cn';
 import { OutHandle } from './handles';
 import { MediaView, useMedia } from './MediaView';
-import { NodeLabel } from './NodeParts';
+import { NodeLabel, LinkCallout, useLinkClass } from './NodeParts';
+import { mediaBox } from './place';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
-import { rememberRefs } from '../state/media';
+import { rememberRefs, ensurePoster } from '../state/media';
 import { useShell } from '../state/shell';
 import { nodeData } from './types';
 import type { FlowNodeProps } from './types';
-
-export const MEDIA_NODE_WIDTH = 320;
 
 /** Ask the host for files (native picker) and turn them into linked references. */
 export async function pickMedia(kinds: Array<'image' | 'video' | 'audio'>, multiple = false): Promise<MediaRef[]> {
@@ -37,6 +36,17 @@ export async function pickMedia(kinds: Array<'image' | 'video' | 'audio'>, multi
   }
 }
 
+/** New source nodes for picked files land around `at` (flow coordinates), nudged apart so they are all visible. */
+export function placeMedia(items: MediaRef[], at: { x: number; y: number }): void {
+  if (!items.length) return;
+  const g = useGraph.getState();
+  items.forEach((m, i) => {
+    ensurePoster(m.path, m);
+    const created = g.addNode(m.kind === 'video' ? 'video' : 'image', { x: at.x + i * 36, y: at.y + i * 36 }, { source: m } as never);
+    if (created && i === 0) g.setSelected(created.id);
+  });
+}
+
 function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
   const source = nodeData(data, data.type as 'image' | 'video') as ImageData | VideoData;
   const kind = source.type === 'image' ? 'image' : 'video';
@@ -53,13 +63,14 @@ function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
     useGraph.getState().updateNodeData(id, patch as never);
   }, [kind, id, source.title]);
 
-  // Natural size decides the box: landscape is capped by width, portrait by height.
+  // The stored shape decides the box: landscape is capped by width, portrait by height, both sides pinned.
   const w = media?.width ?? ref?.width;
   const h = media?.height ?? ref?.height;
-  const box = w && h ? (w / h >= 1 ? { width: MEDIA_NODE_WIDTH } : { height: 340 }) : { width: MEDIA_NODE_WIDTH, height: 200 };
+  const box = mediaBox(w, h);
 
+  const linkClass = useLinkClass(id);
   return (
-    <div className={cn('tc-node tc-selectable rounded-[10px]', selected && 'tc-selected')}>
+    <div className={cn('tc-node tc-selectable rounded-[10px]', selected && 'tc-selected', linkClass)}>
       <NodeLabel id={id} type={source.type} title={source.title} />
       <div className="relative" style={box}>
         {media ? (
@@ -100,6 +111,7 @@ function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
         )}
         <OutHandle />
       </div>
+      <LinkCallout id={id} type={source.type} />
     </div>
   );
 }
@@ -107,6 +119,7 @@ function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
 function TextNode({ id, data, selected }: FlowNodeProps) {
   const d = nodeData(data, 'text') as TextData;
   const ref = useRef<HTMLTextAreaElement>(null);
+  const linkClass = useLinkClass(id);
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -114,7 +127,7 @@ function TextNode({ id, data, selected }: FlowNodeProps) {
     el.style.height = `${Math.min(420, Math.max(96, el.scrollHeight))}px`;
   }, [d.text]);
   return (
-    <div className={cn('tc-node tc-selectable w-[250px] rounded-[14px] bg-ink-1 p-3 ring-1 ring-line shadow-panel', selected && 'tc-selected')}>
+    <div className={cn('tc-node tc-selectable w-[250px] rounded-[14px] bg-ink-1 p-3 ring-1 ring-line shadow-panel', selected && 'tc-selected', linkClass)}>
       <NodeLabel id={id} type="text" title={d.title} />
       <textarea
         ref={ref}
@@ -126,6 +139,7 @@ function TextNode({ id, data, selected }: FlowNodeProps) {
         className="nodrag nowheel block w-full resize-none bg-transparent text-[13px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none"
       />
       <OutHandle style={{ top: '50%' }} />
+      <LinkCallout id={id} type="text" />
     </div>
   );
 }

@@ -2,6 +2,7 @@
 // ends up hidden underneath them.
 
 import type { ReactFlowInstance } from '@xyflow/react';
+import type { Box } from './place';
 import { useGraph } from '../state/graph';
 import { useShell } from '../state/shell';
 
@@ -27,11 +28,19 @@ export interface FitOptions {
   padding?: number;
 }
 
+/** Until when a fit is playing (or waiting for nodes to get a size); a slide-into-view must not cut across it. */
+let fittingUntil = 0;
+
+export function isFitting(): boolean {
+  return performance.now() < fittingUntil;
+}
+
 /** Fit the given nodes (or all of them) into the part of the window the panels leave free. */
 export function fitToNodes(rf: ReactFlowInstance, ids?: string[], opts: FitOptions = {}): Promise<boolean> {
   const { left, right } = panelInsets();
   const air = opts.padding ?? 24;
   const px = (n: number): `${number}px` => `${n + air}px`;
+  fittingUntil = performance.now() + (opts.duration ?? 300) + 150;
   return rf.fitView({
     ...(ids ? { nodes: ids.map((id) => ({ id })) } : {}),
     padding: { top: px(SHELL_INSETS.top), bottom: px(SHELL_INSETS.bottom), left: px(left), right: px(right) },
@@ -44,14 +53,37 @@ export function fitToNodes(rf: ReactFlowInstance, ids?: string[], opts: FitOptio
 /**
  * Fit once the nodes have a size. A node reports its size a frame or two after it mounts, and
  * a fit that runs before that leaves it out, so this waits (briefly) for every node to be measured.
+ * The nodes come from the document, not from React Flow: React Flow only learns of a node that
+ * was just added a render later, and fitting that stale list left the new nodes off-screen.
  */
 export function fitWhenMeasured(rf: ReactFlowInstance, ids?: string[], opts: FitOptions = {}): void {
+  const wanted = ids ?? useGraph.getState().doc?.nodes.map((n) => n.id) ?? [];
+  if (!wanted.length) return;
+  const duration = opts.duration ?? 300;
+  fittingUntil = performance.now() + MEASURE_WAIT_MS + duration + 150;
   const startedAt = performance.now();
   const timer = setInterval(() => {
-    const wanted = ids ? rf.getNodes().filter((n) => ids.includes(n.id)) : rf.getNodes();
-    const measured = wanted.every((n) => !!rf.getInternalNode(n.id)?.measured.width);
-    if (!measured && performance.now() - startedAt <= 2000) return;
+    const measured = wanted.every((id) => !!rf.getInternalNode(id)?.measured.width);
+    if (!measured && performance.now() - startedAt <= MEASURE_WAIT_MS) return;
     clearInterval(timer);
-    void fitToNodes(rf, ids, opts);
+    void fitToNodes(rf, wanted, opts);
   }, 40);
+}
+
+/** How long to wait for nodes to report a size before fitting anyway. */
+const MEASURE_WAIT_MS = 2000;
+
+/** The part of the canvas that is on screen right now, clear of the panels, in flow coordinates. */
+export function visibleArea(rf: ReactFlowInstance): Box | null {
+  const el = typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('.react-flow');
+  const vp = rf.getViewport();
+  if (!el || !vp.zoom) return null;
+  const r = el.getBoundingClientRect();
+  const { left, right } = panelInsets();
+  return {
+    x: (left - vp.x) / vp.zoom,
+    y: (SHELL_INSETS.top - vp.y) / vp.zoom,
+    w: (r.width - left - right) / vp.zoom,
+    h: (r.height - SHELL_INSETS.top - SHELL_INSETS.bottom) / vp.zoom,
+  };
 }

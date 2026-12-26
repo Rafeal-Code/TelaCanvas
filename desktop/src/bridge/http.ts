@@ -18,8 +18,8 @@ export class HttpRpcClient implements RpcClient {
 
   async call<M extends RpcName>(method: M, params: RpcParams[M]): Promise<RpcResult[M]> {
     const controller = new AbortController();
-    // Starting the engine can take a minute or two; a file dialog stays open for as long as the user needs.
-    const limit = method === RPC.engineStart ? 180_000 : method === RPC.nodePreflight ? 60_000 : method.startsWith('dialog.') || method === RPC.mediaExport ? 1_800_000 : 30_000;
+    // Starting the engine can take a minute or two (opening its page may have to start it); a file dialog stays open for as long as the user needs.
+    const limit = method === RPC.engineStart || method === RPC.engineOpen ? 180_000 : method === RPC.nodePreflight ? 60_000 : method.startsWith('dialog.') || method === RPC.mediaExport ? 1_800_000 : 30_000;
     const timer = setTimeout(() => controller.abort(), limit);
     try {
       const res = await fetch(`${this.baseUrl}/rpc`, {

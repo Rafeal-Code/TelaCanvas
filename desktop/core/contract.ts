@@ -162,7 +162,16 @@ export interface EngineStatus {
   /** A launcher for Tela Studio is known, so the app can start it. */
   canLaunch: boolean;
   message: string;
+  /** Why it is not ready and what to do next, in plain words (a failed or slow start, a wrong version). */
+  detail: string | null;
   checkedAt: string;
+}
+
+/** What "open Studio's page" came to: the page was opened, or `status` and `reason` say why not. */
+export interface EngineOpenResult {
+  status: EngineStatus;
+  opened: boolean;
+  reason: string | null;
 }
 
 export interface AppSettings {
@@ -228,6 +237,7 @@ export const RPC = {
   engineStatus: 'engine.status',
   engineStart: 'engine.start',
   engineOpen: 'engine.open',
+  engineReveal: 'engine.reveal',
   nodePreflight: 'node.preflight',
   runSubmit: 'run.submit',
   runList: 'run.list',
@@ -258,6 +268,7 @@ export interface RpcParams {
   [RPC.engineStatus]: { fresh?: boolean };
   [RPC.engineStart]: Record<string, never>;
   [RPC.engineOpen]: Record<string, never>;
+  [RPC.engineReveal]: Record<string, never>;
   [RPC.nodePreflight]: { plan: RunPlan };
   [RPC.runSubmit]: { plan: RunPlan };
   [RPC.runList]: Record<string, never>;
@@ -301,7 +312,9 @@ export interface RpcResult {
   [RPC.libraryList]: { folders: Array<{ name: string; path: string }>; items: LibraryEntry[]; truncated: boolean };
   [RPC.engineStatus]: { status: EngineStatus };
   [RPC.engineStart]: { status: EngineStatus };
-  [RPC.engineOpen]: Record<string, never>;
+  [RPC.engineOpen]: EngineOpenResult;
+  /** The folder that was opened, or null when no install folder is set. */
+  [RPC.engineReveal]: { dir: string | null };
   [RPC.nodePreflight]: PreflightResult;
   [RPC.runSubmit]: { run: RunRecord };
   [RPC.runList]: { runs: RunRecord[] };

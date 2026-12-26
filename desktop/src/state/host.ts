@@ -33,6 +33,7 @@ export interface HostState {
   refreshEngine(fresh?: boolean): Promise<void>;
   startEngine(): Promise<void>;
   openStudio(): Promise<void>;
+  revealStudio(): Promise<void>;
   saveSettings(patch: Partial<AppSettings>): Promise<void>;
   openProject(dir: string): Promise<void>;
   createProject(title: string): Promise<void>;
@@ -47,6 +48,12 @@ let toastSeq = 0;
 function fail(e: unknown): string {
   if (isRpcFailure(e)) return e.message;
   return e instanceof Error ? e.message : String(e);
+}
+
+/** The browser tab names the canvas that is open, so several tabs are told apart at a glance. */
+function showTitle(title: string, open: boolean): void {
+  if (typeof document === 'undefined') return;
+  document.title = open ? `${title.trim() || '未命名画布'} · TelaCanvas` : 'TelaCanvas';
 }
 
 export const useHost = create<HostState>((set, get) => ({
@@ -127,6 +134,7 @@ export const useHost = create<HostState>((set, get) => ({
           modelsDir: null,
           canLaunch: false,
           message: fail(e),
+          detail: null,
           checkedAt: new Date().toISOString(),
         },
       });
@@ -139,15 +147,31 @@ export const useHost = create<HostState>((set, get) => ({
     try {
       const res = await getClient().call(RPC.engineStart, {});
       set({ engine: res.status, engineStarting: false });
+      // The host waits for the engine and comes back with its status either way; only "nothing to launch" throws.
+      if (res.status.state !== 'connected') get().toast(`引擎没能启动：${res.status.message}`, 'error');
     } catch (e) {
       set({ engineStarting: false });
       get().toast(`启动引擎失败：${fail(e)}`, 'error');
     }
   },
 
+  /** Show Studio's page; the host starts the engine first when it is down, and says so when it could not. */
   openStudio: async () => {
+    set({ engineStarting: true });
     try {
-      await getClient().call(RPC.engineOpen, {});
+      const res = await getClient().call(RPC.engineOpen, {});
+      set({ engine: res.status, engineStarting: false });
+      if (!res.opened) get().toast(`没能打开 Studio：${res.reason ?? res.status.message}`, 'error');
+    } catch (e) {
+      set({ engineStarting: false });
+      get().toast(`打开 Studio 失败：${fail(e)}`, 'error');
+    }
+  },
+
+  /** Open the Tela install folder in Explorer (where its own launcher lives). */
+  revealStudio: async () => {
+    try {
+      await getClient().call(RPC.engineReveal, {});
     } catch (e) {
       get().toast(fail(e), 'error');
     }
@@ -168,6 +192,7 @@ export const useHost = create<HostState>((set, get) => ({
     useGraph.getState().load(res.doc, res.revision);
     useRuns.getState().load(res.runs);
     set({ projectDir: res.dir, projectTitle: res.doc.title });
+    showTitle(res.doc.title, true);
     void get().refreshEngine();
   },
 
@@ -176,6 +201,7 @@ export const useHost = create<HostState>((set, get) => ({
     useGraph.getState().load(res.doc, res.revision);
     useRuns.getState().load([]);
     set({ projectDir: res.dir, projectTitle: res.doc.title });
+    showTitle(res.doc.title, true);
     void get().refreshProjects();
   },
 
@@ -184,6 +210,7 @@ export const useHost = create<HostState>((set, get) => ({
     useGraph.getState().unload();
     useRuns.getState().load([]);
     set({ projectDir: null, projectTitle: '' });
+    showTitle('', false);
     try {
       await getClient().call(RPC.projectClose, {});
     } catch {
@@ -194,6 +221,7 @@ export const useHost = create<HostState>((set, get) => ({
   setProjectTitle: (title) => {
     useGraph.getState().rename(title);
     set({ projectTitle: title });
+    showTitle(title, true);
   },
 
   toast: (text, kind = 'info') => {

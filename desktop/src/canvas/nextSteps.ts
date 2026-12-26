@@ -1,6 +1,6 @@
 // "What can I do with this next?" — the shortcuts offered on a wire drop and on a node's toolbar.
 
-import type { NodeType, Vec2 } from '../../core/graph';
+import type { NodeType, NodeDataOf, Vec2 } from '../../core/graph';
 import type { PortType } from '../../core/node-types';
 import { outPort } from '../../core/node-types';
 import type { CanvasNode } from '../../core/graph';
@@ -72,6 +72,28 @@ export function addConnected(sourceId: string, type: NodeType, portId: string, a
   const fallback = source.type === 'text' ? 250 : source.type === 'image' || source.type === 'video' ? 320 : 440;
   const position = at ?? { x: source.position.x + nodeWidth(source, fallback) + 96, y: source.position.y };
   const created = g.addConnected(type, position, sourceId, portId, group);
+  if (!created.ok) {
+    useHost.getState().toast(created.reason, 'error');
+    return null;
+  }
+  g.setSelected(created.node.id);
+  return created.node;
+}
+
+/** Rough widths of the node kinds, used to place a new node so that it clears a drop point. */
+const NODE_WIDTH: Partial<Record<NodeType, number>> = { text: 250, image: 320, video: 320 };
+
+export function nodeWidthGuess(type: NodeType): number {
+  return NODE_WIDTH[type] ?? 440;
+}
+
+/**
+ * Create a node whose output feeds `targetId`'s input `portId` (the wire was pulled from that
+ * input ring and let go on empty canvas). `at` is the new node's top-left corner.
+ */
+export function addFeeding(targetId: string, portId: string, handleId: string | null, type: NodeType, at: Vec2, init?: Partial<NodeDataOf<NodeType>>): CanvasNode | null {
+  const g = useGraph.getState();
+  const created = g.addFeeding(type, at, targetId, portId, handleId, init);
   if (!created.ok) {
     useHost.getState().toast(created.reason, 'error');
     return null;

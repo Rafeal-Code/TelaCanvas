@@ -51,6 +51,7 @@ const ENGINE: EngineStatus = {
   modelsDir: null,
   canLaunch: true,
   message: '演示模式：不会真的调用引擎',
+  detail: null,
   checkedAt: now(),
 };
 
@@ -286,8 +287,11 @@ export class MockRpcClient implements RpcClient {
       case RPC.projectReveal:
       case RPC.mediaReveal:
       case RPC.mediaOpen:
-      case RPC.engineOpen:
         return {};
+      case RPC.engineOpen:
+        return { status: this.status(), opened: true, reason: null };
+      case RPC.engineReveal:
+        return { dir: null };
       case RPC.dialogPickFiles: {
         const kinds = (p as { kinds?: Array<'image' | 'video' | 'audio'> }).kinds;
         const all = ['mock://disk/character_3view.png', 'mock://disk/harbor_night.png', 'mock://disk/lighthouse_top.png', 'mock://disk/pier_walk.mp4'];

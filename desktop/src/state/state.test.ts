@@ -206,3 +206,48 @@ describe('adding a node that is already wired', () => {
     expect(useGraph.getState().doc?.nodes.length).toBe(1);
   });
 });
+
+describe('a wire dropped on a node', () => {
+  it('lands on the input that fits, as one undo step, without touching selection', () => {
+    const a = imageNode('a.png');
+    const t = withData('text', { text: '雨夜' });
+    open([a, t]);
+    useGraph.getState().setSelected(t.id);
+    const made = useGraph.getState().addConnected('video.gen', { x: 500, y: 0 }, t.id, 'prompt');
+    const toVideo = useGraph.getState().link(a.id, made?.ok ? made.node.id : '');
+    expect(toVideo).toMatchObject({ ok: true, portId: 'first', replaced: false });
+    expect(useGraph.getState().doc?.edges.map((e) => `${e.source}>${e.targetHandle}`)).toEqual([`${t.id}>in:prompt`, `${a.id}>in:first`]);
+    // addConnected + link = two steps; undo takes back only the dropped wire
+    useGraph.getState().undo();
+    expect(useGraph.getState().doc?.edges.map((e) => e.targetHandle)).toEqual(['in:prompt']);
+    expect(useGraph.getState().selectedIds).toEqual([t.id]);
+  });
+
+  it('tells the caller why nothing happened and changes nothing', () => {
+    const t = withData('text', { text: '雨夜' });
+    open([t]);
+    const v = useGraph.getState().addNode('video', { x: 500, y: 0 });
+    const refused = useGraph.getState().link(t.id, v!.id);
+    expect(refused).toEqual({ ok: false, reason: '「视频」不接受输入', alreadyLinked: false });
+    expect(useGraph.getState().doc?.edges).toEqual([]);
+    expect(useGraph.getState().past).toHaveLength(1);
+  });
+
+  it('a new node made to feed an input ring arrives already wired, in one undo step', () => {
+    const v = useGraph.getState().addConnected('video.gen', { x: 600, y: 0 }, useGraph.getState().addNode('text', { x: 0, y: 0 })!.id, 'prompt');
+    expect(v?.ok).toBe(true);
+    if (!v?.ok) return;
+    const before = useGraph.getState().past.length;
+    const fed = useGraph.getState().addFeeding('image', { x: 0, y: 300 }, v.node.id, 'first', 'in:first', { source: { path: 'a.png', kind: 'image' } });
+    expect(fed?.ok).toBe(true);
+    expect(fed?.ok && (fed.node.data as { source?: unknown }).source).toEqual({ path: 'a.png', kind: 'image' });
+    expect(useGraph.getState().doc?.edges.map((e) => e.targetHandle).sort()).toEqual(['in:first', 'in:prompt']);
+    expect(useGraph.getState().past.length).toBe(before + 1);
+    useGraph.getState().undo();
+    expect(useGraph.getState().doc?.nodes.length).toBe(2);
+    // refused wiring leaves no stray node behind
+    const bad = useGraph.getState().addFeeding('text', { x: 0, y: 300 }, v.node.id, 'first', 'in:first');
+    expect(bad?.ok).toBe(false);
+    expect(useGraph.getState().doc?.nodes.length).toBe(2);
+  });
+});
