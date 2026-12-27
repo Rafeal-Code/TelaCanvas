@@ -55,11 +55,27 @@ export function TopBar() {
     };
   }, [engineOpen]);
 
-  const resolveConflict = async (keep: boolean) => {
-    if (!window.confirm(keep ? '用当前画布覆盖磁盘上最新的版本？' : '重新读取磁盘版本？当前未保存的改动会丢失。')) return;
+  // Which conflict button was clicked once and is waiting to be clicked again. confirm() does nothing
+  // inside the ZCode side panel, so the second thought lives in the button instead of a dialog.
+  const [confirming, setConfirming] = useState<'disk' | 'local' | null>(null);
+  useEffect(() => {
+    if (!confirming) return;
+    const timer = setTimeout(() => setConfirming(null), 6000);
+    return () => clearTimeout(timer);
+  }, [confirming]);
+  useEffect(() => {
+    if (!conflict) setConfirming(null);
+  }, [conflict]);
+
+  const resolveConflict = async (which: 'disk' | 'local') => {
+    if (confirming !== which) {
+      setConfirming(which);
+      return;
+    }
+    setConfirming(null);
     const g = useGraph.getState();
     try {
-      if (keep) await g.keepLocal();
+      if (which === 'local') await g.keepLocal();
       else await g.reloadFromHost();
     } catch (err) {
       useHost.getState().toast(err instanceof Error ? err.message : '处理冲突失败，请重试', 'error');
@@ -111,11 +127,11 @@ export function TopBar() {
         {!projectOpen ? null : conflict ? (
           <span className="flex items-center gap-2 rounded-lg bg-amber-soft px-2.5 py-1 text-amber">
             画布文件在别处被改过
-            <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => void resolveConflict(false)}>
-              读取磁盘版本
+            <button type="button" data-testid="conflict-read-disk" className={cn('underline underline-offset-2 hover:text-fg', confirming === 'disk' && 'text-fg')} onClick={() => void resolveConflict('disk')}>
+              {confirming === 'disk' ? '再点一次：读取磁盘版本，未保存的改动会丢' : '读取磁盘版本'}
             </button>
-            <button type="button" className="underline underline-offset-2 hover:text-fg" onClick={() => void resolveConflict(true)}>
-              保留当前版本
+            <button type="button" data-testid="conflict-keep-local" className={cn('underline underline-offset-2 hover:text-fg', confirming === 'local' && 'text-fg')} onClick={() => void resolveConflict('local')}>
+              {confirming === 'local' ? '再点一次：用当前画布覆盖磁盘上的版本' : '保留当前版本'}
             </button>
           </span>
         ) : lastError ? (

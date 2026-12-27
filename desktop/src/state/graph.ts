@@ -19,6 +19,22 @@ const SAVE_DELAY_MS = 700;
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let saveDueAt = 0;
 let clipboard: Snapshot | null = null;
+/** The document as last read from or written to the file: what "unsaved" is measured against. */
+let savedDoc: CanvasDocument | null = null;
+
+const CONFLICT_TEXT = '画布文件在别处被改动过，请选择保留哪一份';
+
+/** Reading the file again loses nothing when the unsaved part is only the view or the title. */
+export function onlyViewUnsaved(state: GraphState): boolean {
+  const { doc } = state;
+  if (!savedDoc || !doc) return false;
+  return doc.title === savedDoc.title && JSON.stringify(doc.nodes) === JSON.stringify(savedDoc.nodes) && JSON.stringify(doc.edges) === JSON.stringify(savedDoc.edges);
+}
+
+/** What to do when the file changed underneath the page: read it again, unless that would drop an edit. */
+export function decideExternalChange(state: GraphState): 'reload' | 'conflict' {
+  return !state.dirty || onlyViewUnsaved(state) ? 'reload' : 'conflict';
+}
 
 export function scheduleSave(delay = SAVE_DELAY_MS): void {
   // A later ask (a pan or zoom only needs saving eventually) never pushes an earlier one back:
@@ -96,6 +112,8 @@ export interface GraphState {
   setViewport(viewport: Vec2 & { zoom: number }): void;
   applyRunVersions(runId: string, nodeId: string, versions: CanvasNode['data']['versions'], inputSig: string): void;
   reloadFromHost(): Promise<void>;
+  /** The file changed on disk: read it again, keeping the view, unless that would drop an edit the user made. */
+  onExternalChange(): Promise<void>;
   keepLocal(): Promise<void>;
   saveNow(): Promise<void>;
 }
@@ -123,6 +141,7 @@ export const useGraph = create<GraphState>((set, get) => ({
     if (saveTimer !== null) clearTimeout(saveTimer);
     saveTimer = null;
     clipboard = null;
+    savedDoc = doc;
     set({
       doc,
       revision,
@@ -143,6 +162,7 @@ export const useGraph = create<GraphState>((set, get) => ({
   unload: () => {
     if (saveTimer !== null) clearTimeout(saveTimer);
     saveTimer = null;
+    savedDoc = null;
     set({ doc: null, dirty: false, saving: false, conflict: false, lastError: null, past: [], future: [], selectedNodeId: null, selectedIds: [], selectedEdgeIds: [], revision: 0 });
   },
 
@@ -381,6 +401,27 @@ export const useGraph = create<GraphState>((set, get) => ({
     if (dir === useHostDir()) get().load(res.doc, res.revision);
   },
 
+  onExternalChange: async () => {
+    const dir = useHostDir();
+    if (!dir || !get().doc) return;
+    if (decideExternalChange(get()) === 'conflict') {
+      set({ conflict: true, lastError: CONFLICT_TEXT });
+      return;
+    }
+    const res = await getClient().call(RPC.projectOpen, { dir });
+    const now = get();
+    if (dir !== useHostDir() || now.doc?.id !== res.doc.id) return;
+    // An edit made while the file was being read is a real conflict, not something to read away.
+    if (decideExternalChange(now) === 'conflict') {
+      set({ conflict: true, lastError: CONFLICT_TEXT });
+      return;
+    }
+    // The camera stays where it is when the document is re-read, so the file is brought back to it.
+    const view = now.doc.viewport;
+    get().load(res.doc, res.revision);
+    get().setViewport(view);
+  },
+
   keepLocal: async () => {
     const dir = useHostDir();
     const current = get();
@@ -469,11 +510,18 @@ async function writeSnapshot(): Promise<void> {
     const res = await getClient().call(RPC.projectSave, { doc, expectedRevision: state.revision });
     if (useGraph.getState().doc?.id !== doc.id) return;
     const stillSame = useGraph.getState().doc === doc;
+    savedDoc = doc;
     useGraph.setState({ saving: false, revision: res.revision, savedAt: res.savedAt, conflict: false, dirty: stillSame ? false : useGraph.getState().dirty });
   } catch (e) {
     if (useGraph.getState().doc?.id !== doc.id) return;
     if (isRpcFailure(e) && e.code === 'revision_conflict') {
-      useGraph.setState({ saving: false, conflict: true, lastError: '画布文件在别处被改动过，请选择保留哪一份' });
+      useGraph.setState({ saving: false });
+      // Only the view is unsaved: the newer file has nothing to lose to, so read it instead of asking.
+      if (onlyViewUnsaved(useGraph.getState())) {
+        void useGraph.getState().onExternalChange();
+        return;
+      }
+      useGraph.setState({ conflict: true, lastError: CONFLICT_TEXT });
       return;
     }
     useGraph.setState({ saving: false, lastError: `保存失败：${message(e)}` });

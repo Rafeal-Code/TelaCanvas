@@ -7,7 +7,7 @@ import type { CanvasDocument, CanvasNode, NodeDataOf, NodeType, Version } from '
 import { connect, createDocument, createNode } from '../../core/graph';
 import { toFlowEdges, toFlowNodes } from '../canvas/types';
 import { runSummary } from '../lib/format';
-import { useGraph } from './graph';
+import { decideExternalChange, useGraph } from './graph';
 import { useRuns } from './runs';
 import { reconcileRuns } from './sync';
 
@@ -309,5 +309,52 @@ describe('canvas editing regressions', () => {
     expect(useGraph.getState().selectedIds).toEqual([]);
     g.redo();
     expect(useGraph.getState().doc?.nodes).toHaveLength(4);
+  });
+});
+
+describe('the file changing underneath the page', () => {
+  const decide = () => decideExternalChange(useGraph.getState());
+
+  it('is read over when nothing is unsaved, or only the view', () => {
+    const a = imageNode('a');
+    open([a]);
+    expect(decide()).toBe('reload');
+    useGraph.getState().setViewport({ x: 120, y: -40, zoom: 0.6 });
+    expect(useGraph.getState().dirty).toBe(true);
+    expect(decide()).toBe('reload');
+  });
+
+  it('is a conflict when an edit, a new node or an arrived result is still unsaved', () => {
+    const a = imageNode('a');
+    const b = withData('image.gen', { prompt: '旧提示词' });
+    open([a, b]);
+    const g = useGraph.getState();
+    g.updateNodeData(b.id, { prompt: '新提示词' });
+    expect(decide()).toBe('conflict');
+    open([a]);
+    useGraph.getState().addNode('text', { x: 0, y: 0 });
+    expect(decide()).toBe('conflict');
+    const v = version('v1', 'r1', '2026-01-01T00:00:00.000Z');
+    open([a]);
+    useGraph.getState().applyRunVersions('r1', a.id, [v], 'sig');
+    expect(decide()).toBe('conflict');
+  });
+
+  it('is read over again once the unsaved edit is only a pan on top of what was saved', () => {
+    const b = withData('image.gen', { prompt: '旧提示词' });
+    open([b]);
+    useGraph.getState().updateNodeData(b.id, { prompt: '新提示词' });
+    // What the page saved is the baseline again: re-reading the file gives the same canvas.
+    open(useGraph.getState().doc!.nodes);
+    useGraph.getState().setViewport({ x: 5, y: 5, zoom: 1 });
+    expect(decide()).toBe('reload');
+  });
+
+  it('asks when there is no saved copy to compare with', () => {
+    const a = imageNode('a');
+    open([a]);
+    useGraph.getState().unload();
+    useGraph.setState({ doc: { ...createDocument('测试画布', 'p_test'), nodes: [a] }, dirty: true });
+    expect(decide()).toBe('conflict');
   });
 });

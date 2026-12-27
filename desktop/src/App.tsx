@@ -111,12 +111,10 @@ function onHostEvent(event: HostEvent): void {
     case 'settings.changed':
       useHost.setState({ settings: event.data.settings });
       break;
-    case 'project.changed': {
-      const g = useGraph.getState();
-      if (g.dirty) useGraph.setState({ conflict: true, lastError: '画布文件在别处被改动过，请选择保留哪一份' });
-      else void g.reloadFromHost();
+    case 'project.changed':
+      // A pan is read over; an edit the user made still gets to choose (see state/graph.ts).
+      void useGraph.getState().onExternalChange();
       break;
-    }
   }
 }
 
