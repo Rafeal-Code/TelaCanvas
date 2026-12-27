@@ -25,7 +25,7 @@ export default defineConfig({
     },
   },
   test: {
-    include: ['core/**/*.test.ts', 'server/**/*.test.ts', 'src/**/*.test.ts'],
+    include: ['core/**/*.test.ts', 'server/**/*.test.ts', 'src/**/*.test.ts', 'plugin/**/*.test.ts'],
     environment: 'node',
     testTimeout: 20000,
   },

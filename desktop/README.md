@@ -21,6 +21,10 @@ npm start            # 启动后打印 TELACANVAS_URL=http://127.0.0.1:17880/#k=
 - 本机构建如果报 `Access is denied`（临时目录被占用），先把临时目录指到项目里再构建：
   `export TMP="$(pwd -W)/.cache/tmp" TEMP="$(pwd -W)/.cache/tmp"`（Git Bash，先建好 `.cache/tmp`）。
 
+## 在 ZCode 里打开（右侧面板）
+
+`plugin/` 把这个画布装进 ZCode：右侧栏多一个 **「TelaCanvas 画布」** 标签，点开就是画布本身；画布服务没开时，打开面板会自动把它拉起来。构建、安装和面板里的已知限制见 [plugin/README.md](plugin/README.md)。
+
 ## 结构
 
 | 目录 | 内容 |

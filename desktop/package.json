@@ -9,12 +9,13 @@
     "node": ">=22"
   },
   "scripts": {
-    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json",
+    "check": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.server.json && tsc --noEmit -p plugin/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
     "build:ui": "vite build",
     "build:server": "node scripts/build-server.mjs",
     "build": "npm run build:ui && npm run build:server",
+    "build:plugin": "node plugin/build.mjs",
     "dev": "node scripts/dev.mjs",
     "start": "node dist-server/server.mjs",
     "e2e": "node e2e/run.mjs"
@@ -31,6 +32,7 @@
     "zustand": "^5.0.0"
   },
   "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.29.0",
     "@tailwindcss/vite": "^4.0.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
