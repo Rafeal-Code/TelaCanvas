@@ -41,6 +41,9 @@ const ICONS: Record<NodeType, IconComponent> = {
       <path d="M12.5 8.5v5M10 11h5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
     </svg>
   ),
+  latent: Film,
+  continueAV: Film,
+  decodeAV: Film,
   extend: (p) => (
     <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
       <rect x="1.5" y="4" width="9" height="8" rx="1.6" stroke="currentColor" strokeWidth="1.4" />

@@ -329,6 +329,12 @@ export class HostApp {
     const warnings: string[] = [];
     const summary: string[] = [];
     let command: string | null = null;
+    if (plan.kind === 'av') {
+      const { checkAV } = await import('./av');
+      blockers.push(...checkAV(plan, this.settings.current.studioDir));
+      summary.push(plan.op === 'decodeAV' ? '连续解码 · '+plan.inputs.length+' 段' : 'H3 · '+plan.frames+' 帧 · 保存预览和潜变量');
+      return {ready: !blockers.length, blockers, warnings, summary, command};
+    }
     if (plan.kind === 'ffmpeg') {
       if (!(await describeFfmpeg(this.settings.current.ffmpegPath)).ok) blockers.push('这台电脑没有可用的 FFmpeg，无法处理视频');
       const inputs = plan.op === 'extractFrame' ? [plan.input] : plan.inputs;

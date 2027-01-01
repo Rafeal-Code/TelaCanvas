@@ -3,7 +3,7 @@
 
 import type { CanvasDocument, CanvasNode, ResolvedInputs } from './graph';
 import { composePrompt, inputSignature, nodeTitle, resolveInputs } from './graph';
-import type { FfmpegPlan, Json, RunPlan, TelaPlan } from './contract';
+import type { AVPlan, FfmpegPlan, Json, RunPlan, TelaPlan } from './contract';
 import type { MediaRef } from './media';
 import type { VideoGenData } from './graph';
 import { MAX_EDIT_CLIPS, clampCount, clampSeconds, normalizeSeed } from './options';
@@ -126,7 +126,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
   const d = node.data;
   const warnings: Issue[] = [];
   const up = new Uploads();
-  const finish = (plan: (TelaPlan | FfmpegPlan) & { prompt: string }): CompileResult => ({ ok: true, plan: { ...base, ...plan } as RunPlan, warnings });
+  const finish = (plan: (TelaPlan | FfmpegPlan | AVPlan) & { prompt: string }): CompileResult => ({ ok: true, plan: { ...base, ...plan } as RunPlan, warnings });
 
   switch (d.type) {
     case 'text':
@@ -280,6 +280,25 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
       });
     }
 
+    case 'latent':
+    case 'continueAV':
+    case 'decodeAV': {
+      const start = d.type === 'latent';
+      const decode = d.type === 'decodeAV';
+      const port = start ? 'first' : 'clip';
+      const refs = (inputs.media[port] ?? []).map(r => r.media);
+      const prompt = decode ? '' : promptOf(inputs, d.prompt);
+      const issues = refs.filter(r => r.missing).map(r => missingFile(r.path));
+      const wired = doc.edges.filter(e => e.target === nodeId && e.targetHandle?.split(':')[1] === port);
+      if (wired.length > refs.length) issues.push({level:'error',message:'还有上游素材没有生成，暂时无法继续',fix:{kind:'port',portId:port}});
+      if (!start && !refs.length) issues.push(missingMedia('带潜变量的镜头',port));
+      if (!decode && !prompt.trim()) issues.push(needPrompt(prompt,'视频')!);
+      if (issues.length) return {ok:false,issues};
+      return finish({kind:'av',op:d.type,inputs:refs.map(r=>r.path),prompt,
+        frames:decode ? 73 : d.frames,vertical:start && d.vertical,
+        sigma:decode ? '' : d.sigma.trim(), blocks:decode ? '' : d.blocks.trim(),
+        noise:d.type === 'continueAV' ? d.noise : 0, seed:decode ? -1 : normalizeSeed(d.seed)});
+    }
     case 'extend': {
       const prompt = promptOf(inputs, d.prompt);
       const clip = first(inputs.media.clip)?.media;

@@ -52,6 +52,9 @@ const GEN_CONFIG: Record<GenType, GenConfig> = {
   },
   swap: { slots: [{ port: 'guide', label: '原视频' }, { port: 'role', label: '角色图' }, { port: 'ref', label: '补充', multi: true }], emptyHint: '接上「原视频」和「角色图」就能生成', promptPlaceholder: '想额外强调的内容（可不填）…' },
   inpaint: { slots: [{ port: 'canvas', label: '原图' }, { port: 'mask', label: '蒙版' }], emptyHint: '接上原图和蒙版（白色 = 要重画的地方）', promptPlaceholder: '描述重画区域里应该是什么…' },
+  latent: { slots: [{ port: 'first', label: '首帧' }], emptyHint: '文字或首帧起拍，同时保存预览和原始潜变量。', promptPlaceholder: '描述这一镜的动作和运镜…' },
+  continueAV: { slots: [{ port: 'clip', label: '上镜' }], emptyHint: '从上一镜的潜变量尾部续拍，保留新一镜的潜变量。', promptPlaceholder: '描述这一镜的动作和运镜…' },
+  decodeAV: { slots: [{ port: 'clip', label: '镜头', multi: true }], emptyHint: '按连线顺序合并同一条续拍链，一次解码成片。', promptPlaceholder: '描述这一镜的动作和运镜…' },
   extend: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，再点右下角的按钮', promptPlaceholder: '接下来发生什么…' },
   dub: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，再点右下角的按钮', promptPlaceholder: '环境音和台词（谁在说话、说什么）…' },
   upscale: { slots: [{ port: 'clip', label: '素材' }], emptyHint: '接上一段视频或一张图，再点右下角的按钮', promptPlaceholder: '' },
@@ -60,7 +63,7 @@ const GEN_CONFIG: Record<GenType, GenConfig> = {
   shots: { slots: [{ port: 'first', label: '首帧' }], emptyHint: '在下面写好每个镜头，再点右下角的按钮', promptPlaceholder: '' },
 };
 
-const HAS_PROMPT = new Set<string>(['image.gen', 'video.gen', 'swap', 'inpaint', 'extend', 'dub']);
+const HAS_PROMPT = new Set<string>(['image.gen', 'video.gen', 'swap', 'inpaint', 'latent', 'continueAV', 'extend', 'dub']);
 const MODE_ORDER = ['auto', 'text', 'first', 'firstlast', 'refs'] as const;
 const EMPTY_INPUTS = { media: {}, text: {} } as ReturnType<typeof resolveInputs>;
 const EXTEND_FRAMES = [
@@ -416,6 +419,12 @@ function ToolbarFor<T extends GenType>({ type, data, update }: { type: T; data: 
           )}
         </div>
       );
+    }
+    case 'decodeAV': return <span className="text-xs text-fg-3">按连线顺序 · 自动去重叠帧</span>;
+    case 'latent':
+    case 'continueAV': {
+      const d = data as NodeDataOf<'latent' | 'continueAV'>;
+      return <Select ariaLabel="每段总帧数" value={d.frames} options={[39,73,124,175].map(value => ({value,label: value+' 帧 · '+(value/24).toFixed(1)+' 秒'}))} onChange={frames => update({frames})} />;
     }
     case 'extend': {
       const d = data as NodeDataOf<'extend'>;

@@ -3,7 +3,7 @@
 import type { NodeType, NodeDataOf, Vec2 } from '../../core/graph';
 import type { PortType } from '../../core/node-types';
 import { outPort } from '../../core/node-types';
-import type { CanvasNode } from '../../core/graph';
+import { connect, type CanvasNode } from '../../core/graph';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
 
@@ -16,6 +16,7 @@ export interface NextStep {
 
 export const NEXT_STEPS: Record<'image' | 'video' | 'text' | 'media' | 'audio', NextStep[]> = {
   image: [
+    { id: 'latent', label: '潜空间首镜', type: 'latent', port: 'first' },
     { id: 'vfirst', label: '当首帧，生成视频', type: 'video.gen', port: 'first' },
     { id: 'vref', label: '当参考，生成视频', type: 'video.gen', port: 'ref' },
     { id: 'igen', label: '参考它再生一张图', type: 'image.gen', port: 'ref' },
@@ -24,6 +25,8 @@ export const NEXT_STEPS: Record<'image' | 'video' | 'text' | 'media' | 'audio', 
     { id: 'swap', label: '当角色图，去替换人物', type: 'swap', port: 'role' },
   ],
   video: [
+    { id: 'decodeAV', label: '连续解码', type: 'decodeAV', port: 'clip' },
+    { id: 'continueAV', label: '无损续拍', type: 'continueAV', port: 'clip' },
     { id: 'chain', label: '抽出尾帧，接着生成下一镜', type: 'chain-next', port: 'clip' },
     { id: 'frame', label: '抽一帧出来', type: 'frame', port: 'clip' },
     { id: 'extend', label: '延长这段视频', type: 'extend', port: 'clip' },
@@ -53,7 +56,11 @@ export function outputTypeOf(type: NodeType): PortType {
 }
 
 export function stepsFor(sourceType: NodeType): NextStep[] {
-  return NEXT_STEPS[outputTypeOf(sourceType)] ?? [];
+  const steps = NEXT_STEPS[outputTypeOf(sourceType)] ?? [];
+  if (sourceType === 'continueAV') return steps.map(s => s.type === 'decodeAV'
+    ? { ...s, id: 'decodeChain', label: '从首镜到这里，连续解码' } : s);
+  if (sourceType === 'latent') return steps;
+  return steps.filter(s => s.type !== 'continueAV' && s.type !== 'decodeAV');
 }
 
 function nodeWidth(node: CanvasNode | undefined, fallback: number): number {
@@ -110,6 +117,34 @@ function nextTitle(title: string): string {
 
 /** Run a shortcut; returns the last node it created. Both pieces of a two-node shortcut undo together. */
 export function applyNextStep(sourceId: string, step: NextStep, at?: Vec2 | null): CanvasNode | null {
+  if (step.id === 'decodeChain') {
+    const g = useGraph.getState();
+    const doc = g.doc;
+    if (!doc) return null;
+    const chain = [sourceId];
+    while (doc.nodes.find(n => n.id === chain[0])?.type === 'continueAV') {
+      const prev = doc.edges.find(e => e.target === chain[0] && e.targetHandle === 'in:clip')?.source;
+      if (!prev || chain.includes(prev)) break;
+      chain.unshift(prev);
+    }
+    if (chain.length > 20) {
+      useHost.getState().toast('连续解码一次最多 20 段','error');
+      return null;
+    }
+    const group = 'decode:'+Date.now();
+    const src = doc.nodes.find(n => n.id === sourceId);
+    const decoder = addConnected(chain[0], 'decodeAV', 'clip', at ?? {x:(src?.position.x ?? 0)+536,y:src?.position.y ?? 0}, group);
+    if (!decoder) return null;
+    g.mutate(graph => {
+      const edges = [...graph.edges];
+      for (const id of chain.slice(1)) {
+        const result = connect({...doc,nodes:graph.nodes,edges},id,decoder.id,'clip');
+        if (result.ok) edges.push(result.edge);
+      }
+      return {nodes:graph.nodes,edges};
+    },{group});
+    return decoder;
+  }
   if (step.type !== 'chain-next') return addConnected(sourceId, step.type, step.port, at);
   const source = useGraph.getState().doc?.nodes.find((n) => n.id === sourceId);
   const group = `next:${sourceId}:${Date.now()}`;

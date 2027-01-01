@@ -111,6 +111,21 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
       OUT('image'),
     ],
   },
+  latent: {
+    type: 'latent', label: '潜空间首镜', category: 'video', accent: '#14b8a6',
+    description: '文字或首帧起拍，同时保存预览和原始潜变量。',
+    ports: [{ id: 'first', label: '首帧', dir: 'in', type: 'image' }, { id: 'prompt', label: '提示词', dir: 'in', type: 'text' }, OUT('video')],
+  },
+  continueAV: {
+    type: 'continueAV', label: '无损续拍', category: 'video', accent: '#14b8a6',
+    description: '从上一镜的潜变量尾部续拍，保留新一镜的潜变量。',
+    ports: [{ id: 'clip', label: '上镜', dir: 'in', type: 'video', required: true }, { id: 'prompt', label: '提示词', dir: 'in', type: 'text' }, OUT('video')],
+  },
+  decodeAV: {
+    type: 'decodeAV', label: '连续解码', category: 'video', accent: '#14b8a6',
+    description: '按连线顺序合并同一条续拍链，一次解码成片。',
+    ports: [{ id: 'clip', label: '镜头', dir: 'in', type: 'video', multi: true, max: 20, required: true }, OUT('video')],
+  },
   extend: {
     type: 'extend',
     label: '视频延长',
@@ -186,6 +201,7 @@ export const NODE_MENU: Array<{ group: string; types: NodeType[] }> = [
   { group: '素材', types: ['text', 'image', 'video'] },
   { group: '图片', types: ['image.gen', 'inpaint'] },
   { group: '视频', types: ['video.gen', 'swap', 'shots'] },
+  { group: '潜空间 · H3', types: ['latent', 'continueAV', 'decodeAV'] },
   { group: '处理', types: ['extend', 'dub', 'upscale', 'frame', 'edit'] },
 ];
 

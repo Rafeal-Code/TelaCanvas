@@ -358,3 +358,14 @@ describe('the file changing underneath the page', () => {
     expect(decide()).toBe('conflict');
   });
 });
+
+it('wires a whole latent chain into one decoder in order', async () => {
+  const {applyNextStep,stepsFor} = await import('../canvas/nextSteps');
+  const nodes = [withData('latent',{}),withData('continueAV',{}),withData('continueAV',{})];
+  open(nodes);
+  const g=useGraph.getState();
+  g.connect(nodes[0].id,nodes[1].id,'clip');
+  g.connect(nodes[1].id,nodes[2].id,'clip');
+  const decoder=applyNextStep(nodes[2].id,stepsFor('continueAV').find(s=>s.id==='decodeChain')!);
+  expect(useGraph.getState().doc?.edges.filter(e=>e.target===decoder?.id).map(e=>e.source)).toEqual(nodes.map(n=>n.id));
+});

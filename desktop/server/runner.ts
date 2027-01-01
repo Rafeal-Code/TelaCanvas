@@ -212,6 +212,10 @@ export class Runner implements RunHooks {
     logInfo('runner', `run ${run.id} start (${run.plan.kind})`);
     if (run.state === 'archive_failed') return archiveOnly(ctx, run, steps, this);
     if (run.taskIds.length && run.dispatchedAt) return pollAndArchive(ctx, run, steps, this);
+    if (run.plan.kind === 'av') {
+      const { runAV } = await import('./av');
+      return runAV(ctx,run,steps,this,this.deps.settings.current.studioDir);
+    }
     if (run.plan.kind === 'ffmpeg') return runFfmpegPlan(ctx, run, steps, this);
     return runTelaPlan(ctx, run, steps, this);
   }

@@ -149,6 +149,9 @@ function describeType(type: NodeType): string {
       return '替换人物 · 动作和镜头不变';
     case 'inpaint':
       return '局部重绘 · 只改蒙版涂白的区域';
+    case 'latent': return '文字或首帧起拍，同时保存预览和原始潜变量。';
+    case 'continueAV': return '从上一镜的潜变量尾部续拍，保留新一镜的潜变量。';
+    case 'decodeAV': return '按连线顺序合并同一条续拍链，一次解码成片。';
     case 'extend':
       return '视频延长 · 接着结尾往下生成';
     case 'dub':
@@ -298,6 +301,22 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
           </Row>
         </>
       );
+    case 'decodeAV':
+      return <p className="text-xs text-fg-3">依次连入首镜和续拍片段。请保留每个预览视频旁的 .safetensors 文件。</p>;
+    case 'latent':
+    case 'continueAV':
+      return <>
+        {d.type === 'latent' ? <Field label="首镜画幅"><Select value={d.vertical ? 'v' : 'h'} options={[{value:'h',label:'横屏 16:9'},{value:'v',label:'竖屏 9:16'}]} onChange={v=>update({vertical:v==='v'})}/></Field>
+          : <Field label="前缀噪声" hint="0 为关闭"><TextInput type="number" min={0} max={0.5} step={0.01} value={d.noise} onChange={e=>update({noise:Math.max(0,Math.min(0.5,Number(e.target.value)))})}/></Field>}
+        <SeedField value={d.seed} onChange={seed=>update({seed})}/>
+        <Field label="Turbo LoRA · Sigma 区间" hint="留空为全程">
+          <TextInput value={d.sigma} placeholder="0.2..0.8" onChange={e=>update({sigma:e.target.value})}/>
+        </Field>
+        <Field label="生效层" hint="0–49，留空为全部">
+          <TextInput value={d.blocks} placeholder="0,1,2" onChange={e=>update({blocks:e.target.value})}/>
+        </Field>
+        <p className="text-xs text-fg-3">静音生成，合并后可接视频配音。每镜保存 MP4 预览与潜变量。续拍总帧数包含前一镜末尾的 5 帧。</p>
+      </>;
     case 'extend':
       return (
         <>

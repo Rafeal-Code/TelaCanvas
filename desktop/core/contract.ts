@@ -36,6 +36,19 @@ export type FfmpegPlan =
   | { kind: 'ffmpeg'; op: 'extractFrame'; input: string; position: 'first' | 'last' | 'time'; at: number }
   | { kind: 'ffmpeg'; op: 'concat'; inputs: string[]; normalizeAudio: boolean };
 
+const avFields = z.object({
+  kind: z.literal('av'),
+  op: z.enum(['latent','continueAV','decodeAV']),
+  inputs: z.array(z.string().min(1)).max(20),
+  frames: z.number().int().refine(n => [39,73,124,175].includes(n)),
+  vertical: z.boolean(),
+  noise: z.number().min(0).max(0.5),
+  sigma: z.string().max(32),
+  blocks: z.string().max(200),
+  seed: z.number().int().min(-1),
+});
+export type AVPlan = z.infer<typeof avFields>;
+
 export type RunPlan = {
   nodeId: string;
   nodeType: NodeType;
@@ -45,7 +58,7 @@ export type RunPlan = {
   inputSig: string;
   /** The prompt that was sent, for the history list. */
   prompt: string;
-} & (TelaPlan | FfmpegPlan);
+} & (TelaPlan | FfmpegPlan | AVPlan);
 
 const jsonSchema: z.ZodType<Json> = z.lazy(() => z.union([z.null(), z.boolean(), z.number(), z.string(), z.array(jsonSchema), z.record(z.string(), jsonSchema)])) as z.ZodType<Json>;
 
@@ -59,6 +72,7 @@ const planBase = {
 
 // Not a discriminated union: the two ffmpeg operations share the "kind" value and differ by "op".
 const planSchema = z.union([
+  avFields.extend(planBase).strict(),
   z
     .object({
       ...planBase,

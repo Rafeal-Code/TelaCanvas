@@ -15,6 +15,7 @@ export const NODE_TYPES = [
   'video.gen',
   'swap',
   'inpaint',
+  'latent', 'continueAV', 'decodeAV',
   'extend',
   'dub',
   'upscale',
@@ -116,6 +117,9 @@ export type NodeDataMap = {
   'video.gen': VideoGenData;
   swap: SwapData;
   inpaint: InpaintData;
+  latent: BaseData & { sigma: string; blocks: string; type: 'latent'; prompt: string; frames: number; vertical: boolean; seed: number };
+  continueAV: BaseData & { sigma: string; blocks: string; type: 'continueAV'; prompt: string; frames: number; noise: number; seed: number };
+  decodeAV: BaseData & { type: 'decodeAV' };
   extend: ExtendData;
   dub: DubData;
   upscale: UpscaleData;
@@ -171,6 +175,9 @@ export function defaultData(type: NodeType): NodeData {
       return { ...base, type, roleDesc: '', targetDesc: '', prompt: '', charType: 'anime', turnaround: false, keepBg: true, durationMode: 'preview_5s' };
     case 'inpaint':
       return { ...base, type, prompt: '', denoise: 0.85, maskGrow: 8, maskFeather: 4 };
+    case 'latent': return { ...base, type, sigma: '', blocks: '', prompt: '', frames: 73, vertical: false, seed: -1 };
+    case 'continueAV': return { ...base, type, sigma: '', blocks: '', prompt: '', frames: 73, noise: 0, seed: -1 };
+    case 'decodeAV': return { ...base, type };
     case 'extend':
       return { ...base, type, prompt: '', frames: 0, soft: false, noAudio: false };
     case 'dub':
@@ -203,6 +210,9 @@ export const NODE_LABEL: Record<NodeType, string> = {
   'video.gen': '视频',
   swap: '替换人物',
   inpaint: '局部重绘',
+  latent: '潜空间首镜',
+  continueAV: '无损续拍',
+  decodeAV: '连续解码',
   extend: '视频延长',
   dub: '视频配音',
   upscale: '高清放大',
@@ -314,6 +324,9 @@ const nodeDataSchema = z.discriminatedUnion('type', [
     soft: z.boolean().default(false),
     noAudio: z.boolean().default(false),
   }),
+  z.object({ ...baseShape, type: z.literal('latent'), sigma: z.string().default(''), blocks: z.string().default(''), prompt: z.string().default(''), frames: z.number().default(73), vertical: z.boolean().default(false), seed: z.number().default(-1) }),
+  z.object({ ...baseShape, type: z.literal('continueAV'), sigma: z.string().default(''), blocks: z.string().default(''), prompt: z.string().default(''), frames: z.number().default(73), noise: z.number().default(0), seed: z.number().default(-1) }),
+  z.object({ ...baseShape, type: z.literal('decodeAV') }),
   z.object({ ...baseShape, type: z.literal('dub'), prompt: z.string().default('') }),
   z.object({ ...baseShape, type: z.literal('upscale'), upscaler: z.string().default('seedvr2-3b'), scale: z.number().default(2) }),
   z.object({
