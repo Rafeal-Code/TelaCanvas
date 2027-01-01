@@ -4,15 +4,19 @@
 
 import { BaseEdge, EdgeLabelRenderer, getBezierPath, Position } from '@xyflow/react';
 import type { EdgeProps } from '@xyflow/react';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useRuns } from '../state/runs';
 import { useGraph } from '../state/graph';
+import { useLinkDrag } from '../state/linkDrag';
+import { useWireHover } from '../state/wireHover';
 import { isStale } from '../../core/graph';
 import type { PortType } from '../../core/node-types';
 import { wireColorVar } from './handles';
 
 export function WireEdge({ id, target, sourceX, sourceY, targetX, targetY, selected, data }: EdgeProps) {
-  const [hovered, setHovered] = useState(false);
+  const pointerOnWire = useWireHover((s) => s.id === id);
+  const wiring = useLinkDrag((s) => Boolean(s.drag));
+  const hovered = pointerOnWire && !wiring;
   const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition: Position.Right, targetPosition: Position.Left, curvature: 0.42 });
   const runId = useRuns((s) => s.nodeRun[target]);
   const runState = useRuns((s) => (runId ? (s.runs[runId]?.state ?? null) : null));
@@ -45,7 +49,7 @@ export function WireEdge({ id, target, sourceX, sourceY, targetX, targetY, selec
 
   return (
     <>
-      <g onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+      <g>
         <BaseEdge id={id} path={path} style={strokeStyle} interactionWidth={20} />
       </g>
       {live && (

@@ -388,18 +388,15 @@ input[type='range'].tc-slider::-moz-range-thumb {
   filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.35));
 }
 .react-flow__edge.tc-dim {
-  opacity: 0.14;
+  opacity: 0.2;
 }
 .react-flow__edge.tc-lit .react-flow__edge-path {
-  stroke-width: 2.6 !important;
-  filter: brightness(1.15);
+  stroke-width: 2.8 !important;
+  filter: brightness(1.15) drop-shadow(0 0 4px rgba(245, 158, 11, 0.22));
 }
 .react-flow__node {
   border-radius: var(--radius-node);
   transition: opacity 180ms ease;
-}
-.react-flow__node.tc-dim {
-  opacity: 0.28;
 }
 .react-flow__node.selected > .tc-selectable {
   box-shadow:

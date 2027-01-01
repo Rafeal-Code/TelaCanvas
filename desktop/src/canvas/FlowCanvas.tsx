@@ -18,6 +18,7 @@ import { useGraph } from '../state/graph';
 import { canPaste } from '../state/graph';
 import { useHost } from '../state/host';
 import { useLinkDrag } from '../state/linkDrag';
+import { useWireHover } from '../state/wireHover';
 import type { ActiveWireDrag } from '../state/linkDrag';
 import { useShell } from '../state/shell';
 import { rememberRefs } from '../state/media';
@@ -147,46 +148,20 @@ function useThemeColors() {
   return colors;
 }
 
-/** Nodes and wires along the upstream/downstream chain of the hovered wire. */
-function computeChainFocus(doc: ReturnType<typeof useGraph.getState>['doc'], edgeId: string | null, suspend: boolean) {
-  if (!doc || !edgeId || suspend) return null;
-  const hovered = doc.edges.find((e) => e.id === edgeId);
-  if (!hovered) return null;
-  const edges = new Set<string>([hovered.id]);
-  // Upstream from target.
-  const upSeen = new Set<string>([hovered.target]);
-  const upQueue = [hovered.target];
-  while (upQueue.length) {
-    const cur = upQueue.shift()!;
-    for (const e of doc.edges) {
-      if (e.target === cur) {
-        edges.add(e.id);
-        if (!upSeen.has(e.source)) {
-          upSeen.add(e.source);
-          upQueue.push(e.source);
-        }
-      }
+/** The wire under a screen point, or null when a node, panel or blank pane is on top. */
+function edgeAtPoint(x: number, y: number): string | null {
+  if (typeof document.elementsFromPoint !== 'function') return null;
+  const stack = document.elementsFromPoint(x, y);
+  for (const el of stack) {
+    const edgeEl = el.closest?.('.react-flow__edge');
+    if (edgeEl) {
+      // Ignore decorative label wrappers; only the wire's own SVG hit area counts.
+      if (el.closest('.react-flow__edge-textwrapper')) return null;
+      return edgeEl.getAttribute('data-id');
     }
+    if (el.closest?.('.react-flow__node, .tc-panel, .tc-rail, .react-flow__minimap, [role="menu"], [role="dialog"], [role="listbox"]')) return null;
   }
-  // Downstream from source.
-  const downSeen = new Set<string>([hovered.source]);
-  const downQueue = [hovered.source];
-  while (downQueue.length) {
-    const cur = downQueue.shift()!;
-    for (const e of doc.edges) {
-      if (e.source === cur) {
-        edges.add(e.id);
-        if (!downSeen.has(e.target)) {
-          downSeen.add(e.target);
-          downQueue.push(e.target);
-        }
-      }
-    }
-  }
-  const nodes = new Set<string>([hovered.source, hovered.target]);
-  for (const id of upSeen) nodes.add(id);
-  for (const id of downSeen) nodes.add(id);
-  return { nodes, edges };
+  return null;
 }
 
 function stem(path: string): string {
@@ -229,7 +204,7 @@ export function FlowCanvas() {
     }
   });
   const [guides, setGuides] = useState<{ v: number[]; h: number[]; y1: number; y2: number; x1: number; x2: number }>({ v: [], h: [], y1: 0, y2: 0, x1: 0, x2: 0 });
-  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const hoveredEdgeId = useWireHover((s) => s.id);
   const themeColors = useThemeColors();
   useEffect(() => {
     let previousWidth = innerWidth;
@@ -256,15 +231,47 @@ export function FlowCanvas() {
   const nodes = useMemo(() => (doc ? toFlowNodes(doc.nodes, selectedIds) : []), [doc, selectedIds]);
   const edges = useMemo(() => (doc ? toFlowEdges(doc.edges, doc.nodes, selectedEdgeIds) : []), [doc, selectedEdgeIds]);
 
-  const chainFocus = useMemo(() => computeChainFocus(doc, hoveredEdgeId, selectedEdgeIds.length > 0), [doc, hoveredEdgeId, selectedEdgeIds.length]);
-  const viewNodes = useMemo(
-    () => (chainFocus ? nodes.map((n) => ({ ...n, className: cn(n.className, chainFocus.nodes.has(n.id) ? undefined : 'tc-dim') })) : nodes),
-    [nodes, chainFocus],
-  );
+  // Only brighten the wire actually under the pointer and softly fade other wires. Node cards are never
+  // faded, and the state self-heals on pointer movement so a lost `mouseleave` can never leave a stuck fade.
+  const focusEdgeId = hoveredEdgeId && selectedEdgeIds.length === 0 && doc?.edges.some((e) => e.id === hoveredEdgeId) ? hoveredEdgeId : null;
   const viewEdges = useMemo(
-    () => (chainFocus ? edges.map((e) => ({ ...e, className: cn(e.className, chainFocus.edges.has(e.id) ? 'tc-lit' : 'tc-dim') })) : edges),
-    [edges, chainFocus],
+    () => (focusEdgeId ? edges.map((e) => ({ ...e, className: cn(e.className, e.id === focusEdgeId ? 'tc-lit' : 'tc-dim') })) : edges),
+    [edges, focusEdgeId],
   );
+
+  useEffect(() => {
+    let raf = 0;
+    let last: { x: number; y: number } | null = null;
+    const clear = () => {
+      last = null;
+      useWireHover.getState().set(null);
+    };
+    const flush = () => {
+      raf = 0;
+      if (!last) return;
+      if (useLinkDrag.getState().drag || document.querySelector('.react-flow__node.dragging')) {
+        useWireHover.getState().set(null);
+        return;
+      }
+      useWireHover.getState().set(edgeAtPoint(last.x, last.y));
+    };
+    const onMove = (e: PointerEvent) => {
+      last = { x: e.clientX, y: e.clientY };
+      if (!raf) raf = requestAnimationFrame(flush);
+    };
+    const onDocLeave = (e: MouseEvent) => {
+      if (!e.relatedTarget) clear();
+    };
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('blur', clear);
+    document.addEventListener('mouseleave', onDocLeave);
+    return () => {
+      if (raf) cancelAnimationFrame(raf);
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('blur', clear);
+      document.removeEventListener('mouseleave', onDocLeave);
+    };
+  }, []);
 
   // A newly opened project brings its own viewport only if it was saved at a similar window size;
   // otherwise (saved in a narrow panel or another monitor) fit everything into the space we have now.
@@ -618,6 +625,7 @@ export function FlowCanvas() {
   // Single click on empty canvas closes open menus. Double-click is handled on the wrapper via
   // native `dblclick`, because in marquee mode React Flow reports pane clicks on pointerup (no detail=2).
   const onPaneClick = useCallback((_e: ReactMouseEvent) => {
+    useWireHover.getState().set(null);
     useShell.getState().set({ contextMenu: null, quickAdd: null });
   }, []);
 
@@ -894,8 +902,6 @@ export function FlowCanvas() {
     setGuides({ v: [], h: [], y1: 0, y2: 0, x1: 0, x2: 0 });
   }, []);
 
-  const onEdgeMouseEnter = useCallback((_e: ReactMouseEvent, edge: FlowEdge) => setHoveredEdgeId(edge.id), []);
-  const onEdgeMouseLeave = useCallback(() => setHoveredEdgeId(null), []);
 
   const toggleSnap = useCallback(() => {
     setSnap((prev) => {
@@ -914,7 +920,7 @@ export function FlowCanvas() {
   return (
     <div className={cn('relative h-full w-full', effectivePan ? 'tc-pan-mode' : 'tc-marquee-pan')} data-testid="canvas" onDoubleClick={onWrapperDoubleClick}>
       <ReactFlow
-        nodes={viewNodes}
+        nodes={nodes}
         edges={viewEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
@@ -934,8 +940,6 @@ export function FlowCanvas() {
         onNodeDragStart={onNodeDragStart}
         onNodeDrag={onNodeDrag}
         onNodeDragStop={onNodeDragStop}
-        onEdgeMouseEnter={onEdgeMouseEnter}
-        onEdgeMouseLeave={onEdgeMouseLeave}
         deleteKeyCode={null}
         multiSelectionKeyCode="Shift"
         selectionKeyCode="Control"
