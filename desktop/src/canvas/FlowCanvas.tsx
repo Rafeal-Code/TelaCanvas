@@ -25,7 +25,7 @@ import { generate, generateChain } from '../state/actions';
 import { WireEdge } from './WireEdge';
 import { GenNode } from './nodes/GenNode';
 import { MediaSourceNode, TextNode, pickMedia, placeMedia } from './SimpleNodes';
-import { DRAG_MEDIA, DRAG_MEDIA_LABEL, toFlowEdges, toFlowNodes } from './types';
+import { DRAG_MEDIA, DRAG_MEDIA_LABEL, rememberNodeSize, toFlowEdges, toFlowNodes } from './types';
 import type { CanvasNode } from '../../core/graph';
 import type { FlowEdge, FlowNode } from './types';
 import { ContextMenu } from './ContextMenu';
@@ -201,6 +201,9 @@ export function FlowCanvas() {
           else picked.delete(change.id);
           selectionChanged = true;
         }
+      } else if (change.type === 'dimensions') {
+        // Not part of the document either, but an edited node's next object must carry it along (see toFlowNodes).
+        rememberNodeSize(change.id, change.dimensions);
       }
       // Sizes and React Flow's own bookkeeping are not part of the document.
     }

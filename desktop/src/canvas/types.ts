@@ -11,10 +11,24 @@ export type FlowEdge = Edge;
 // The variants are cached so a node that did not change keeps its object identity and is not re-rendered.
 const nodeVariants = new WeakMap<CanvasNode, { on: FlowNode; off: FlowNode }>();
 
+// React Flow hides a node until it has measured it. An edited node is a new object, so the size
+// React Flow last reported for it travels along: otherwise the node blinks hidden for a moment on
+// every keystroke, and a key that lands in that moment is dropped (the browser will not type into
+// a hidden field, focused or not).
+const nodeSizes = new Map<string, { width: number; height: number }>();
+
+/** React Flow reports a node's size among its changes; it is kept for the node's next object. */
+export function rememberNodeSize(id: string, size: { width: number; height: number } | null | undefined): void {
+  if (size) nodeSizes.set(id, size);
+  else nodeSizes.delete(id);
+}
+
 function flowNodeOf(node: CanvasNode, selected: boolean): FlowNode {
   let pair = nodeVariants.get(node);
   if (!pair) {
-    pair = { on: { ...node, selected: true } as FlowNode, off: { ...node, selected: false } as FlowNode };
+    const measured = nodeSizes.get(node.id);
+    const base = (measured ? { ...node, measured } : node) as FlowNode;
+    pair = { on: { ...base, selected: true }, off: { ...base, selected: false } };
     nodeVariants.set(node, pair);
   }
   return selected ? pair.on : pair.off;
@@ -24,7 +38,13 @@ function flowNodeOf(node: CanvasNode, selected: boolean): FlowNode {
 export function toFlowNodes(nodes: CanvasNode[], selectedIds: readonly string[] = []): FlowNode[] {
   if (!selectedIds.length) return nodes as unknown as FlowNode[];
   const picked = new Set(selectedIds);
-  return nodes.map((n) => flowNodeOf(n, picked.has(n.id)));
+  const shown = nodes.map((n) => flowNodeOf(n, picked.has(n.id)));
+  // A size belongs to a node; one that is gone from the document takes it along.
+  if (nodeSizes.size) {
+    const live = new Set(nodes.map((n) => n.id));
+    for (const id of nodeSizes.keys()) if (!live.has(id)) nodeSizes.delete(id);
+  }
+  return shown;
 }
 
 const edgeVariants = new WeakMap<CanvasEdge, { on: FlowEdge; off: FlowEdge }>();

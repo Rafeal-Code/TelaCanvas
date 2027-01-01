@@ -5,7 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import type { RunRecord } from '../../core/contract';
 import type { CanvasDocument, CanvasNode, NodeDataOf, NodeType, Version } from '../../core/graph';
 import { connect, createDocument, createNode } from '../../core/graph';
-import { toFlowEdges, toFlowNodes } from '../canvas/types';
+import { rememberNodeSize, toFlowEdges, toFlowNodes } from '../canvas/types';
 import { runSummary } from '../lib/format';
 import { decideExternalChange, useGraph } from './graph';
 import { useRuns } from './runs';
@@ -90,6 +90,20 @@ describe('wires as React Flow sees them', () => {
     expect('selected' in a).toBe(false);
     // Unselected nodes keep their object identity, so React Flow does not re-create them.
     expect(toFlowNodes([a, b])[0]).toBe(a);
+  });
+
+  it("hands an edited node the size React Flow last reported, so it is not hidden between keystrokes", () => {
+    const a = imageNode('a.png');
+    const b = imageNode('b.png');
+    rememberNodeSize(a.id, { width: 440, height: 320 });
+    rememberNodeSize(b.id, { width: 250, height: 120 });
+    expect(toFlowNodes([a, b], [a.id, b.id]).map((n) => n.measured)).toEqual([{ width: 440, height: 320 }, { width: 250, height: 120 }]);
+    // A node React Flow has not measured yet has nothing to carry.
+    const c = imageNode('c.png');
+    expect(toFlowNodes([a, b, c], [a.id, b.id, c.id]).map((n) => n.measured)).toEqual([{ width: 440, height: 320 }, { width: 250, height: 120 }, undefined]);
+    // Once a node is gone from the document, its size goes with it; the others keep theirs.
+    toFlowNodes([b], [b.id]);
+    expect(toFlowNodes([{ ...a }, { ...b }], [a.id, b.id]).map((n) => n.measured)).toEqual([undefined, { width: 250, height: 120 }]);
   });
 });
 
