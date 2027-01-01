@@ -2,6 +2,7 @@ node_modules/
 dist/
 dist-server/
 .cache/
+.preview/
 e2e/shots/
 e2e/.tmp/
 *.log

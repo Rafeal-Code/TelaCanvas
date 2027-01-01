@@ -188,6 +188,8 @@ export interface EngineOpenResult {
   reason: string | null;
 }
 
+export type ThemeMode = 'dark' | 'light' | 'system';
+
 export interface AppSettings {
   projectsDir: string;
   studioBaseUrl: string;
@@ -199,6 +201,8 @@ export interface AppSettings {
   lastProjectDir: string | null;
   /** Seconds between two Studio status polls while a run is in flight. */
   pollSeconds: number;
+  /** Dark, light, or follow the operating system's light/dark setting. */
+  theme: ThemeMode;
 }
 
 export const DEFAULT_POLL_SECONDS = 3;
@@ -251,6 +255,7 @@ export const RPC = {
   libraryList: 'library.list',
   modelProgress: 'model.progress',
   systemReport: 'system.report',
+  systemStats: 'system.stats',
   modelApply: 'model.apply',
   engineStatus: 'engine.status',
   engineStart: 'engine.start',
@@ -285,6 +290,7 @@ export interface RpcParams {
   [RPC.libraryList]: { root: string; sub?: string };
   [RPC.modelProgress]: Record<string, never>;
   [RPC.systemReport]: Record<string, never>;
+  [RPC.systemStats]: Record<string, never>;
   [RPC.modelApply]: { dir: string; source: string; ids: string[] };
   [RPC.engineStatus]: { fresh?: boolean };
   [RPC.engineStart]: Record<string, never>;
@@ -307,6 +313,14 @@ export interface SystemReport {
   dir: string; available: number | null; source: string; recommended: string;
   image: boolean; video: boolean; catalog: ModelInfo[]; busy: boolean; downloading: boolean; progress: string; error: string;
 }
+/** Lightweight real-time hardware usage for the top-bar meter (not the full Studio self-check). */
+export interface SystemStats {
+  cpu: { percent: number; cores: number; model: string; history: number[] };
+  ram: { percent: number; usedGb: number; totalGb: number; history: number[] };
+  gpu: { percent: number; vramUsedGb: number; vramTotalGb: number; tempC: number | null; name: string; history: number[] } | null;
+  at: number;
+}
+
 export interface LibraryEntry {
   path: string;
   name: string;
@@ -342,6 +356,7 @@ export interface RpcResult {
   [RPC.libraryList]: { folders: Array<{ name: string; path: string }>; items: LibraryEntry[]; truncated: boolean };
   [RPC.modelProgress]: { active: boolean; progressText: string | null };
   [RPC.systemReport]: SystemReport;
+  [RPC.systemStats]: SystemStats;
   [RPC.modelApply]: { ok: boolean };
   [RPC.engineStatus]: { status: EngineStatus };
   [RPC.engineStart]: { status: EngineStatus };

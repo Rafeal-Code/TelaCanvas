@@ -435,7 +435,7 @@ function LibraryCell({
   return (
     <article ref={tile} className="group relative min-w-0 overflow-hidden rounded-xl border border-line bg-ink-2 hover:border-line-strong">
       <button
-        className="relative grid aspect-[4/3] w-full cursor-grab place-items-center overflow-hidden bg-black/30 active:cursor-grabbing"
+        className="relative grid aspect-[4/3] w-full cursor-grab place-items-center overflow-hidden bg-inset active:cursor-grabbing"
         title={label + '\n' + media.path}
         disabled={missing}
         draggable={!missing}

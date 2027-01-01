@@ -55,6 +55,8 @@ function QuickAddAfter({ qa, onClose }: { qa: Extract<QuickAddState, { dir: 'out
     id: `step-${step.id}`,
     label: step.label,
     icon: <ArrowRight size={15} />,
+    group: '快捷衔接',
+    keywords: 'next step quick',
     onSelect: () => applyNextStep(qa.sourceId, step, at),
   }));
 
@@ -66,8 +68,14 @@ function QuickAddAfter({ qa, onClose }: { qa: Extract<QuickAddState, { dir: 'out
     items.push({
       id: `node-${type}`,
       label: `新建「${NODE_META[type].label}」并连上`,
-      icon: <Icon size={15} />,
+      icon: (
+        <span className="flex items-center justify-center" style={{ color: NODE_META[type].accent }}>
+          <Icon size={15} />
+        </span>
+      ),
       separatorAbove: first,
+      group: '新建并连上',
+      keywords: `${type} ${NODE_META[type].label}`,
       onSelect: () => addConnected(qa.sourceId, type, port, at),
     });
     first = false;
@@ -81,6 +89,7 @@ function QuickAddAfter({ qa, onClose }: { qa: Extract<QuickAddState, { dir: 'out
       items={items}
       onClose={onClose}
       testId="quick-add"
+      searchable
       header={<Header onClose={onClose} icon={<SourceIcon size={14} className="text-fg-3" />} text="接着做什么？" />}
     />
   );
@@ -112,8 +121,14 @@ function QuickAddBefore({ qa, onClose }: { qa: Extract<QuickAddState, { dir: 'in
     items.push({
       id: `node-${type}`,
       label: `新建「${NODE_META[type].label}」并连上`,
-      icon: <Icon size={15} />,
+      icon: (
+        <span className="flex items-center justify-center" style={{ color: NODE_META[type].accent }}>
+          <Icon size={15} />
+        </span>
+      ),
       separatorAbove: first,
+      group: '可接入的节点',
+      keywords: `${type} ${NODE_META[type].label}`,
       onSelect: () => {
         onClose();
         addFeeding(qa.targetId, qa.portId, qa.handleId, type, place(type));
@@ -130,6 +145,7 @@ function QuickAddBefore({ qa, onClose }: { qa: Extract<QuickAddState, { dir: 'in
       items={items}
       onClose={onClose}
       testId="quick-add"
+      searchable
       header={<Header onClose={onClose} icon={<TargetIcon size={14} className="text-fg-3" />} text={port ? `接一个什么节点进来当「${port.label}」？` : '接一个什么节点进来？'} />}
     />
   );

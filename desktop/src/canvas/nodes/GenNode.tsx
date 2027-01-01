@@ -10,7 +10,7 @@ import type { MediaRef } from '../../../core/media';
 import { activeVersion, inputSignature, isStale, resolveInputs } from '../../../core/graph';
 import type { NodeDataOf } from '../../../core/graph';
 import { compileNode, resolveVideoMode, VIDEO_MODE_LABEL } from '../../../core/recipes';
-import { parseInHandle } from '../../../core/node-types';
+import { parseInHandle, portById, typesCompatible } from '../../../core/node-types';
 import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP, IMAGE_MP_LABEL, SECOND_PRESETS, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, clampSeconds, snappedSeconds } from '../../../core/options';
 import type { RunRecord } from '../../../core/contract';
 import { RPC } from '../../../core/contract';
@@ -25,7 +25,7 @@ import { useRuns } from '../../state/runs';
 import { useGraph } from '../../state/graph';
 import { toggleFavorite } from '../../state/favorites';
 import { useHost } from '../../state/host';
-import { useLinkTarget } from '../../state/linkDrag';
+import { useLinkDrag, useLinkTarget } from '../../state/linkDrag';
 import { useShell } from '../../state/shell';
 import { generate } from '../../state/actions';
 import { Button, IconButton, Select } from '../../components/ui';
@@ -142,6 +142,25 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
   const linkClass = useLinkClass(id);
   const needsPrompt = !!firstIssue && firstIssue.fix?.kind === 'prompt';
   const modeResolved = type === 'video.gen' && d ? resolveVideoMode(d as NodeDataOf<'video.gen'>, inputs).mode : null;
+  const wireDrag = useLinkDrag((s) => s.drag);
+  const wiring = wireDrag !== null;
+  const compatPorts = useMemo(() => {
+    if (!wireDrag) return undefined;
+    const set = new Set<string>();
+    if (wireDrag.from === 'source' && wireDrag.nodeId !== id) {
+      for (const slot of cfg.slots) if (typesCompatible(wireDrag.nodeType, type, slot.port)) set.add(slot.port);
+    }
+    return set;
+  }, [wireDrag, cfg.slots, id, type]);
+  const promptCompat = !!wireDrag && wireDrag.from === 'source' && wireDrag.nodeId !== id && typesCompatible(wireDrag.nodeType, type, 'prompt');
+  const idleNote = waitingFor
+    ? `已连好，等「${[...new Set(waitingOn)].join('、')}」出结果就能生成`
+    : needsPrompt
+      ? '写一句画面描述，点右下角 ↑ 生成'
+      : firstIssue?.fix?.kind === 'port'
+        ? `先接上「${portById(type, firstIssue.fix.portId)?.label ?? '对应素材'}」就能生成`
+        : null;
+  const hasBottomBox = !!(problem || live || active || idleNote);
 
   const setVersion = (vid: string) => update({ activeVersionId: vid });
   const removeVersion = (vid: string) => {
@@ -160,7 +179,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
   };
 
   return (
-    <div className={cn('tc-node tc-selectable w-[440px] rounded-[14px] bg-ink-1 p-3 ring-1 ring-line shadow-panel', selected && 'tc-selected', linkClass)}>
+    <div className={cn('tc-node tc-selectable w-[440px] rounded-[14px] bg-ink-1 p-3 shadow-panel', live && 'tc-live', selected && 'tc-selected', linkClass)}>
       <div className="flex items-center gap-2">
         <div className="min-w-0 flex-1">
           <NodeLabel id={id} type={type} title={d?.title ?? ''} />
@@ -181,7 +200,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
               onClick={() => update({ mode: m })}
               className={cn(
                 'nodrag h-[30px] rounded-lg px-2.5 text-[12px] transition-colors',
-                (d as NodeDataOf<'video.gen'>).mode === m ? 'bg-ink-4 text-fg' : 'text-fg-2 hover:bg-ink-3 hover:text-fg',
+                (d as NodeDataOf<'video.gen'>).mode === m ? 'bg-amber-soft font-medium text-amber ring-1 ring-amber/30' : 'text-fg-2 hover:bg-ink-3 hover:text-fg',
               )}
             >
               {VIDEO_MODE_LABEL[m]}
@@ -194,10 +213,10 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
       )}
 
       <div className="flex flex-col gap-2">
-        <SlotRow slots={cfg.slots} inputs={inputs} missing={missing} wired={wiredPorts} dropPort={link?.ok ? link.portId : null} />
+        <SlotRow nodeType={type} slots={cfg.slots} inputs={inputs} missing={missing} wired={wiredPorts} dropPort={link?.ok ? link.portId : null} wiring={wiring} compatPorts={compatPorts} />
         {HAS_PROMPT.has(type) && (
           <div className="relative">
-            <InHandle id="in:prompt" label="提示词（可以接一个文本节点）" style={PROMPT_HANDLE} className={cn(promptWired && 'connected')} />
+            <InHandle id="in:prompt" label="提示词" tone="text" compat={promptCompat} style={PROMPT_HANDLE} className={cn(promptWired && 'connected')} />
             <textarea
               value={promptText}
               spellCheck={false}
@@ -239,35 +258,37 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
         <GenerateButton live={live} onClick={() => void generate(id)} />
       </div>
 
-      <div className="mt-3 flex flex-col gap-2">
-        {problem && (
-          <StatusBox run={problem} onRetry={() => void retryArchive()} onLink={() => {
-            useGraph.getState().setSelected(id);
-            useShell.getState().set({ inspectorOpen: true });
-            useHost.getState().toast('在参数面板的运行记录里关联任务号');
-          }} />
-        )}
-        {live ? (
-          <StatusBox run={run as RunRecord} />
-        ) : active ? (
-          <>
-            <ResultMedia media={active.media} count={versions.length} onPreview={() => preview({ preview: active.media })} />
-            <VersionStrip versions={versions} activeId={node?.data.activeVersionId ?? null} onPick={setVersion} onRemove={removeVersion} />
-          </>
-        ) : !problem && (
-          <EmptyHint message={waitingFor ? `已经连好了，等「${[...new Set(waitingOn)].join('、')}」出结果就能生成` : (firstIssue?.message ?? cfg.emptyHint)} />
-        )}
-      </div>
+      {hasBottomBox && (
+        <div className="mt-2.5 flex flex-col gap-2">
+          {problem && (
+            <StatusBox run={problem} onRetry={() => void retryArchive()} onLink={() => {
+              useGraph.getState().setSelected(id);
+              useShell.getState().set({ inspectorOpen: true });
+              useHost.getState().toast('在参数面板的运行记录里关联任务号');
+            }} />
+          )}
+          {live ? (
+            <StatusBox run={run as RunRecord} />
+          ) : active ? (
+            <>
+              <ResultMedia media={active.media} count={versions.length} onPreview={() => preview({ preview: active.media })} />
+              <VersionStrip versions={versions} activeId={node?.data.activeVersionId ?? null} onPick={setVersion} onRemove={removeVersion} />
+            </>
+          ) : idleNote ? (
+            <EmptyHint message={idleNote} />
+          ) : null}
+        </div>
+      )}
 
       <OutHandle style={{ top: '50%' }} />
 
       {selected && active && (
         <NodeToolbar isVisible position={Position.Top} align="end" offset={14}>
-          <div className="tc-fade-in flex items-center rounded-[10px] bg-ink-5 p-1 text-[12px] text-fg shadow-menu ring-1 ring-white/5">
+          <div className="tc-fade-in flex items-center rounded-[10px] bg-ink-5 p-1 text-[12px] text-fg shadow-menu ring-1 ring-line">
             <ToolButton icon={<Eye size={15} />} label="预览" onClick={() => preview({ preview: active.media })} />
             <ToolButton icon={<Download size={15} />} label="下载" onClick={() => void exportMedia(active.media)} />
             <ToolButton icon={<Star size={15} />} label={starred ? '已存入素材库' : '存入素材库'} active={starred} onClick={() => void toggleFavorite(active.media,node?.data.title)} />
-            <span className="mx-0.5 h-4 w-px bg-white/10" />
+            <span className="mx-0.5 h-4 w-px bg-line" />
             <button
               type="button"
               aria-haspopup="menu"
@@ -312,12 +333,12 @@ export function GenerateButton({ live, onClick }: { live: boolean; onClick: () =
       title={live ? '生成中…' : '生成（Ctrl + 回车）'}
       disabled={live}
       onClick={onClick}
-      className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-fg text-black transition-colors hover:bg-white disabled:opacity-50"
+      className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-fg text-[var(--color-on-fg)] transition-opacity hover:opacity-90 disabled:opacity-50"
     >
       {live ? (
         <svg className="tc-spin" width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden>
-          <circle cx="8" cy="8" r="6" stroke="#00000033" strokeWidth="2" />
-          <path d="M14 8a6 6 0 0 0-6-6" stroke="#000" strokeWidth="2" strokeLinecap="round" />
+          <circle cx="8" cy="8" r="6" stroke="currentColor" strokeOpacity="0.25" strokeWidth="2" />
+          <path d="M14 8a6 6 0 0 0-6-6" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
         </svg>
       ) : (
         <ArrowUp size={16} strokeWidth={2.4} />
@@ -444,11 +465,11 @@ function ToolbarFor<T extends GenType>({ type, data, update }: { type: T; data: 
 function ResultMedia({ media, count, onPreview }: { media: MediaRef; count: number; onPreview: () => void }) {
   const ratio = media.width && media.height ? `${media.width} / ${media.height}` : '16 / 9';
   return (
-    <div className="group/r relative overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line" style={{ aspectRatio: ratio, maxHeight: 300 }}>
+    <div className="tc-node-result-in group/r relative overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line" style={{ aspectRatio: ratio, maxHeight: 300 }}>
       <MediaView media={media} className="!object-cover" onClick={onPreview} />
       {media.kind === 'video' && (
         <div className="pointer-events-none absolute inset-0 grid place-items-center">
-          <span className="grid h-11 w-11 place-items-center rounded-full bg-black/55 text-fg backdrop-blur-sm transition-transform group-hover/r:scale-105">
+          <span className="grid h-11 w-11 place-items-center rounded-full bg-black/55 text-white backdrop-blur-sm transition-transform group-hover/r:scale-105">
             <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
               <path d="M5 3.2v9.6l8-4.8z" />
             </svg>
@@ -456,12 +477,12 @@ function ResultMedia({ media, count, onPreview }: { media: MediaRef; count: numb
         </div>
       )}
       {count > 1 && (
-        <span className="absolute right-1.5 top-1.5 flex h-5 items-center gap-1 rounded bg-black/60 px-1.5 text-[11px] text-fg">
+        <span className="absolute right-1.5 top-1.5 flex h-5 items-center gap-1 rounded bg-black/65 px-1.5 text-[11px] text-white">
           {media.kind === 'video' ? <Film size={11} /> : <ImageIcon size={11} />}
           {count}
         </span>
       )}
-      {media.durationSec ? <span className="absolute bottom-1.5 right-1.5 rounded bg-black/60 px-1.5 text-[11px] leading-[18px] text-fg">{media.durationSec < 1 ? '<1' : Math.round(media.durationSec)}s</span> : null}
+      {media.durationSec ? <span className="absolute bottom-1.5 right-1.5 rounded bg-black/65 px-1.5 text-[11px] leading-[18px] text-white">{media.durationSec < 1 ? '<1' : Math.round(media.durationSec)}s</span> : null}
     </div>
   );
 }

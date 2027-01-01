@@ -11,6 +11,7 @@ import type { AppSettings, Bootstrap, HostEvent, Json, PreflightResult, ProjectO
 import { fileExists, isAbsPath, safeBasename } from './fsx';
 import { describeFfmpeg, MediaAllowlist, MediaService } from './media';
 import { systemReport, applyModels } from './models';
+import { systemStats } from './stats';
 import { Engine, type Spawner } from './engine';
 import { resolveTools } from './ffmpeg';
 import { listLibrary } from './library';
@@ -266,6 +267,8 @@ export class HostApp {
       }
       case RPC.systemReport:
         return systemReport(this.engine.createClient());
+      case RPC.systemStats:
+        return systemStats();
       case RPC.modelApply:
         return applyModels(this.engine.createClient(), p, () => this.runner.hasActive());
       case RPC.engineStatus:

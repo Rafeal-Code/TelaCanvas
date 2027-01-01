@@ -10,7 +10,7 @@ import { portById } from '../../core/node-types';
 import type { MediaRef } from '../../core/media';
 import type { RunRecord } from '../../core/contract';
 import { cn } from '../lib/cn';
-import { InHandle } from './handles';
+import { InHandle, portToneOf } from './handles';
 import { MediaView, useMedia } from './MediaView';
 import { runSummary } from '../lib/format';
 import { useShell } from '../state/shell';
@@ -100,7 +100,7 @@ export function LinkCallout({ id, type }: { id: string; type: NodeType }) {
   const text = link.ok ? (link.replace ? `松开：把「${label}」换成这一条` : `松开：接到「${label}」`) : link.reason;
   return (
     <NodeToolbar isVisible position={Position.Top} align="start" offset={12}>
-      <div data-testid="link-callout" className={cn('tc-fade-in whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[12px] font-medium shadow-menu', link.ok ? 'bg-fg text-black' : 'bg-danger text-white')}>
+      <div data-testid="link-callout" className={cn('tc-fade-in whitespace-nowrap rounded-[8px] px-2.5 py-1 text-[12px] font-medium shadow-menu', link.ok ? 'bg-fg text-[var(--color-on-fg)]' : 'bg-danger text-white')}>
         {text}
       </div>
     </NodeToolbar>
@@ -135,12 +135,14 @@ export function NodeLabel({ id, type, title, muted = false }: { id: string; type
     );
   }
   return (
-    <div className={cn('group/label mb-1.5 flex h-5 items-center gap-1.5 px-0.5 text-[13px]', muted ? 'text-fg-3' : 'text-fg-2')}>
-      <Icon size={14} className="shrink-0 text-fg-3" />
-      <button type="button" className="nodrag max-w-[280px] truncate text-left hover:text-fg" onDoubleClick={() => setEditing(true)} title="双击改名">
+    <div className={cn('group/label mb-2 flex h-5 items-center gap-1.5 px-0.5 text-[13px]', muted ? 'text-fg-3' : 'text-fg')}>
+      <span className="grid h-5 w-5 shrink-0 place-items-center rounded-md bg-ink-3 text-fg-3">
+        <Icon size={12} />
+      </span>
+      <button type="button" className="nodrag max-w-[280px] truncate text-left font-medium tracking-[0.01em] text-fg" onDoubleClick={() => setEditing(true)} title="双击改名">
         {shown}
       </button>
-      <button type="button" aria-label="改名" className="nodrag text-fg-3 opacity-0 transition-opacity hover:text-fg group-hover/label:opacity-100" onClick={() => setEditing(true)}>
+      <button type="button" aria-label="改名" className="nodrag text-fg-3 opacity-0 transition-opacity hover:text-amber group-hover/label:opacity-100" onClick={() => setEditing(true)}>
         <Pencil size={11} />
       </button>
     </div>
@@ -154,27 +156,37 @@ export interface SlotDef {
 }
 
 /** Reference slots with their input rings stacked on the node's left edge. `dropPort` is the slot a dragged wire would land on. */
-export function SlotRow({ slots, inputs, missing, wired, dropPort }: { slots: SlotDef[]; inputs: ResolvedInputs; missing: Set<string>; wired?: Set<string>; dropPort?: string | null }) {
+export function SlotRow({ nodeType, slots, inputs, missing, wired, dropPort, wiring, compatPorts }: { nodeType: NodeType; slots: SlotDef[]; inputs: ResolvedInputs; missing: Set<string>; wired?: Set<string>; dropPort?: string | null; wiring?: boolean; compatPorts?: Set<string> }) {
   const [hover, setHover] = useState<string | null>(null);
   const n = slots.length;
   if (!n) return null;
   return (
     <div className="relative -mx-3 px-3">
-      <div className="flex flex-wrap gap-x-2 gap-y-1">
+      <div className="flex flex-wrap gap-x-2 gap-y-1.5">
         {slots.map((slot) => {
           const items = inputs.media[slot.port] ?? [];
           const cells: Array<MediaRef | null> = slot.multi ? [...items.map((i) => i.media), null] : [items[0]?.media ?? null];
           // Required and not wired at all: flag it. Wired but empty just waits for the node upstream.
           const required = missing.has(slot.port) && !wired?.has(slot.port);
+          const slotCompat = !wiring || !!compatPorts?.has(slot.port);
           return cells.map((media, j) => (
             <div
               key={`${slot.port}-${j}`}
-              className="group/slot flex w-14 flex-col items-center gap-0.5"
+              className={cn('group/slot flex w-14 flex-col items-center gap-1 transition-opacity', wiring && !slotCompat && 'tc-slot-dim')}
               onMouseEnter={() => setHover(slot.port)}
               onMouseLeave={() => setHover(null)}
             >
-              <SlotCell media={media} kind={slot.port === 'guide' || slot.port === 'clip' ? 'video' : 'image'} alert={required && !media} drop={dropPort === slot.port && (!slot.multi || media === null)} />
-              <span className={cn('max-w-full truncate text-[11px] leading-4', media ? 'text-fg-2' : 'text-fg-3', required && !media && 'text-amber')}>{cells.length > 1 && slot.multi ? `${slot.label}${j + 1}` : slot.label}</span>
+              <SlotCell
+                media={media}
+                kind={slot.port === 'guide' || slot.port === 'clip' ? 'video' : 'image'}
+                alert={required && !media}
+                drop={dropPort === slot.port && (!slot.multi || media === null)}
+                badge={slot.multi ? j + 1 : null}
+                compat={wiring && slotCompat && (!media || slot.multi)}
+              />
+              <span className={cn('max-w-full whitespace-nowrap text-[10px] leading-3.5', media ? 'text-fg-2' : 'text-fg-3', required && !media && 'text-amber')}>
+                {cells.length > 1 && slot.multi ? `${slot.label}${j + 1}` : slot.label}
+              </span>
             </div>
           ));
         })}
@@ -186,6 +198,8 @@ export function SlotRow({ slots, inputs, missing, wired, dropPort }: { slots: Sl
             key={slot.port}
             id={`in:${slot.port}`}
             label={slot.label}
+            tone={portToneOf(nodeType, slot.port)}
+            compat={!!wiring && !!compatPorts?.has(slot.port)}
             invalid={missing.has(slot.port) && !wired?.has(slot.port) && !filled}
             className={cn(hover === slot.port && 'visible', (filled || wired?.has(slot.port)) && 'connected', missing.has(slot.port) && !filled && 'visible')}
             // The row spans the node's full width, so -7 puts the 12px ring astride the node's left edge.
@@ -197,20 +211,26 @@ export function SlotRow({ slots, inputs, missing, wired, dropPort }: { slots: Sl
   );
 }
 
-function SlotCell({ media, kind, alert, drop }: { media: MediaRef | null; kind: 'image' | 'video'; alert?: boolean; drop?: boolean }) {
+function SlotCell({ media, kind, alert, drop, badge, compat }: { media: MediaRef | null; kind: 'image' | 'video'; alert?: boolean; drop?: boolean; badge?: number | null; compat?: boolean }) {
   const { ref } = useMedia(media);
   if (media) {
     return (
-      <div className={cn('relative h-14 w-14 overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line', drop && 'tc-slot-drop')}>
+      <div className={cn('relative h-14 w-14 overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line transition-shadow', drop && 'tc-slot-drop', compat && 'tc-slot-compat')}>
         <MediaView media={media} className="h-full w-full object-cover" />
-        {ref?.missing && <div className="absolute inset-0 grid place-items-center bg-black/70 text-[10px] text-fg-2">找不到</div>}
+        {badge !== null && badge !== undefined && (
+          <span className="pointer-events-none absolute left-1 top-1 grid h-4 min-w-4 place-items-center rounded-full bg-black/75 px-1 text-[10px] font-semibold leading-none text-white">{badge}</span>
+        )}
+        {ref?.missing && <div className="absolute inset-0 grid place-items-center bg-black/70 text-[10px] text-white">找不到</div>}
       </div>
     );
   }
   const Icon = kind === 'video' ? Film : ImageIcon;
   return (
-    <div className={cn('grid h-14 w-14 place-items-center rounded-lg border border-dashed', alert ? 'border-amber/60 text-amber/80' : 'border-line-strong text-fg-3', drop && 'tc-slot-drop')}>
-      <Icon size={18} strokeWidth={1.6} />
+    <div className={cn('relative grid h-14 w-14 place-items-center rounded-lg border border-dashed transition-all', alert ? 'border-amber/60 text-amber' : 'border-line-strong text-fg-3 hover:border-amber/60 hover:text-fg-2', drop && 'tc-slot-drop', compat && 'tc-slot-compat border-solid')}>
+      <Icon size={17} strokeWidth={1.6} />
+      {badge !== null && badge !== undefined && (
+        <span className="absolute left-1 top-0.5 text-[10px] font-medium leading-none text-fg-3">{badge}</span>
+      )}
     </div>
   );
 }
@@ -281,11 +301,11 @@ export function VersionStrip({ versions, activeId, onPick, onRemove }: { version
             title={`V${i + 1}${onRemove ? ' · 右键管理版本' : ''}${v.seed !== undefined ? ` · 种子 ${v.seed}` : ''}`}
             className={cn(
               'relative block h-11 w-11 overflow-hidden rounded-md bg-ink-2 transition-shadow',
-              v.id === activeId ? 'ring-2 ring-fg' : 'ring-1 ring-line hover:ring-line-strong',
+              v.id === activeId ? 'ring-2 ring-amber' : 'ring-1 ring-line hover:ring-line-strong',
             )}
           >
             <MediaView media={v.media} className="h-full w-full object-cover" />
-            <span className="absolute bottom-0 right-0.5 rounded bg-black/60 px-1 text-[10px] leading-4 text-fg">V{i + 1}</span>
+            <span className="absolute bottom-0.5 right-0.5 rounded bg-black/70 px-1 text-[10px] leading-4 text-white">V{i + 1}</span>
           </button>
         </div>
       ))}
@@ -295,15 +315,13 @@ export function VersionStrip({ versions, activeId, onPick, onRemove }: { version
 
 export function EmptyHint({ message, action }: { message: string; action?: { label: string; onClick: () => void } }) {
   return (
-    <div className="flex min-h-9 items-center rounded-lg bg-ink-2 px-3 py-2">
-      <div>
-        <div className="text-[12px] text-fg-3">{message}</div>
-        {action && (
-          <button type="button" onClick={action.onClick} className="nodrag mt-2 rounded-lg bg-ink-3 px-2.5 py-1 text-[12px] text-fg hover:bg-ink-4">
-            {action.label}
-          </button>
-        )}
-      </div>
+    <div className="flex items-center justify-between gap-2 px-0.5 text-[11px] leading-snug text-fg-3">
+      <span className="min-w-0">{message}</span>
+      {action && (
+        <button type="button" onClick={action.onClick} className="nodrag shrink-0 rounded-md bg-ink-3 px-2 py-0.5 text-[11px] text-fg hover:bg-ink-4">
+          {action.label}
+        </button>
+      )}
     </div>
   );
 }

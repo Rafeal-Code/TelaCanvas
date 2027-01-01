@@ -43,10 +43,11 @@ export function defaultSettings(opts: DefaultSettingsOptions = {}): AppSettings 
     recentProjects: [],
     lastProjectDir: null,
     pollSeconds: DEFAULT_POLL_SECONDS,
+    theme: 'dark',
   };
 }
 
-const KEYS: ReadonlyArray<keyof AppSettings> = ['projectsDir', 'studioBaseUrl', 'studioDir', 'ffmpegPath', 'libraryRoots', 'favorites', 'recentProjects', 'lastProjectDir', 'pollSeconds'];
+const KEYS: ReadonlyArray<keyof AppSettings> = ['projectsDir', 'studioBaseUrl', 'studioDir', 'ffmpegPath', 'libraryRoots', 'favorites', 'recentProjects', 'lastProjectDir', 'pollSeconds', 'theme'];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -120,6 +121,11 @@ export function applyPatch(current: AppSettings, raw: unknown): AppSettings {
       case 'pollSeconds': {
         if (typeof v !== 'number' || !Number.isFinite(v) || v <= 0) throw badRequest('「pollSeconds」应该是大于 0 的数字');
         next.pollSeconds = Math.min(MAX_POLL_SECONDS, Math.max(MIN_POLL_SECONDS, Math.round(v * 10) / 10));
+        break;
+      }
+      case 'theme': {
+        if (v !== 'dark' && v !== 'light' && v !== 'system') throw badRequest('「theme」只能是 dark、light 或 system');
+        next.theme = v;
         break;
       }
     }

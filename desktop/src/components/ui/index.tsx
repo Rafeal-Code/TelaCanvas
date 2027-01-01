@@ -16,8 +16,8 @@ export interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElemen
 }
 
 const VARIANT: Record<ButtonVariant, string> = {
-  default: 'bg-ink-3 text-fg hover:bg-ink-4 border border-line-strong',
-  primary: 'bg-fg text-black hover:bg-white border border-transparent font-medium',
+  default: 'bg-ink-3 text-fg hover:bg-ink-4 border border-line',
+  primary: 'bg-fg text-[var(--color-on-fg)] hover:opacity-90 border border-transparent font-medium',
   ghost: 'bg-transparent text-fg-2 hover:bg-ink-4 hover:text-fg border border-transparent',
   danger: 'bg-transparent text-danger hover:bg-danger/10 border border-transparent',
 };
@@ -81,7 +81,7 @@ export function Tooltip({ content, children, side = 'top', className }: { conten
           <RTooltip.Content
             side={side}
             sideOffset={8}
-            className={cn('tc-fade-in z-[80] rounded-lg bg-ink-5 px-2.5 py-1.5 text-[12px] text-fg shadow-menu', className)}
+            className={cn('tc-fade-in z-[80] rounded-lg bg-ink-5 px-2.5 py-1.5 text-[12px] text-fg shadow-menu ring-1 ring-line', className)}
           >
             {content}
             <RTooltip.Arrow className="fill-ink-5" width={10} height={5} />
@@ -130,7 +130,7 @@ export function Slider({ value, min, max, step = 1, onChange, ariaLabel, classNa
       type="range"
       aria-label={ariaLabel}
       className={cn('nodrag tc-slider h-3.5 w-full cursor-pointer', className)}
-      style={{ background: `linear-gradient(to right, #f2f2f2 ${pct}%, #2e2e2e ${pct}%)`, backgroundSize: '100% 6px', backgroundRepeat: 'no-repeat', backgroundPosition: 'center' }}
+      style={{ background: `linear-gradient(to right, var(--color-amber) ${pct}%, var(--color-line) ${pct}%)`, backgroundSize: '100% 5px', backgroundRepeat: 'no-repeat', backgroundPosition: 'center' }}
       min={min}
       max={max}
       step={step}
@@ -148,9 +148,9 @@ export function Switch({ checked, onChange, label }: { checked: boolean; onChang
       aria-checked={checked}
       aria-label={label}
       onClick={() => onChange(!checked)}
-      className={cn('nodrag relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150', checked ? 'bg-fg' : 'bg-ink-4')}
+      className={cn('nodrag relative h-5 w-9 shrink-0 rounded-full transition-colors duration-150', checked ? 'bg-amber' : 'bg-ink-4')}
     >
-      <span className={cn('absolute top-0.5 h-4 w-4 rounded-full transition-all duration-150', checked ? 'left-[18px] bg-black' : 'left-0.5 bg-fg-2')} />
+      <span className={cn('absolute top-0.5 h-4 w-4 rounded-full bg-white shadow-sm transition-all duration-150', checked ? 'left-[18px]' : 'left-0.5')} />
     </button>
   );
 }
@@ -216,8 +216,8 @@ export function Modal({ open, onOpenChange, title, children, footer, width = 520
 export function Spinner({ className }: { className?: string }) {
   return (
     <svg className={cn('tc-spin h-4 w-4', className)} viewBox="0 0 16 16" fill="none" aria-hidden>
-      <circle cx="8" cy="8" r="6" stroke="#3a3a3a" strokeWidth="2" />
-      <path d="M14 8a6 6 0 0 0-6-6" stroke="#f2f2f2" strokeWidth="2" strokeLinecap="round" />
+      <circle cx="8" cy="8" r="6" stroke="var(--color-line-strong)" strokeWidth="2" />
+      <path d="M14 8a6 6 0 0 0-6-6" stroke="var(--color-fg)" strokeWidth="2" strokeLinecap="round" />
     </svg>
   );
 }

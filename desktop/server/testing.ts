@@ -119,6 +119,7 @@ export async function makeHost(opts: MakeHostOptions = {}): Promise<TestHost> {
       recentProjects: [],
       lastProjectDir: null,
       pollSeconds: 3,
+      theme: 'dark',
       ...opts.defaults,
     },
   });

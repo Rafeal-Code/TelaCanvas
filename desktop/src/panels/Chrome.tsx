@@ -1,7 +1,7 @@
 // Everything around the canvas: top bar, left rail, queue pill.
 
 import { useReactFlow } from '@xyflow/react';
-import { Clock3, FolderOpen, History, Menu, PanelRight, Plus, Scissors, Settings, Upload, X } from 'lucide-react';
+import { ChevronDown, Clock3, FolderOpen, History, Menu, Monitor, Moon, PanelRight, Plus, Scissors, Settings, Sun, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { EngineStatus } from '../../core/contract';
@@ -17,6 +17,9 @@ import type { LeftTab } from '../state/shell';
 import { MediaThumb } from '../canvas/MediaView';
 import { pickMedia, placeMedia } from '../canvas/SimpleNodes';
 import { fitToNodes, visibleArea } from '../canvas/fit';
+import { SystemHud } from '../components/SystemHud';
+import { setThemeMode, THEME_LABEL, useThemeMode } from '../lib/theme';
+import type { ThemeMode } from '../../core/contract';
 
 const TABS: Array<{ id: LeftTab; label: string; icon: ReactNode }> = [
   { id: 'assets', label: '素材库', icon: <FolderOpen size={20} /> },
@@ -46,7 +49,13 @@ export function TopBar() {
     const onDown = (e: PointerEvent) => {
       if (engineRef.current && !engineRef.current.contains(e.target as Node)) setEngineOpen(false);
     };
-    const dismiss = (e: KeyboardEvent) => { if (e.key === 'Escape') setEngineOpen(false); };
+    const dismiss = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setEngineOpen(false);
+      }
+    };
     window.addEventListener('pointerdown', onDown, true);
     window.addEventListener('keydown', dismiss);
     return () => {
@@ -96,7 +105,7 @@ export function TopBar() {
 
   return (
     <div className="tc-top pointer-events-none absolute inset-x-0 top-0 z-30 flex h-14 items-center gap-3 px-4">
-      <div className="tc-panel pointer-events-auto flex min-w-0 h-10 items-center gap-1 rounded-xl bg-ink-1 pl-1.5 pr-3">
+      <div className="tc-panel pointer-events-auto flex h-10 min-w-0 items-center gap-0.5 rounded-xl pl-1.5 pr-2">
         <IconButton label="新建 / 打开画布" onClick={() => setShell({ projectDialog: 'open' })}>
           <Menu size={18} />
         </IconButton>
@@ -117,9 +126,21 @@ export function TopBar() {
             }}
           />
         ) : (
-          <button type="button" disabled={!projectOpen} onClick={() => setEditing(true)} title="点击改名" className="max-w-[260px] truncate text-[14px] text-fg disabled:cursor-default">
-            {projectOpen ? title || '未命名画布' : '还没有打开画布'}
-          </button>
+          <div className="flex min-w-0 items-center">
+            <button type="button" disabled={!projectOpen} onClick={() => setEditing(true)} title="点击改名" className="max-w-[260px] truncate rounded-md px-1 text-[14px] font-medium text-fg hover:bg-ink-3 disabled:cursor-default">
+              {projectOpen ? title || '未命名画布' : '还没有打开画布'}
+            </button>
+            <button
+              type="button"
+              aria-label="切换画布"
+              title="切换 / 新建画布"
+              disabled={!projectOpen}
+              onClick={() => setShell({ projectDialog: 'open' })}
+              className="grid h-6 w-5 place-items-center rounded-md text-fg-3 hover:bg-ink-3 hover:text-fg disabled:opacity-40"
+            >
+              <ChevronDown size={14} />
+            </button>
+          </div>
         )}
       </div>
 
@@ -145,14 +166,15 @@ export function TopBar() {
         )}
       </div>
 
-      <div className="pointer-events-auto ml-auto shrink-0 flex items-center gap-2">
+      <div className="pointer-events-auto ml-auto flex shrink-0 items-center gap-2">
         {isMockMode() && <span className="tc-demo rounded-md bg-amber-soft px-2 py-0.5 text-[12px] text-amber">演示模式 · 不调用引擎</span>}
+        <SystemHud />
         <div ref={engineRef} className="relative">
           <button
             type="button"
             data-testid="engine-pill"
             onClick={() => setEngineOpen((o) => !o)}
-            className={cn('tc-panel flex h-9 items-center gap-2 rounded-full px-3.5 text-[13px] text-fg transition-colors hover:bg-ink-2', engineOpen && 'bg-ink-2')}
+            className={cn('tc-panel flex h-9 items-center gap-2 rounded-full px-3.5 text-[13px] text-fg transition-colors', engineOpen && 'ring-1 ring-amber/50')}
             aria-label={engineText} title={engine?.message}
           >
             <span className={cn('h-2 w-2 rounded-full', dot, starting && 'animate-pulse')} />
@@ -161,10 +183,11 @@ export function TopBar() {
           </button>
           {engineOpen && <EnginePopover close={() => setEngineOpen(false)} engine={engine} starting={starting} />}
         </div>
+        <ThemeButton />
         <IconButton
           label={inspectorOpen ? '收起右侧参数面板' : '展开右侧参数面板（选中节点后显示它的参数）'}
           active={inspectorOpen} disabled={!projectOpen}
-          className="tc-panel h-9 w-9 rounded-full bg-ink-1 hover:bg-ink-2"
+          className="tc-panel h-9 w-9 rounded-full data-[active=true]:text-amber"
           onClick={() => {
             if (!useGraph.getState().selectedIds.length) useHost.getState().toast(inspectorOpen ? '已关闭自动展开参数面板' : '选中节点后将显示参数');
             setShell({ inspectorOpen: !inspectorOpen });
@@ -172,11 +195,25 @@ export function TopBar() {
         >
           <PanelRight size={18} />
         </IconButton>
-        <IconButton label="设置" className="tc-panel h-9 w-9 rounded-full bg-ink-1 hover:bg-ink-2" onClick={() => setShell({ settingsOpen: true, settingsTab: 'general' })}>
+        <IconButton label="设置" className="tc-panel h-9 w-9 rounded-full" onClick={() => setShell({ settingsOpen: true, settingsTab: 'general' })}>
           <Settings size={18} />
         </IconButton>
       </div>
     </div>
+  );
+}
+
+export function ThemeButton() {
+  const mode = useThemeMode();
+  const next: ThemeMode = mode === 'dark' ? 'light' : mode === 'light' ? 'system' : 'dark';
+  return (
+    <IconButton
+      label={`外观：${THEME_LABEL[mode]}（点击切换为${THEME_LABEL[next]}）`}
+      className="tc-panel h-9 w-9 rounded-full"
+      onClick={() => setThemeMode(next)}
+    >
+      {mode === 'dark' ? <Moon size={17} /> : mode === 'light' ? <Sun size={17} /> : <Monitor size={17} />}
+    </IconButton>
   );
 }
 
@@ -210,11 +247,11 @@ function EnginePopover({ engine, starting, close }: { close: () => void; engine:
       setOpening(false);
     }
   };
-  const primary = 'h-8 rounded-[10px] bg-fg px-3 text-[13px] font-medium text-black hover:bg-white disabled:opacity-40';
+  const primary = 'h-8 rounded-[10px] bg-fg px-3 text-[13px] font-medium text-[var(--color-on-fg)] hover:opacity-90 disabled:opacity-40';
   const secondary = 'h-8 rounded-[10px] bg-ink-3 px-3 text-[13px] text-fg hover:bg-ink-4 disabled:opacity-40';
 
   return (
-    <div className="tc-fade-in absolute right-0 top-11 w-[340px] rounded-2xl bg-ink-1 p-4 text-fg shadow-panel" data-testid="engine-popover">
+    <div className="tc-fade-in absolute right-0 top-11 w-[340px] rounded-2xl bg-ink-5 p-4 text-fg shadow-menu ring-1 ring-line" data-testid="engine-popover">
       <div className="flex items-center gap-2 text-[14px] font-medium">
         {busy && <Spinner className="h-3.5 w-3.5" />}
         {title}
@@ -277,8 +314,8 @@ export function LeftRail({ onAdd }: { onAdd: (x: number, y: number) => void }) {
       if (area) placeMedia(items, { x: area.x + area.w / 2 - 160, y: area.y + area.h / 2 - 120 }, rf);
     });
   return (
-    <div className="tc-rail tc-panel absolute left-4 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[26px] bg-ink-1 px-1.5 py-2 ring-1 ring-line">
-      <IconButton label="添加节点" className="h-10 w-10 rounded-xl bg-fg text-ink-0 hover:bg-white hover:text-black"
+    <div className="tc-rail tc-panel absolute left-4 top-1/2 z-30 flex -translate-y-1/2 flex-col items-center gap-1 rounded-[26px] px-1.5 py-2">
+      <IconButton label="添加节点" className="h-10 w-10 rounded-xl bg-fg text-[var(--color-on-fg)] hover:opacity-90"
         onClick={(e) => { const rect = e.currentTarget.getBoundingClientRect(); onAdd(rect.right + 16, rect.top); }}>
         <Plus size={20} />
       </IconButton>

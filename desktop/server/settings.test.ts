@@ -16,7 +16,7 @@ describe('settings defaults', () => {
     const noE = defaultSettings({ homeDir: 'C:\\Users\\legion', pathExists: existsNone });
     expect(noE.projectsDir).toBe(join('C:\\Users\\legion', 'TelaCanvas-projects'));
     expect(noE.studioDir).toBeNull();
-    expect(noE).toEqual({ projectsDir: noE.projectsDir, studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3 } satisfies AppSettings);
+    expect(noE).toEqual({ projectsDir: noE.projectsDir, studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3, theme: 'dark' } satisfies AppSettings);
   });
 
   it('detects the Studio dir only when studio/app.py exists there', () => {
@@ -42,6 +42,7 @@ describe('SettingsStore', () => {
     recentProjects: [],
     lastProjectDir: null,
     pollSeconds: 3,
+    theme: 'dark',
   };
 
   it('starts from defaults when there is no file and writes nothing until patched', () => {

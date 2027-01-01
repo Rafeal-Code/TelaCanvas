@@ -1,24 +1,26 @@
 @import 'tailwindcss';
 @import '@xyflow/react/dist/style.css';
 
-/* TelaCanvas theme — modelled on the Updream workspace: monochrome charcoal on near-black,
-   one amber accent, white as the only "primary" colour. Every tunable lives here. */
+/* TelaCanvas design tokens.
+   Dark: charcoal graphite on near-black with a single warm amber accent.
+   Light: warm paper-grey canvas with white elevated cards and deep amber.
+   Tailwind v4 utilities reference var(--color-*), so switching these variables re-skins the app. */
 @theme {
-  --color-ink-0: #101114; /* canvas */
-  --color-ink-1: #1b1d22; /* nodes and panels */
-  --color-ink-2: #22252b; /* raised cards */
-  --color-ink-3: #2b2e36; /* inputs, pills */
-  --color-ink-4: #353943; /* active pills, hover rows */
-  --color-ink-5: #21242b; /* menus */
-  --color-inset: #14161a;
-  --color-line: #353840;
-  --color-line-strong: #555b68;
-  --color-fg: #f2f2f2;
-  --color-fg-2: #c0c4ce;
-  --color-fg-3: #999fac;
-  --color-wire: #818896;
+  --color-ink-0: #0e0f13;
+  --color-ink-1: #17191f;
+  --color-ink-2: #1f222a;
+  --color-ink-3: #272a33;
+  --color-ink-4: #313541;
+  --color-ink-5: #1d1f26;
+  --color-inset: #121419;
+  --color-line: #2b2e37;
+  --color-line-strong: #484d5a;
+  --color-fg: #f2f3f5;
+  --color-fg-2: #c2c6d0;
+  --color-fg-3: #959ba9;
+  --color-wire: #6f7787;
   --color-amber: #f59e0b;
-  --color-amber-soft: #3a2a0a;
+  --color-amber-soft: #33270d;
   --color-danger: #ff777c;
   --color-ok: #54d798;
   --color-info: #8db7ff;
@@ -31,12 +33,70 @@
   --radius-media: 8px;
   --radius-panel: 16px;
 
-  --shadow-panel: 0 8px 26px rgb(0 0 0 / 26%), 0 0 0 1px rgb(255 255 255 / 10%);
-  --shadow-menu: 0 10px 30px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --shadow-panel: 0 16px 40px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 25%);
+  --shadow-menu: 0 18px 44px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-node: 0 12px 30px rgb(0 0 0 / 38%), 0 2px 6px rgb(0 0 0 / 22%);
 }
 
-:root {
+:root,
+:root[data-theme='dark'] {
   color-scheme: dark;
+  --color-ink-0: #0e0f13;
+  --color-ink-1: #17191f;
+  --color-ink-2: #1f222a;
+  --color-ink-3: #272a33;
+  --color-ink-4: #313541;
+  --color-ink-5: #1d1f26;
+  --color-inset: #121419;
+  --color-line: #2b2e37;
+  --color-line-strong: #484d5a;
+  --color-fg: #f2f3f5;
+  --color-fg-2: #c2c6d0;
+  --color-fg-3: #959ba9;
+  --color-wire: #6f7787;
+  --color-amber: #f59e0b;
+  --color-amber-soft: #33270d;
+  --color-danger: #ff777c;
+  --color-ok: #54d798;
+  --color-info: #8db7ff;
+
+  --color-on-fg: #101216;
+  --shadow-panel: 0 16px 40px rgb(0 0 0 / 45%), 0 2px 8px rgb(0 0 0 / 25%);
+  --shadow-node: 0 12px 30px rgb(0 0 0 / 38%), 0 2px 6px rgb(0 0 0 / 22%), inset 0 1px 0 rgb(255 255 255 / 4%);
+  --shadow-menu: 0 18px 44px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.08);
+
+  --tc-glass-bg: rgba(23, 25, 31, 0.8);
+  --tc-menu-bg: rgba(29, 31, 38, 0.94);
+  --tc-amber-halo: rgba(245, 158, 11, 0.16);
+  --tc-amber-ring: rgba(245, 158, 11, 0.55);
+  --tc-dot-color: #2c303b;
+  --tc-input-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.065);
+  --tc-wave-1: #222631;
+  --tc-wave-2: #2b3040;
+  --tc-handle-out-bg: #13151a;
+  --tc-handle-out-border: #6d7483;
+  --tc-handle-out-fg: #eef0f4;
+  --tc-handle-in-border: #8b93a3;
+  --tc-scrim: rgba(12, 13, 16, 0.62);
+  --tc-minimap-bg: rgba(23, 25, 31, 0.88);
+  --tc-minimap-mask: rgba(245, 158, 11, 0.09);
+  --tc-minimap-stroke: rgba(245, 158, 11, 0.5);
+  --tc-mm-node: #555c6b;
+  --tc-mm-video: #7c6bb3;
+  --tc-mm-gen: #4f7cb3;
+  --tc-selection-bg: rgba(245, 158, 11, 0.08);
+  --tc-selection-border: rgba(245, 158, 11, 0.35);
+
+  --color-wire-text: #f0a638;
+  --color-wire-image: #5ea8ff;
+  --color-wire-video: #b18cff;
+  --color-wire-audio: #4ade80;
+  --color-wire-media: #38bdf8;
+
+  --hud-gpu: #b18cff;
+  --hud-cpu: #5ea8ff;
+  --hud-ram: #34d399;
+
   --tc-grid: 24px;
   --tc-node-width: 440px;
   --tc-media-width: 320px;
@@ -44,11 +104,68 @@
   --tc-anim: 180ms;
 }
 
-/* Element defaults go in the base layer so that a utility (text-black, text-danger...) on a
-   button wins over them. Unlayered rules would beat every utility. */
+:root[data-theme='light'] {
+  color-scheme: light;
+  --color-ink-0: #f3f4f7;
+  --color-ink-1: #ffffff;
+  --color-ink-2: #f5f6f9;
+  --color-ink-3: #eceef3;
+  --color-ink-4: #e1e5ee;
+  --color-ink-5: #ffffff;
+  --color-inset: #eef0f5;
+  --color-line: #e3e6ed;
+  --color-line-strong: #c3c9d6;
+  --color-fg: #171921;
+  --color-fg-2: #3b4150;
+  --color-fg-3: #676e7e;
+  --color-wire: #8a93a5;
+  --color-amber: #d97706;
+  --color-amber-soft: #fdf0d7;
+  --color-danger: #dc2626;
+  --color-ok: #15803d;
+  --color-info: #2563eb;
+
+  --color-on-fg: #ffffff;
+  --shadow-panel: 0 12px 32px rgba(22, 28, 45, 0.1), 0 2px 8px rgba(22, 28, 45, 0.05);
+  --shadow-node: 0 10px 26px rgba(22, 28, 45, 0.075), 0 2px 6px rgba(22, 28, 45, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
+  --shadow-menu: 0 16px 40px rgba(22, 28, 45, 0.16), 0 0 0 1px rgba(22, 28, 45, 0.06);
+
+  --tc-glass-bg: rgba(255, 255, 255, 0.82);
+  --tc-menu-bg: rgba(255, 255, 255, 0.96);
+  --tc-amber-halo: rgba(217, 119, 6, 0.13);
+  --tc-amber-ring: rgba(217, 119, 6, 0.45);
+  --tc-dot-color: #c4ccd9;
+  --tc-input-ring: inset 0 0 0 1px rgba(23, 25, 33, 0.085);
+  --tc-wave-1: #e6eaf4;
+  --tc-wave-2: #d8e0f2;
+  --tc-handle-out-bg: #ffffff;
+  --tc-handle-out-border: #a3abbb;
+  --tc-handle-out-fg: #2d3340;
+  --tc-handle-in-border: #7f889a;
+  --tc-scrim: rgba(17, 19, 24, 0.55);
+  --tc-minimap-bg: rgba(255, 255, 255, 0.92);
+  --tc-minimap-mask: rgba(217, 119, 6, 0.1);
+  --tc-minimap-stroke: rgba(217, 119, 6, 0.5);
+  --tc-mm-node: #a3abbb;
+  --tc-mm-video: #a78bfa;
+  --tc-mm-gen: #7fb3f7;
+  --tc-selection-bg: rgba(217, 119, 6, 0.08);
+  --tc-selection-border: rgba(217, 119, 6, 0.35);
+
+  --color-wire-text: #d97706;
+  --color-wire-image: #2b7de9;
+  --color-wire-video: #7c3aed;
+  --color-wire-audio: #16a34a;
+  --color-wire-media: #0284c7;
+
+  --hud-gpu: #7c3aed;
+  --hud-cpu: #2563eb;
+  --hud-ram: #059669;
+}
+
+/* Element defaults in base layer so utility classes on buttons/inputs always win. */
 @layer base {
   html {
-    /* Tailwind's spacing scale is in rem; keep the root at 16px so h-8 really is 32px. */
     font-size: 100%;
   }
   html,
@@ -67,19 +184,21 @@
     -webkit-font-smoothing: antialiased;
   }
   ::selection {
-    background: rgba(245, 158, 11, 0.35);
+    background: rgba(245, 158, 11, 0.28);
   }
   * {
     scrollbar-width: thin;
-    scrollbar-color: #2e2e2e transparent;
+    scrollbar-color: var(--color-line-strong) transparent;
   }
   *::-webkit-scrollbar {
     width: 8px;
     height: 8px;
   }
   *::-webkit-scrollbar-thumb {
-    background: #2e2e2e;
+    background: var(--color-line-strong);
     border-radius: 8px;
+    border: 2px solid transparent;
+    background-clip: content-box;
   }
   *::-webkit-scrollbar-track {
     background: transparent;
@@ -100,7 +219,8 @@
     resize: none;
   }
 }
-/* Range slider: a thin bar (painted inline with the filled part) and a white round thumb. */
+
+/* Range slider */
 input[type='range'].tc-slider {
   -webkit-appearance: none;
   appearance: none;
@@ -113,7 +233,7 @@ input[type='range'].tc-slider::-webkit-slider-thumb {
   border: none;
   border-radius: 999px;
   background: var(--color-fg);
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
   cursor: pointer;
 }
 input[type='range'].tc-slider::-moz-range-thumb {
@@ -125,27 +245,31 @@ input[type='range'].tc-slider::-moz-range-thumb {
   cursor: pointer;
 }
 
-.tc-panel {
-  background: var(--color-ink-1);
-  border-radius: var(--radius-panel);
-  box-shadow: var(--shadow-panel);
+@layer components {
+  .tc-panel {
+    background: var(--tc-glass-bg);
+    backdrop-filter: blur(18px) saturate(150%);
+    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    border: 1px solid var(--color-line);
+    box-shadow: var(--shadow-panel);
+  }
+
+  .tc-fade-in {
+    animation: tc-fade-in var(--tc-anim) ease-out;
+  }
+  @keyframes tc-fade-in {
+    from {
+      opacity: 0;
+      transform: translateY(4px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
 }
 
-.tc-fade-in {
-  animation: tc-fade-in var(--tc-anim) ease-out;
-}
-@keyframes tc-fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px) scale(0.99);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/* Generating placeholder: a liquid wave rising from the bottom, like Updream's. */
+/* Generating placeholder: a liquid wave rising from the bottom. */
 .tc-wave {
   position: absolute;
   inset: 0;
@@ -160,17 +284,17 @@ input[type='range'].tc-slider::-moz-range-thumb {
   width: 200%;
   height: 100%;
   top: var(--wave-top, 60%);
-  background: #232323;
+  background: var(--tc-wave-1);
   border-radius: 42% 38% 0 0 / 14px 12px 0 0;
   animation: tc-wave 5s linear infinite;
 }
 .tc-wave::after {
-  background: #2a2a2a;
+  background: var(--tc-wave-2);
   top: calc(var(--wave-top, 60%) + 6px);
   border-radius: 40% 42% 0 0 / 12px 14px 0 0;
   animation-duration: 7s;
   animation-direction: reverse;
-  opacity: 0.7;
+  opacity: 0.8;
 }
 @keyframes tc-wave {
   from {
@@ -189,28 +313,47 @@ input[type='range'].tc-slider::-moz-range-thumb {
 .tc-spin {
   animation: tc-spin 0.9s linear infinite;
 }
-
-@media (prefers-reduced-motion: reduce) {
-  .tc-wave::before,
-  .tc-wave::after,
-  .tc-spin,
-  .tc-fade-in {
-    animation: none;
+@keyframes tc-dash {
+  to {
+    stroke-dashoffset: -11;
   }
 }
 
-/* ---- React Flow overrides: wires, selection, backdrop ---- */
+/* Node card running state: a quiet warm halo that breathes. */
+@keyframes tc-node-live {
+  0%,
+  100% {
+    box-shadow:
+      0 0 0 1px var(--tc-amber-ring),
+      0 0 0 4px rgba(245, 158, 11, 0.08),
+      var(--shadow-node);
+  }
+  50% {
+    box-shadow:
+      0 0 0 1.5px var(--color-amber),
+      0 0 0 8px rgba(245, 158, 11, 0.14),
+      var(--shadow-node);
+  }
+}
+.tc-node.tc-live {
+  border-color: var(--color-amber) !important;
+  animation: tc-node-live 2.4s ease-in-out infinite;
+}
+.tc-node-result-in {
+  animation: tc-fade-in 0.45s cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+/* ---- React Flow overrides ---- */
 .react-flow {
   --xy-background-color: var(--color-ink-0);
   --xy-edge-stroke-default: var(--color-wire);
-  --xy-edge-stroke-width-default: 1.5;
-  --xy-connectionline-stroke-default: #9a9a9a;
-  --xy-connectionline-stroke-width-default: 1.5;
+  --xy-edge-stroke-width-default: 1.6;
+  --xy-connectionline-stroke-default: var(--color-amber);
+  --xy-connectionline-stroke-width-default: 1.8;
   --xy-node-border-radius-default: var(--radius-node);
-  --xy-selection-background-color-default: rgba(255, 255, 255, 0.04);
-  --xy-selection-border-default: 1px solid rgba(255, 255, 255, 0.18);
-  --xy-minimap-background-color-default: #232323;
-  --xy-minimap-mask-background-color-default: rgba(10, 10, 10, 0.6);
+  --xy-selection-background-color-default: var(--tc-selection-bg);
+  --xy-selection-border-default: 1px solid var(--tc-selection-border);
+  --xy-minimap-background-color-default: var(--tc-minimap-bg);
   --xy-controls-button-background-color-default: var(--color-ink-2);
   --xy-controls-button-color-default: var(--color-fg-2);
   --xy-controls-button-border-color-default: var(--color-line);
@@ -222,49 +365,81 @@ input[type='range'].tc-slider::-moz-range-thumb {
 .react-flow__pane.dragging {
   cursor: grabbing;
 }
-.react-flow__edge.selectable:hover .react-flow__edge-path {
-  stroke: #9a9a9a;
+.tc-marquee-pan .react-flow__pane {
+  cursor: crosshair;
 }
-.react-flow__edge.selected .react-flow__edge-path {
-  stroke: var(--color-fg);
+.tc-pan-mode .react-flow__pane {
+  cursor: grab;
+}
+.tc-pan-mode .react-flow__pane.dragging {
+  cursor: grabbing;
+}
+.react-flow__edge-path {
+  transition: stroke-width 120ms ease, opacity 160ms ease;
+}
+.react-flow__edge.selectable:hover .react-flow__edge-path {
+  filter: brightness(1.15);
 }
 .react-flow__edge:not(.selected):hover .react-flow__edge-path {
-  stroke: var(--color-fg-2) !important;
-  stroke-width: 2;
+  stroke-width: 2.2;
 }
-.react-flow__connection-path {
-  stroke-dasharray: 4 3;
+.react-flow__edge.selected .react-flow__edge-path {
+  stroke: var(--color-amber) !important;
+  filter: drop-shadow(0 0 4px rgba(245, 158, 11, 0.35));
+}
+.react-flow__edge.tc-dim {
+  opacity: 0.14;
+}
+.react-flow__edge.tc-lit .react-flow__edge-path {
+  stroke-width: 2.6 !important;
+  filter: brightness(1.15);
 }
 .react-flow__node {
   border-radius: var(--radius-node);
+  transition: opacity 180ms ease;
+}
+.react-flow__node.tc-dim {
+  opacity: 0.28;
 }
 .react-flow__node.selected > .tc-selectable {
   box-shadow:
-    0 0 0 1.5px #99bfff,
-    0 14px 44px rgba(0, 0, 0, 0.6);
+    0 0 0 1.5px var(--color-amber),
+    0 0 0 5px var(--tc-amber-halo),
+    var(--shadow-node) !important;
 }
 .react-flow__node:focus,
 .react-flow__node:focus-visible {
   outline: none;
 }
-/* The queue pill lives in the bottom-right corner; the React Flow credit sits in the free bottom-left one. */
 .react-flow__attribution {
   right: auto;
-  left: 8px;
+  left: 10px;
   bottom: 4px;
   background: transparent;
+  color: var(--color-fg-3);
+  opacity: 0.42;
+  font-size: 10px;
 }
-/* "+" output handle: 22px circle with a plus, sitting on the node's right edge. */
+.react-flow__minimap.tc-map {
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--color-line);
+  box-shadow: var(--shadow-panel);
+  background: var(--tc-minimap-bg) !important;
+  backdrop-filter: blur(14px) saturate(140%);
+}
+
+/* Output "+" handle */
 .tc-handle-out {
   width: 22px;
   height: 22px;
   border-radius: 999px;
-  background: #111;
-  border: 1.5px solid #9a9a9a;
+  background: var(--tc-handle-out-bg);
+  border: 1.5px solid var(--tc-handle-out-border);
   display: grid;
   place-items: center;
-  color: #fff;
-  opacity: 0.7;
+  color: var(--tc-handle-out-fg);
+  opacity: 0.75;
   transition:
     opacity var(--tc-anim-fast) ease,
     transform var(--tc-anim-fast) ease,
@@ -278,43 +453,70 @@ input[type='range'].tc-slider::-moz-range-thumb {
   opacity: 1;
 }
 .tc-handle-out:hover {
-  border-color: #fff;
-  scale: 1.1;
-  background: #1a1a1a;
+  border-color: var(--color-amber);
+  color: var(--color-amber);
+  transform: scale(1.12);
 }
-/* input anchors: small rings on the left edge of the row they belong to. */
+
+/* Input rings, tinted by port type when wired or compatible while dragging */
 .tc-handle-in {
+  --tc-port-color: var(--color-fg-2);
+  --tc-port-soft: var(--color-ink-4);
   width: 12px;
   height: 12px;
   border-radius: 999px;
   background: var(--color-ink-1);
-  border: 1.5px solid #6e6e6e;
+  border: 2px solid var(--tc-handle-in-border);
   opacity: 0;
   transition:
     opacity var(--tc-anim-fast) ease,
     border-color var(--tc-anim-fast) ease,
+    background var(--tc-anim-fast) ease,
     transform var(--tc-anim-fast) ease;
   z-index: 5;
+}
+.tc-handle-in[data-tone='text'] {
+  --tc-port-color: var(--color-wire-text);
+  --tc-port-soft: rgba(245, 158, 11, 0.2);
+}
+.tc-handle-in[data-tone='image'] {
+  --tc-port-color: var(--color-wire-image);
+  --tc-port-soft: rgba(94, 168, 255, 0.2);
+}
+.tc-handle-in[data-tone='video'] {
+  --tc-port-color: var(--color-wire-video);
+  --tc-port-soft: rgba(177, 140, 255, 0.22);
+}
+.tc-handle-in[data-tone='audio'] {
+  --tc-port-color: var(--color-wire-audio);
+  --tc-port-soft: rgba(74, 222, 128, 0.2);
+}
+.tc-handle-in[data-tone='media'] {
+  --tc-port-color: var(--color-wire-media);
+  --tc-port-soft: rgba(56, 189, 248, 0.2);
 }
 .tc-node:hover .tc-handle-in,
 .react-flow__node.selected .tc-handle-in,
 .tc-handle-in.connected,
 .tc-handle-in.validation-error,
-.tc-handle-in.visible {
+.tc-handle-in.visible,
+.tc-handle-in.tc-compat {
   opacity: 1;
 }
 .tc-handle-in.connected {
-  border-color: #9a9a9a;
-  background: #9a9a9a;
+  border-color: var(--tc-port-color);
+  background: var(--tc-port-color);
 }
+.tc-handle-in.tc-compat {
+  border-color: var(--tc-port-color);
+  box-shadow: 0 0 0 4px var(--tc-port-soft);
+  transform: scale(1.25);
+}
+.tc-handle-in.tc-compat:hover,
 .tc-handle-in:hover,
 .tc-handle-in.connectionindicator:hover {
   border-color: var(--color-amber);
-  scale: 1.25;
-}
-.react-flow__handle-right {
-  right: -11px;
-  transform: translate(0, -50%);
+  transform: scale(1.35);
 }
 .tc-handle-in.react-flow__handle-left {
   left: -7px;
@@ -322,86 +524,284 @@ input[type='range'].tc-slider::-moz-range-thumb {
 .tc-handle-in.validation-error {
   border-color: var(--color-danger);
 }
+/* Instant custom label when hovering a port ring */
+.tc-handle-in[data-label]:hover::after {
+  content: attr(data-label);
+  position: absolute;
+  right: calc(100% + 9px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 2px 8px;
+  border-radius: 7px;
+  background: var(--color-ink-5);
+  color: var(--color-fg);
+  border: 1px solid var(--color-line);
+  box-shadow: var(--shadow-menu);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.5;
+  white-space: nowrap;
+  pointer-events: none;
+  z-index: 60;
+}
+.react-flow__handle-right {
+  right: -11px;
+  transform: translate(0, -50%);
+}
 
-/* A wire dragged over a node: the frame lights up, and so does the input it would land on. */
+/* Wire dragged over a node */
 .tc-link-ok {
   box-shadow:
-    0 0 0 2px var(--color-fg),
-    0 0 0 9px rgb(242 242 242 / 10%),
-    0 12px 40px rgb(0 0 0 / 55%);
+    0 0 0 2px var(--color-amber),
+    0 0 0 8px var(--tc-amber-halo),
+    var(--shadow-node) !important;
 }
 .tc-link-no {
   box-shadow:
     0 0 0 2px var(--color-danger),
-    0 0 0 9px rgb(229 72 77 / 12%);
+    0 0 0 8px rgba(229, 72, 77, 0.12) !important;
 }
 .tc-slot-drop,
 .tc-field-drop {
-  box-shadow: 0 0 0 2px var(--color-fg);
+  box-shadow: 0 0 0 2px var(--color-amber) !important;
+}
+.tc-slot-compat {
+  border-color: var(--color-amber) !important;
+  box-shadow: 0 0 0 2px var(--tc-amber-halo) !important;
+}
+.tc-slot-dim {
+  opacity: 0.38;
 }
 
-/* The working surface stays quiet. Reserve blue for focus and selection. */
-.tc-start button { border-radius: 12px; }
-.tc-start button:hover, button.tc-panel:hover { background: var(--color-ink-4); }
-.tc-start button:first-child { background: var(--color-fg); color: var(--color-ink-0); }
-.tc-start button:first-child:hover { background: white; }
-.tc-rail, [data-testid="zoom-bar"] { border-radius: 22px; }
-.tc-rail [data-active="true"] { color: #b3d0ff; background: #29384e; }
-.tc-panel textarea, .tc-panel input:not([type="range"]), .tc-node textarea {
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 10%);
+/* Wire label pill on hover / selection (never steals pointer from the wire) */
+.tc-wire-label {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  font-size: 11px;
+  line-height: 1;
+  font-weight: 500;
+  padding: 5px 9px;
+  border-radius: 999px;
+  background: var(--color-ink-5);
+  color: var(--color-fg);
+  border: 1px solid var(--color-line-strong);
+  box-shadow: var(--shadow-panel);
+  white-space: nowrap;
 }
-.tc-top input, [data-testid="inspector"] input[aria-label="节点名称"] { padding-inline: 6px; border-radius: 5px; box-shadow: none; }
+
+/* Alignment guides while dragging */
+.tc-guide-line {
+  stroke: var(--color-amber);
+  stroke-width: 1;
+  stroke-dasharray: 4 4;
+  opacity: 0.85;
+}
+
+/* Misc polish */
+.tc-start button {
+  border-radius: 12px;
+}
+.tc-start button:hover,
+button.tc-panel:hover {
+  border-color: var(--color-line-strong);
+}
+.tc-start button:first-child {
+  background: var(--color-fg);
+  color: var(--color-on-fg);
+  border-color: transparent;
+}
+.tc-start button:first-child:hover {
+  opacity: 0.9;
+}
+.tc-rail {
+  border-radius: 22px;
+  transition: opacity 160ms ease, border-color 160ms ease;
+  opacity: 0.92;
+}
+.tc-rail:hover {
+  opacity: 1;
+}
+.tc-rail [data-active='true'] {
+  color: var(--color-amber);
+  background: var(--color-amber-soft);
+}
+.tc-panel textarea,
+.tc-panel input:not([type='range']),
+.tc-node textarea {
+  box-shadow: var(--tc-input-ring);
+}
+.tc-top input,
+[data-testid='inspector'] input[aria-label='节点名称'] {
+  padding-inline: 6px;
+  border-radius: 5px;
+  box-shadow: none;
+}
+.tc-palette-input:focus,
+.tc-palette-input:focus-visible {
+  outline: none !important;
+  box-shadow: none !important;
+}
 :is(button, input, textarea, [tabindex]):focus-visible,
-.react-flow__node:focus-visible, .tc-node textarea:focus {
-  outline: 2px solid var(--color-info);
+.react-flow__node:focus-visible,
+.tc-node textarea:focus {
+  outline: 2px solid var(--color-amber);
   outline-offset: 2px;
 }
-.tc-node textarea { cursor: text; }
-.tc-node { border: 1px solid var(--color-line); }
-.tc-library > :first-child { flex-shrink: 0; }
-.tc-queue { max-width: calc(50vw - 156px); }
-.tc-queue > button { white-space: nowrap; }
-[data-testid="engine-popover"] { max-height: calc(100dvh - 76px); overflow: auto; }
+.tc-node textarea:focus {
+  outline: none;
+}
+.tc-node textarea {
+  cursor: text;
+}
+.tc-node {
+  border: 1px solid var(--color-line);
+  transition: border-color 150ms ease, box-shadow 180ms ease;
+}
+.tc-node:hover {
+  border-color: var(--color-line-strong);
+}
+.tc-library > :first-child {
+  flex-shrink: 0;
+}
+.tc-queue {
+  max-width: calc(50vw - 156px);
+}
+.tc-queue > button {
+  white-space: nowrap;
+}
+[data-testid='engine-popover'] {
+  max-height: calc(100dvh - 76px);
+  overflow: auto;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation: none !important;
+    transition-duration: 0s !important;
+  }
+}
+
 @media (max-width: 1023px) {
-  .tc-demo { display: none; }
-  .tc-save[data-alert="true"] {
-    position: absolute; top: 60px; left: 12px; right: 12px; z-index: 2;
-    background: var(--color-ink-1); padding: 8px; border-radius: 10px;
+  .tc-demo {
+    display: none;
+  }
+  .tc-save[data-alert='true'] {
+    position: absolute;
+    top: 60px;
+    left: 12px;
+    right: 12px;
+    z-index: 2;
+    background: var(--color-ink-1);
+    padding: 8px;
+    border-radius: 10px;
   }
 }
 @media (max-width: 879px) {
-  .tc-save[data-alert="false"] { display: none; }
-  .tc-queue { bottom: 76px; max-width: calc(100vw - 24px); right: 12px; }
-  .tc-queue:has(> .tc-panel) { z-index: 45; }
-  .tc-library, [data-testid="inspector"] { z-index: 35; top: 62px; }
+  .tc-save[data-alert='false'] {
+    display: none;
+  }
+  .tc-hud {
+    display: none;
+  }
+  .tc-queue {
+    bottom: 76px;
+    max-width: calc(100vw - 24px);
+    right: 12px;
+  }
+  .tc-queue:has(> .tc-panel) {
+    z-index: 45;
+  }
+  .tc-library,
+  [data-testid='inspector'] {
+    z-index: 35;
+    top: 62px;
+  }
 }
 @media (max-width: 639px) {
-  .tc-top { gap: 6px; padding: 0 10px; }
-  .tc-top > :last-child { gap: 5px; }
-  [data-testid="engine-pill"] { padding: 0 12px; }
-  [data-testid="engine-pill"] span:not(:first-child) { display: none; }
-  [data-testid="engine-popover"] { position: fixed; inset: 56px 10px auto; width: auto; }
+  .tc-top {
+    gap: 6px;
+    padding: 0 10px;
+  }
+  .tc-top > :last-child {
+    gap: 5px;
+  }
+  [data-testid='engine-pill'] {
+    padding: 0 12px;
+  }
+  [data-testid='engine-pill'] span:not(:first-child) {
+    display: none;
+  }
+  [data-testid='engine-popover'] {
+    position: fixed;
+    inset: 56px 10px auto;
+    width: auto;
+  }
   .tc-rail {
-    top: 64px; left: 50%; translate: -50% 0; flex-direction: row; padding: 4px 6px;
+    top: 64px;
+    left: 50%;
+    translate: -50% 0;
+    flex-direction: row;
+    padding: 4px 6px;
   }
-  .tc-rail > span { height: 22px; width: 1px; }
-  .tc-library, [data-testid="inspector"] {
-    left: 10px; right: 10px; width: auto; bottom: 70px;
+  .tc-rail > span {
+    height: 22px;
+    width: 1px;
   }
-  .tc-start { left: 0 !important; padding-inline: 16px; }
-  .tc-start button { font-size: 13px; padding-inline: 10px; gap: 5px; }
-  .tc-start p { font-size: 12px; }
-  [data-testid="zoom-bar"] { bottom: 12px; }
-  .react-flow__attribution { bottom: 62px; }
+  .tc-library,
+  [data-testid='inspector'] {
+    left: 10px;
+    right: 10px;
+    width: auto;
+    bottom: 70px;
+  }
+  .tc-start {
+    left: 0 !important;
+    padding-inline: 16px;
+  }
+  .tc-start button {
+    font-size: 13px;
+    padding-inline: 10px;
+    gap: 5px;
+  }
+  .tc-start p {
+    font-size: 12px;
+  }
+  [data-testid='zoom-bar'] {
+    bottom: 12px;
+  }
+  .react-flow__attribution {
+    bottom: 62px;
+  }
 }
 @media (max-height: 445px) and (min-width: 640px) {
-  .tc-rail { max-height: calc(100dvh - 110px); overflow-y: auto; }
+  .tc-rail {
+    max-height: calc(100dvh - 110px);
+    overflow-y: auto;
+  }
 }
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 0s !important; }
+@media (min-width: 1200px) {
+  .tc-library[data-tab='assets'] {
+    width: 404px;
+  }
 }
-@media (min-width:1200px) { .tc-library[data-tab="assets"] {width:404px} }
-.tc-tile-tool { position:absolute; top:6px; padding:6px; border-radius:8px; color:white; background:rgba(10,11,13,.68); }
-.tc-tile-tool:hover { background:#393c44; }
-.react-flow__minimap.tc-map { border-radius:12px; overflow:hidden; box-shadow:0 0 0 1px #ffffff20,0 5px 20px #0005; }
-@media(max-width:879px) { .react-flow__minimap.tc-map {right:12px!important;width:138px!important;height:88px!important} }
+.tc-tile-tool {
+  position: absolute;
+  top: 6px;
+  padding: 6px;
+  border-radius: 8px;
+  color: white;
+  background: rgba(10, 11, 13, 0.68);
+}
+.tc-tile-tool:hover {
+  background: #393c44;
+}
+@media (max-width: 879px) {
+  .react-flow__minimap.tc-map {
+    right: 12px !important;
+    width: 138px !important;
+    height: 88px !important;
+  }
+}

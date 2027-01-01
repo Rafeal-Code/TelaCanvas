@@ -1,6 +1,7 @@
 import type { Edge, Node, NodeProps } from '@xyflow/react';
 import type { CanvasEdge, CanvasNode, NodeDataOf, NodeType } from '../../core/graph';
-import { isMultiPort } from '../../core/node-types';
+import { isMultiPort, parseInHandle, portById } from '../../core/node-types';
+import type { PortType } from '../../core/node-types';
 
 /** React Flow's default props for custom nodes (data is `Record<string, unknown>`; cast with `nodeData`). */
 export type FlowNodeProps = NodeProps;
@@ -62,7 +63,19 @@ function anchorOf(handle: string | null | undefined, target: CanvasNode | undefi
 function flowEdgeOf(edge: CanvasEdge, target: CanvasNode | undefined, selected: boolean): FlowEdge {
   let pair = edgeVariants.get(edge);
   if (!pair) {
-    const base = { id: edge.id, type: 'wire', source: edge.source, sourceHandle: edge.sourceHandle ?? 'out', target: edge.target, targetHandle: anchorOf(edge.targetHandle, target) };
+    const parsed = edge.targetHandle ? parseInHandle(edge.targetHandle) : null;
+    const spec = target && parsed ? portById(target.type, parsed.portId) : undefined;
+    const portType: PortType = spec?.type ?? 'media';
+    const base = {
+      id: edge.id,
+      type: 'wire',
+      source: edge.source,
+      sourceHandle: edge.sourceHandle ?? 'out',
+      target: edge.target,
+      targetHandle: anchorOf(edge.targetHandle, target),
+      interactionWidth: 20,
+      data: { portType, portLabel: spec?.label ?? '' },
+    };
     pair = { on: { ...base, selected: true }, off: { ...base, selected: false } };
     edgeVariants.set(edge, pair);
   }

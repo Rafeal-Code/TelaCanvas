@@ -11,6 +11,7 @@ import { relTime } from '../lib/format';
 import { Button, Field, Modal, TextInput } from '../components/ui';
 import { useHost } from '../state/host';
 import { useShell } from '../state/shell';
+import { setThemeMode } from '../lib/theme';
 
 export function SettingsDialog() {
   const open = useShell((s) => s.settingsOpen);
@@ -49,6 +50,23 @@ export function SettingsDialog() {
         {(['general','models','hardware'] as const).map((id,i) => <button key={id} aria-pressed={tab===id} className={cn('rounded-lg px-3 py-2 text-[13px]', tab===id ? 'bg-ink-4 text-fg' : 'text-fg-3 hover:text-fg')} onClick={(e) => { e.currentTarget.parentElement!.parentElement!.scrollTop=0; useShell.getState().set({settingsTab:id}); }}>{['常规','模型下载','环境检测'][i]}</button>)}
       </nav>
       {tab !== 'general' ? <StudioPanel tab={tab}/> : <div className="flex flex-col gap-4">
+        <section>
+          <h3 className="mb-2 text-[13px] font-medium text-fg-2">外观主题</h3>
+          <div className="grid grid-cols-3 gap-2">
+            {([{id:'dark',label:'深色',desc:'夜间创作，护眼专注'},{id:'light',label:'浅色',desc:'明亮纸感，清晰干净'},{id:'system',label:'跟随系统',desc:'白天浅色、晚上深色'}] as const).map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                aria-pressed={draft.theme === t.id}
+                onClick={() => { set('theme', t.id); setThemeMode(t.id); }}
+                className={cn('rounded-xl border px-3 py-2.5 text-left transition-colors', draft.theme === t.id ? 'border-amber bg-amber-soft text-fg' : 'border-line bg-ink-2 text-fg hover:border-line-strong')}
+              >
+                <div className="text-[13px] font-medium">{t.label}</div>
+                <div className="mt-0.5 text-[11px] text-fg-3">{t.desc}</div>
+              </button>
+            ))}
+          </div>
+        </section>
         <section>
           <h3 className="mb-2 text-[13px] font-medium text-fg-2">Tela Studio</h3>
           <div className="flex flex-col gap-3">
@@ -223,7 +241,7 @@ export function Toasts() {
           role="status"
           className={cn(
             'tc-fade-in pointer-events-auto flex max-w-[560px] items-start gap-2 rounded-xl px-3.5 py-2.5 text-[13px] shadow-menu',
-            t.kind === 'error' ? 'bg-ink-5 text-danger ring-1 ring-danger/40' : t.kind === 'ok' ? 'bg-ink-5 text-fg ring-1 ring-ok/40' : 'bg-ink-5 text-fg ring-1 ring-white/10',
+            t.kind === 'error' ? 'bg-ink-5 text-danger ring-1 ring-danger/40' : t.kind === 'ok' ? 'bg-ink-5 text-fg ring-1 ring-ok/40' : 'bg-ink-5 text-fg ring-1 ring-line',
           )}
         >
           <span className="mt-0.5 shrink-0">{t.kind === 'error' ? '!' : t.kind === 'ok' ? '✓' : '·'}</span>

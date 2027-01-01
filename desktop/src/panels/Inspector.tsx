@@ -9,7 +9,7 @@ import type { CanvasNode } from '../../core/graph';
 import { upstreamIds } from '../../core/graph';
 import type { NodeDataOf, NodeType } from '../../core/graph';
 import type { Issue } from '../../core/recipes';
-import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP, IMAGE_MP_LABEL, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, VIDEO_MP_LABEL, clampCount, clampSeconds, snappedFrames, snappedSeconds } from '../../core/options';
+import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP_LABEL, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, VIDEO_MP_LABEL, clampCount, snappedSeconds } from '../../core/options';
 import { getClient } from '../bridge';
 import { cn } from '../lib/cn';
 import { relTime, runSummary } from '../lib/format';
@@ -43,12 +43,28 @@ export function Inspector() {
 function MultiSelectPanel() {
   const ids = useGraph((s) => s.selectedIds);
   const doc = useGraph((s) => s.doc);
-  const generators = useMemo(() => (doc ? doc.nodes.filter((n) => ids.includes(n.id) && !IS_SOURCE.has(n.type)) : []), [doc, ids]);
+  const selected = useMemo(() => (doc ? doc.nodes.filter((n) => ids.includes(n.id)) : []), [doc, ids]);
+  const generators = useMemo(() => selected.filter((n) => !IS_SOURCE.has(n.type)), [selected]);
+  const paramTargets = useMemo(() => selected.filter((n) => n.type === 'image.gen' || n.type === 'video.gen'), [selected]);
+  const aspectOf = (n: CanvasNode): string => ('aspect' in n.data ? n.data.aspect : '');
+  const countOf = (n: CanvasNode): number => ('count' in n.data ? n.data.count : 0);
+  const commonAspect = paramTargets.length && paramTargets.every((n) => aspectOf(n) === aspectOf(paramTargets[0])) ? aspectOf(paramTargets[0]) : '';
+  const commonCount = paramTargets.length && paramTargets.every((n) => countOf(n) === countOf(paramTargets[0])) ? countOf(paramTargets[0]) : 0;
+
+  const batchPatch = (patch: Record<string, unknown>) => {
+    const targetIds = new Set(paramTargets.map((n) => n.id));
+    if (!targetIds.size) return;
+    useGraph.getState().mutate((g) => ({
+      nodes: g.nodes.map((n) => (targetIds.has(n.id) ? ({ ...n, data: { ...n.data, ...patch } } as CanvasNode) : n)),
+      edges: g.edges,
+    }));
+  };
+
   return (
-    <div className="flex flex-col gap-4 p-4">
+    <div className="flex flex-col gap-4 overflow-y-auto p-4">
       <div>
         <div className="text-[14px] font-medium">已选 {ids.length} 个节点</div>
-        <div className="mt-1 text-[12px] text-fg-3">按住 Ctrl 拖动可以框选；按住 Shift 点选可以加减。</div>
+        <div className="mt-1 text-[12px] leading-relaxed text-fg-3">框选模式下在空白处按住左键拖出选框；平移模式下按住 Ctrl 框选。按住 Shift 点选可以加减。</div>
       </div>
       <div className="flex flex-col gap-2">
         {generators.length > 0 && (
@@ -58,6 +74,27 @@ function MultiSelectPanel() {
             </Button>
             <div className="text-[11px] leading-relaxed text-fg-3">每个节点按它现在接着的内容生成。想让后一个用上前一个的新结果，请在第一个节点的菜单里选「连同后面的一起生成」。</div>
           </>
+        )}
+        {paramTargets.length > 0 && (
+          <section className="mt-1 flex flex-col gap-3 rounded-2xl bg-ink-2 p-3">
+            <h3 className="text-[12px] font-medium text-fg-2">批量参数 · {paramTargets.length} 个生图/视频节点</h3>
+            <Field label="统一画面比例">
+              <Select
+                className="w-full"
+                value={commonAspect}
+                options={[{ value: '', label: commonAspect ? `当前都是 ${commonAspect}` : '各不相同（选一个统一）' }, ...(paramTargets.some((n) => n.type === 'image.gen') ? IMAGE_ASPECTS : VIDEO_ASPECTS).map((v) => ({ value: v, label: v }))]}
+                onChange={(aspect) => aspect && batchPatch({ aspect })}
+              />
+            </Field>
+            <Field label="统一每次数量">
+              <Select
+                className="w-full"
+                value={commonCount}
+                options={[{ value: 0, label: commonCount ? `当前都是 ${commonCount}` : '各不相同（选一个统一）' }, ...[1, 2, 3, 4].map((n) => ({ value: n, label: `${n} 张 / 版` }))]}
+                onChange={(count) => count > 0 && batchPatch({ count: clampCount(count) })}
+              />
+            </Field>
+          </section>
         )}
         <Button onClick={() => useGraph.getState().duplicate(ids)}>创建副本</Button>
         <Button variant="danger" onClick={() => useGraph.getState().removeNodes(ids)}>
@@ -121,8 +158,8 @@ function NodeInspector({ node }: { node: CanvasNode }) {
           </div>
         )}
         <ParamsFor node={node} update={update} />
-        <NotesField node={node} update={update} />
         {d.versions.length > 0 && <Versions node={node} />}
+        <NotesField node={node} update={update} />
         {!IS_SOURCE.has(type) && <RunsSection node={node} runs={nodeRuns} />}
       </div>
     </div>
@@ -183,67 +220,23 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
     case 'image.gen':
       return (
         <>
+          <CardSettingsNote text={`${d.aspect} · ${IMAGE_MP_LABEL[d.megapixels]} · 一次 ${d.count} 张`} />
           <Field label="负面提示词" hint="不想要的内容">
-            <TextArea rows={2} value={d.negative} placeholder="比如：模糊、多余的手指" onChange={(e) => update({ negative: e.target.value })} className="bg-ink-2" />
+            <TextArea rows={3} value={d.negative} placeholder="比如：模糊、多余的手指" onChange={(e) => update({ negative: e.target.value })} className="bg-ink-2" />
           </Field>
-          <Row>
-            <Field label="画面比例" className="flex-1">
-              <Select className="w-full" value={d.aspect} options={IMAGE_ASPECTS.map((v) => ({ value: v, label: v }))} onChange={(aspect) => update({ aspect })} />
-            </Field>
-            <Field label="分辨率" className="flex-1">
-              <Select className="w-full" value={d.megapixels} options={IMAGE_MP.map((v) => ({ value: v, label: IMAGE_MP_LABEL[v] }))} onChange={(megapixels) => update({ megapixels })} />
-            </Field>
-          </Row>
-          <Row>
-            <Field label="每次出几张" className="flex-1">
-              <Select className="w-full" value={d.count} options={[1, 2, 3, 4].map((n) => ({ value: n, label: `${n} 张` }))} onChange={(count) => update({ count: clampCount(count) })} />
-            </Field>
-            <SeedField className="flex-1" value={d.seed} onChange={(seed) => update({ seed })} />
-          </Row>
+          <SeedField value={d.seed} onChange={(seed) => update({ seed })} />
         </>
       );
     case 'video.gen': {
-      const frames = snappedFrames(d.seconds);
+      const modeLabel: Record<string, string> = { auto: '自动方式', text: '文生视频', first: '首帧生视频', firstlast: '首尾帧生视频', refs: '多参考生视频' };
+      const secs = snappedSeconds(d.seconds).toFixed(2).replace(/0+$/, '').replace(/\.$/, '');
       return (
         <>
-          <Field label="方式" hint={d.mode === 'auto' ? '按连线自动判断' : undefined}>
-            <Select
-              className="w-full"
-              value={d.mode}
-              options={[
-                { value: 'auto', label: '自动（按连线判断）' },
-                { value: 'text', label: '文生视频' },
-                { value: 'first', label: '首帧生视频' },
-                { value: 'firstlast', label: '首尾帧生视频' },
-                { value: 'refs', label: '多参考生视频' },
-              ]}
-              onChange={(mode) => update({ mode })}
-            />
-          </Field>
-          <Row>
-            <Field label="画面比例" className="flex-1">
-              <Select className="w-full" value={d.aspect} options={VIDEO_ASPECTS.map((v) => ({ value: v, label: v }))} onChange={(aspect) => update({ aspect })} />
-            </Field>
-            <Field label="清晰度" className="flex-1">
-              <Select className="w-full" value={d.mp} options={VIDEO_MP.map((v) => ({ value: v, label: VIDEO_MP_LABEL[v] }))} onChange={(mp) => update({ mp })} />
-            </Field>
-          </Row>
-          <Field label="时长（秒）" hint={`实际约 ${snappedSeconds(d.seconds).toFixed(2).replace(/0+$/, '').replace(/\.$/, '')} 秒 · ${frames} 帧`}>
-            <TextInput type="number" min={1} max={60} step={0.5} value={d.seconds} onChange={(e) => update({ seconds: clampSeconds(Number(e.target.value)) })} className="w-full" />
-          </Field>
-          <Row>
-            <Field label="每次出几版" className="flex-1">
-              <Select className="w-full" value={d.count} options={[1, 2, 3, 4].map((n) => ({ value: n, label: `${n} 版` }))} onChange={(count) => update({ count: clampCount(count) })} />
-            </Field>
-            <SeedField className="flex-1" value={d.seed} onChange={(seed) => update({ seed })} />
-          </Row>
-          <label className="flex items-center justify-between text-[12px] text-fg-2">
-            带声音（环境音和台词）
-            <Switch checked={d.audio} onChange={(audio) => update({ audio })} label="带声音" />
-          </label>
+          <CardSettingsNote text={`${modeLabel[d.mode] ?? d.mode} · ${d.aspect} · ${VIDEO_MP_LABEL[d.mp]} · ${secs} 秒 · 一次 ${d.count} 版 · ${d.audio ? '带声音' : '静音'}`} />
           <Field label="负面提示词" hint="不想要的内容">
-            <TextArea rows={2} value={d.negative} placeholder="比如：画面抖动、文字" onChange={(e) => update({ negative: e.target.value })} className="bg-ink-2" />
+            <TextArea rows={3} value={d.negative} placeholder="比如：画面抖动、文字" onChange={(e) => update({ negative: e.target.value })} className="bg-ink-2" />
           </Field>
+          <SeedField value={d.seed} onChange={(seed) => update({ seed })} />
         </>
       );
     }
@@ -372,6 +365,15 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
   }
 }
 
+function CardSettingsNote({ text }: { text: string }) {
+  return (
+    <div className="rounded-xl bg-ink-2 px-3 py-2 text-[11px] leading-relaxed text-fg-3">
+      卡片当前设置：<span className="text-fg-2">{text}</span>
+      <div className="mt-0.5">比例、清晰度、时长和数量直接改节点卡片上的按钮。</div>
+    </div>
+  );
+}
+
 function SeedField({ value, onChange, className }: { value: number; onChange: (v: number) => void; className?: string }) {
   const fixed = value >= 0;
   return (
@@ -399,44 +401,70 @@ function NotesField({ node, update }: { node: CanvasNode; update: Updater }) {
 function Versions({ node }: { node: CanvasNode }) {
   const versions = node.data.versions;
   const activeId = node.data.activeVersionId;
+  const activeIdx = Math.max(0, versions.findIndex((v) => v.id === activeId));
+  const activeV = versions[activeIdx];
   return (
     <section>
-      <h3 className="mb-2 text-[12px] font-medium text-fg-2">版本 · {versions.length}</h3>
-      <div className="flex flex-col gap-1">
+      <h3 className="mb-2 flex items-center justify-between text-[12px] font-medium text-fg-2">
+        <span>版本 · {versions.length}</span>
+        <span className="font-normal text-fg-3">点缩略图切换当前版本</span>
+      </h3>
+      <div className="grid grid-cols-3 gap-2">
         {versions
-          .slice()
+          .map((v, index) => ({ v, index }))
           .reverse()
-          .map((v, ri) => {
-            const index = versions.length - 1 - ri;
-            return <VersionRow key={v.id} node={node} index={index} active={v.id === activeId} />;
-          })}
+          .map(({ v, index }) => (
+            <VersionTile key={v.id} node={node} index={index} active={v.id === activeId} />
+          ))}
       </div>
+      {activeV && (
+        <div className="mt-2 truncate text-[11px] text-fg-3">
+          当前 V{activeIdx + 1}
+          {activeV.seed !== undefined ? ` · 种子 ${activeV.seed}` : ''} · {relTime(activeV.createdAt)}
+        </div>
+      )}
     </section>
   );
 }
 
-function VersionRow({ node, index, active }: { node: CanvasNode; index: number; active: boolean }) {
+function VersionTile({ node, index, active }: { node: CanvasNode; index: number; active: boolean }) {
   const v = node.data.versions[index];
   const { poster, src } = useMedia(v.media);
   const url = poster || (v.media.kind === 'image' ? src : '');
   const set = useShell((s) => s.set);
+  const choose = () => useGraph.getState().updateNodeData(node.id, { activeVersionId: v.id } as never, { group: `ver:${node.id}` });
   return (
-    <div className={cn('flex items-center gap-2 rounded-xl p-1.5', active ? 'bg-ink-3 ring-1 ring-line-strong' : 'hover:bg-ink-2')}>
-      <button type="button" onClick={() => useGraph.getState().updateNodeData(node.id, { activeVersionId: v.id } as never)} className="h-11 w-14 shrink-0 overflow-hidden rounded-md bg-ink-3">
-        {url ? <img src={url} alt="" className="h-full w-full object-cover" /> : null}
-      </button>
-      <div className="min-w-0 flex-1 text-left">
-        <button type="button" onClick={() => useGraph.getState().updateNodeData(node.id, { activeVersionId: v.id } as never)} className="block text-[13px] text-fg">
-          V{index + 1}
-          {active && <span className="ml-1.5 text-[11px] text-fg-3">正在使用</span>}
-        </button>
-        <div className="truncate text-[11px] text-fg-3">
-          {v.seed !== undefined ? `种子 ${v.seed} · ` : ''}
-          {relTime(v.createdAt)}
-        </div>
-      </div>
-      <button type="button" onClick={() => set({ preview: v.media })} className="rounded-md p-1 text-fg-3 hover:bg-ink-4 hover:text-fg" aria-label="预览">
-        预览
+    <div
+      role="button"
+      tabIndex={0}
+      aria-label={`切换到 V${index + 1}`}
+      aria-pressed={active}
+      title={`V${index + 1}${v.seed !== undefined ? ` · 种子 ${v.seed}` : ''}（点击设为当前版本）`}
+      onClick={choose}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          choose();
+        }
+      }}
+      className={cn(
+        'group relative aspect-square cursor-pointer overflow-hidden rounded-xl border bg-inset transition-all',
+        active ? 'border-amber ring-2 ring-amber/35' : 'border-line hover:border-line-strong',
+      )}
+    >
+      {url ? <img src={url} alt={`V${index + 1}`} className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center text-[11px] text-fg-3">V{index + 1}</div>}
+      <span className={cn('absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none', active ? 'bg-amber text-[var(--color-on-fg)]' : 'bg-black/70 text-white')}>V{index + 1}</span>
+      <button
+        type="button"
+        aria-label={`预览 V${index + 1}`}
+        title="放大预览"
+        onClick={(e) => {
+          e.stopPropagation();
+          set({ preview: v.media });
+        }}
+        className="absolute right-1.5 top-1.5 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] text-white opacity-0 transition-opacity hover:bg-black/90 group-hover:opacity-100 focus:opacity-100"
+      >
+        放大
       </button>
     </div>
   );

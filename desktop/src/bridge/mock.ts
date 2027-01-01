@@ -35,6 +35,7 @@ export const MOCK_SETTINGS: AppSettings = {
   recentProjects: [],
   lastProjectDir: null,
   pollSeconds: 3,
+  theme: 'dark',
 };
 
 const ENGINE: EngineStatus = {
@@ -323,6 +324,10 @@ export class MockRpcClient implements RpcClient {
       }
       case RPC.systemReport:
         return {cpu:'演示处理器',threads:16,ram:32,free:20,os:'演示模式',gpu:this.status().gpu,driver:'—',cuda:'—',ffmpeg:true,blas:null,studio:'演示模式',dir:'',source:'auto',catalog:[],recommended:'',available:null};
+      case RPC.systemStats: {
+        const wave = (base: number, amp: number) => Array.from({length:36}, (_,i) => Math.round(base + Math.sin(i/4 + Date.now()/2000) * amp));
+        return {cpu:{percent:28,cores:16,model:'演示处理器',history:wave(28,12)},ram:{percent:64,usedGb:20.4,totalGb:32,history:wave(64,2)},gpu:{percent:46,vramUsedGb:11.2,vramTotalGb:24,tempC:58,name:'演示显卡 RTX',history:wave(46,20)},at:Date.now()};
+      }
       case RPC.engineStatus:
       case RPC.engineStart:
         return { status: this.status() };

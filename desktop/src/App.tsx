@@ -15,6 +15,7 @@ import { useHost } from './state/host';
 import { useRuns } from './state/runs';
 import { reconcileRuns, refetchRuns } from './state/sync';
 import { useShell } from './state/shell';
+import { getThemeMode, setThemeMode } from './lib/theme';
 
 export default function App() {
   return (
@@ -28,6 +29,12 @@ function Shell() {
   const boot = useHost((s) => s.boot);
   const bootError = useHost((s) => s.bootError);
   const projectDir = useHost((s) => s.projectDir);
+  const themeSetting = useHost((s) => s.settings?.theme);
+
+  // Adopt a theme saved in server settings (or changed from another window), unless this window just set it.
+  useEffect(() => {
+    if (themeSetting && themeSetting !== getThemeMode()) setThemeMode(themeSetting, false);
+  }, [themeSetting]);
 
   useEffect(() => {
     if (!hasAccess()) {
@@ -86,7 +93,7 @@ function NoProjectCard() {
         <div className="text-[12px] leading-relaxed text-fg-3">
           {hasProjects ? '新建一个画布，或者接着做以前的作品。' : '从一句提示词或一张图片开始，连接节点生成视频。'}
         </div>
-        <button type="button" onClick={() => open('new')} className="h-10 w-full rounded-[12px] bg-fg text-[14px] font-medium text-black hover:bg-white">
+        <button type="button" onClick={() => open('new')} className="h-10 w-full rounded-[12px] bg-fg text-[14px] font-medium text-[var(--color-on-fg)] hover:opacity-90">
           新建画布
         </button>
         {hasProjects && (
@@ -138,7 +145,7 @@ function BootError({ message }: { message: string }) {
         <div className="text-[12px] leading-relaxed text-fg-3">
           重新打开的方法：在 desktop 文件夹里运行 <code className="rounded bg-ink-3 px-1.5 py-0.5 font-mono text-[11px]">npm start</code>，然后用它打印出来的地址打开。
         </div>
-        <button type="button" onClick={() => location.reload()} className="h-9 self-start rounded-[10px] bg-fg px-4 text-[13px] font-medium text-black hover:bg-white">
+        <button type="button" onClick={() => location.reload()} className="h-9 self-start rounded-[10px] bg-fg px-4 text-[13px] font-medium text-[var(--color-on-fg)] hover:opacity-90">
           重试
         </button>
       </div>

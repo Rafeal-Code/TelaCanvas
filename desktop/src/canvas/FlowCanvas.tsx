@@ -1,8 +1,8 @@
 // The infinite canvas: wires, drops, context menus, keyboard, zoom.
 
-import { Background, BackgroundVariant, MiniMap, ReactFlow, useConnection, useReactFlow } from '@xyflow/react';
+import { Background, BackgroundVariant, MiniMap, ReactFlow, ViewportPortal, useConnection, useReactFlow } from '@xyflow/react';
 import { LeftRail } from '../panels/Chrome';
-import { ClipboardPaste, Film, Image as ImageIcon, Maximize2 } from 'lucide-react';
+import { ClipboardPaste, Film, Image as ImageIcon, LayoutGrid, Maximize2 } from 'lucide-react';
 import type { FinalConnectionState, OnConnectStartParams, OnEdgesChange, OnNodesChange } from '@xyflow/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent, MouseEvent as ReactMouseEvent } from 'react';
@@ -10,7 +10,7 @@ import type { NodeType } from '../../core/graph';
 import { toggleFavorite } from '../state/favorites';
 import { activeVersion, NODE_LABEL } from '../../core/graph';
 import { choosePort, landingHandle, wouldCycle } from '../../core/graph';
-import { MENU_NODE_TYPES, NODE_META, parseInHandle, portById, typesCompatible } from '../../core/node-types';
+import { MENU_NODE_TYPES, NODE_META, NODE_MENU, parseInHandle, portById, typesCompatible } from '../../core/node-types';
 import type { PortType } from '../../core/node-types';
 import type { MediaRef } from '../../core/media';
 import { fileName } from '../../core/media';
@@ -18,10 +18,12 @@ import { useGraph } from '../state/graph';
 import { canPaste } from '../state/graph';
 import { useHost } from '../state/host';
 import { useLinkDrag } from '../state/linkDrag';
+import type { ActiveWireDrag } from '../state/linkDrag';
 import { useShell } from '../state/shell';
 import { rememberRefs } from '../state/media';
 import { useRuns } from '../state/runs';
 import { generate, generateChain } from '../state/actions';
+import { cn } from '../lib/cn';
 import { WireEdge } from './WireEdge';
 import { GenNode } from './nodes/GenNode';
 import { MediaSourceNode, TextNode, pickMedia, placeMedia } from './SimpleNodes';
@@ -35,6 +37,7 @@ import { mediaNodeSize, spotBeside } from './place';
 import { ZoomBar } from './ZoomBar';
 import { nodeIcon } from './NodeParts';
 import { fitToNodes, fitWhenMeasured, isFitting, panelInsets, visibleArea, SHELL_INSETS } from './fit';
+import { tidyPositions } from './layout';
 import type { MenuItem } from '../state/shell';
 
 const nodeTypes = {
@@ -59,6 +62,132 @@ const nodeTypes = {
 const edgeTypes = { wire: WireEdge };
 
 type ConnectionLike = { source: string; target: string; targetHandle?: string | null };
+
+const RECENT_KEY = 'tc-recent-nodes';
+
+function readRecentNodes(): NodeType[] {
+  try {
+    const raw = JSON.parse(localStorage.getItem(RECENT_KEY) || '[]');
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((t): t is NodeType => typeof t === 'string' && (MENU_NODE_TYPES as string[]).includes(t)).slice(0, 4);
+  } catch {
+    return [];
+  }
+}
+
+function rememberRecentNode(type: NodeType): void {
+  try {
+    const next = [type, ...readRecentNodes().filter((t) => t !== type)].slice(0, 4);
+    localStorage.setItem(RECENT_KEY, JSON.stringify(next));
+  } catch {
+    /* ignore */
+  }
+}
+
+/** Search aliases so pinyin initials, English names and nicknames all find a node. */
+const NODE_KEYWORDS: Record<string, string> = {
+  text: 'wenben text prompt wb 文本',
+  image: 'tupian image pic tp 图片',
+  video: 'shipin video sp 视频',
+  'image.gen': 'shengtu imagegen t2i st huatu 生图 画图',
+  'video.gen': 'shengshipin video gen i2v t2v scsp 生成视频',
+  swap: 'tihuan swap huanren th 替换',
+  inpaint: 'chonghui inpaint mask ch 局部重绘',
+  latent: 'qian kongjian latent qj 潜空间',
+  continueAV: 'xupai continue xc 续拍',
+  decodeAV: 'jiema decode jm 解码',
+  extend: 'yanchang extend yc 延长',
+  dub: 'peiyin dub voice py 配音',
+  upscale: 'fangda upscale fd 高清放大',
+  frame: 'chouzhen frame cz 抽帧',
+  edit: 'pinjie edit concat pj 拼接 剪辑',
+  shots: 'duojingtou shots fengjing dj 多镜头 分镜',
+};
+
+function vpSizeKey(docId: string): string {
+  return `tc-vp-size:${docId}`;
+}
+
+function readStoredSize(docId: string): { w: number; h: number } | null {
+  try {
+    const raw = sessionStorage.getItem(vpSizeKey(docId));
+    if (!raw) return null;
+    const [w, h] = raw.split('x').map(Number);
+    return w > 0 && h > 0 ? { w, h } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Read the active theme's CSS variables so canvas primitives (dots, minimap) follow dark/light. */
+function readThemeColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const v = (name: string) => cs.getPropertyValue(name).trim();
+  return {
+    dot: v('--tc-dot-color') || '#2c303b',
+    mmBg: v('--tc-minimap-bg') || 'transparent',
+    mmMask: v('--tc-minimap-mask') || 'rgba(245,158,11,0.1)',
+    mmStroke: v('--tc-minimap-stroke') || '#f59e0b',
+    mmNode: v('--tc-mm-node') || '#555c6b',
+    mmVideo: v('--tc-mm-video') || '#7c6bb3',
+    mmGen: v('--tc-mm-gen') || '#4f7cb3',
+    amber: v('--color-amber') || '#f59e0b',
+  };
+}
+
+function useThemeColors() {
+  const [colors, setColors] = useState(readThemeColors);
+  useEffect(() => {
+    const update = () => setColors(readThemeColors());
+    update();
+    const mo = new MutationObserver(update);
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    return () => mo.disconnect();
+  }, []);
+  return colors;
+}
+
+/** Nodes and wires along the upstream/downstream chain of the hovered wire. */
+function computeChainFocus(doc: ReturnType<typeof useGraph.getState>['doc'], edgeId: string | null, suspend: boolean) {
+  if (!doc || !edgeId || suspend) return null;
+  const hovered = doc.edges.find((e) => e.id === edgeId);
+  if (!hovered) return null;
+  const edges = new Set<string>([hovered.id]);
+  // Upstream from target.
+  const upSeen = new Set<string>([hovered.target]);
+  const upQueue = [hovered.target];
+  while (upQueue.length) {
+    const cur = upQueue.shift()!;
+    for (const e of doc.edges) {
+      if (e.target === cur) {
+        edges.add(e.id);
+        if (!upSeen.has(e.source)) {
+          upSeen.add(e.source);
+          upQueue.push(e.source);
+        }
+      }
+    }
+  }
+  // Downstream from source.
+  const downSeen = new Set<string>([hovered.source]);
+  const downQueue = [hovered.source];
+  while (downQueue.length) {
+    const cur = downQueue.shift()!;
+    for (const e of doc.edges) {
+      if (e.source === cur) {
+        edges.add(e.id);
+        if (!downSeen.has(e.target)) {
+          downSeen.add(e.target);
+          downQueue.push(e.target);
+        }
+      }
+    }
+  }
+  const nodes = new Set<string>([hovered.source, hovered.target]);
+  for (const id of upSeen) nodes.add(id);
+  for (const id of downSeen) nodes.add(id);
+  return { nodes, edges };
+}
 
 function stem(path: string): string {
   return fileName(path).replace(/\.[a-z]+$/i, '');
@@ -89,6 +218,19 @@ export function FlowCanvas() {
   const [map, setMap] = useState(() => localStorage.getItem('tc-map') === '1');
   const leftOpen = useShell((s) => s.leftOpen);
   const inspectorOpen = useShell((s) => s.inspectorOpen);
+  const panMode = useShell((s) => s.panMode);
+  const [spaceDown, setSpaceDown] = useState(false);
+  const [altDown, setAltDown] = useState(false);
+  const [snap, setSnap] = useState(() => {
+    try {
+      return localStorage.getItem('tc-snap-grid') !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [guides, setGuides] = useState<{ v: number[]; h: number[]; y1: number; y2: number; x1: number; x2: number }>({ v: [], h: [], y1: 0, y2: 0, x1: 0, x2: 0 });
+  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const themeColors = useThemeColors();
   useEffect(() => {
     let previousWidth = innerWidth;
     const resize = () => {
@@ -114,18 +256,38 @@ export function FlowCanvas() {
   const nodes = useMemo(() => (doc ? toFlowNodes(doc.nodes, selectedIds) : []), [doc, selectedIds]);
   const edges = useMemo(() => (doc ? toFlowEdges(doc.edges, doc.nodes, selectedEdgeIds) : []), [doc, selectedEdgeIds]);
 
-  // A newly opened project brings its own viewport; one that was never panned or zoomed is fitted to its nodes.
+  const chainFocus = useMemo(() => computeChainFocus(doc, hoveredEdgeId, selectedEdgeIds.length > 0), [doc, hoveredEdgeId, selectedEdgeIds.length]);
+  const viewNodes = useMemo(
+    () => (chainFocus ? nodes.map((n) => ({ ...n, className: cn(n.className, chainFocus.nodes.has(n.id) ? undefined : 'tc-dim') })) : nodes),
+    [nodes, chainFocus],
+  );
+  const viewEdges = useMemo(
+    () => (chainFocus ? edges.map((e) => ({ ...e, className: cn(e.className, chainFocus.edges.has(e.id) ? 'tc-lit' : 'tc-dim') })) : edges),
+    [edges, chainFocus],
+  );
+
+  // A newly opened project brings its own viewport only if it was saved at a similar window size;
+  // otherwise (saved in a narrow panel or another monitor) fit everything into the space we have now.
   useEffect(() => {
     const current = useGraph.getState().doc;
     if (!docId || !projectDir || !current) return;
     const vp = current.viewport;
     const untouched = vp.x === 0 && vp.y === 0 && vp.zoom === 1;
-    if (!untouched || current.nodes.length === 0) {
+    if (current.nodes.length === 0) {
+      void rf.setViewport(vp);
+      return;
+    }
+    const savedSize = readStoredSize(docId);
+    const sizeClose =
+      !!savedSize &&
+      Math.abs(savedSize.w - window.innerWidth) / window.innerWidth <= 0.15 &&
+      Math.abs(savedSize.h - window.innerHeight) / window.innerHeight <= 0.15;
+    if (!untouched && sizeClose) {
       void rf.setViewport(vp);
       return;
     }
     // Nodes report their size a frame or two after they mount; fit once they have.
-    fitWhenMeasured(rf, undefined, { maxZoom: 0.9 });
+    fitWhenMeasured(rf, undefined, { maxZoom: 0.95 });
   }, [docId, projectDir, rf]);
 
   // Selecting a node opens the parameter card; slide the canvas just enough that the node stays in view.
@@ -248,6 +410,7 @@ export function FlowCanvas() {
       const started = dragStart.current;
       dragStart.current = null;
       useLinkDrag.getState().set(null);
+      useLinkDrag.getState().setDrag(null);
       if (!started?.nodeId) return;
       // Landed on a ring: React Flow has made the connection already.
       if (state.isValid === true) return;
@@ -381,7 +544,25 @@ export function FlowCanvas() {
     });
   }, []);
 
-  /** The "add something here" menu (uploads, the node catalogue, fit, paste) at a screen point. */
+  /** Re-stack every node into left-to-right layers following the wires; one undo step. */
+  const tidyGraph = useCallback(() => {
+    const g = useGraph.getState();
+    const current = g.doc;
+    if (!current || current.nodes.length < 2) return;
+    const sizeOf = (id: string) => {
+      const m = rf.getInternalNode(id)?.measured;
+      return { width: m?.width ?? 320, height: m?.height ?? 280 };
+    };
+    const positions = tidyPositions(current.nodes, current.edges, sizeOf);
+    const next = current.nodes.map((n) => {
+      const p = positions.get(n.id);
+      return p ? { ...n, position: p } : n;
+    });
+    g.setNodes(next, { history: true });
+    requestAnimationFrame(() => requestAnimationFrame(() => void fitToNodes(rf, undefined, { maxZoom: 1 })));
+  }, [rf]);
+
+  /** The "add something here" palette (search, recent, catalogue, tidy, paste) at a screen point. */
   const openPaneMenu = useCallback(
     (clientX: number, clientY: number, center = false) => {
       if (!useGraph.getState().doc) return;
@@ -389,27 +570,40 @@ export function FlowCanvas() {
       const area = center && visibleArea(rf);
       const world = area ? { x: area.x + area.w / 2 - 210, y: area.y + area.h / 2 - 150 } : rf.screenToFlowPosition({ x: clientX, y: clientY });
       const add = (type: NodeType) => {
+        rememberRecentNode(type);
         const created = g.addNode(type, world);
         if (created) g.setSelected(created.id);
       };
-      const upload = (kind: 'image' | 'video') =>
-        void pickMedia([kind], true).then((items) => placeMedia(items, world, rf));
-      const nodeItems = MENU_NODE_TYPES.map<MenuItem>((t, i) => {
+      const upload = (kind: 'image' | 'video') => void pickMedia([kind], true).then((items) => placeMedia(items, world, rf));
+      const items: MenuItem[] = [];
+
+      const nodeItem = (t: NodeType, idPrefix: string, group: string, label: string): MenuItem => {
         const Icon = nodeIcon(t);
-        // A rule above each group of the catalogue (素材 / 图片 / 视频 / 处理).
-        const separatorAbove = i === 0 || NODE_META[MENU_NODE_TYPES[i - 1]].category !== NODE_META[t].category;
-        return { id: `add-${t}`, label: `${NODE_META[t].label}节点`, icon: <Icon size={15} />, separatorAbove, onSelect: () => add(t) };
-      });
-      const items: MenuItem[] = [
-        { id: 'upload-image', label: '上传图片…', icon: <ImageIcon size={15} />, onSelect: () => upload('image') },
-        { id: 'upload-video', label: '上传视频…', icon: <Film size={15} />, onSelect: () => upload('video') },
-        ...nodeItems,
-        { id: 'fit', label: '适应屏幕', icon: <Maximize2 size={15} />, separatorAbove: true, onSelect: () => void fitToNodes(rf) },
-        { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={15} />, disabled: !canPaste(), onSelect: () => void g.paste(world) },
-      ];
-      useShell.getState().openContextMenu({ x: clientX, y: clientY, items });
+        return {
+          id: `${idPrefix}-${t}`,
+          label,
+          icon: (
+            <span className="flex items-center justify-center" style={{ color: NODE_META[t].accent }}>
+              <Icon size={15} />
+            </span>
+          ),
+          group,
+          keywords: `${NODE_KEYWORDS[t] ?? ''} ${t}`,
+          onSelect: () => add(t),
+        };
+      };
+      for (const t of readRecentNodes()) items.push(nodeItem(t, 'recent', '最近使用', NODE_META[t].label));
+      for (const grp of NODE_MENU) for (const t of grp.types) items.push(nodeItem(t, 'add', grp.group, `${NODE_META[t].label}节点`));
+      items.push(
+        { id: 'upload-image', label: '上传图片…', icon: <ImageIcon size={15} />, group: '素材', keywords: 'upload image sc tp 上传图片', onSelect: () => upload('image') },
+        { id: 'upload-video', label: '上传视频…', icon: <Film size={15} />, group: '素材', keywords: 'upload video sc sp 上传视频', onSelect: () => upload('video') },
+        { id: 'tidy', label: '一键整理画布', icon: <LayoutGrid size={15} />, group: '画布', keywords: 'tidy layout arrange yz zhengli paiban 排版 整理', onSelect: tidyGraph },
+        { id: 'fit', label: '适应屏幕', icon: <Maximize2 size={15} />, group: '画布', shortcut: 'F', keywords: 'fit screen shiying fs 缩放', onSelect: () => void fitToNodes(rf) },
+        { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={15} />, group: '画布', shortcut: 'Ctrl+V', keywords: 'paste zt 粘贴', disabled: !canPaste(), onSelect: () => void g.paste(world) },
+      );
+      useShell.getState().openContextMenu({ x: clientX, y: clientY, items, searchable: true });
     },
-    [rf],
+    [rf, tidyGraph],
   );
 
   const onPaneContextMenu = useCallback(
@@ -421,14 +615,18 @@ export function FlowCanvas() {
     [openPaneMenu],
   );
 
-  // Right-click or double-click on empty canvas opens the same menu; a single click closes whatever is open.
-  const onPaneClick = useCallback(
+  // Single click on empty canvas closes open menus. Double-click is handled on the wrapper via
+  // native `dblclick`, because in marquee mode React Flow reports pane clicks on pointerup (no detail=2).
+  const onPaneClick = useCallback((_e: ReactMouseEvent) => {
+    useShell.getState().set({ contextMenu: null, quickAdd: null });
+  }, []);
+
+  const onWrapperDoubleClick = useCallback(
     (e: ReactMouseEvent) => {
-      if (e.detail === 2) {
+      if ((e.target as Element).classList.contains('react-flow__pane')) {
+        e.preventDefault();
         openPaneMenu(e.clientX, e.clientY);
-        return;
       }
-      useShell.getState().set({ contextMenu: null, quickAdd: null });
     },
     [openPaneMenu],
   );
@@ -508,6 +706,19 @@ export function FlowCanvas() {
   );
 
   // Keyboard: delete, undo/redo, copy/paste, generate. Ignored while typing in a field.
+  // Snapshot overlays at capture time: a dialog/popover may close itself on bubble before this runs,
+  // and its Escape must never also close the inspector or left panel underneath.
+  const overlayWhenEscPressed = useRef(false);
+  useEffect(() => {
+    const onCapture = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      overlayWhenEscPressed.current =
+        (e.target instanceof Element && !!e.target.closest('[role="dialog"],[role="menu"],[role="listbox"],[role="popover"],[data-radix-popper-content-wrapper]')) ||
+        !!document.querySelector('[data-testid="engine-popover"]');
+    };
+    window.addEventListener('keydown', onCapture, true);
+    return () => window.removeEventListener('keydown', onCapture, true);
+  }, []);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.isComposing) return;
@@ -517,8 +728,9 @@ export function FlowCanvas() {
       if (shell.preview && e.key === 'Escape') shell.set({ preview: null });
       if (shell.projectDialog || shell.settingsOpen || shell.preview || shell.contextMenu || shell.quickAdd || t?.closest('[role="dialog"],[role="listbox"],[role="menu"]')) return;
       if (e.key === 'Escape' && !typing) {
+        if (overlayWhenEscPressed.current || e.defaultPrevented) return;
         if (shell.queueOpen) shell.set({ queueOpen: false });
-        else if (shell.inspectorOpen && innerWidth < 880) shell.set({ inspectorOpen: false });
+        else if (shell.inspectorOpen) shell.set({ inspectorOpen: false });
         else if (shell.leftOpen) shell.set({ leftOpen: false });
         else { useGraph.getState().setSelected(null); useGraph.getState().setSelectedEdgeIds([]); }
         return;
@@ -527,6 +739,15 @@ export function FlowCanvas() {
       const mod = e.ctrlKey || e.metaKey;
       if (typing) {
         // Text fields own their shortcuts, including prompt generation.
+        return;
+      }
+      if (!mod && e.key === 'Tab' && g.doc) {
+        e.preventDefault();
+        const area = visibleArea(rf);
+        const pt = area
+          ? rf.flowToScreenPosition({ x: area.x + area.w / 2 - 150, y: area.y + area.h / 2 - 40 })
+          : { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        openPaneMenu(pt.x, pt.y);
         return;
       }
       if (!g.doc) return;
@@ -566,21 +787,135 @@ export function FlowCanvas() {
       window.removeEventListener('keydown', onSave, true);
       window.removeEventListener('keydown', onKey);
     };
-  }, [rf]);
+  }, [rf, openPaneMenu]);
+
+  // Space temporarily switches left-drag to pan; Alt temporarily disables grid snap.
+  useEffect(() => {
+    const onDown = (e: KeyboardEvent) => {
+      const t = e.target as HTMLElement | null;
+      const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+      if (e.key === 'Alt') setAltDown(true);
+      if (e.code === 'Space' && !typing && !t?.closest('button,[role="menu"]') && !useShell.getState().contextMenu && !useShell.getState().quickAdd) {
+        e.preventDefault();
+        setSpaceDown(true);
+      }
+    };
+    const onUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt') setAltDown(false);
+      if (e.code === 'Space') setSpaceDown(false);
+    };
+    const onBlur = () => {
+      setSpaceDown(false);
+      setAltDown(false);
+    };
+    window.addEventListener('keydown', onDown);
+    window.addEventListener('keyup', onUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onDown);
+      window.removeEventListener('keyup', onUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, []);
 
   const onMoveEnd = useCallback((_e: unknown, vp: { x: number; y: number; zoom: number }) => {
     useGraph.getState().setViewport(vp);
+    const id = useGraph.getState().doc?.id;
+    if (id) {
+      try {
+        sessionStorage.setItem(vpSizeKey(id), `${window.innerWidth}x${window.innerHeight}`);
+      } catch {
+        /* ignore */
+      }
+    }
   }, []);
 
-  const onNodeDragStart = useCallback(() => {
-    useGraph.getState().pushHistory();
+  const dragGrabOffset = useRef<{ dx: number; dy: number } | null>(null);
+
+  const onNodeDragStart = useCallback(
+    (event: MouseEvent | TouchEvent, node: FlowNode) => {
+      useGraph.getState().pushHistory();
+      const world = rf.screenToFlowPosition(pointerPoint(event));
+      dragGrabOffset.current = { dx: world.x - node.position.x, dy: world.y - node.position.y };
+    },
+    [rf],
+  );
+
+  // Alignment guides compare against the pointer's raw position so grid snapping never hides a guide.
+  const onNodeDrag = useCallback(
+    (event: MouseEvent | TouchEvent, node: FlowNode) => {
+      const current = useGraph.getState().doc;
+      if (!current || current.nodes.length < 2) return;
+      const zoom = rf.getZoom() || 1;
+      const tol = 8 / zoom;
+      const others = current.nodes
+        .filter((n) => n.id !== node.id)
+        .map((n) => {
+          const m = rf.getInternalNode(n.id)?.measured;
+          const w = m?.width ?? 320;
+          const h = m?.height ?? 280;
+          const { x, y } = n.position;
+          return { l: x, cx: x + w / 2, r: x + w, t: y, cy: y + h / 2, b: y + h };
+        });
+      const internal = rf.getInternalNode(node.id);
+      const m = internal?.measured;
+      const pointerWorld = rf.screenToFlowPosition(pointerPoint(event));
+      const pos = dragGrabOffset.current
+        ? { x: pointerWorld.x - dragGrabOffset.current.dx, y: pointerWorld.y - dragGrabOffset.current.dy }
+        : (internal?.position ?? node.position);
+      const w = m?.width ?? 320;
+      const h = m?.height ?? 280;
+      const me = { l: pos.x, cx: pos.x + w / 2, r: pos.x + w, t: pos.y, cy: pos.y + h / 2, b: pos.y + h };
+      const v: number[] = [];
+      const hLines: number[] = [];
+      for (const a of [me.l, me.cx, me.r]) {
+        for (const o of others) {
+          for (const b of [o.l, o.cx, o.r]) if (Math.abs(a - b) <= tol && !v.includes(b)) v.push(b);
+        }
+      }
+      for (const a of [me.t, me.cy, me.b]) {
+        for (const o of others) {
+          for (const b of [o.t, o.cy, o.b]) if (Math.abs(a - b) <= tol && !hLines.includes(b)) hLines.push(b);
+        }
+      }
+      const xs = others.flatMap((o) => [o.l, o.r]).concat([me.l, me.r]);
+      const ys = others.flatMap((o) => [o.t, o.b]).concat([me.t, me.b]);
+      const next = { v, h: hLines, y1: Math.min(...ys) - 60, y2: Math.max(...ys) + 60, x1: Math.min(...xs) - 60, x2: Math.max(...xs) + 60 };
+      setGuides((prev) => {
+        const eq = (a: number[], b: number[]) => a.length === b.length && a.every((x, i) => Math.abs(x - b[i]) < 0.5);
+        return eq(prev.v, next.v) && eq(prev.h, next.h) && prev.y1 === next.y1 && prev.y2 === next.y2 ? prev : next;
+      });
+    },
+    [rf],
+  );
+
+  const onNodeDragStop = useCallback(() => {
+    dragGrabOffset.current = null;
+    setGuides({ v: [], h: [], y1: 0, y2: 0, x1: 0, x2: 0 });
   }, []);
+
+  const onEdgeMouseEnter = useCallback((_e: ReactMouseEvent, edge: FlowEdge) => setHoveredEdgeId(edge.id), []);
+  const onEdgeMouseLeave = useCallback(() => setHoveredEdgeId(null), []);
+
+  const toggleSnap = useCallback(() => {
+    setSnap((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('tc-snap-grid', next ? '1' : '0');
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
+
+  const effectivePan = spaceDown || panMode === 'pan';
 
   return (
-    <div className="relative h-full w-full" data-testid="canvas">
+    <div className={cn('relative h-full w-full', effectivePan ? 'tc-pan-mode' : 'tc-marquee-pan')} data-testid="canvas" onDoubleClick={onWrapperDoubleClick}>
       <ReactFlow
-        nodes={nodes}
-        edges={edges}
+        nodes={viewNodes}
+        edges={viewEdges}
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
@@ -597,30 +932,46 @@ export function FlowCanvas() {
         onDrop={onDrop}
         onMoveEnd={onMoveEnd}
         onNodeDragStart={onNodeDragStart}
+        onNodeDrag={onNodeDrag}
+        onNodeDragStop={onNodeDragStop}
+        onEdgeMouseEnter={onEdgeMouseEnter}
+        onEdgeMouseLeave={onEdgeMouseLeave}
         deleteKeyCode={null}
         multiSelectionKeyCode="Shift"
         selectionKeyCode="Control"
-        selectionOnDrag={false}
-        panOnDrag={[0, 1, 2]}
+        selectionOnDrag={!effectivePan}
+        panOnDrag={effectivePan ? [0, 1, 2] : [1, 2]}
+        snapToGrid={snap && !altDown}
+        snapGrid={[24, 24]}
         zoomOnDoubleClick={false}
         // Rings are small; let go near one and the wire snaps to it instead of falling on the node.
         connectionRadius={28}
         minZoom={0.08}
         maxZoom={2.5}
       >
-        <Background variant={BackgroundVariant.Dots} gap={24} size={1.3} color="#32353b" />
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1.4} color={themeColors.dot} />
         {map && nodes.length > 0 && <MiniMap pannable zoomable ariaLabel="画布小地图"
           className="tc-map" style={{right: inspectorOpen && selectedIds.length ? 332 : 16, bottom: 68, margin: 0, width: 184, height: 118}}
-          bgColor="#1c1e23" maskColor="rgba(4,5,8,.62)" maskStrokeColor="#b4bbc8" maskStrokeWidth={2}
-          nodeBorderRadius={6} nodeColor={n => n.selected ? '#ffc067' : n.type === 'video' || n.type === 'video.gen' ? '#99abc7' : '#888f9b'}
+          bgColor="transparent" maskColor={themeColors.mmMask} maskStrokeColor={themeColors.mmStroke} maskStrokeWidth={1.5}
+          nodeBorderRadius={6} nodeColor={n => n.selected ? themeColors.amber : n.type === 'video' || n.type === 'video.gen' ? themeColors.mmVideo : n.type === 'image.gen' ? themeColors.mmGen : themeColors.mmNode}
           onClick={(_,p) => void rf.setCenter(p.x,p.y,{zoom:rf.getZoom(),duration:180})} />}
+        <ViewportPortal>
+          <svg className="pointer-events-none absolute left-0 top-0 overflow-visible" width={1} height={1}>
+            {guides.v.map((x) => (
+              <line key={`v:${x}`} x1={x} x2={x} y1={guides.y1} y2={guides.y2} className="tc-guide-line" vectorEffect="non-scaling-stroke" />
+            ))}
+            {guides.h.map((y) => (
+              <line key={`h:${y}`} x1={guides.x1} x2={guides.x2} y1={y} y2={y} className="tc-guide-line" vectorEffect="non-scaling-stroke" />
+            ))}
+          </svg>
+        </ViewportPortal>
         <LinkDragTracker />
       </ReactFlow>
       {/* Overlays sit beside the canvas, not inside it: React Flow pans and zooms its own children. */}
       {nodes.length === 0 && projectDir !== null && <EmptyCanvasHint />}
       {projectDir && <>
         <LeftRail onAdd={(x,y) => openPaneMenu(x,y,true)} />
-        <ZoomBar map={map} toggleMap={() => { localStorage.setItem('tc-map',map?'0':'1'); setMap(!map); }} />
+        <ZoomBar map={map} toggleMap={() => { localStorage.setItem('tc-map',map?'0':'1'); setMap(!map); }} snap={snap} onToggleSnap={toggleSnap} onTidy={tidyGraph} />
       </>}
       <ContextMenu />
       <QuickAdd />
@@ -636,13 +987,26 @@ function LinkDragTracker() {
   const connection = useConnection();
   useEffect(() => {
     const store = useLinkDrag.getState();
-    if (!connection.inProgress || !connection.fromNode || !connection.pointer) {
+    if (!connection.inProgress || !connection.fromNode || !connection.fromHandle) {
       store.set(null);
+      store.setDrag(null);
       return;
     }
     const doc = useGraph.getState().doc;
     if (!doc) return;
     const from = connection.fromNode.id;
+    const fromDocNode = doc.nodes.find((n) => n.id === from);
+    const fromPortParsed = connection.fromHandle.type === 'target' ? parseInHandle(connection.fromHandle.id ?? '') : null;
+    const activeDrag: ActiveWireDrag | null = fromDocNode
+      ? connection.fromHandle.type === 'source'
+        ? { from: 'source', nodeId: from, nodeType: fromDocNode.type, portId: null }
+        : { from: 'target', nodeId: from, nodeType: fromDocNode.type, portId: fromPortParsed?.portId ?? null }
+      : null;
+    store.setDrag(activeDrag);
+    if (!connection.pointer) {
+      store.set(null);
+      return;
+    }
     if (connection.isValid === true && connection.toHandle) {
       // Snapped to one of the rings: that is exactly where the wire will go.
       const parsed = parseInHandle(connection.toHandle.id ?? '');

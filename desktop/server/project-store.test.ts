@@ -18,7 +18,7 @@ beforeEach(() => {
   tmp = tempDir('tc-project');
   settings = new SettingsStore({
     dataDir: join(tmp, 'data'),
-    defaults: { projectsDir: join(tmp, 'projects'), studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3 },
+    defaults: { projectsDir: join(tmp, 'projects'), studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3, theme: 'dark' },
   });
   mkdirSync(settings.current.projectsDir, { recursive: true });
   events = [];

@@ -1,15 +1,19 @@
-// Wires: thin neutral beziers; amber and subtly animated while the target is generating.
-// Pointer feedback is CSS-only. The canvas owns the wire context menu.
+// Wires: colour-coded by what flows through them (prompt / image / video / audio),
+// amber and animated while the target is generating. Hovering a wire lights its label;
+// unrelated wires and nodes are dimmed by FlowCanvas. Deleting stays as before (select or right-click).
 
-import { BaseEdge, getBezierPath, Position } from '@xyflow/react';
+import { BaseEdge, EdgeLabelRenderer, getBezierPath, Position } from '@xyflow/react';
 import type { EdgeProps } from '@xyflow/react';
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useRuns } from '../state/runs';
 import { useGraph } from '../state/graph';
 import { isStale } from '../../core/graph';
+import type { PortType } from '../../core/node-types';
+import { wireColorVar } from './handles';
 
-export function WireEdge({ id, target, sourceX, sourceY, targetX, targetY, selected }: EdgeProps) {
-  const [path] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition: Position.Right, targetPosition: Position.Left, curvature: 0.42 });
+export function WireEdge({ id, target, sourceX, sourceY, targetX, targetY, selected, data }: EdgeProps) {
+  const [hovered, setHovered] = useState(false);
+  const [path, labelX, labelY] = getBezierPath({ sourceX, sourceY, targetX, targetY, sourcePosition: Position.Right, targetPosition: Position.Left, curvature: 0.42 });
   const runId = useRuns((s) => s.nodeRun[target]);
   const runState = useRuns((s) => (runId ? (s.runs[runId]?.state ?? null) : null));
   const stale = useGraph((s) => {
@@ -18,24 +22,43 @@ export function WireEdge({ id, target, sourceX, sourceY, targetX, targetY, selec
     return doc && node ? isStale(doc, node) : false;
   });
   const live = runState === 'running' || runState === 'queued';
+  const meta = (data ?? {}) as { portType?: PortType; portLabel?: string };
+  const portType = meta.portType ?? 'media';
+  const label = meta.portLabel ?? '';
 
-  const style = useMemo(
+  const color = useMemo(() => {
+    if (live) return '#f59e0b';
+    if (stale) return 'var(--color-wire)';
+    return wireColorVar(portType);
+  }, [live, stale, portType]);
+
+  const strokeStyle = useMemo(
     () => ({
-      stroke: selected ? '#f2f2f2' : live ? '#f59e0b' : stale ? '#6f6248' : 'var(--color-wire)',
-      strokeWidth: selected ? 2 : live ? 1.8 : 1.5,
+      stroke: color,
+      strokeWidth: selected ? 2.5 : live ? 2.1 : hovered ? 2.3 : 1.8,
+      strokeOpacity: selected || live || hovered ? 1 : 0.88,
       strokeDasharray: live ? '6 5' : undefined,
       animation: live ? 'tc-dash 0.9s linear infinite' : undefined,
     }),
-    [selected, live, stale],
+    [color, selected, live, hovered],
   );
 
   return (
     <>
-      <BaseEdge id={id} path={path} style={style} />
+      <g onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)}>
+        <BaseEdge id={id} path={path} style={strokeStyle} interactionWidth={20} />
+      </g>
       {live && (
         <circle pointerEvents="none" r={3.5} fill="#f59e0b">
           <animateMotion dur="2.4s" repeatCount="indefinite" path={path} />
         </circle>
+      )}
+      {(hovered || selected) && label && (
+        <EdgeLabelRenderer>
+          <div className="tc-wire-label pointer-events-none nodrag nopan" style={{ transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)` }}>
+            {label}
+          </div>
+        </EdgeLabelRenderer>
       )}
     </>
   );

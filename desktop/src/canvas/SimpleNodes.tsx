@@ -88,29 +88,29 @@ function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
 
   const linkClass = useLinkClass(id);
   return (
-    <div className={cn('tc-node tc-selectable rounded-[10px]', selected && 'tc-selected', linkClass)}>
+    <div className={cn('tc-node tc-selectable rounded-[14px] bg-ink-1 p-2.5 shadow-panel', selected && 'tc-selected', linkClass)}>
       <NodeLabel id={id} type={source.type} title={source.title} />
       <div className="relative" style={box}>
         {media ? (
           <div className="group/m relative h-full w-full overflow-hidden rounded-lg bg-ink-2 ring-1 ring-line">
             <MediaView media={media} className="!object-cover" onClick={() => !missing && set({ preview: media })} />
-            {missing && <div className="absolute inset-0 grid place-items-center bg-black/70 text-[12px] text-fg-2">文件找不到</div>}
+            {missing && <div className="absolute inset-0 grid place-items-center bg-black/70 text-[12px] text-white">文件找不到</div>}
             {kind === 'video' && !missing && (
               <>
                 <div className="pointer-events-none absolute inset-0 grid place-items-center">
-                  <span className="grid h-11 w-11 place-items-center rounded-full bg-black/55 text-fg backdrop-blur-sm">
+                  <span className="grid h-11 w-11 place-items-center rounded-full bg-black/55 text-white backdrop-blur-sm">
                     <svg width="16" height="16" viewBox="0 0 16 16" fill="currentColor" aria-hidden>
                       <path d="M5 3.2v9.6l8-4.8z" />
                     </svg>
                   </span>
                 </div>
-                {media.durationSec ? <span className="absolute bottom-1.5 right-1.5 rounded bg-black/60 px-1.5 text-[11px] leading-[18px] text-fg">{Math.round(media.durationSec)}s</span> : null}
+                {media.durationSec ? <span className="absolute bottom-1.5 right-1.5 rounded bg-black/65 px-1.5 text-[11px] leading-[18px] text-white">{Math.round(media.durationSec)}s</span> : null}
               </>
             )}
             <button
               type="button"
               onClick={choose}
-              className="nodrag absolute bottom-2 left-1/2 h-6 -translate-x-1/2 rounded-md bg-black/70 px-2.5 text-[12px] text-fg opacity-0 transition-opacity hover:bg-black group-hover/m:opacity-100 [.tc-selected_&]:opacity-100"
+              className="nodrag absolute bottom-2 left-1/2 h-6 -translate-x-1/2 rounded-md bg-black/75 px-2.5 text-[12px] text-white opacity-0 transition-opacity hover:bg-black group-hover/m:opacity-100 [.tc-selected_&]:opacity-100"
             >
               替换
             </button>
@@ -119,7 +119,7 @@ function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
           <button
             type="button"
             onClick={choose}
-            className="grid h-full w-full place-items-center rounded-lg border border-dashed border-line-strong text-fg-3 transition-colors hover:border-fg-3 hover:text-fg-2"
+            className="grid h-full w-full place-items-center rounded-lg border border-dashed border-line-strong bg-ink-2/50 text-fg-3 transition-colors hover:border-amber/60 hover:text-fg-2"
           >
             <span className="flex flex-col items-center gap-1.5 text-[12px]">
               {kind === 'video' ? <Film size={22} strokeWidth={1.5} /> : <ImageIcon size={22} strokeWidth={1.5} />}
@@ -129,6 +129,12 @@ function MediaSourceNode({ id, data, selected }: FlowNodeProps) {
         )}
         <OutHandle />
       </div>
+      {(w || media?.durationSec) && (
+        <div className="mt-1.5 flex items-center justify-between px-0.5 text-[10px] text-fg-3">
+          <span>{kind === 'video' ? '视频素材' : '图片素材'}</span>
+          <span className="tabular-nums">{w && h ? `${w}×${h}` : ''}{media?.durationSec ? ` · ${media.durationSec.toFixed(1)}s` : ''}</span>
+        </div>
+      )}
       <LinkCallout id={id} type={source.type} />
     </div>
   );
@@ -145,7 +151,7 @@ function TextNode({ id, data, selected }: FlowNodeProps) {
     el.style.height = `${Math.min(420, Math.max(96, el.scrollHeight))}px`;
   }, [d.text]);
   return (
-    <div className={cn('tc-node tc-selectable w-[250px] rounded-[14px] bg-ink-1 p-3 ring-1 ring-line shadow-panel', selected && 'tc-selected', linkClass)}>
+    <div className={cn('tc-node tc-selectable w-[250px] rounded-[14px] bg-ink-1 p-3 shadow-panel', selected && 'tc-selected', linkClass)}>
       <NodeLabel id={id} type="text" title={d.title} />
       <textarea
         ref={ref}

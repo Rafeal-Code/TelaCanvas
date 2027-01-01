@@ -16,13 +16,23 @@ export interface MenuItem {
   disabled?: boolean;
   /** Horizontal rule is drawn above this item. */
   separatorAbove?: boolean;
+  /** Group header shown in searchable menus when items carry group names. */
+  group?: string;
+  /** Extra keywords (pinyin initials, English aliases) matched by palette search. */
+  keywords?: string;
+  /** Optional shortcut hint on the right, e.g. "F". */
+  shortcut?: string;
   onSelect: () => void;
 }
+
+export type PanMode = 'marquee' | 'pan';
 
 export interface ContextMenuState {
   x: number;
   y: number;
   items: MenuItem[];
+  /** Open as a command palette with a search box (add-node / Tab menu). */
+  searchable?: boolean;
 }
 
 /**
@@ -54,6 +64,7 @@ export interface ShellState {
   preview: MediaRef | null;
   contextMenu: ContextMenuState | null;
   quickAdd: QuickAddState | null;
+  panMode: PanMode;
   set(partial: Partial<ShellState>): void;
   openContextMenu(menu: ContextMenuState | null): void;
 }
@@ -70,7 +81,11 @@ export const useShell = create<ShellState>((set, get) => ({
   preview: null,
   contextMenu: null,
   quickAdd: null,
+  panMode: (() => { try { return localStorage.getItem('tc-pan-mode') === 'pan' ? 'pan' : 'marquee'; } catch { return 'marquee'; } })(),
   set: (partial) => {
+    if (partial.panMode) {
+      try { localStorage.setItem('tc-pan-mode', partial.panMode); } catch { /* ignore */ }
+    }
     const width = typeof window === 'undefined' ? Infinity : window.innerWidth;
     if (width >= 880 && partial.inspectorOpen !== undefined) {
       partial = { ...partial, desktopInspector: partial.inspectorOpen };
