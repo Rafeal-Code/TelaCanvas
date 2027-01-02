@@ -1,6 +1,43 @@
-# TelaCanvas 的 ZCode 插件（`plugin/`）
+# TelaCanvas：独立可用、也能接进各家 AI 工具的节点画布
 
-把 `desktop/` 这个画布装进 ZCode：右侧栏多一个 **「TelaCanvas 画布」** 标签，点开就是画布本身。画布程序不用改，也不占 ZCode 的空间——面板里放的是画布服务在自己的本机端口上给出的那一页。
+把 `desktop/` 这个画布变成一个标准发布包，支持三种打开方式（用的是同一个后台服务、同一份工程数据）：
+
+1. **独立于任何 harness（AI 工具）打开**：双击 `start-canvas.bat`（macOS/Linux 用 `start-canvas.command` / `start-canvas.sh`），或运行 `node standalone.mjs`，后台服务没开就拉起来并自动打开默认浏览器，已经在跑就直接把浏览器切过去。关闭启动窗口不影响画布继续运行；`node standalone.mjs --stop` 可安全停止（有任务在生成时会拒绝，`--force` 才强停）。用 `node setup-harness.mjs` 查看多 harness 配置助手说明。
+2. **作为 MCP 插件接进各家 harness，在右侧/内嵌面板打开**：
+   - **ZCode**：走 `.zcode-plugin/plugin.json` 原生右侧栏「TelaCanvas 画布」标签 + `canvas_*` 工具。
+   - **支持 MCP Apps 的客户端**（Claude 系列、VS Code、Cursor 等逐步支持该标准的客户端）：`open_canvas` 工具已声明 `_meta.ui.resourceUri = ui://telacanvas/panel.html`（以及 `openai/outputTemplate`），资源为 `text/html;profile=mcp-app` 并带 `csp.frameDomains`，客户端可直接内嵌渲染画布面板。
+   - **不支持内嵌面板的 harness**：AI 调用 `open_canvas`（可传 `openInBrowser: true`）拿到带 token 的画布地址，或直接在默认浏览器打开；所有 `canvas_*` 操作工具照常可用。
+3. **Claude Code 插件形式**：发布包同时带 `.claude-plugin/plugin.json`（MCP 用 `${CLAUDE_PLUGIN_ROOT}/dist/server.mjs`）和 `skills/telacanvas/SKILL.md`，可作为 Claude Code 插件目录加载。
+
+## 多 harness 一键配置助手（`setup-harness.mjs`）
+
+在发布包目录（或仓库构建后的 `plugin/dist/setup-harness.mjs`）运行：
+
+```bash
+# 默认只预览、不写任何文件，打印每个工具的配置路径和手工片段
+node setup-harness.mjs
+
+# 只写入某几个 harness（会保留原有其它 MCP/设置、自动备份原文件为 .bak-telacanvas）
+node setup-harness.mjs --harness=cursor,workbuddy,codex --write
+
+# Claude Code：推荐用官方 CLI（预览里会给出完整命令）；也可指定项目写 .mcp.json
+node setup-harness.mjs --harness=claude-code --project="E:/path/to/project" --write
+```
+
+支持的目标与要点：
+
+| harness | 写入位置 / 方式 | 备注 |
+| --- | --- | --- |
+| ZCode | 插件市场 `telacanvas@storydesk-dev` | 原生右侧面板标签，不用改配置文件 |
+| Claude Code | `claude mcp add telacanvas -- <node> <server.mjs>` 或项目 `.mcp.json` | 也可作为插件加载 |
+| Claude Desktop | `claude_desktop_config.json` 的 `mcpServers` | 改完重启桌面版 |
+| Codex | `~/.codex/config.toml` 的 `[mcp_servers.telacanvas]` | 已有不同路径段时不强行覆盖，提示替换 |
+| Cursor | `~/.cursor/mcp.json` | 合并保留其它服务 |
+| WorkBuddy | `~/.workbuddy-ai/mcp.json` | **写后需在「连接器管理 → 自定义连接器 → 信任（Trust）」启用** |
+| Gemini CLI | `~/.gemini/settings.json` | 合并保留其它设置 |
+| VS Code (Copilot) | 用户级 `mcp.json`（顶层键 `servers`） | 重启 Copilot Chat 会话 |
+
+所有 JSON 写入都兼容带注释/尾逗号的 JSONC 原文件读取；若原文件损坏到无法解析，**绝不覆盖**，只打印手工片段。命令里写入的是当前 `node.exe` 的绝对路径，避免 harness 找不到 `node`。
 
 ## 它做了什么
 

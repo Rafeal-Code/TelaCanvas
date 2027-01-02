@@ -10,6 +10,17 @@ let pending = new Set<string>();
 export function resetPosters(){
   refs.clear();
   pending = new Set<string>();
+  emit();
+}
+
+/** Drop a cached poster entry and ask the host for it again (re-registers allowlist on the host too). */
+export function refreshPoster(path: string | null | undefined): void {
+  if (!path || /^(data:|blob:|mock:)/.test(path)) return;
+  const cur = refs.get(path);
+  if (cur) refs.set(path, { ...cur, poster: undefined });
+  pending.delete(path);
+  ensurePoster(path);
+  emit();
 }
 const listeners = new Set<() => void>();
 

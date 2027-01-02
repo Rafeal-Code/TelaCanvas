@@ -412,6 +412,7 @@ export const RPC = {
   runRetryArchive: 'run.retryArchive',
   runDiscard: 'run.discard',
   runLinkTask: 'run.linkTask',
+  runAssetDelete: 'run.assetDelete',
 } as const;
 
 export type RpcName = (typeof RPC)[keyof typeof RPC];
@@ -459,6 +460,7 @@ export interface RpcParams {
   [RPC.runRetryArchive]: { runId: string };
   [RPC.runDiscard]: { runId: string };
   [RPC.runLinkTask]: { runId: string; taskId: string };
+  [RPC.runAssetDelete]: { runId: string; versionId: string };
 }
 
 export interface ModelInfo {
@@ -534,6 +536,7 @@ export interface RpcResult {
   [RPC.runRetryArchive]: { run: RunRecord };
   [RPC.runDiscard]: Record<string, never>;
   [RPC.runLinkTask]: { run: RunRecord };
+  [RPC.runAssetDelete]: { run: RunRecord; fileDeleted: boolean; fileKeptReason: string | null; removedFavorite: boolean };
 }
 
 export interface RpcError {

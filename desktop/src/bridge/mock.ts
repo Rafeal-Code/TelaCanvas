@@ -441,6 +441,15 @@ export class MockRpcClient implements RpcClient {
       case RPC.runDiscard:
         this.runs.delete((p as { runId: string }).runId);
         return {};
+      case RPC.runAssetDelete: {
+        const { runId, versionId } = p as { runId: string; versionId: string };
+        const run = this.runs.get(runId);
+        if (!run) throw new Error('找不到这条生成记录');
+        const next: RunRecord = { ...run, versions: run.versions.filter((v) => v.id !== versionId), updatedAt: new Date().toISOString() };
+        this.runs.set(runId, next);
+        this.emit({ event: 'run.updated', data: { run: next } });
+        return { run: next, fileDeleted: true, fileKeptReason: null, removedFavorite: false };
+      }
       default:
         throw new Error(`演示模式不支持：${String(method)}`);
     }

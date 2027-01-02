@@ -1,8 +1,9 @@
 // Shows an image or a video (as poster + click to play) from a MediaRef.
 
-import { useEffect } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import type { ReactNode } from 'react';
 import type { MediaRef } from '../../core/media';
-import { useMediaRef, useMediaSrc, ensurePoster } from '../state/media';
+import { useMediaRef, useMediaSrc, ensurePoster, refreshPoster } from '../state/media';
 import { useShell } from '../state/shell';
 import { cn } from '../lib/cn';
 
@@ -11,10 +12,127 @@ export function useMedia(media: MediaRef | null | undefined): { ref: MediaRef | 
   const poster = useMediaSrc(ref?.poster ?? media?.poster);
   const src = useMediaSrc(media?.path);
   const path = media?.path;
+  const posterPath = ref?.poster;
   useEffect(() => {
     ensurePoster(path, media ?? undefined);
-  }, [path, media]);
+  }, [path, media, posterPath]);
   return { ref, poster, src };
+}
+
+/**
+ * Image that never leaves a browser broken-image icon on screen:
+ * poster fails -> fall back to the original picture (for images) or try regenerating the poster;
+ * everything fails -> a clean clickable retry tile.
+ */
+export function SafeImg({
+  poster,
+  src,
+  path,
+  kind = 'image',
+  preferOriginal = false,
+  className,
+  fallbackClassName,
+  alt = '',
+  onClick,
+  loading = 'lazy',
+  fallback,
+}: {
+  poster?: string;
+  src: string;
+  path?: string;
+  kind?: MediaRef['kind'];
+  preferOriginal?: boolean;
+  className?: string;
+  fallbackClassName?: string;
+  alt?: string;
+  onClick?: () => void;
+  loading?: 'lazy' | 'eager';
+  fallback?: ReactNode;
+}) {
+  const isImage = kind === 'image';
+  const initialStage = (): 'poster' | 'original' | 'failed' => (preferOriginal || (!poster && isImage) ? 'original' : 'poster');
+  const [stage, setStage] = useState<'poster' | 'original' | 'failed'>(initialStage);
+  const [bust, setBust] = useState(0);
+  const refreshedOnce = useRef(false);
+
+  useEffect(() => {
+    setStage(preferOriginal || (!poster && isImage) ? 'original' : 'poster');
+    setBust(0);
+    refreshedOnce.current = false;
+  }, [poster, src, preferOriginal, isImage]);
+
+  const retry = (e: React.MouseEvent | React.KeyboardEvent) => {
+    e.stopPropagation();
+    e.preventDefault();
+    refreshedOnce.current = false;
+    if (path) refreshPoster(path);
+    setBust((b) => b + 1);
+    setStage(preferOriginal || isImage ? (preferOriginal ? 'original' : 'poster') : 'poster');
+  };
+
+  if (stage === 'failed') {
+    if (fallback) return <>{fallback}</>;
+    return (
+      <span
+        role="button"
+        tabIndex={0}
+        data-testid="media-load-retry"
+        title="预览暂时没加载出来，点击重试"
+        onClick={retry}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') retry(e);
+        }}
+        className={cn(
+          'grid h-full w-full cursor-pointer place-items-center bg-inset px-1 text-center text-[11px] leading-tight text-fg-3 hover:text-fg-2',
+          className,
+          fallbackClassName,
+        )}
+      >
+        点击重试加载
+      </span>
+    );
+  }
+
+  const bustUrl = (url: string) => (bust ? `${url}${url.includes('?') ? '&' : '?'}r=${bust}` : url);
+
+  if (stage === 'poster') {
+    if (poster) {
+      return (
+        <img
+          className={className}
+          src={bustUrl(poster)}
+          alt={alt}
+          loading={loading}
+          draggable={false}
+          onClick={onClick}
+          onError={() => {
+            // One silent attempt to re-register / regenerate the thumbnail on the host.
+            if (path && !refreshedOnce.current) {
+              refreshedOnce.current = true;
+              refreshPoster(path);
+            }
+            setStage(isImage && src ? 'original' : 'failed');
+          }}
+        />
+      );
+    }
+    if (!isImage) return fallback ? <>{fallback}</> : null;
+  }
+
+  if (!src) {
+    return fallback ? <>{fallback}</> : null;
+  }
+  return (
+    <img
+      className={className}
+      src={bustUrl(src)}
+      alt={alt}
+      loading={loading}
+      draggable={false}
+      onClick={onClick}
+      onError={() => setStage('failed')}
+    />
+  );
 }
 
 export function MediaView({ media, className, original = false, onClick }: { media: MediaRef | null; className?: string; original?: boolean; onClick?: () => void }) {
@@ -24,28 +142,37 @@ export function MediaView({ media, className, original = false, onClick }: { med
   if (missing) {
     return <div className={cn('grid h-full w-full place-items-center bg-ink-2 text-[12px] text-fg-3', className)}>文件找不到</div>;
   }
+  const imgClass = cn('block h-full w-full object-contain', onClick && 'cursor-zoom-in', className);
   if (media.kind === 'video') {
     // A video element costs a metadata request per clip; the still frame is enough until the viewer is opened.
-    if (poster) return <img className={cn('block h-full w-full object-contain', onClick && 'cursor-zoom-in', className)} src={poster} alt="" loading="lazy" draggable={false} onClick={onClick} />;
     return (
-      <video
-        className={cn('block h-full w-full object-contain', onClick && 'cursor-zoom-in', className)}
+      <SafeImg
+        poster={poster}
         src={src}
-        preload="metadata"
-        muted
-        playsInline
+        path={media.path}
+        kind="video"
+        className={imgClass}
         onClick={onClick}
+        fallback={
+          <video
+            className={imgClass}
+            src={src}
+            preload="metadata"
+            muted
+            playsInline
+            onClick={onClick}
+          />
+        }
       />
     );
   }
-  return <img className={cn('block h-full w-full object-contain', onClick && 'cursor-zoom-in', className)} src={original ? src : poster || src} alt="" loading="lazy" draggable={false} onClick={onClick} />;
+  return <SafeImg poster={poster} src={src} path={media.path} kind={media.kind} preferOriginal={original} className={imgClass} onClick={onClick} />;
 }
 
 /** Still image for lists and small tiles: the poster if there is one, otherwise the picture itself. */
 export function MediaThumb({ media, className }: { media: MediaRef; className?: string }) {
   const { poster, src } = useMedia(media);
-  const url = poster || (media.kind === 'image' ? src : '');
-  return url ? <img src={url} alt="" loading="lazy" draggable={false} className={className} /> : null;
+  return <SafeImg poster={poster} src={src} path={media.path} kind={media.kind} className={className} />;
 }
 
 /** Big preview with real playback and save/reveal actions. */

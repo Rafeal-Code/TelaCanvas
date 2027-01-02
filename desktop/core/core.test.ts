@@ -3,7 +3,7 @@ import type { CanvasDocument, CanvasNode } from './graph';
 import { activeVersion, connect, createDocument, createNode, downstreamIds, isStale, landingHandle, parseDocument, resolveInputs, upstreamIds } from './graph';
 import { compileNode, resolveVideoMode } from './recipes';
 import { scriptToShots } from './scriptShots';
-import { snappedFrames } from './options';
+import { MIN_SECONDS, MAX_SECONDS, parseCustomSeconds, snappedFrames } from './options';
 import type { VideoGenData } from './graph';
 
 const IMG = (name: string) => ({ path: `E:/p/${name}.png`, kind: 'image' as const });
@@ -304,5 +304,16 @@ describe('script to shots', () => {
     expect(snappedFrames(5)).toBe(124);
     expect(snappedFrames(6.58)).toBe(158);
     expect(snappedFrames(15)).toBe(362);
+  });
+});
+
+describe('parseCustomSeconds', () => {
+  it('only parses complete text on commit, clamps into range, and rejects blank/garbage for revert', () => {
+    expect(parseCustomSeconds('33')).toBe(33);
+    expect(parseCustomSeconds('')).toBeNull();
+    expect(parseCustomSeconds('   ')).toBeNull();
+    expect(parseCustomSeconds('abc')).toBeNull();
+    expect(parseCustomSeconds('0.2')).toBe(MIN_SECONDS);
+    expect(parseCustomSeconds('999')).toBe(MAX_SECONDS);
   });
 });

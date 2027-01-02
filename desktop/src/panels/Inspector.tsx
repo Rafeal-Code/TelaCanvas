@@ -2,7 +2,7 @@
 // It only shows while exactly one node is selected (or several, with group actions).
 
 import { useReactFlow } from '@xyflow/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PreflightResult, RunRecord } from '../../core/contract';
 import { RPC } from '../../core/contract';
 import type { CanvasNode } from '../../core/graph';
@@ -11,7 +11,7 @@ import type { NodeDataOf, NodeType } from '../../core/graph';
 import type { Issue } from '../../core/recipes';
 import { resolveVideoMode } from '../../core/recipes';
 import type { InstalledAccel } from '../../core/studio-recipes';
-import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP_LABEL, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, VIDEO_MP_LABEL, clampCount, snappedSeconds } from '../../core/options';
+import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP_LABEL, MAX_SECONDS, MIN_SECONDS, SECOND_PRESETS, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, VIDEO_MP_LABEL, clampCount, parseCustomSeconds, snappedFrames, snappedSeconds } from '../../core/options';
 import { getClient } from '../bridge';
 import { cn } from '../lib/cn';
 import { relTime, runSummary } from '../lib/format';
@@ -21,7 +21,7 @@ import { useHost } from '../state/host';
 import { useRuns } from '../state/runs';
 import { generate, generateChain, preflight } from '../state/actions';
 import { useShell } from '../state/shell';
-import { useMedia } from '../canvas/MediaView';
+import { SafeImg, useMedia } from '../canvas/MediaView';
 import { GenerateButton } from '../canvas/nodes/GenNode';
 import { nodeIcon } from '../canvas/NodeParts';
 import { fitToNodes } from '../canvas/fit';
@@ -246,6 +246,7 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
       return (
         <>
           <CardSettingsNote text={`${modeLabel[d.mode] ?? d.mode} · ${d.aspect} · ${VIDEO_MP_LABEL[d.mp]} · ${secs} 秒 · 一次 ${d.count} 版 · ${d.audio ? '带声音' : '静音'}`} />
+          <VideoSecondsField value={d.seconds} onChange={(seconds) => update({ seconds })} />
           <Field label="负面提示词" hint="不想要的内容">
             <TextArea rows={3} value={d.negative} placeholder="比如：画面抖动、文字" onChange={(e) => update({ negative: e.target.value })} className="bg-ink-2" />
           </Field>
@@ -395,8 +396,78 @@ function CardSettingsNote({ text }: { text: string }) {
   return (
     <div className="rounded-xl bg-ink-2 px-3 py-2 text-[11px] leading-relaxed text-fg-3">
       卡片当前设置：<span className="text-fg-2">{text}</span>
-      <div className="mt-0.5">比例、清晰度、时长和数量直接改节点卡片上的按钮。</div>
+      <div className="mt-0.5">比例、清晰度、数量改节点卡片上的按钮；时长在下面也能自定义。</div>
     </div>
+  );
+}
+
+function VideoSecondsField({ value, onChange }: { value: number; onChange: (v: number) => void }) {
+  const [draft, setDraft] = useState(String(value));
+  const [focused, setFocused] = useState(false);
+  const skipBlurCommit = useRef(false);
+  useEffect(() => {
+    if (!focused) setDraft(String(value));
+  }, [value, focused]);
+  const commit = (raw: string) => {
+    const next = parseCustomSeconds(raw) ?? value;
+    setDraft(String(next));
+    if (next !== value) onChange(next);
+  };
+  const frames = snappedFrames(value);
+  return (
+    <Field label="视频时长（秒）" hint={`${MIN_SECONDS}～${MAX_SECONDS} 秒可自定义`}>
+      <TextInput
+        type="number"
+        min={MIN_SECONDS}
+        max={MAX_SECONDS}
+        step={0.1}
+        value={draft}
+        aria-label="自定义视频时长"
+        data-testid="inspector-seconds-input"
+        title="回车确认，Esc 取消本次输入"
+        onFocus={() => {
+          skipBlurCommit.current = false;
+          setFocused(true);
+        }}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={() => {
+          const skip = skipBlurCommit.current;
+          skipBlurCommit.current = false;
+          setFocused(false);
+          if (!skip) commit(draft);
+          else setDraft(String(value));
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            e.currentTarget.blur();
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            skipBlurCommit.current = true;
+            setDraft(String(value));
+            e.currentTarget.blur();
+          }
+        }}
+      />
+      <div className="mt-1.5 flex flex-wrap gap-1">
+        {SECOND_PRESETS.map((s) => (
+          <button
+            key={s}
+            type="button"
+            aria-pressed={Math.abs(value - s) < 0.01}
+            onClick={() => onChange(s)}
+            className={cn(
+              'h-6 rounded-md px-2 text-[11px]',
+              Math.abs(value - s) < 0.01 ? 'bg-amber-soft font-medium text-amber ring-1 ring-amber/35' : 'bg-ink-3 text-fg-3 hover:bg-ink-4 hover:text-fg-2',
+            )}
+          >
+            {s} 秒
+          </button>
+        ))}
+      </div>
+      <p className="mt-1.5 text-[11px] leading-relaxed text-fg-3">实际约 {snappedSeconds(value).toFixed(2)} 秒（{frames} 帧，按 17k+5 帧网格对齐）</p>
+    </Field>
   );
 }
 
@@ -456,7 +527,6 @@ function Versions({ node }: { node: CanvasNode }) {
 function VersionTile({ node, index, active }: { node: CanvasNode; index: number; active: boolean }) {
   const v = node.data.versions[index];
   const { poster, src } = useMedia(v.media);
-  const url = poster || (v.media.kind === 'image' ? src : '');
   const set = useShell((s) => s.set);
   const choose = () => useGraph.getState().updateNodeData(node.id, { activeVersionId: v.id } as never, { group: `ver:${node.id}` });
   return (
@@ -478,7 +548,15 @@ function VersionTile({ node, index, active }: { node: CanvasNode; index: number;
         active ? 'border-amber ring-2 ring-amber/35' : 'border-line hover:border-line-strong',
       )}
     >
-      {url ? <img src={url} alt={`V{index + 1}`} className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center text-[11px] text-fg-3">V{index + 1}</div>}
+      <SafeImg
+        poster={poster}
+        src={src}
+        path={v.media.path}
+        kind={v.media.kind}
+        alt={`V${index + 1}`}
+        className="h-full w-full object-cover"
+        fallback={<div className="grid h-full w-full place-items-center text-[11px] text-fg-3">V{index + 1}</div>}
+      />
       <span className={cn('absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none', active ? 'bg-amber text-[var(--color-on-fg)]' : 'bg-black/70 text-white')}>V{index + 1}</span>
       <button
         type="button"

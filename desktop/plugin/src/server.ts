@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { Host } from './host';
+import { openBrowserUrl } from './browser';
 import { ensureHost, findAppDir, HostUnavailable } from './host';
 import { PANEL_URI, panelHtml } from './panel';
 import * as t from './tools';
@@ -32,6 +33,8 @@ export interface ServerDependencies {
   host?: (appDir: string) => Promise<Host>;
   /** test seam: the canvas tools' data folder and transport */
   tools?: t.ToolDeps;
+  /** test seam: opens the system default browser when open_canvas is called with openInBrowser: true */
+  openBrowser?: (url: string) => void;
 }
 
 function done(structured: Record<string, unknown>, lines: string[]) {
@@ -44,9 +47,10 @@ function fail(err: unknown) {
 }
 
 const INSTRUCTIONS = [
-  'TelaCanvas 画布：本机的节点画布（生图、生视频、多参考），后台接 Tela Studio 引擎。',
-  '用户说「打开画布」时调用 open_canvas（只在服务没开时把它拉起来，不启动 Studio 引擎、不占显卡），然后告诉用户在 ZCode 右侧栏点「TelaCanvas 画布」标签，或用它返回的地址打开。',
-  '操作画布用 canvas_* 工具：先 list_nodes / get_node 看现状，再 canvas_update_node 改提示词和参数、canvas_connect / canvas_disconnect 连线断线。',
+  'TelaCanvas 画布：本机的节点画布（生图、生视频、多参考），后台接 Tela Studio 引擎；它既能独立在浏览器打开，也能通过 MCP 接进不同的 AI 工具（harness）。',
+  '用户说「打开画布」时调用 open_canvas（只在服务没开时把它拉起来；是否同时拉起 Studio 由画布里的「自动启动引擎」设置决定）。它声明了 MCP Apps 面板资源（ui://telacanvas/panel.html）：支持内嵌面板的客户端会直接显示；不支持时用返回的画布地址在浏览器打开，或在右侧面板标签里找「TelaCanvas 画布」（如 ZCode）。',
+  '用户明确想在系统浏览器里看画布，或当前客户端不支持内嵌面板时，调 open_canvas 并传 openInBrowser: true（会自动打开默认浏览器并返回地址）。',
+  '操作画布用 canvas_* 工具：先 canvas_list_nodes / canvas_get_node 看现状，再 canvas_update_node 改提示词和参数、canvas_connect / canvas_disconnect 连线断线。',
   '生成要烧显卡：只在用户明确说「生成」「跑吧」「直接跑」之类时才调 canvas_generate；用户只说「优化提示词」「改一下」就只改不生成。',
   '用户说「直接跑」时，先 canvas_preflight 确认提示词和参考图没问题、参考槽接对了，再 canvas_generate。',
   '节点可以用 id 或标题指代；标题重复时用 id。',
@@ -86,17 +90,31 @@ export async function startServer(deps: ServerDependencies = {}): Promise<McpSer
   server.registerTool(
     'open_canvas',
     {
-      description: '打开 TelaCanvas 画布：画布服务没在运行就把它拉起来（后台运行、没有窗口；不启动 Tela Studio 引擎、不占显卡）。返回画布地址。',
-      inputSchema: {},
+      description:
+        '打开 TelaCanvas 画布：画布服务没在运行就把它拉起来（后台运行、没有窗口；是否同时启动 Studio 引擎取决于画布里的自动启动设置）。返回画布地址；支持 MCP Apps 的客户端会内嵌显示画布面板。传 openInBrowser: true 则同时直接在默认浏览器里打开。',
+      inputSchema: {
+        openInBrowser: z
+          .boolean()
+          .optional()
+          .describe('true 时直接用系统默认浏览器打开画布（适合不支持内嵌面板的工具，或用户明确要求用浏览器打开）；默认 false'),
+      },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+      _meta: { ui: { resourceUri: PANEL_URI, surface: 'telacanvas' }, 'openai/outputTemplate': PANEL_URI },
     },
-    async () => {
+    async ({ openInBrowser }) => {
       try {
         const host = await canvas();
-        return done({ ok: true, url: host.url, started: host.started }, [
-          host.started ? '画布服务刚被启动，现在在后台运行（没有窗口）。' : '画布服务本来就在运行。',
-          `画布地址：${host.url}`,
-        ]);
+        const lines = [host.started ? '画布服务刚被启动，现在在后台运行（没有窗口）。' : '画布服务本来就在运行。'];
+        if (openInBrowser) {
+          (deps.openBrowser ?? openBrowserUrl)(host.url);
+          lines.push(`已在默认浏览器里打开画布：${host.url}`);
+        } else {
+          lines.push(
+            `画布地址：${host.url}`,
+            '打开方式：支持 MCP Apps 面板的客户端会直接内嵌显示；有右侧面板标签的工具（如 ZCode）点「TelaCanvas 画布」标签；其余情况用上面的地址在浏览器打开。',
+          );
+        }
+        return done({ ok: true, url: host.url, started: host.started }, lines);
       } catch (err) {
         return fail(err);
       }

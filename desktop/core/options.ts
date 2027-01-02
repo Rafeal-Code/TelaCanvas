@@ -76,6 +76,18 @@ export function clampSeconds(seconds: number): number {
   return Math.min(MAX_SECONDS, Math.max(MIN_SECONDS, Math.round(seconds * 100) / 100));
 }
 
+/**
+ * Parse a custom-duration text draft on Enter/blur (never per keystroke, so typing "33"
+ * does not write a transient "3" and Escape can discard the draft cleanly).
+ * Blank or non-numeric text returns null (caller restores the current value).
+ */
+export function parseCustomSeconds(draft: string): number | null {
+  const text = draft.trim();
+  if (!text) return null;
+  const n = Number(text);
+  return Number.isFinite(n) ? clampSeconds(n) : null;
+}
+
 export function clampCount(count: number): number {
   if (!Number.isFinite(count)) return 1;
   return Math.min(MAX_VERSIONS, Math.max(1, Math.round(count)));

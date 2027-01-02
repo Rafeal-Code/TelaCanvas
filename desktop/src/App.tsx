@@ -6,6 +6,7 @@ import type { HostEvent } from '../core/contract';
 import { getClient, hasAccess } from './bridge';
 import { FlowCanvas } from './canvas/FlowCanvas';
 import { Lightbox } from './canvas/MediaView';
+import { resetPosters } from './state/media';
 import { Inspector } from './panels/Inspector';
 import { LeftPanel } from './panels/LeftPanel';
 import { QueuePill, TopBar } from './panels/Chrome';
@@ -48,7 +49,10 @@ function Shell() {
   useEffect(() => {
     if (!hasAccess()) return;
     const client = getClient();
-    client.onReconnect = () => void refetchRuns();
+    client.onReconnect = () => {
+      resetPosters();
+      void refetchRuns();
+    };
     const unsubscribe = client.subscribe(onHostEvent);
     // Whatever way a run's state arrives, its result is attached to the node from one place.
     const unsubscribeRuns = useRuns.subscribe(reconcileRuns);

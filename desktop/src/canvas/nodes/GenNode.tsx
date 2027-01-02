@@ -3,7 +3,7 @@
 
 import { NodeToolbar, Position } from '@xyflow/react';
 import { ArrowUp, ChevronDown, Dices, Download, Eye, Film, Image as ImageIcon, Plus, Star, Volume2, VolumeX, X } from 'lucide-react';
-import { useCallback, useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import type { CSSProperties } from 'react';
 import type { NodeType, ShotItem } from '../../../core/graph';
 import type { MediaRef } from '../../../core/media';
@@ -11,7 +11,7 @@ import { activeVersion, inputSignature, isStale, resolveInputs, videoInPortsForM
 import type { NodeDataOf } from '../../../core/graph';
 import { compileNode, resolveVideoMode, VIDEO_MODE_LABEL } from '../../../core/recipes';
 import { parseInHandle, portById, typesCompatible } from '../../../core/node-types';
-import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP, IMAGE_MP_LABEL, SECOND_PRESETS, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, clampSeconds, snappedSeconds } from '../../../core/options';
+import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP, IMAGE_MP_LABEL, MAX_SECONDS, MIN_SECONDS, SECOND_PRESETS, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, clampSeconds, parseCustomSeconds, snappedSeconds } from '../../../core/options';
 import type { RunRecord } from '../../../core/contract';
 import { RPC } from '../../../core/contract';
 import { cn } from '../../lib/cn';
@@ -260,7 +260,7 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
                 link?.ok && link.portId === 'prompt' && 'tc-field-drop',
               )}
             />
-            <span className="pointer-events-none absolute bottom-1.5 right-2 text-[11px] text-fg-3">{promptText.length}/6000</span>
+            <span className="pointer-events-none absolute bottom-1.5 right-2 rounded bg-ink-1/90 px-1 text-[11px] text-fg-3">{promptText.length}/6000</span>
           </div>
         )}
       </div>
@@ -377,6 +377,90 @@ function SeedButton({ value, onChange }: { value: number; onChange: (v: number) 
 
 type Updater = <T extends NodeType>(patch: Partial<NodeDataOf<T>>) => void;
 
+const CUSTOM_SECONDS = -1;
+
+/**
+ * Duration dropdown with all presets plus a "自定义…" entry that switches to a number input.
+ * The `<select aria-label="时长">` stays in place for presets and automated tests.
+ */
+export function SecondsPicker({
+  value,
+  onChange,
+  ariaLabel = '时长',
+  presets = SECOND_PRESETS,
+}: {
+  value: number;
+  onChange: (seconds: number) => void;
+  ariaLabel?: string;
+  presets?: readonly number[];
+}) {
+  const current = clampSeconds(value);
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState(String(current));
+  useEffect(() => {
+    if (!editing) setDraft(String(current));
+  }, [current, editing]);
+
+  if (editing) {
+    const commit = () => {
+      const next = parseCustomSeconds(draft) ?? current;
+      if (next !== current) onChange(next);
+      setDraft(String(next));
+      setEditing(false);
+    };
+    return (
+      <span className="flex items-center gap-1">
+        <input
+          type="number"
+          min={MIN_SECONDS}
+          max={MAX_SECONDS}
+          step={0.1}
+          autoFocus
+          value={draft}
+          aria-label={`${ariaLabel}（自定义秒数）`}
+          data-testid="custom-seconds-input"
+          title={`可填 ${MIN_SECONDS}～${MAX_SECONDS} 秒，回车确认，Esc 取消`}
+          onChange={(e) => setDraft(e.target.value)}
+          onBlur={commit}
+          onKeyDown={(e) => {
+            e.stopPropagation();
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commit();
+            } else if (e.key === 'Escape') {
+              e.preventDefault();
+              setDraft(String(current));
+              setEditing(false);
+            }
+          }}
+          className="nodrag h-7 w-[68px] rounded-lg bg-ink-2 px-2 text-[12px] text-fg ring-1 ring-amber/40 focus:outline-none"
+        />
+        <span className="text-[11px] text-fg-3">秒</span>
+      </span>
+    );
+  }
+
+  const options: Array<{ value: number; label: string }> = Array.from(new Set<number>([...presets, current]))
+    .sort((a, b) => a - b)
+    .map((s) => ({ value: s, label: `${s} 秒` }));
+  options.push({ value: CUSTOM_SECONDS, label: '自定义…' });
+  return (
+    <Select
+      ariaLabel={ariaLabel}
+      value={current}
+      options={options}
+      onChange={(v) => {
+        if (v === CUSTOM_SECONDS) {
+          setDraft(String(current));
+          setEditing(true);
+        } else {
+          onChange(v);
+        }
+      }}
+    />
+  );
+}
+
 function ToolbarFor<T extends GenType>({ type, data, update }: { type: T; data: NodeDataOf<T> | undefined; update: Updater }) {
   if (!data) return null;
   switch (type) {
@@ -392,12 +476,11 @@ function ToolbarFor<T extends GenType>({ type, data, update }: { type: T; data: 
     }
     case 'video.gen': {
       const d = data as NodeDataOf<'video.gen'>;
-      const secondsOptions = Array.from(new Set([...SECOND_PRESETS, clampSeconds(d.seconds)])).sort((a, b) => a - b).map((s) => ({ value: s, label: `${s} 秒` }));
       return (
         <>
           <Select ariaLabel="画面比例" value={d.aspect} options={VIDEO_ASPECTS.map((v) => ({ value: v, label: v }))} onChange={(aspect) => update({ aspect })} />
           <Select ariaLabel="清晰度" value={d.mp} options={VIDEO_MP.map((v) => ({ value: v, label: `${v}MP` }))} onChange={(mp) => update({ mp })} />
-          <Select ariaLabel="时长" value={clampSeconds(d.seconds)} options={secondsOptions} onChange={(seconds) => update({ seconds })} />
+          <SecondsPicker value={d.seconds} onChange={(seconds) => update({ seconds })} />
           <Select ariaLabel="生成数量" value={d.count} options={COUNT_OPTIONS} onChange={(count) => update({ count })} />
           <IconButton label={d.audio ? '带声音：点击改成无声' : '无声：点击改成带声音'} onClick={() => update({ audio: !d.audio })}>
             {d.audio ? <Volume2 size={16} /> : <VolumeX size={16} />}
@@ -556,7 +639,7 @@ function ShotsEditor({ shots, onChange }: { shots: ShotItem[]; onChange: (s: Sho
             className="nowheel min-w-0 flex-1 resize-none bg-transparent text-[12px] leading-relaxed text-fg placeholder:text-fg-3 focus:outline-none"
           />
           <div className="flex shrink-0 flex-col items-end gap-1">
-            <Select ariaLabel="这一镜的时长" value={s.seconds} options={[2.5, 3, 5, 6.58, 10].map((v) => ({ value: v, label: `${v} 秒` }))} onChange={(seconds) => set(i, { seconds })} />
+            <SecondsPicker ariaLabel="这一镜的时长" value={s.seconds} presets={[2.5, 3, 5, 6.58, 10]} onChange={(seconds) => set(i, { seconds })} />
             <div className="flex items-center gap-1">
               <button type="button" title={s.chain ? '和上一镜衔接' : '独立镜头'} onClick={() => set(i, { chain: !s.chain })} className={cn('rounded-md px-1.5 text-[11px]', s.chain ? 'bg-ink-4 text-fg' : 'text-fg-3 hover:text-fg-2')}>
                 衔接

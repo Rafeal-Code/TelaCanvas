@@ -102,9 +102,13 @@ export class RunStore {
 
   /** Newest first (what the queue/history panel shows), capped. Each call hands out copies. */
   list(): RunRecord[] {
+    return this.listAll().slice(0, MAX_LISTED);
+  }
+
+  /** Every run on disk (newest first, never capped): file-reference checks and media allowlists must see all of them. */
+  listAll(): RunRecord[] {
     return [...this.runs.values()]
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
-      .slice(0, MAX_LISTED)
       .map((run) => cloneRun(run));
   }
 

@@ -65,7 +65,7 @@
   --shadow-node: 0 12px 30px rgb(0 0 0 / 38%), 0 2px 6px rgb(0 0 0 / 22%), inset 0 1px 0 rgb(255 255 255 / 4%);
   --shadow-menu: 0 18px 44px rgba(0, 0, 0, 0.62), 0 0 0 1px rgba(255, 255, 255, 0.08);
 
-  --tc-glass-bg: rgba(23, 25, 31, 0.8);
+  --tc-glass-bg: rgba(23, 25, 31, 0.93);
   --tc-menu-bg: rgba(29, 31, 38, 0.94);
   --tc-amber-halo: rgba(245, 158, 11, 0.16);
   --tc-amber-ring: rgba(245, 158, 11, 0.55);
@@ -130,7 +130,7 @@
   --shadow-node: 0 10px 26px rgba(22, 28, 45, 0.075), 0 2px 6px rgba(22, 28, 45, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   --shadow-menu: 0 16px 40px rgba(22, 28, 45, 0.16), 0 0 0 1px rgba(22, 28, 45, 0.06);
 
-  --tc-glass-bg: rgba(255, 255, 255, 0.82);
+  --tc-glass-bg: rgba(255, 255, 255, 0.94);
   --tc-menu-bg: rgba(255, 255, 255, 0.96);
   --tc-amber-halo: rgba(217, 119, 6, 0.13);
   --tc-amber-ring: rgba(217, 119, 6, 0.45);
@@ -248,10 +248,16 @@ input[type='range'].tc-slider::-moz-range-thumb {
 @layer components {
   .tc-panel {
     background: var(--tc-glass-bg);
-    backdrop-filter: blur(18px) saturate(150%);
-    -webkit-backdrop-filter: blur(18px) saturate(150%);
+    backdrop-filter: blur(28px) saturate(160%);
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
     border: 1px solid var(--color-line);
     box-shadow: var(--shadow-panel);
+  }
+
+  /* Text-heavy side drawers use a solid surface so nodes behind them never bleed through. */
+  .tc-library.tc-panel,
+  [data-testid='inspector'].tc-panel {
+    background: var(--color-ink-1);
   }
 
   .tc-fade-in {
@@ -801,4 +807,12 @@ button.tc-panel:hover {
     width: 138px !important;
     height: 88px !important;
   }
+}
+/* Custom class so Tailwind's later `.block { display: block }` cannot clobber `-webkit-box`. */
+.tc-clamp-2 {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
 }

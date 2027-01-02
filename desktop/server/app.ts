@@ -10,13 +10,14 @@ import { parsePlan } from '../core/contract';
 import { RPC } from '../core/contract';
 import type { AppSettings, Bootstrap, HostEvent, Json, PreflightResult, ProjectOpened, RunPlan } from '../core/contract';
 import { recipeByParams } from '../core/studio-recipes';
-import { fileExists, isAbsPath, safeBasename } from './fsx';
+import { fileExists, isAbsPath, pathKey, safeBasename } from './fsx';
 import { describeFfmpeg, MediaAllowlist, MediaService } from './media';
 import { systemReport, applyModels } from './models';
 import { systemStats } from './stats';
 import { Engine, looksLikeStudioInstall, type Spawner } from './engine';
 import { resolveTools } from './ffmpeg';
 import { listLibrary } from './library';
+import { deleteRunAsset } from './asset-ops';
 import { logError, logInfo, logWarn } from './log';
 import { Pickers, type PickerRunner } from './pickers';
 import { mediaPathsOf, ProjectStore } from './project-store';
@@ -125,6 +126,7 @@ export class HostApp {
   private sseListeners = 0;
   private closed = false;
   private autoStarted = false;
+  private allowlistProjectDir: string | null = null;
   private readonly existsImpl: PathExists;
 
   constructor(opts: HostAppOptions = {}) {
@@ -274,6 +276,7 @@ export class HostApp {
         if (blocker) throw new RpcFailure('conflict', blocker);
         this.projects.close();
         this.allowlist.clear();
+        this.allowlistProjectDir = null;
         return {};
       }
       case RPC.projectReveal:
@@ -370,6 +373,25 @@ export class HostApp {
         return {};
       case RPC.runLinkTask:
         return { run: await this.runner.linkTask(reqString(p, 'runId'), reqString(p, 'taskId')) };
+      case RPC.runAssetDelete: {
+        const open = this.projects.open;
+        if (!open) throw badRequest('还没有打开工程');
+        const res = deleteRunAsset(
+          {
+            projectDir: open.dir,
+            runs: open.runs,
+            docPaths: mediaPathsOf(open.doc),
+            favorites: this.settings.current.favorites ?? [],
+            patchFavorites: (next) => {
+              this.settings.patch({ favorites: next });
+            },
+          },
+          reqString(p, 'runId'),
+          reqString(p, 'versionId'),
+        );
+        this.emit({ event: 'run.updated', data: { run: res.run } });
+        return res;
+      }
 
       default:
         throw badRequest(`未知的请求：${String(method).slice(0, 60)}`);
@@ -394,10 +416,16 @@ export class HostApp {
   private afterOpen(opened: ProjectOpened, previousDir: string | null = null): ProjectOpened {
     const open = this.projects.open;
     if (open) {
-      this.allowlist.clear();
+      // Re-opening the SAME project (external file watcher reloads, tab refresh) must not wipe
+      // posters generated into memory: their paths aren't persisted in runs and would 403 on lazy load.
+      const dirKey = pathKey(open.dir);
+      if (this.allowlistProjectDir !== dirKey) {
+        this.allowlist.clear();
+        this.allowlistProjectDir = dirKey;
+      }
       this.allowlist.addMany(this.settings.current.favorites?.map(item => item.path) ?? []);
       this.allowlist.addMany(mediaPathsOf(open.doc));
-      for (const run of open.runs.list()) for (const v of run.versions) this.allowlist.addMany([v.media.path, v.media.poster]);
+      for (const run of open.runs.listAll()) for (const v of run.versions) this.allowlist.addMany([v.media.path, v.media.poster]);
       this.runner.resume();
       if (previousDir === null || previousDir.toLowerCase() !== open.dir.toLowerCase()) {
         this.emit({ event: 'project.opened', data: { dir: open.dir, docId: open.doc.id, title: open.doc.title, revision: open.revision } });
@@ -472,13 +500,22 @@ export class HostApp {
 
   /** Resolve a path for the /media endpoint: only allowlisted, existing files. */
   mediaFile(path: string): { allowed: false; reason: 'forbidden' | 'missing' } | { allowed: true; file: string; size: number } {
-    if (typeof path !== 'string' || !isAbsPath(path) || !this.allowlist.has(path)) return { allowed: false, reason: 'forbidden' };
+    if (typeof path !== 'string' || !isAbsPath(path)) return { allowed: false, reason: 'forbidden' };
+    if (!this.allowlist.has(path) && !this.isProjectPoster(path)) return { allowed: false, reason: 'forbidden' };
     try {
       const st = statSync(path);
       return st.isFile() && st.size > 0 ? { allowed: true, file: path, size: st.size } : { allowed: false, reason: 'missing' };
     } catch {
       return { allowed: false, reason: 'missing' };
     }
+  }
+
+  /** Thumbnails cached inside the open project's `.cache/posters` are always safe to serve. */
+  private isProjectPoster(path: string): boolean {
+    const dir = this.projects.open?.dir;
+    if (!dir || !path.toLowerCase().endsWith('.jpg')) return false;
+    const postersDir = join(dir, '.cache', 'posters');
+    return pathKey(dirname(path)) === pathKey(postersDir);
   }
 
   /** Open a project by folder at start-up (`--project=`); failures are logged, never fatal. */

@@ -22,7 +22,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent } from 'react';
-import type { LibraryEntry } from '../../core/contract';
+import type { LibraryEntry, RunRecord } from '../../core/contract';
 import { RPC } from '../../core/contract';
 import type { CanvasDocument } from '../../core/graph';
 import type { MediaRef } from '../../core/media';
@@ -37,8 +37,9 @@ import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
 import { rememberRefs } from '../state/media';
 import { selectRunList, useRuns } from '../state/runs';
+import { deleteHistoryAsset, keepAsset, readDeferredAssets, unkeepAsset, writeDeferredAssets } from '../state/historyAssets';
 import { useShell } from '../state/shell';
-import { MediaThumb, useMedia } from '../canvas/MediaView';
+import { MediaThumb, SafeImg, useMedia } from '../canvas/MediaView';
 import { DRAG_MEDIA, DRAG_MEDIA_LABEL } from '../canvas/types';
 import { visibleArea, fitToNodes, fitWhenMeasured } from '../canvas/fit';
 import { buildShotNodes } from '../lib/scriptToCanvas';
@@ -424,9 +425,7 @@ function LibraryCell({
   }, []);
   const { poster, src, ref } = useMedia(visible ? media : null);
   const current = ref ?? media;
-  const [failed, setFailed] = useState('');
-  const url = poster || (media.kind === 'image' ? src : '');
-  const missing = current.missing || (!!url && url === failed);
+  const missing = !!current.missing;
   const legacy = item.starred;
   const star = () => {
     if (legacy && nodeId) useGraph.getState().updateNodeData(nodeId, { starred: false } as never);
@@ -444,14 +443,19 @@ function LibraryCell({
       >
         {missing ? (
           <span className="text-fg-3">文件不可用</span>
-        ) : url ? (
-          <img
+        ) : poster || src ? (
+          <SafeImg
+            poster={poster}
+            src={src}
+            path={media.path}
+            kind={media.kind}
             alt={label}
-            draggable={false}
-            loading="lazy"
             className="absolute inset-0 h-full w-full object-contain"
-            src={url}
-            onError={() => setFailed(url)}
+            fallback={
+              <span className="grid h-full w-full place-items-center text-fg-3">
+                {media.kind === 'video' ? <Film size={20} /> : <ImageIcon size={20} />}
+              </span>
+            }
           />
         ) : media.kind === 'video' ? (
           <Film size={20} />
@@ -509,6 +513,17 @@ function LibraryCell({
 function HistoryPanel() {
   const list = useRuns(selectRunList);
   const rf = useReactFlow();
+  const [deferred, setDeferred] = useState<Set<string>>(() => readDeferredAssets());
+  const setAssetDeferred = (key: string, value: boolean) => {
+    setDeferred((prev) => {
+      const next = new Set(prev);
+      if (value) next.add(key);
+      else next.delete(key);
+      writeDeferredAssets(next);
+      return next;
+    });
+  };
+  const deferredInList = list.reduce((n, r) => n + r.versions.filter((v) => deferred.has(`${r.id}:${v.id}`)).length, 0);
   return (
     <div className="flex flex-col gap-1 p-2">
       {list.length === 0 && (
@@ -518,16 +533,51 @@ function HistoryPanel() {
           在节点里点白色箭头开始生成，这里会按时间记下来。
         </div>
       )}
+      {deferredInList > 0 && (
+        <div className="mx-1 mb-1 flex items-center justify-between rounded-lg bg-ink-2 px-2.5 py-1.5 text-[11px] text-fg-3">
+          <span>已先放着 {deferredInList} 个资产</span>
+          <button
+            type="button"
+            className="text-fg-2 hover:text-fg"
+            onClick={() => {
+              const next = new Set<string>();
+              writeDeferredAssets(next);
+              setDeferred(next);
+            }}
+          >
+            全部重新展开
+          </button>
+        </div>
+      )}
       {list.map((r) => (
-        <HistoryRow key={r.id} runId={r.id} onLocate={() => void fitToNodes(rf, [r.nodeId])} />
+        <HistoryRow key={r.id} runId={r.id} onLocate={() => void fitToNodes(rf, [r.nodeId])} deferred={deferred} onSetDeferred={setAssetDeferred} />
       ))}
     </div>
   );
 }
 
-function HistoryRow({ runId, onLocate }: { runId: string; onLocate: () => void }) {
+function HistoryRow({
+  runId,
+  onLocate,
+  deferred,
+  onSetDeferred,
+}: {
+  runId: string;
+  onLocate: () => void;
+  deferred: Set<string>;
+  onSetDeferred: (key: string, value: boolean) => void;
+}) {
   const run = useRuns((s) => s.runs[runId]);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const [promptOverflows, setPromptOverflows] = useState(false);
+  const promptRef = useRef<HTMLParagraphElement | null>(null);
+  const promptText = run?.plan.prompt ?? '';
+  useEffect(() => {
+    const el = promptRef.current;
+    if (el && !promptOpen) setPromptOverflows(el.scrollHeight > el.clientHeight + 1);
+  }, [promptText, promptOpen]);
   if (!run) return null;
+  const live = run.state === 'queued' || run.state === 'running';
   const tone =
     run.state === 'failed'
       ? 'text-danger'
@@ -536,33 +586,228 @@ function HistoryRow({ runId, onLocate }: { runId: string; onLocate: () => void }
         : run.state === 'done'
           ? 'text-ok'
           : 'text-fg-2';
+  const discardEmptyRecord = async () => {
+    try {
+      await getClient().call(RPC.runDiscard, { runId: run.id });
+      useRuns.getState().remove(run.id);
+    } catch (e) {
+      useHost.getState().toast(e instanceof Error ? e.message : '移除记录失败', 'error');
+    }
+  };
   return (
-    <button
-      type="button"
-      onClick={() => {
-        if (innerWidth < 880) useShell.getState().set({ leftOpen: false });
-        useGraph.getState().setSelected(run.nodeId);
-        onLocate();
-      }}
-      className="flex items-start gap-2.5 rounded-xl p-2 text-left hover:bg-ink-2"
-    >
-      <span className="mt-0.5 grid h-10 w-14 shrink-0 place-items-center overflow-hidden rounded-md bg-ink-3">
-        {run.versions[0] ? (
-          <MediaThumb media={run.versions[0].media} className="h-full w-full object-cover" />
-        ) : (
-          <span className={cn('text-[13px]', tone)}>●</span>
+    <div className="rounded-xl px-1 py-1 transition-colors hover:bg-ink-2/50">
+      <div className="flex items-start gap-1">
+        <button
+          type="button"
+          onClick={() => {
+            if (innerWidth < 880) useShell.getState().set({ leftOpen: false });
+            useGraph.getState().setSelected(run.nodeId);
+            onLocate();
+          }}
+          className="flex min-w-0 flex-1 items-start gap-2.5 rounded-lg p-1.5 text-left hover:bg-ink-2"
+          title="定位到生成它的节点"
+        >
+          <span className="mt-0.5 grid h-10 w-14 shrink-0 place-items-center overflow-hidden rounded-md bg-ink-3">
+            {run.versions[0] ? (
+              <MediaThumb media={run.versions[0].media} className="h-full w-full object-cover" />
+            ) : (
+              <span className={cn('text-[13px]', tone)}>●</span>
+            )}
+          </span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] text-fg">{run.title}</span>
+            <span className={cn('block text-[11px]', tone)}>
+              {runSummary(run)}
+              {run.state === 'done' && run.versions.length ? ` · ${run.versions.length} 个资产` : ''}
+              {run.state === 'done' && run.versions.length === 0 ? ' · 资产已处理' : ''}
+            </span>
+          </span>
+          <span className="shrink-0 text-[11px] text-fg-3">{relTime(run.createdAt)}</span>
+        </button>
+        {run.state === 'done' && run.versions.length === 0 && (
+          <button
+            type="button"
+            title="清掉这条空历史记录（不影响画布）"
+            onClick={() => void discardEmptyRecord()}
+            className="mt-1 grid h-6 w-6 shrink-0 place-items-center rounded-md text-fg-3 hover:bg-ink-3 hover:text-fg"
+          >
+            <X size={13} />
+          </button>
         )}
-      </span>
-      <span className="min-w-0 flex-1">
-        <span className="block truncate text-[13px] text-fg">{run.title}</span>
-        <span className={cn('block text-[11px]', tone)}>
-          {runSummary(run)}
-          {run.state === 'done' && run.elapsedSec ? ` · ${fmtSec(run.elapsedSec)}` : ''}
-        </span>
-        {run.plan.prompt ? <span className="mt-0.5 line-clamp-2 block text-[11px] leading-snug text-fg-3">{run.plan.prompt}</span> : null}
-      </span>
-      <span className="shrink-0 text-[11px] text-fg-3">{relTime(run.createdAt)}</span>
-    </button>
+      </div>
+      {promptText.trim() ? (
+        <div className="px-3 pt-0.5" data-testid="history-prompt">
+          <p
+            ref={promptRef}
+            data-testid="history-prompt-text"
+            title={promptOpen ? undefined : promptText}
+            onClick={() => {
+              if (promptOpen || promptOverflows) setPromptOpen((v) => !v);
+            }}
+            className={cn(
+              'text-[11px] leading-snug text-fg-3 break-words',
+              promptOpen ? 'whitespace-pre-wrap' : 'tc-clamp-2',
+              !promptOpen && promptOverflows && 'cursor-pointer',
+            )}
+          >
+            {promptText}
+          </p>
+          {promptOverflows || promptOpen ? (
+            <button
+              type="button"
+              data-testid="toggle-history-prompt"
+              aria-expanded={promptOpen}
+              onClick={() => setPromptOpen((v) => !v)}
+              className="mt-0.5 text-[10px] text-fg-3 transition-colors hover:text-fg hover:underline"
+            >
+              {promptOpen ? '收起提示词' : '展开提示词'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+      {run.versions.length > 0 && (
+        <div className={cn('mt-1.5 grid gap-2 px-1 pb-1', run.versions.length === 1 ? 'grid-cols-1' : 'grid-cols-2')}>
+          {run.versions.map((v, index) => (
+            <HistoryAssetCard
+              key={v.id}
+              run={run}
+              version={v}
+              index={index}
+              live={live}
+              deferred={deferred.has(`${run.id}:${v.id}`)}
+              onSetDeferred={(value) => onSetDeferred(`${run.id}:${v.id}`, value)}
+            />
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function HistoryAssetCard({
+  run,
+  version,
+  index,
+  live,
+  deferred,
+  onSetDeferred,
+}: {
+  run: RunRecord;
+  version: RunRecord['versions'][number];
+  index: number;
+  live: boolean;
+  deferred: boolean;
+  onSetDeferred: (value: boolean) => void;
+}) {
+  const favorited = !!useHost((s) => s.settings?.favorites?.some((f) => f.path === version.media.path));
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const setShell = useShell((s) => s.set);
+  const label = `${run.title} · ${index + 1}`;
+
+  const onKeepClick = () => {
+    if (busy) return;
+    setBusy(true);
+    const p = favorited ? unkeepAsset(version.media) : keepAsset(version.media, label);
+    void p.then(() => useHost.getState().toast(favorited ? '已从素材库移出（文件保留）' : '已保留到素材库', 'ok')).finally(() => setBusy(false));
+  };
+
+  const onDeleteConfirm = async () => {
+    if (busy) return;
+    setBusy(true);
+    try {
+      await deleteHistoryAsset(run.id, version);
+    } catch (e) {
+      useHost.getState().toast(e instanceof Error ? e.message : '删除资产失败', 'error');
+      setBusy(false);
+      setConfirming(false);
+    }
+  };
+
+  return (
+    <div className="min-w-0 overflow-hidden rounded-xl border border-line bg-ink-2/70" data-testid="history-asset-card">
+      <button
+        type="button"
+        className="group relative block aspect-[4/3] w-full overflow-hidden bg-inset"
+        title={`${label}\n点击放大预览`}
+        onClick={() => setShell({ preview: version.media })}
+      >
+        <MediaThumb media={version.media} className="h-full w-full object-cover transition-transform group-hover:scale-[1.03]" />
+        <span className="absolute left-1 top-1 rounded bg-black/65 px-1 py-0.5 text-[10px] leading-none text-white">#{index + 1}</span>
+        {favorited && (
+          <span className="absolute right-1 top-1 rounded bg-black/65 p-1 text-amber" title="已保留在素材库">
+            <Star size={11} className="fill-amber" />
+          </span>
+        )}
+      </button>
+
+      {deferred ? (
+        <div className="flex items-center justify-between px-2 py-1 text-[11px] text-fg-3">
+          <span>先不管</span>
+          <button type="button" className="text-fg-2 hover:text-fg" onClick={() => onSetDeferred(false)}>
+            展开操作
+          </button>
+        </div>
+      ) : confirming ? (
+        <div className="p-1.5 text-[11px] leading-snug" role="alertdialog" aria-label={`确认删除资产 ${index + 1}`}>
+          <div className="text-fg">确认删除这个{version.media.kind === 'video' ? '视频' : '图片'}资产？</div>
+          <div className="mt-0.5 text-[10px] leading-snug text-fg-3">
+            {favorited ? '会同时移出素材库；' : ''}工程 outputs 内且无人引用时一并删本地文件，原图/外部文件只移除记录。
+          </div>
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void onDeleteConfirm()}
+              className="h-7 rounded-md bg-danger/15 px-1 text-[11px] font-medium text-danger ring-1 ring-danger/30 hover:bg-danger/25 disabled:opacity-50"
+            >
+              {busy ? '删除中…' : '确认删除'}
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => setConfirming(false)}
+              className="h-7 rounded-md bg-ink-3 px-1 text-[11px] text-fg-2 hover:bg-ink-4 hover:text-fg"
+            >
+              取消
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-3 gap-1 p-1.5 text-[11px]">
+          <button
+            type="button"
+            disabled={busy || live}
+            onClick={onKeepClick}
+            title={favorited ? '已加入素材库（点击移出素材库，不删文件）' : '保留：加入素材库'}
+            aria-pressed={favorited}
+            className={cn(
+              'h-7 rounded-md px-0.5 transition-colors',
+              favorited ? 'bg-amber-soft font-medium text-amber' : 'bg-ink-3 text-fg-2 hover:bg-ink-4 hover:text-fg',
+            )}
+          >
+            {favorited ? '已保留' : '保留'}
+          </button>
+          <button
+            type="button"
+            disabled={busy || live}
+            onClick={() => setConfirming(true)}
+            title={live ? '任务进行中，结束后才能删除' : '删除这个资产（确认后生效）'}
+            className="h-7 rounded-md px-0.5 text-danger/80 transition-colors hover:bg-danger/15 hover:text-danger disabled:opacity-40"
+          >
+            删除
+          </button>
+          <button
+            type="button"
+            onClick={() => onSetDeferred(true)}
+            title="先不处理这个资产，收起选择按钮"
+            className="h-7 rounded-md px-0.5 text-fg-3 transition-colors hover:bg-ink-3 hover:text-fg-2"
+          >
+            先不管
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
 
