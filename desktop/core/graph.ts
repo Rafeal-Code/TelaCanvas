@@ -658,6 +658,11 @@ export function connect(doc: Pick<CanvasDocument, 'nodes' | 'edges'>, source: st
   if (!typesCompatible(src.type, dst.type, portId)) {
     return { ok: false, reason: `「${NODE_LABEL[src.type]}」的输出接不到「${port.label}」` };
   }
+  // A port the chosen workflow will not read (first or last on multi-reference, anything but the
+  // prompt on text-to-video) is refused when it is named explicitly, exactly as choosePort refuses to pick it.
+  if (dst.type === 'video.gen' && dst.data.type === 'video.gen' && !videoInPortsForMode(dst.data.mode).includes(portId)) {
+    return { ok: false, reason: `当前是「${VIDEO_MODE_NAME[dst.data.mode]}」模式，用不到「${port.label}」` };
+  }
   if (wouldCycle(doc, source, target)) return { ok: false, reason: '这样连会绕成一个圈' };
   const handle = landingHandle(doc, target, dst.type, portId, targetHandle);
   if (!handle) return { ok: false, reason: `「${port.label}」已经接满了` };

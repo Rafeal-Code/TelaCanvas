@@ -20,7 +20,7 @@
 | `canvas_list_nodes` | 列出全部节点：id、类型、标题、输入口接的是谁、输出去哪、最近一次结果文件 |
 | `canvas_get_node` | 看一个节点的完整提示词、负面词、参数和连线 |
 | `canvas_update_node` | 改字段：`prompt` / `negative` / `title` / `seconds` / `aspect` / `count` / `seed` / `mode` / `recipe` 等。**不许碰** `versions`、`runId` 这类运行时状态 |
-| `canvas_connect` | 连线：`from`（上游）→ `to`（下游）。`slot` 选口：`prompt`（文本节点用这个）、`first` / `last`、`ref`（第一个空参考槽）/ `ref:N`、`clip`、`canvas` / `mask` 等，按下游节点真实的口来；不给就按上游类型自动挑第一个合适的空口。同一对节点重复连是空操作；单输入口（提示词/首帧/尾帧…）已有线时替换；点名一个被别的节点占着的参考槽会拒绝并列出空槽 |
+| `canvas_connect` | 连线：`from`（上游）→ `to`（下游）。`slot` 选口：`prompt`（文本节点用这个）、`first` / `last`、`ref`（第一个空参考槽）/ `ref:N`、`clip`、`canvas` / `mask` 等，按下游节点真实的口来；不给就按上游类型自动挑第一个合适的空口。同一对节点重复连是空操作；单输入口（提示词/首帧/尾帧…）已有线时替换；点名一个被别的节点占着的参考槽会拒绝并列出空槽；点名当前工作流模式用不到的口（比如多参考模式下的「首帧」）也会拒绝并说明是哪个模式 |
 | `canvas_disconnect` | 断线；给 `slot` 只断那个口，不给全断 |
 | `canvas_preflight` | 编译出要发的内容，核对提示词、参考图、引擎状态，列阻塞项和提醒。**不生成** |
 | `canvas_generate` | 提交生成。默认等它跑完返回结果路径；`wait: false` 立刻返回任务 id |

@@ -367,10 +367,23 @@ describe('canvas tools', () => {
 
   it('connect to first replaces the wire that was there, like dragging in the page', async () => {
     const state: FakeState = fresh(baseDoc(), 0);
+    // The node is on its first-frame workflow here; on multi-reference that port is refused (next test).
+    const vid = state.doc.nodes.find((n) => n.id === 'n_vid')!;
+    vid.data = { ...vid.data, mode: 'first' } as typeof vid.data;
     state.doc.edges.push({ id: 'old', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:first' });
     const { call } = await wire(state);
     await call('canvas_connect', { from: '生图 1', to: '进门', slot: 'first' });
     expect(state.doc.edges.filter((e) => e.targetHandle === 'in:first')).toEqual([expect.objectContaining({ source: 'n_gen' })]);
+  });
+
+  it('connect naming a port the chosen workflow will not read is refused, names the mode, and saves nothing', async () => {
+    const state = fresh(baseDoc(), 0);
+    const { call } = await wire(state);
+    const out = await call('canvas_connect', { from: '生图 1', to: '进门', slot: 'first' });
+    expect(out.isError).toBe(true);
+    expect(out.content[0].text).toContain('多参考');
+    expect(state.doc.edges.some((e) => e.targetHandle === 'in:first')).toBe(false);
+    expect(state.saves).toHaveLength(0);
   });
 
   it('connect with an unknown slot is refused before anything is saved', async () => {

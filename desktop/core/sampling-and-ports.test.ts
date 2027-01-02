@@ -67,6 +67,18 @@ describe('videoInPortsForMode / choosePort by workflow mode', () => {
     expect(parsed.doc.edges).toHaveLength(1);
     expect(parsed.doc.edges[0]?.targetHandle).toBe('in:first');
   });
+
+  it('a wire named explicitly is refused for a port the chosen mode will not read, the same as choosePort', () => {
+    const refs = docOf([imgNode('a'), node('video.gen', 'v', { mode: 'refs', prompt: 'x' })]);
+    const refused = connect(refs, 'a', 'v', 'first');
+    expect(refused.ok).toBe(false);
+    if (!refused.ok) expect(refused.reason).toContain('多参考');
+    expect(connect(refs, 'a', 'v', 'ref').ok).toBe(true);
+    // The automatic mode keeps every port, and a prompt is welcome in every mode.
+    const auto = docOf([imgNode('a'), node('text', 't'), node('video.gen', 'v', { prompt: 'x' })]);
+    expect(connect(auto, 'a', 'v', 'first').ok).toBe(true);
+    expect(connect(auto, 't', 'v', 'prompt').ok).toBe(true);
+  });
 });
 
 describe('video.gen last_frame and warnings per mode', () => {
