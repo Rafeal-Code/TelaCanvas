@@ -6,8 +6,35 @@
 
 - **面板**（`ui://telacanvas/panel.html`）：一页很小的 HTML，只有一个撑满面板的内嵌页面，地址是画布服务的 `http://127.0.0.1:<端口>/#k=<钥匙>`。ZCode 之所以肯放这一页进来，是因为资源元数据里把画布服务的那个地址写进了 `frameDomains`（ZCode 只认 `https:` 和 `http://127.0.0.1`，写别的会被丢掉）。
 - **打开面板时**：先按数据文件夹里的 `host.json` 找正在运行的画布服务（用 `/healthz` 核对实例号，不凭记录）；没有就启动一个（`node dist-server/server.mjs --no-open`，没有窗口、不随 ZCode 退出），等它答应再把地址给面板。启动日志在 `%APPDATA%\TelaCanvas\logs\host.log`。
-- **`open_canvas` 工具**：给对话里的代理用。用户说「打开画布」时调用，做的事同上，返回画布地址，并提示用户去点右侧栏的标签。
+- **`open_canvas` 工具**：给对话里的代理用。用户说「打开画布」时调用，做的事同上，返回画布地址。
+- **`canvas_*` 工具（0.1.2 起）**：让对话里的代理直接操作画布——看节点、改提示词和参数、连线断线、预检、提交生成、看进度、列工程/切工程。全部走画布服务自己的 `/rpc`，页面在你每次保存后自动刷新。详见下文「代理怎么操作画布」。
 - 这条路上**从不结束任何进程**：已经在运行的画布服务原样接上；双击 `start-telacanvas.bat` 打开的也是同一个。
+
+## 代理怎么操作画布
+
+工具一共十个，都只动当前打开的工程；节点可以用 **id 或标题** 指代（标题不分大小写，重名用 id）。
+
+| 工具 | 干什么 |
+| --- | --- |
+| `canvas_list_nodes` | 列出全部节点：id、类型、标题、输入口接的是谁、输出去哪、最近一次结果文件 |
+| `canvas_get_node` | 看一个节点的完整提示词、负面词、参数和连线 |
+| `canvas_update_node` | 改字段：`prompt` / `negative` / `title` / `seconds` / `aspect` / `count` / `seed` / `mode` / `recipe` 等。**不许碰** `versions`、`runId` 这类运行时状态 |
+| `canvas_connect` | 连线：`from`（上游）→ `to`（下游），`slot` 选 `first` / `last` / `ref`（第一个空参考槽）/ `ref:N`。同一对节点重复连是空操作；首帧/尾帧口已有线时替换 |
+| `canvas_disconnect` | 断线；给 `slot` 只断那个口，不给全断 |
+| `canvas_preflight` | 编译出要发的内容，核对提示词、参考图、引擎状态，列阻塞项和提醒。**不生成** |
+| `canvas_generate` | 提交生成。默认等它跑完返回结果路径；`wait: false` 立刻返回任务 id |
+| `canvas_run_status` | 不给 `runId` 列进行中和最近的任务；给了就等那个任务结束 |
+| `canvas_list_projects` | 列工程并标出当前打开的 |
+| `canvas_open_project` | 切工程（有任务在跑会被拒） |
+
+几条设计上的规矩：
+
+- **只认正在跑的服务，绝不自己拉起**：`open_canvas` 之外的工具发现服务没开就直接报错，不去猜端口、不去起进程。
+- **当前工程从宿主进程的命令行读**（启动参数 `--project=<目录>`），读不到就报错让用户先在画布里打开一个；**不按更新时间猜**，不乱切用户的工程。拿到目录后 `project.open` 同一目录——这是宿主自己的「从磁盘重读」，不清海报、不中断任务。
+- **改动画布必带版本号**：每次保存都带着读到时的 `revision`，磁盘上版本不一致宿主会拒绝（`revision_conflict`），这时重读一次再试；还冲突就报错。页面上没保存的改动永远不会被代理顶掉。
+- **生成只在用户明确要求时调**：工具本身不知道用户说没说「生成」，这条由插件的 `instructions` 交代给模型——用户说「优化提示词」只改不跑，说「直接跑」先 `canvas_preflight` 再 `canvas_generate`。
+- 改节点字段有白名单（`tools.ts` 的 `EDITABLE`），防止把运行时状态改坏。
+- **采样用现成方案，不手填参数**：`recipe` 选的是 Studio「配置中心」里的同款方案（`core/studio-recipes.ts`），id 有 `native25`（原生 25 步全质量）、`czx15`（CZX 15 步电影渐进流）、`pika6` / `pika8`、`lightx2v8` / `lightx2v4`、`anyflow4` / `anyflow6` / `anyflow8`、`pih3_dwd`（视频），`image_poster`（4K 超分海报，生图）；`""` 回到自动。编译时按 Studio 自己发的字段原样展开，不带 `expert_override`，缺 LoRA 之类的问题由 Studio 的防呆引擎在预检时报出来。方案设了就覆盖 `steps` / `sampler` / `cfg` / `loraMode`。
 
 ## 装进 ZCode
 
@@ -32,7 +59,7 @@ ELECTRON_RUN_AS_NODE=1 "D:/zcode_data/Zcode/ZCode.exe" "D:/zcode_data/Zcode/reso
 
 ## 检查与测试
 
-- `npm run check` 已包含插件的类型检查；`npm test` 已包含 `plugin/src/*.test.ts`（找服务 / 起服务 / 面板元数据 / 工具返回）。
+- `npm run check` 已包含插件的类型检查；`npm test` 已包含 `plugin/src/*.test.ts`（找服务 / 起服务 / 面板元数据 / 工具返回；`tools.test.ts` 用一个假的画布服务把改节点、连线、版本冲突重试、幂等等行为全部钉死）。
 - `node plugin/dev/check-panel.mjs`：用无头浏览器搭一个和 ZCode 面板同样规矩的环境（同一条内容安全策略、同样的 sandbox 标志、顶层换成别的站点），把真实面板页放进去，确认画布能在里面显示和操作，并留一张截图到 `e2e/shots/plugin-panel.png`。需要画布服务已经在运行。
 
 ## 面板里的已知限制
@@ -49,7 +76,9 @@ ELECTRON_RUN_AS_NODE=1 "D:/zcode_data/Zcode/ZCode.exe" "D:/zcode_data/Zcode/reso
 | --- | --- |
 | `src/host.ts` | 找正在运行的画布服务，或启动一个并等它答应；复用 `server/instance.ts` 的记录与核对 |
 | `src/panel.ts` | 面板页（撑满的内嵌画布） |
-| `src/server.ts` | MCP 服务：面板资源 + `open_canvas` 工具 |
+| `src/server.ts` | MCP 服务：面板资源 + `open_canvas` + 十个 `canvas_*` 工具的注册 |
+| `src/canvas.ts` | 画布服务的 RPC 客户端：找正在跑的宿主、读当前工程、带版本号的保存、等任务结束 |
+| `src/tools.ts` | `canvas_*` 工具的实现（纯函数 + 依赖注入，可直接单测） |
 | `.zcode-plugin/plugin.json` | 插件清单（面板标签、图标、MCP 服务） |
 | `build.mjs` | 打包插件服务，并把要装的东西复制到发布目录 |
 | `dev/check-panel.mjs` | 模拟 ZCode 面板环境的无头浏览器检查 |

@@ -178,6 +178,13 @@ export interface EngineStatus {
   message: string;
   /** Why it is not ready and what to do next, in plain words (a failed or slow start, a wrong version). */
   detail: string | null;
+  /**
+   * Acceleration LoRAs Studio reported installed, as "<line>:<family>[:<variant>]" tokens
+   * (see studio-recipes.ts), so the recipe picker can mark the ones this machine lacks. Absent on an
+   * older host, which the picker reads as "not reported".
+   */
+  accelLoras?: string[];
+  dwdAdapter?: boolean;
   checkedAt: string;
 }
 

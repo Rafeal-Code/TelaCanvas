@@ -1,12 +1,16 @@
-// The plugin's MCP server: one resource (the panel) and one tool (open_canvas). The canvas itself
-// runs in the host process that host.ts finds or starts; this server only hands out its address.
+// The plugin's MCP server: one resource (the panel) and the tools that drive the canvas. The
+// canvas itself runs in the host process that host.ts finds or starts; this server talks to it
+// over the host's own RPC, so every edit shows up in the page the moment it is saved.
 
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { ensureHost, findAppDir, HostUnavailable, type Host } from './host';
+import { z } from 'zod';
+import type { Host } from './host';
+import { ensureHost, findAppDir, HostUnavailable } from './host';
 import { PANEL_URI, panelHtml } from './panel';
+import * as t from './tools';
 
 /** dist/server.mjs → the plugin root (the installed copy, or this folder while developing). */
 export const pluginRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -26,6 +30,8 @@ export interface ServerDependencies {
   appDir?: string | null;
   /** test seam: the host lookup, replaced wholesale */
   host?: (appDir: string) => Promise<Host>;
+  /** test seam: the canvas tools' data folder and transport */
+  tools?: t.ToolDeps;
 }
 
 function done(structured: Record<string, unknown>, lines: string[]) {
@@ -37,12 +43,20 @@ function fail(err: unknown) {
   return { content: [{ type: 'text' as const, text: `没能打开画布：${message}` }], isError: true, structuredContent: { ok: false, error: message } };
 }
 
-/** Register the panel resource and the tool on a fresh McpServer; connecting is up to the caller. */
+const INSTRUCTIONS = [
+  'TelaCanvas 画布：本机的节点画布（生图、生视频、多参考），后台接 Tela Studio 引擎。',
+  '用户说「打开画布」时调用 open_canvas（只在服务没开时把它拉起来，不启动 Studio 引擎、不占显卡），然后告诉用户在 ZCode 右侧栏点「TelaCanvas 画布」标签，或用它返回的地址打开。',
+  '操作画布用 canvas_* 工具：先 list_nodes / get_node 看现状，再 canvas_update_node 改提示词和参数、canvas_connect / canvas_disconnect 连线断线。',
+  '生成要烧显卡：只在用户明确说「生成」「跑吧」「直接跑」之类时才调 canvas_generate；用户只说「优化提示词」「改一下」就只改不生成。',
+  '用户说「直接跑」时，先 canvas_preflight 确认提示词和参考图没问题、参考槽接对了，再 canvas_generate。',
+  '节点可以用 id 或标题指代；标题重复时用 id。',
+].join('\n');
+
+/** Register the panel resource and every tool on a fresh McpServer; connecting is up to the caller. */
 export async function startServer(deps: ServerDependencies = {}): Promise<McpServer> {
   const server = new McpServer({ name: 'telacanvas', version: pluginVersion() }, {
     capabilities: { resources: {}, tools: { listChanged: false } },
-    instructions:
-      'TelaCanvas 画布：本机的节点画布（生图、生视频、多参考），后台接 Tela Studio 引擎。用户说「打开画布」「在 ZCode 里打开画布」时调用 open_canvas：它只在画布服务没开时把服务拉起来（不启动 Tela Studio 引擎、不占显卡），然后告诉用户点 ZCode 右侧栏的「TelaCanvas 画布」标签。',
+    instructions: INSTRUCTIONS,
   });
 
   const canvas = async (): Promise<Host> => {
@@ -52,6 +66,7 @@ export async function startServer(deps: ServerDependencies = {}): Promise<McpSer
     }
     return (deps.host ?? ensureHost)(appDir);
   };
+  const td = deps.tools ?? {};
 
   server.registerResource(
     'panel',
@@ -71,8 +86,7 @@ export async function startServer(deps: ServerDependencies = {}): Promise<McpSer
   server.registerTool(
     'open_canvas',
     {
-      description:
-        '打开 TelaCanvas 画布：画布服务没在运行就把它拉起来（后台运行、没有窗口；不启动 Tela Studio 引擎、不占显卡）。返回画布地址；面板在 ZCode 右侧栏的「TelaCanvas 画布」标签里。',
+      description: '打开 TelaCanvas 画布：画布服务没在运行就把它拉起来（后台运行、没有窗口；不启动 Tela Studio 引擎、不占显卡）。返回画布地址。',
       inputSchema: {},
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
@@ -81,12 +95,114 @@ export async function startServer(deps: ServerDependencies = {}): Promise<McpSer
         const host = await canvas();
         return done({ ok: true, url: host.url, started: host.started }, [
           host.started ? '画布服务刚被启动，现在在后台运行（没有窗口）。' : '画布服务本来就在运行。',
-          '请告诉用户：点 ZCode 右侧栏的「TelaCanvas 画布」标签，就能在 ZCode 里用画布；想用浏览器看也可以打开这个地址。',
+          `画布地址：${host.url}`,
         ]);
       } catch (err) {
         return fail(err);
       }
     },
+  );
+
+  // -- canvas tools (tier A: read, edit, wire, preflight, generate, status) ------------------
+
+  server.registerTool(
+    'canvas_list_nodes',
+    {
+      description: '列出当前画布上的全部节点（id、类型、标题、输入输出去向、最近一次结果），以及当前工程名和路径。',
+      inputSchema: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    t.listNodes(td),
+  );
+
+  server.registerTool(
+    'canvas_get_node',
+    {
+      description: '看一个节点的详情：完整提示词、负面词、参数、每个输入口接的是谁、结果文件。参数 ref 是节点 id 或标题。',
+      inputSchema: { ref: t.Ref },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    t.getNode(td),
+  );
+
+  server.registerTool(
+    'canvas_update_node',
+    {
+      description: `改一个节点的字段：提示词、负面词、标题、时长、画幅、张数、种子、模式等。采样用 recipe 选现成方案（Studio 配置中心同款，不手填步数；"" 回到自动）：${t.RECIPE_HELP}。改完立刻保存，画布页面自动刷新。不能改版本/任务状态。`,
+      inputSchema: t.updateNodeSchema.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    t.updateNode(td),
+  );
+
+  server.registerTool(
+    'canvas_connect',
+    {
+      description: '把一个节点连到另一个节点：from 是上游（图/视频/文字），to 是下游，slot 选口（first / last / ref / ref:N；不给就接第一个空着的参考槽）。单输入口（首帧/尾帧）已有线时替换。',
+      inputSchema: t.connectSchema.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    t.connect(td),
+  );
+
+  server.registerTool(
+    'canvas_disconnect',
+    {
+      description: '断开两个节点之间的线；给 slot 只断那一个口，不给就全断。',
+      inputSchema: t.disconnectSchema.shape,
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    t.disconnect(td),
+  );
+
+  server.registerTool(
+    'canvas_preflight',
+    {
+      description: '检查一个节点现在能不能生成：编译出要发的内容，核对提示词、参考图是否在位、引擎是否就绪，并列出阻塞项和提醒。不生成。',
+      inputSchema: { ref: t.Ref },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    t.preflightNode(td),
+  );
+
+  server.registerTool(
+    'canvas_generate',
+    {
+      description: '提交一个节点去生成（会占显卡、跑一两分钟）。只在用户明确要求生成时调用。默认等它跑完并返回结果文件路径；wait=false 则提交后立刻返回任务 id。',
+      inputSchema: t.generateSchema.shape,
+      annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+    },
+    t.generate(td),
+  );
+
+  server.registerTool(
+    'canvas_run_status',
+    {
+      description: '看生成任务：不给 runId 就列出进行中和最近的任务；给了就等那个任务结束并返回结果。generate 用 wait=false 提交后用它拿结果。',
+      inputSchema: { runId: z.string().optional().describe('任务 id（generate 返回的 runId）') },
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    t.runStatus(td),
+  );
+
+  server.registerTool(
+    'canvas_list_projects',
+    {
+      description: '列出画布里的工程（标题和路径），并标出当前打开的是哪个。',
+      inputSchema: {},
+      annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+    },
+    t.listProjects(td),
+  );
+
+  server.registerTool(
+    'canvas_open_project',
+    {
+      description: '切换到另一个工程（会换掉用户正在看的画布；有任务在跑时会被拒绝）。',
+      inputSchema: { dir: z.string().min(1).describe('工程文件夹的完整路径，从 canvas_list_projects 拿') },
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
+    },
+    (input) => t.openProject(td)(input.dir),
   );
 
   return server;

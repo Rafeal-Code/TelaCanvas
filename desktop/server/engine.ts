@@ -11,6 +11,7 @@ import { normalizeBaseUrl, nowIso, sleep } from './fsx';
 import { logInfo, logWarn } from './log';
 import { RpcFailure } from './rpc';
 import type { SettingsStore } from './settings';
+import { installedAccelOf } from '../core/studio-recipes';
 import { windowsShell } from './shell';
 import { scrubStudioText, TelaClient, TelaUnreachable, describeFetchError, type FetchImpl, type StatusProbe } from './tela-client';
 
@@ -65,7 +66,8 @@ export function looksLikeStudioInstall(dir: string | null): boolean {
 
 /**
  * Project Studio's status down to the fields the UI may see. This is the single place the raw
- * body is read; everything not listed here (secrets, other paths, model lists) is dropped.
+ * body is read; everything not listed here (secrets, other paths, model lists) is dropped. The one
+ * exception is the acceleration LoRA list, reduced to "line:family" tokens for the recipe picker.
  */
 export function projectStatus(baseUrl: string, status: Record<string, unknown>, canLaunch: boolean): EngineStatus {
   const env = obj(status.env);
@@ -75,6 +77,8 @@ export function projectStatus(baseUrl: string, status: Record<string, unknown>, 
   const gpuRaw = gpus[activeIdx !== null && activeIdx >= 0 && activeIdx < gpus.length ? activeIdx : 0];
   const queue = obj(status.queue);
   const task = obj(status.task);
+  const models = obj(status.models);
+  const installed = installedAccelOf(Array.isArray(models.available_loras) ? models.available_loras.map(obj) : [], Array.isArray(models.available_dwd_adapters) ? models.available_dwd_adapters : []);
   const version = str(status.version) || null;
   const compatible = isCompatibleStudioVersion(version);
   const progressText = str(task.progress_text) || str(obj(queue.active).progress_text) || null;
@@ -107,6 +111,8 @@ export function projectStatus(baseUrl: string, status: Record<string, unknown>, 
     canLaunch,
     message,
     detail,
+    accelLoras: installed.loras,
+    dwdAdapter: installed.dwdAdapter,
     checkedAt: nowIso(),
   };
 }

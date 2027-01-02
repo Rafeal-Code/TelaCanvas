@@ -59,11 +59,14 @@ describe('plugin MCP server', () => {
   it('opens the canvas through the tool and says whether it had to start it', async () => {
     const client = await connect(async () => ({ record: RECORD, url: CANVAS_URL, started: true }));
     const tools = await client.listTools();
-    expect(tools.tools.map((t) => t.name)).toEqual(['open_canvas']);
+    // open_canvas stays first-class; the canvas_* tools are covered in tools.test.ts.
+    expect(tools.tools.map((t) => t.name)).toContain('open_canvas');
+    expect(tools.tools.every((t) => t.name === 'open_canvas' || t.name.startsWith('canvas_'))).toBe(true);
     const out = await callOpen(client);
     expect(out.isError).toBeUndefined();
     expect(out.structuredContent).toEqual({ ok: true, url: CANVAS_URL, started: true });
-    expect(out.content).toEqual([{ type: 'text', text: expect.stringContaining('TelaCanvas 画布') }]);
+    // The tool hands back the address itself; it no longer tells the model to point at a side tab that does not open on its own.
+    expect(out.content).toEqual([{ type: 'text', text: expect.stringContaining(CANVAS_URL) }]);
   });
 
   it('turns a host that will not start into a tool error the model can relay', async () => {

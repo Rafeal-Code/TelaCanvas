@@ -1,6 +1,6 @@
 {
   "name": "telacanvas",
-  "version": "0.1.1",
+  "version": "0.1.3",
   "description": "TelaCanvas 画布：在 ZCode 右侧面板里打开本机的节点画布（生图、生视频、首尾帧、多参考），后台接 Tela Studio 引擎。",
   "description_i18n": {
     "zh-CN": "TelaCanvas 画布：在 ZCode 右侧面板里打开本机的节点画布。图片、视频、生成节点自己连线，工作流藏在节点背后，后台接 Tela Studio 引擎；画布服务没开时打开面板会自动把它拉起来。",

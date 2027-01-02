@@ -155,6 +155,27 @@ describe('starting', () => {
     expect(h.spawns).toHaveLength(0);
   });
 
+  it('passes down which acceleration LoRAs are installed as line:family tokens, and nothing else about models', async () => {
+    const h = harness();
+    h.up = true;
+    h.body = JSON.stringify({
+      ...JSON.parse(studioBody()),
+      config: { models_dir: 'E:\\m' },
+      models: {
+        available_loras: [
+          { filename: 'pika_h3_flex_ref2va_v1_bf16.safetensors', abs_path: 'E:\\m\\loras\\pika_h3_flex_ref2va_v1_bf16.safetensors', size_gb: 1.82, role: 'ref2va', is_dwd_adapter: false },
+          { filename: 'minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors', abs_path: 'E:\\m\\loras\\minimax_h3_fl2v_turbo_8step_v1.0_768p_comfyui_bf16.safetensors', size_gb: 1.82, role: 'fl2va', is_dwd_adapter: false },
+          { filename: 'TaoMate-H3-3step-ComfyUI.safetensors', abs_path: 'E:\\m\\loras\\TaoMate-H3-3step-ComfyUI.safetensors', role: 'ref2va', is_dwd_adapter: false },
+        ],
+        available_dwd_adapters: [],
+      },
+    });
+    const status = await h.engine.getStatus();
+    expect(status.accelLoras).toEqual(['fl2va:lightx2v', 'ref2va:pika']);
+    expect(status.dwdAdapter).toBe(false);
+    expect(JSON.stringify(status)).not.toContain('safetensors');
+  });
+
   it('launches Studio through its venv, without a console window or a browser, waits for it and reports on the way', async () => {
     const h = harness({ afterLaunch: (x) => (x.up = true) });
     withVenv(h);

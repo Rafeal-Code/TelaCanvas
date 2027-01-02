@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parsePlan } from '../core/contract';
 import { RPC } from '../core/contract';
 import type { AppSettings, Bootstrap, HostEvent, Json, PreflightResult, ProjectOpened, RunPlan } from '../core/contract';
+import { recipeByParams } from '../core/studio-recipes';
 import { fileExists, isAbsPath, safeBasename } from './fsx';
 import { describeFfmpeg, MediaAllowlist, MediaService } from './media';
 import { systemReport, applyModels } from './models';
@@ -21,6 +22,7 @@ import { mediaPathsOf, ProjectStore } from './project-store';
 import { Runner } from './runner';
 import { asRecord, badRequest, optBoolean, optString, reqString, RpcFailure } from './rpc';
 import { SettingsStore, settingsEvent } from './settings';
+import { studioFindings } from './studio-findings';
 import { windowsShell, type Shell } from './shell';
 import type { FetchImpl } from './tela-client';
 
@@ -57,6 +59,9 @@ export function describeTelaPlan(plan: Extract<RunPlan, { kind: 'tela' }>): stri
   const q = plan.params;
   const s = (v: Json | undefined): string => (typeof v === 'string' ? v : '');
   const n = (v: Json | undefined): number => (typeof v === 'number' ? v : 0);
+  // A named Studio recipe reads better than its raw fields, so the mode line carries its name.
+  const recipe = plan.task === 'image' || plan.task === 'video' ? recipeByParams(plan.task, q) : undefined;
+  const withRecipe = (mode: string): string => (recipe ? `${mode} · ${recipe.name}` : mode);
   const lines: string[] = [];
   if (plan.task === 'video') {
     const sub = s(q.video_submode);
@@ -78,9 +83,9 @@ export function describeTelaPlan(plan: Extract<RunPlan, { kind: 'tela' }>): stri
                   : q.ref_image
                     ? '图生视频'
                     : '文生视频';
-    lines.push(mode, `${s(q.aspect) || '自动'} 画幅 · ${s(q.mp) || '默认'} 清晰度 · ${n(q.seconds) || 5} 秒`);
+    lines.push(withRecipe(mode), `${s(q.aspect) || '自动'} 画幅 · ${s(q.mp) || '默认'} 清晰度 · ${n(q.seconds) || 5} 秒`);
   } else if (plan.task === 'image') {
-    lines.push(s(q.image_submode) === 'inpaint' ? '局部重绘' : '生图', `${s(q.aspect)} 画幅 · ${s(q.megapixels)}`);
+    lines.push(withRecipe(s(q.image_submode) === 'inpaint' ? '局部重绘' : '生图'), `${s(q.aspect)} 画幅 · ${s(q.megapixels)}`);
   } else if (plan.task === 'swap') {
     lines.push('替换人物', s(q.duration_mode) === 'full' ? '完整时长' : '预览 5 秒');
   } else {
@@ -366,7 +371,10 @@ export class HostApp {
         const preview = await client.previewCmd(plan.task, client.resolvePlaceholders(plan.params, local));
         command = preview.cmdDisplay;
         if (!preview.ready) blockers.push(...preview.reasons);
-        if (preview.hasErrors && preview.ready) warnings.push('引擎提示这条命令有问题，生成可能会失败');
+        const recipe = plan.task === 'image' || plan.task === 'video' ? recipeByParams(plan.task, plan.params) : undefined;
+        const found = studioFindings(preview, recipe, blockers);
+        blockers.push(...found.blockers);
+        warnings.push(...found.warnings);
       } catch (err) {
         warnings.push(`暂时没法向引擎确认参数：${err instanceof Error ? err.message : String(err)}`);
       }

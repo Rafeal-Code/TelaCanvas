@@ -24,11 +24,27 @@ export type StatusProbe =
   | { kind: 'conflict'; detail: string }
   | { kind: 'down'; detail: string };
 
+/** One of Studio's guard findings on a previewed plan; `info` ones are dropped at the parse step. */
+export interface StudioConflict {
+  severity: 'error' | 'warn';
+  message: string;
+}
+
+/** The few things Studio actually resolved a request to, as far as preflight needs to check them. */
+export interface StudioEffective {
+  lora: string;
+  loraFamily: string;
+  dwdAdapter: string;
+}
+
 export interface PreviewResult {
   ready: boolean;
   reasons: string[];
   cmdDisplay: string | null;
   hasErrors: boolean;
+  /** Studio's own wording for what is wrong with the plan, so preflight can quote it instead of guessing. */
+  conflicts: StudioConflict[];
+  effective: StudioEffective | null;
 }
 
 export type GenerateResult =
@@ -259,7 +275,19 @@ export class TelaClient {
     const reasons = Array.isArray(readiness.reasons) ? readiness.reasons.map((r) => scrubStudioText(r, 300)).filter(Boolean) : [];
     const ready = readiness.ready === true;
     if (!ready && !reasons.length && res.status === 400) reasons.push(scrubStudioText(parsed.detail, 300) || 'Studio 没有通过这次参数检查');
-    return { ready, reasons, cmdDisplay: str(parsed.cmd_display) || null, hasErrors: parsed.has_errors === true };
+    const conflicts: StudioConflict[] = [];
+    if (Array.isArray(parsed.conflicts)) {
+      for (const c of parsed.conflicts) {
+        const severity = str(obj(c).severity);
+        if (severity !== 'error' && severity !== 'warn') continue;
+        const message = scrubStudioText(obj(c).message, 300);
+        if (message && !conflicts.some((x) => x.message === message)) conflicts.push({ severity, message });
+        if (conflicts.length >= 8) break;
+      }
+    }
+    const eff = obj(parsed.effective);
+    const effective = Object.keys(eff).length ? { lora: str(eff.lora), loraFamily: str(eff.lora_family), dwdAdapter: str(eff.dwd_adapter) } : null;
+    return { ready, reasons, cmdDisplay: str(parsed.cmd_display) || null, hasErrors: parsed.has_errors === true, conflicts, effective };
   }
 
   /** Send a generate request. `ambiguous` means it may have been queued: the caller must never resend. */
