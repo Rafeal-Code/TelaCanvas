@@ -46,6 +46,30 @@ export async function systemReport(client: TelaClient): Promise<SystemReport> {
   const source = str(record(s.config).model_download_source);
   const dir = engine.modelsDir || '';
   const disk = dir ? await statfs(dir).catch(() => null) : null;
+  const catalog = (Array.isArray(models.catalog) ? models.catalog : [])
+    .map(record)
+    .filter((m) => str(m.id))
+    .map((m) => ({
+      id: str(m.id),
+      name: str(m.name) || str(m.id),
+      description: str(m.desc),
+      category: str(m.category),
+      filename: str(m.filename),
+      installed: m.installed === true,
+      precision: str(m.precision),
+      size: Number(m.size_gb) || 0,
+    }));
+  const taskRunning = task.running === true;
+  const failedIds = (Array.isArray(task.download_items) ? task.download_items : [])
+    .map(record)
+    .filter((it) => it.state === 'failed' && str(it.id))
+    .map((it) => str(it.id));
+  const failedModelsNowInstalled =
+    failedIds.length > 0 && failedIds.every((id) => catalog.some((m) => m.id === id && m.installed));
+  const downloadError =
+    task.task_type === 'download' && !taskRunning && !failedModelsNowInstalled
+      ? scrubStudioText(task.last_error, 300)
+      : '';
   return {
     cpu: cpu[0]?.model.trim() || '未知',
     threads: cpu.length,
@@ -64,23 +88,11 @@ export async function systemReport(client: TelaClient): Promise<SystemReport> {
     recommended: str(record(env.doctor).recommended_precision),
     image: models.ready_for_image === true,
     video: models.ready_for_video === true,
-    catalog: (Array.isArray(models.catalog) ? models.catalog : [])
-      .map(record)
-      .filter((m) => str(m.id))
-      .map((m) => ({
-        id: str(m.id),
-        name: str(m.name) || str(m.id),
-        description: str(m.desc),
-        category: str(m.category),
-        filename: str(m.filename),
-        installed: m.installed === true,
-        precision: str(m.precision),
-        size: Number(m.size_gb) || 0,
-      })),
+    catalog,
     busy: engine.active || engine.systemBusy || engine.pending > 0,
-    downloading: task.running === true && task.task_type === 'download',
+    downloading: taskRunning && task.task_type === 'download',
     progress: scrubStudioText(engine.progressText, 200),
-    error: task.task_type === 'download' ? scrubStudioText(task.last_error, 300) : '',
+    error: downloadError,
   };
 }
 

@@ -1,6 +1,6 @@
 {
   "name": "telacanvas",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "private": true,
   "description": "TelaCanvas — an Updream-style node canvas for creating images and videos on the local Tela Studio engine.",
   "license": "MIT",

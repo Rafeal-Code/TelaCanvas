@@ -1,6 +1,6 @@
 {
   "name": "telacanvas",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "TelaCanvas local node canvas: MCP tools to read, edit, wire, preflight and generate on Tela Studio, with a standard MCP Apps panel and a standalone browser launcher.",
   "author": {
     "name": "Rafeal-Code"

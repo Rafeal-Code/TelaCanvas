@@ -77,6 +77,7 @@ export function StudioPanel({ tab }: { tab: 'models' | 'hardware' }) {
   const [ids, setIds] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [dismissedError, setDismissedError] = useState('');
   const [notice, setNotice] = useState('');
   const refresh = async (success = '') => {
     setBusy(true);
@@ -196,10 +197,13 @@ export function StudioPanel({ tab }: { tab: 'models' | 'hardware' }) {
           重新检测
         </Button>
       </header>
-      {(error || data?.error) && (
-        <p role="alert" className="break-all text-danger">
-          {error || data?.error}
-        </p>
+      {(error || data?.error) && (error || data?.error) !== dismissedError && (
+        <div className="flex items-start gap-2" role="alert">
+          <p className="min-w-0 flex-1 break-all text-danger">{error || data?.error}</p>
+          <Button size="xs" variant="ghost" onClick={() => setDismissedError(error || data?.error || '')}>
+            知道了
+          </Button>
+        </div>
       )}
       {(notice || data?.busy) && (
         <p role="status" className="break-all text-amber">

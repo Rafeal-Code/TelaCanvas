@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TelaClient } from './tela-client';
 import { applyModels, systemReport } from './models';
 
-function studio(busy = false) {
+function studio(busy = false, overrides: { task?: Record<string, unknown>; oneInstalled?: boolean } = {}) {
   const dir = process.cwd();
   const posts: { path: string; body: unknown }[] = [];
   const client = new TelaClient('http://localhost:17860', {
@@ -13,13 +13,13 @@ function studio(busy = false) {
       }
       return Response.json({
         version: '0.5.9',
-        task: { running: busy },
+        task: { running: busy, ...(overrides.task || {}) },
         config: { models_dir: dir, llm_api_key: 'sensitive' },
         env: { gpus: [{ name: 'Test GPU', vram_total_gb: 8, vram_free_gb: 3 }] },
         models: {
           ready_for_image: true,
           catalog: [
-            { id: 'one', installed: false, size_gb: 0.01, private: 'sensitive' },
+            { id: 'one', installed: overrides.oneInstalled ?? false, size_gb: 0.01, private: 'sensitive' },
             { id: 'two', installed: true },
             { id: 'huge', size_gb: 1e12 },
           ],
@@ -66,5 +66,22 @@ describe('Studio model management', () => {
     const { client, posts, params } = studio(true);
     await expect(applyModels(client, params, () => false)).rejects.toThrow();
     expect(posts).toHaveLength(0);
+  });
+  it('hides a stale download error once the failed models are installed on disk', async () => {
+    const failedTask = {
+      task_type: 'download',
+      last_error: '当前下载路由下载失败：小预览器',
+      download_items: [{ id: 'one', state: 'failed' }],
+    };
+    const installedReport = await systemReport(studio(false, { task: failedTask, oneInstalled: true }).client);
+    expect(installedReport.error).toBe('');
+
+    const stillMissing = await systemReport(studio(false, { task: failedTask, oneInstalled: false }).client);
+    expect(stillMissing.error).toContain('当前下载路由下载失败');
+
+    const runningReport = await systemReport(
+      studio(true, { task: { ...failedTask, running: true }, oneInstalled: false }).client,
+    );
+    expect(runningReport.error).toBe('');
   });
 });
