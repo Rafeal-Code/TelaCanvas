@@ -6,8 +6,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { defaultData, DOCUMENT_SCHEMA, type CanvasDocument, type CanvasNode } from '../../core/graph';
 import type { HostRecord } from '../../server/instance';
-import { callRpc, CanvasRefused, CanvasUnavailable, editProject, freeRefHandle, nodeByRef, parseProjectDir } from './canvas';
-import { connect, disconnect, getNode, listNodes, updateNode } from './tools';
+import { callRpc, CanvasRefused, CanvasUnavailable, editProject, nodeByRef, readProject } from './canvas';
+import { connect, describeNode, disconnect, getNode, listNodes, updateNode } from './tools';
 import { startServer } from './server';
 
 // -- a fake canvas host: enough of /healthz and /rpc to prove the client's behaviour -------------
@@ -51,9 +51,15 @@ const baseDoc = (): CanvasDocument => ({
 interface FakeState {
   doc: CanvasDocument;
   revision: number;
-  saves: Array<{ doc: CanvasDocument; expectedRevision: number }>;
+  saves: Array<{ doc: CanvasDocument; expectedRevision: number; dir?: string }>;
+  /** every RPC the plugin sent, in order */
+  methods: string[];
   /** set to make the next save hit a revision the fake has moved past */
   bumpBeforeNextSave?: number;
+  /** the host has no project open (just started, or the user closed it) */
+  noProject?: boolean;
+  /** the host moved on to another project: saves are refused with project_mismatch */
+  switchedTo?: string;
 }
 
 /** fetch that answers /healthz and /rpc for one in-memory document. */
@@ -65,26 +71,31 @@ function fakeFetch(state: FakeState) {
     const auth = new Headers(init.headers).get('authorization');
     if (auth !== `Bearer ${RECORD.token}`) return new Response(JSON.stringify({ ok: false, error: { code: 'unavailable', message: '访问钥匙不对' } }), { status: 401 });
     const { method, params } = JSON.parse(String(init.body)) as { method: string; params: Record<string, unknown> };
+    state.methods.push(method);
     const reply = (result: unknown) => new Response(JSON.stringify({ ok: true, result }), { status: 200 });
     const refuse = (code: string, message: string) => new Response(JSON.stringify({ ok: false, error: { code, message } }), { status: 200 });
     switch (method) {
-      case 'project.open': {
-        // The first read answers with what was read; if a bump is pending the "disk" moves on right after,
+      case 'project.current': {
+        if (state.noProject) return refuse('bad_request', '还没有打开工程，先新建或打开一个');
+        // The read answers with what was read; if a bump is pending the "disk" moves on right after,
         // so the save that follows is stale — exactly what an edit in the page between read and write does.
         const seen = state.revision;
         if (state.bumpBeforeNextSave !== undefined) {
           state.revision = state.bumpBeforeNextSave;
           state.bumpBeforeNextSave = undefined;
         }
-        return reply({ dir: 'E:/p', title: state.doc.title, doc: state.doc, revision: seen, runs: [] });
+        return reply({ dir: state.switchedTo ?? 'E:/p', title: state.doc.title, doc: state.doc, revision: seen, runs: [] });
       }
+      case 'project.open':
+        throw new Error('the plugin must not call project.open just to read');
       case 'project.save': {
-        const p = params as { doc: CanvasDocument; expectedRevision: number };
+        const p = params as { doc: CanvasDocument; expectedRevision: number; dir?: string };
         state.saves.push(p);
+        if (p.dir && p.dir !== 'E:/p') return refuse('project_mismatch', `画布服务现在打开的是另一个工程，这份画布属于「${p.dir}」，没有保存`);
         if (p.expectedRevision !== state.revision) return refuse('revision_conflict', `画布文件已经被别处改过了（文件里是第 ${state.revision} 版，这里是第 ${p.expectedRevision} 版）`);
         state.doc = p.doc;
         state.revision += 1;
-        return reply({ revision: state.revision, savedAt: 'now' });
+        return reply({ revision: state.revision, savedAt: 'now', dir: 'E:/p', docId: p.doc.id });
       }
       case 'project.list':
         return reply({ items: [{ dir: 'E:/p', title: state.doc.title, updatedAt: 'now', revision: state.revision }] });
@@ -95,24 +106,20 @@ function fakeFetch(state: FakeState) {
   return impl;
 }
 
-const PROJECT_DIR = 'E:\\small model\\proj';
-const optsFor = (state: FakeState) => ({ fetchImpl: fakeFetch(state), projectDirOf: async () => PROJECT_DIR });
-const depsFor = (state: FakeState) => ({
-  dataDir: tempDataDir(),
-  fetchImpl: fakeFetch(state),
-  projectDirOf: async () => PROJECT_DIR,
-});
+const fresh = (doc = baseDoc(), revision = 0): FakeState => ({ doc, revision, saves: [], methods: [] });
+const optsFor = (state: FakeState) => ({ fetchImpl: fakeFetch(state) });
+const depsFor = (state: FakeState) => ({ dataDir: tempDataDir(), fetchImpl: fakeFetch(state) });
 
 describe('callRpc', () => {
   it('carries the token as a Bearer header and unwraps ok', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 3, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 3);
     const res = await callRpc(RECORD, 'project.list', {}, { fetchImpl: fakeFetch(state) });
     expect(res.items[0].revision).toBe(3);
   });
 
   it('turns a refused RPC into CanvasRefused with its code', async () => {
     // An unknown method: the generic has no params for it, so both args are cast.
-    const refused = callRpc(RECORD, 'nope' as never, {} as never, { fetchImpl: fakeFetch({ doc: baseDoc(), revision: 0, saves: [] }) });
+    const refused = callRpc(RECORD, 'nope' as never, {} as never, { fetchImpl: fakeFetch(fresh(baseDoc(), 0)) });
     await expect(refused).rejects.toBeInstanceOf(CanvasRefused);
   });
 
@@ -126,14 +133,14 @@ describe('callRpc', () => {
 
 describe('editProject', () => {
   it('does not save when the edit changes nothing', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 5, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 5);
     const out = await editProject(tempDataDir(), (doc) => nodeByRef(doc, '生图 1')?.data.title ?? '', optsFor(state));
     expect(out).toEqual({ result: '生图 1', revision: 5, changed: false });
     expect(state.saves).toHaveLength(0);
   });
 
   it('saves with the revision it read, so the host can refuse a stale write', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 5, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 5);
     await editProject(
       tempDataDir(),
       (doc) => {
@@ -149,7 +156,7 @@ describe('editProject', () => {
   });
 
   it('retries once after a revision conflict and lands on the newer revision', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 5, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 5);
     // The first read sees 5; before the save the fake jumps to 7 (someone edited in the page).
     state.bumpBeforeNextSave = 7;
     const out = await editProject(
@@ -166,21 +173,50 @@ describe('editProject', () => {
     expect(state.saves.map((s) => s.expectedRevision)).toEqual([5, 7]);
     expect((state.doc.nodes[1].data as { prompt: string }).prompt).toBe('改后');
   });
-});
 
-describe('parseProjectDir', () => {
-  it('reads the quoted, double-slashed argument the ZCode launcher writes (path with a space)', () => {
-    const line = String.raw`D:\nodejs\node.exe D:\zcode_data\...\server.mjs --no-open --data=C://Users//LEGION//AppData//Roaming//TelaCanvas --static=D:\zcode_data\...\dist "--project=E://small model\TelaCanvas-desktop\desktop\.preview\project"`;
-    expect(parseProjectDir(line)).toBe(String.raw`E:\small model\TelaCanvas-desktop\desktop\.preview\project`);
+  it('reads through project.current only: no reload, no side effects, whatever the host process was started on', async () => {
+    const state = fresh(baseDoc(), 5);
+    const opened = await readProject(tempDataDir(), optsFor(state));
+    expect(opened.dir).toBe('E:/p');
+    expect(opened.revision).toBe(5);
+    expect(state.methods).toEqual(['project.current']);
   });
 
-  it('reads a bare unquoted argument and a single-quoted one', () => {
-    expect(parseProjectDir(String.raw`node server.mjs --project=D:\proj\ny325`)).toBe(String.raw`D:\proj\ny325`);
-    expect(parseProjectDir(String.raw`node server.mjs '--project=E://x y/z'`)).toBe(String.raw`E:\x y\z`);
+  it('says plainly when the host has no project open, instead of guessing from a command line', async () => {
+    const state = fresh();
+    state.noProject = true;
+    await expect(readProject(tempDataDir(), optsFor(state))).rejects.toThrow(/还没有打开工程/);
+    await expect(editProject(tempDataDir(), () => 'x', optsFor(state))).rejects.toThrow(/还没有打开工程/);
+    expect(state.saves).toHaveLength(0);
   });
 
-  it('does not mistake --data or --static for the project, and returns null without one', () => {
-    expect(parseProjectDir(String.raw`node server.mjs --no-open --data=C://Users//me//TelaCanvas --static=D:\app\dist`)).toBeNull();
+  it('names the project on every save, and does not retry when the host has moved on to another one', async () => {
+    const state = fresh(baseDoc(), 5);
+    await editProject(
+      tempDataDir(),
+      (doc) => {
+        (nodeByRef(doc, '生图 1')!.data as { prompt: string }).prompt = '新词';
+        return 'ok';
+      },
+      optsFor(state),
+    );
+    expect(state.saves).toEqual([expect.objectContaining({ dir: 'E:/p', expectedRevision: 5 })]);
+    // Now the host shows another project: the read comes back from there, the save is refused, nothing is retried.
+    state.switchedTo = 'E:/other';
+    state.revision = 9;
+    await expect(
+      editProject(
+        tempDataDir(),
+        (doc, dir) => {
+          expect(dir).toBe('E:/other');
+          (nodeByRef(doc, '生图 1')!.data as { prompt: string }).prompt = '迟到的改动';
+          return 'ok';
+        },
+        optsFor(state),
+      ),
+    ).rejects.toThrow(/project_mismatch|另一个工程/);
+    expect(state.saves).toHaveLength(2);
+    expect((state.doc.nodes[1].data as { prompt: string }).prompt).toBe('新词');
   });
 });
 
@@ -192,12 +228,6 @@ describe('node lookups', () => {
     expect(nodeByRef(doc, ' 生图1 ')).toBeUndefined();
   });
 
-  it('hands out the first free ref slot', () => {
-    const doc = baseDoc();
-    doc.edges.push({ id: 'e1', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:ref:0' });
-    doc.edges.push({ id: 'e2', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:ref:2' });
-    expect(freeRefHandle(doc, 'n_vid')).toBe('in:ref:1');
-  });
 });
 
 // -- the tools, through a real McpServer over an in-memory transport ------------------------------
@@ -216,7 +246,7 @@ async function wire(state: FakeState) {
 
 describe('canvas tools', () => {
   it('lists the tier-A tools next to open_canvas', async () => {
-    const { client } = await wire({ doc: baseDoc(), revision: 0, saves: [] });
+    const { client } = await wire(fresh(baseDoc(), 0));
     const names = (await client.listTools()).tools.map((t) => t.name).sort();
     expect(names).toEqual(
       [
@@ -236,14 +266,14 @@ describe('canvas tools', () => {
   });
 
   it('open_canvas hands back the address instead of telling the model to point at a tab', async () => {
-    const { call } = await wire({ doc: baseDoc(), revision: 0, saves: [] });
+    const { call } = await wire(fresh(baseDoc(), 0));
     const out = await call('open_canvas', {});
     expect(out.isError).toBeUndefined();
     expect(out.content[0].text).toContain('http://127.0.0.1:17880/#k=x');
   });
 
   it('list_nodes names every node with id, type and title', async () => {
-    const { call } = await wire({ doc: baseDoc(), revision: 2, saves: [] });
+    const { call } = await wire(fresh(baseDoc(), 2));
     const out = await call('canvas_list_nodes', {});
     expect(out.isError).toBeUndefined();
     const text = out.content[0].text!;
@@ -256,7 +286,7 @@ describe('canvas tools', () => {
   it('get_node shows the prompt, the fields and what is wired in', async () => {
     const doc = baseDoc();
     doc.edges.push({ id: 'e1', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:ref:0' });
-    const { call } = await wire({ doc, revision: 0, saves: [] });
+    const { call } = await wire(fresh(doc, 0));
     const out = await call('canvas_get_node', { ref: '进门' });
     expect(out.isError).toBeUndefined();
     const n = out.structuredContent as { node: { fields: { seconds: number }; inputs: { from: string; handle: string }[] } };
@@ -265,14 +295,14 @@ describe('canvas tools', () => {
   });
 
   it('get_node on an unknown title is an error that names the ref', async () => {
-    const { call } = await wire({ doc: baseDoc(), revision: 0, saves: [] });
+    const { call } = await wire(fresh(baseDoc(), 0));
     const out = await call('canvas_get_node', { ref: '没有的' });
     expect(out.isError).toBe(true);
     expect(out.content[0].text).toContain('没有的');
   });
 
   it('update_node writes prompt, seconds and title, and the host saved once', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 4, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 4);
     const { call } = await wire(state);
     const out = await call('canvas_update_node', { ref: '生图 1', set: { prompt: '新词', seconds: 5, title: '柜台' } });
     expect(out.isError).toBeUndefined();
@@ -285,7 +315,7 @@ describe('canvas tools', () => {
   });
 
   it('update_node refuses to touch run state and saves nothing', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 4, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 4);
     const { call } = await wire(state);
     const out = await call('canvas_update_node', { ref: 'n_gen', set: { versions: [], runId: 'x' } });
     expect(out.isError).toBe(true);
@@ -294,7 +324,7 @@ describe('canvas tools', () => {
   });
 
   it('update_node reports when the values were already those', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 4, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 4);
     const { call } = await wire(state);
     const out = await call('canvas_update_node', { ref: 'n_gen', set: { prompt: '旧提示词' } });
     expect(out.isError).toBeUndefined();
@@ -303,7 +333,7 @@ describe('canvas tools', () => {
   });
 
   it('update_node picks a named Studio recipe by id and names it in the reply', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 4, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 4);
     const { call } = await wire(state);
     const out = await call('canvas_update_node', { ref: '进门', set: { recipe: 'czx15' } });
     expect(out.isError).toBeUndefined();
@@ -313,7 +343,7 @@ describe('canvas tools', () => {
   });
 
   it('update_node refuses a recipe the node cannot use, or one that does not exist, and saves nothing', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 4, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 4);
     const { call } = await wire(state);
     const out = await call('canvas_update_node', { ref: '生图 1', set: { recipe: 'native25' } });
     expect(out.isError).toBe(true);
@@ -325,7 +355,7 @@ describe('canvas tools', () => {
   });
 
   it('connect wires a reference into the first free slot and is idempotent', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 0, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 0);
     const { call } = await wire(state);
     const a = await call('canvas_connect', { from: '龙泡泡三视图', to: '生图 1' });
     expect(a.isError).toBeUndefined();
@@ -336,7 +366,7 @@ describe('canvas tools', () => {
   });
 
   it('connect to first replaces the wire that was there, like dragging in the page', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 0, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 0);
     state.doc.edges.push({ id: 'old', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:first' });
     const { call } = await wire(state);
     await call('canvas_connect', { from: '生图 1', to: '进门', slot: 'first' });
@@ -344,15 +374,91 @@ describe('canvas tools', () => {
   });
 
   it('connect with an unknown slot is refused before anything is saved', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 0, saves: [] };
+    const state = fresh();
     const { call } = await wire(state);
     const out = await call('canvas_connect', { from: 'n_img', to: 'n_vid', slot: 'middle' });
     expect(out.isError).toBe(true);
+    expect(out.content[0].text).toContain('没有「middle」这个口');
+    expect(out.content[0].text).toContain('prompt（提示词）');
     expect(state.saves).toHaveLength(0);
   });
 
+  it('a text node lands on the prompt ring by itself, and a wrong ring is refused with the right one named', async () => {
+    const doc = baseDoc();
+    doc.nodes.push(node('n_txt', 'text', '台词', { text: '走过去' }));
+    const state = fresh(doc);
+    const { call } = await wire(state);
+    const a = await call('canvas_connect', { from: '台词', to: '生图 1' });
+    expect(a.isError).toBeUndefined();
+    expect(a.content[0].text).toContain('prompt 口');
+    expect(state.doc.edges).toEqual([expect.objectContaining({ source: 'n_txt', target: 'n_gen', targetHandle: 'in:prompt' })]);
+    const b = await call('canvas_connect', { from: '台词', to: '生图 1', slot: 'ref' });
+    expect(b.isError).toBe(true);
+    expect(b.content[0].text).toContain('slot: "prompt"');
+    expect(state.doc.edges).toHaveLength(1);
+    // another text into the same ring replaces the first, like the page
+    const edgesSoFar = state.doc.edges;
+    doc.nodes.push(node('n_txt2', 'text', '台词二'));
+    state.doc = { ...structuredClone(doc), edges: edgesSoFar };
+    const c = await call('canvas_connect', { from: '台词二', to: '生图 1', slot: 'prompt' });
+    expect(c.isError).toBeUndefined();
+    expect(state.doc.edges.filter((e) => e.targetHandle === 'in:prompt').map((e) => e.source)).toEqual(['n_txt2']);
+  });
+
+  it('a named reference slot held by another node is not stolen: the free ones are named instead', async () => {
+    const doc = baseDoc();
+    doc.nodes.push(node('n_img2', 'image', '另一张图', { source: { path: 'F:/lib/two.png', kind: 'image', width: 1, height: 1, bytes: 1 } }));
+    doc.edges.push({ id: 'e0', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:ref:0' });
+    const state = fresh(doc);
+    const { call } = await wire(state);
+    const taken = await call('canvas_connect', { from: '另一张图', to: '进门', slot: 'ref:0' });
+    expect(taken.isError).toBe(true);
+    expect(taken.content[0].text).toContain('ref:0 已经接着「龙泡泡三视图」');
+    expect(taken.content[0].text).toContain('空着的槽：ref:1');
+    expect(state.doc.edges).toHaveLength(1);
+    const same = await call('canvas_connect', { from: '龙泡泡三视图', to: '进门', slot: 'ref:0' });
+    expect(same.content[0].text).toContain('本来就在');
+    const free = await call('canvas_connect', { from: '另一张图', to: '进门', slot: 'ref' });
+    expect(free.isError).toBeUndefined();
+    expect(state.doc.edges.map((e) => e.targetHandle)).toEqual(['in:ref:0', 'in:ref:1']);
+  });
+
+  it('a number on a single-wire ring is refused with the plain form to use', async () => {
+    const state = fresh();
+    const { call } = await wire(state);
+    const out = await call('canvas_connect', { from: 'n_img', to: 'n_vid', slot: 'first:0' });
+    expect(out.isError).toBe(true);
+    expect(out.content[0].text).toContain('slot 用 "first"');
+    expect(state.saves).toHaveLength(0);
+  });
+
+  it('the result shown for a node is the version it is displaying, not merely the newest', async () => {
+    const doc = baseDoc();
+    const v = (id: string, path: string) => ({ id, runId: 'r', index: 0, createdAt: '2027-01-02T00:00:00.000Z', media: { path, kind: 'image' as const }, source: 'generated' as const });
+    const gen = doc.nodes[1];
+    gen.data = { ...gen.data, versions: [v('v1', 'out/a.png'), v('v2', 'out/b.png')], activeVersionId: 'v1' } as CanvasNode['data'];
+    const node1 = describeNode(doc, gen);
+    expect((node1.lastResult as { path: string }).path).toBe('out/a.png');
+    gen.data = { ...gen.data, activeVersionId: null } as CanvasNode['data'];
+    const node2 = describeNode(doc, gen);
+    expect((node2.lastResult as { path: string }).path).toBe('out/b.png');
+  });
+
+  it('list_projects says when the host has no project open', async () => {
+    const state = fresh();
+    state.noProject = true;
+    const { call } = await wire(state);
+    const out = await call('canvas_list_projects', {});
+    expect(out.isError).toBeUndefined();
+    expect(out.content[0].text).toContain('还没打开任何工程');
+    expect((out.structuredContent as { current: string | null }).current).toBeNull();
+    const nodes = await call('canvas_list_nodes', {});
+    expect(nodes.isError).toBe(true);
+    expect(nodes.content[0].text).toContain('还没有打开工程');
+  });
+
   it('disconnect removes only the named slot, or all wires between the two', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 0, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 0);
     state.doc.edges.push(
       { id: 'e1', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:ref:0' },
       { id: 'e2', source: 'n_img', sourceHandle: 'out', target: 'n_vid', targetHandle: 'in:ref:1' },
@@ -386,7 +492,7 @@ describe('canvas tools', () => {
 // direct calls too, so the module is usable without a transport (the dev scripts do this)
 describe('tool modules directly', () => {
   it('updateNode and connect share the same data path', async () => {
-    const state: FakeState = { doc: baseDoc(), revision: 0, saves: [] };
+    const state: FakeState = fresh(baseDoc(), 0);
     const deps = depsFor(state);
     const u = await updateNode(deps)({ ref: 'n_vid', set: { prompt: '走过去' } });
     expect(u.isError).toBeUndefined();

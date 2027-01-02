@@ -221,6 +221,25 @@ describe('recipes', () => {
     expect(up.ok && up.plan.kind === 'tela' && up.plan.task).toBe('upscale');
   });
 
+  it('a background picture on a swap leads the extra references and is the only one marked as background', () => {
+    const role = withSource(createNode('image', { x: 0, y: 0 }), IMG('role'));
+    const bg = withSource(createNode('image', { x: 0, y: 0 }), IMG('bg'));
+    const extra = withSource(createNode('image', { x: 0, y: 0 }), IMG('extra'));
+    const guide = withSource(createNode('video', { x: 0, y: 0 }), VID('guide'));
+    const swap = createNode('swap', { x: 0, y: 0 });
+    const wired = (nodes: CanvasNode[], edges: Array<[string, string, string]>) => compileNode(docWith(nodes, edges), swap.id);
+    const both = wired([role, bg, extra, guide, swap], [[guide.id, swap.id, 'in:guide'], [role.id, swap.id, 'in:role'], [extra.id, swap.id, 'in:ref:0'], [bg.id, swap.id, 'in:bg']]);
+    expect(both.ok && both.plan.kind === 'tela' && both.plan.params).toMatchObject({ extra_ref_images: ['@@bg@@', '@@ref0@@'], extra_ref_roles: ['bg', ''], blur_mode: 'full_body' });
+    expect(both.ok && both.plan.kind === 'tela' && both.plan.uploads.map((u) => u.key).sort()).toEqual(['bg', 'guide', 'ref0', 'role']);
+    const plain = wired([role, extra, guide, swap], [[guide.id, swap.id, 'in:guide'], [role.id, swap.id, 'in:role'], [extra.id, swap.id, 'in:ref:0']]);
+    expect(plain.ok && plain.plan.kind === 'tela' && plain.plan.params).toMatchObject({ extra_ref_images: ['@@ref0@@'], extra_ref_roles: [''] });
+    const same = wired([role, bg, guide, swap], [[guide.id, swap.id, 'in:guide'], [role.id, swap.id, 'in:role'], [bg.id, swap.id, 'in:bg'], [bg.id, swap.id, 'in:ref:0']]);
+    expect(same.ok && same.plan.kind === 'tela' && same.plan.params).toMatchObject({ extra_ref_images: ['@@bg@@'], extra_ref_roles: ['bg'] });
+    swap.data = { ...swap.data, blur: 'whole' } as typeof swap.data;
+    const whole = wired([role, guide, swap], [[guide.id, swap.id, 'in:guide'], [role.id, swap.id, 'in:role']]);
+    expect(whole.ok && whole.plan.kind === 'tela' && whole.plan.params.blur_mode).toBe('whole');
+  });
+
   it('frame and edit are local FFmpeg jobs', () => {
     const v = withSource(createNode('video', { x: 0, y: 0 }), VID('a'));
     const frame = createNode('frame', { x: 0, y: 0 });
@@ -235,6 +254,21 @@ describe('recipes', () => {
     expect(ed.ok && ed.plan.kind === 'ffmpeg' && ed.plan.op === 'concat' && ed.plan.inputs).toEqual(['E:/p/b.mp4', 'E:/p/a.mp4']);
     const one = compileNode(docWith([v, edit], [[v.id, edit.id, 'in:clip:0']]), edit.id);
     expect(one.ok).toBe(false);
+  });
+
+  it('trim is a local FFmpeg job between two seconds', () => {
+    const v = withSource(createNode('video', { x: 0, y: 0 }), VID('a'));
+    const trim = createNode('trim', { x: 0, y: 0 });
+    trim.data = { ...trim.data, start: 3.7, end: 8.57, cropTop: 44, cropBottom: 84 } as typeof trim.data;
+    const cut = compileNode(docWith([v, trim], [[v.id, trim.id, 'in:clip']]), trim.id);
+    expect(cut.ok && cut.plan.kind === 'ffmpeg' && cut.plan.op === 'trim' && cut.plan).toMatchObject({ input: 'E:/p/a.mp4', start: 3.7, end: 8.57, cropTop: 44, cropBottom: 84 });
+    const tail = createNode('trim', { x: 0, y: 0 });
+    tail.data = { ...tail.data, start: 8.57 } as typeof tail.data;
+    const toEnd = compileNode(docWith([v, tail], [[v.id, tail.id, 'in:clip']]), tail.id);
+    expect(toEnd.ok && toEnd.plan.kind === 'ffmpeg' && toEnd.plan.op === 'trim' && toEnd.plan.end).toBe(0);
+    trim.data = { ...trim.data, end: 3.7 } as typeof trim.data;
+    expect(compileNode(docWith([v, trim], [[v.id, trim.id, 'in:clip']]), trim.id).ok).toBe(false);
+    expect(compileNode(docWith([trim], []), trim.id).ok).toBe(false);
   });
 
   it('image generation and shots', () => {

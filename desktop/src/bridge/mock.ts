@@ -15,13 +15,18 @@ import type {
   RunPlan,
   RunRecord,
   RunStage,
+  SetupPlan,
+  SetupRequest,
+  SetupRun,
+  SetupStatus,
+  SetupStep,
 } from '../../core/contract';
 import { RPC } from '../../core/contract';
 import type { CanvasDocument, CanvasNode, NodeType, Version } from '../../core/graph';
 import type { MediaRef } from '../../core/media';
 import { createDocument, createNode } from '../../core/graph';
 import type { NodeDataOf } from '../../core/graph';
-import type { RpcClient } from './types';
+import { RpcFailure, type RpcClient } from './types';
 import { MOCK_VIDEO_DATA_URL } from './mockAssets';
 
 const now = () => new Date().toISOString();
@@ -36,6 +41,8 @@ export const MOCK_SETTINGS: AppSettings = {
   lastProjectDir: null,
   pollSeconds: 3,
   theme: 'dark',
+  autoStartStudio: false,
+  githubMirror: 'auto',
 };
 
 const ENGINE: EngineStatus = {
@@ -55,6 +62,21 @@ const ENGINE: EngineStatus = {
   detail: null,
   checkedAt: now(),
 };
+
+/** No install has been asked for in this demo session. */
+const MOCK_SETUP_IDLE: SetupRun = { state: 'done', request: null, step: 'done', done: [], percent: 100, message: '', error: null, detail: null, dir: null, engineVersion: null, studioVersion: null, startedAt: null, updatedAt: null };
+const MOCK_SETUP_STEPS: Array<{ step: SetupStep; percent: number; message: string }> = [
+  { step: 'precheck', percent: 3, message: '查 GitHub 上最新的引擎和 Studio 版本…' },
+  { step: 'engine', percent: 12, message: '从 github.com 下载 tela-windows-x86_64-cu134.zip：23% · 8.4 MB/s' },
+  { step: 'engine', percent: 34, message: '引擎 v0.6.3 已就位' },
+  { step: 'studio', percent: 38, message: 'Studio v0.5.9 已就位' },
+  { step: 'python', percent: 45, message: '安装 Studio 需要的几个 Python 包（清华源）…' },
+  { step: 'launch', percent: 52, message: '启动 Studio（第一次启动要加载模型，最多等 2 分钟）…' },
+  { step: 'envfix', percent: 57, message: '让 Studio 补齐 CUDA 运行库和 FFmpeg…' },
+  { step: 'models', percent: 72, message: 'INT4 · dit_image_int4 38% （0/2 项）' },
+  { step: 'models', percent: 96, message: 'INT4 · 总耗时 1 秒 （2/2 项）' },
+  { step: 'verify', percent: 98, message: '验收：Studio、引擎、FFmpeg、模型都就绪了吗…' },
+];
 
 /** A soft charcoal-to-indigo placeholder with a label, drawn on a canvas. */
 function placeholder(label: string, w = 640, h = 360, seed = 0): string {
@@ -178,6 +200,7 @@ export class MockRpcClient implements RpcClient {
   private runs = new Map<string, RunRecord>();
   private open: string | null = null;
   private seq = 0;
+  private setup: { run: SetupRun; timer: ReturnType<typeof setInterval> | null } = { run: MOCK_SETUP_IDLE, timer: null };
 
   async call<M extends RpcName>(method: M, params: RpcParams[M]): Promise<RpcResult[M]> {
     return (await this.dispatch(method, params)) as RpcResult[M];
@@ -211,11 +234,30 @@ export class MockRpcClient implements RpcClient {
   }
 
   dispose(): void {
+    if (this.setup.timer) clearInterval(this.setup.timer);
     this.handlers.clear();
   }
 
   private emit(event: HostEvent): void {
     for (const h of this.handlers) h(event);
+  }
+
+  /** Walk the demo install one line further; the last line is "engine ready". */
+  private advanceSetup(): void {
+    const run = this.setup.run;
+    const done = MOCK_SETUP_STEPS.filter((s) => s.percent <= run.percent).length;
+    const next = MOCK_SETUP_STEPS[done];
+    if (!next) {
+      if (this.setup.timer) clearInterval(this.setup.timer);
+      this.setup.timer = null;
+      this.setup.run = { ...run, state: 'done', step: 'done', percent: 100, message: '引擎就绪，可以回画布生成了', error: null, detail: null, updatedAt: now() };
+      this.emit({ event: 'setup.progress', data: { run: { ...this.setup.run, done: [...this.setup.run.done] } } });
+      return;
+    }
+    // Every line before the current one is a finished step.
+    const finished = MOCK_SETUP_STEPS.slice(0, done).map((s) => s.step);
+    this.setup.run = { ...run, step: next.step, done: [...new Set(finished)], percent: next.percent, message: next.message, updatedAt: now() };
+    this.emit({ event: 'setup.progress', data: { run: { ...this.setup.run, done: [...this.setup.run.done] } } });
   }
 
   private status(): EngineStatus {
@@ -274,13 +316,19 @@ export class MockRpcClient implements RpcClient {
         this.settings.lastProjectDir = dir;
         return { dir, title: entry.doc.title, doc: structuredClone(entry.doc), revision: entry.revision, runs: this.runsFor(dir) };
       }
+      case RPC.projectCurrent: {
+        const dir = this.open;
+        const entry = dir ? this.docs.get(dir) : undefined;
+        if (!dir || !entry) throw new Error('还没有打开工程，先新建或打开一个');
+        return { dir, title: entry.doc.title, doc: structuredClone(entry.doc), revision: entry.revision, runs: this.runsFor(dir) };
+      }
       case RPC.projectSave: {
         const { doc } = p as { doc: CanvasDocument };
         const dir = this.open;
         if (!dir) throw new Error('没有打开的工程');
         const revision = (this.docs.get(dir)?.revision ?? 0) + 1;
         this.docs.set(dir, { doc: structuredClone(doc), revision });
-        return { revision, savedAt: now() };
+        return { revision, savedAt: now(), dir, docId: doc.id };
       }
       case RPC.projectClose:
         this.open = null;
@@ -293,6 +341,53 @@ export class MockRpcClient implements RpcClient {
         return { status: this.status(), opened: true, reason: null };
       case RPC.engineReveal:
         return { dir: null };
+      case RPC.setupStatus:
+        return {
+          status: {
+            hardware: { gpu: ENGINE.gpu, driver: '591.44（演示）', arch: 89, archSupported: true, cudaPackage: 'cu134', ramGb: 32 },
+            studio: { state: 'running', dir: MOCK_SETTINGS.studioDir, source: 'settings', launch: 'venv', others: [], settingsInvalid: false, version: '0.5.9（演示）', compatible: true },
+            engine: { present: true, path: MOCK_SETTINGS.studioDir + '\\bin\\tela.exe', version: '0.6.3（演示）', state: 'connected' },
+            models: { image: true, video: true, dir: null },
+            disk: { dir: MOCK_SETTINGS.studioDir, freeGb: 320.5, warnBelowGb: 40, minGb: 8 },
+            canInstall: true,
+            blockers: [],
+            warnings: [],
+            checkedAt: now(),
+          } satisfies SetupStatus,
+        };
+      case RPC.setupPlan: {
+        const dir = (p as { dir: string }).dir;
+        return { plan: { kind: 'fresh', dir: dir + '\\Tela', message: `装到「${dir}\\Tela」。` } satisfies SetupPlan, freeGb: 320.5 };
+      }
+      case RPC.setupRun:
+        return { run: { ...this.setup.run, done: [...this.setup.run.done] } };
+      case RPC.setupStart: {
+        if (this.setup.run.state === 'running') throw new RpcFailure('conflict', '安装正在进行中');
+        const request = (p as { request: SetupRequest }).request;
+        this.setup.run = { ...MOCK_SETUP_IDLE, state: 'running', request, step: 'precheck', done: [], percent: 0, message: '准备开始…', dir: request.dir + '\\Tela', engineVersion: '0.6.3（演示）', studioVersion: '0.5.9（演示）', startedAt: now(), updatedAt: now() };
+        this.emit({ event: 'setup.progress', data: { run: { ...this.setup.run } } });
+        this.setup.timer = setInterval(() => this.advanceSetup(), 900);
+        return { run: { ...this.setup.run } };
+      }
+      case RPC.setupRetry: {
+        if (this.setup.run.state === 'running') throw new RpcFailure('conflict', '安装正在进行中');
+        if (!this.setup.run.request) throw new RpcFailure('bad_request', '没有可以继续的安装');
+        this.setup.run = { ...this.setup.run, state: 'running', error: null, detail: null, message: '准备开始…' };
+        this.emit({ event: 'setup.progress', data: { run: { ...this.setup.run, done: [...this.setup.run.done] } } });
+        this.setup.timer = setInterval(() => this.advanceSetup(), 900);
+        return { run: { ...this.setup.run, done: [...this.setup.run.done] } };
+      }
+      case RPC.setupCancel:
+        if (this.setup.timer) clearInterval(this.setup.timer);
+        this.setup.timer = null;
+        if (this.setup.run.state === 'running') this.setup.run = { ...this.setup.run, state: 'cancelled', error: '已取消。已经下载的部分留着，下次继续时接着下。', message: '已取消' };
+        this.emit({ event: 'setup.progress', data: { run: { ...this.setup.run, done: [...this.setup.run.done] } } });
+        return { run: { ...this.setup.run, done: [...this.setup.run.done] } };
+      case RPC.setupDismiss:
+        if (this.setup.run.state === 'running') throw new RpcFailure('conflict', '安装正在进行中');
+        this.setup.run = MOCK_SETUP_IDLE;
+        this.emit({ event: 'setup.progress', data: { run: { ...MOCK_SETUP_IDLE } } });
+        return { run: { ...MOCK_SETUP_IDLE } };
       case RPC.dialogPickFiles: {
         const kinds = (p as { kinds?: Array<'image' | 'video' | 'audio'> }).kinds;
         const all = ['mock://disk/character_3view.png', 'mock://disk/harbor_night.png', 'mock://disk/lighthouse_top.png', 'mock://disk/pier_walk.mp4'];

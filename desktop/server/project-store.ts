@@ -30,6 +30,13 @@ export interface OpenProject {
   runs: RunStore;
 }
 
+export interface SaveResult {
+  revision: number;
+  savedAt: string;
+  dir: string;
+  docId: string;
+}
+
 export interface ProjectStoreOptions {
   settings: SettingsStore;
   emit: (event: HostEvent) => void;
@@ -167,13 +174,33 @@ export class ProjectStore {
     return { dir, title: cur.doc.title, doc: cur.doc, revision: cur.revision, runs: cur.runs.list() };
   }
 
-  save(params: Record<string, unknown>): { revision: number; savedAt: string } {
+  /**
+   * The open project as the host holds it in memory. Reads no file, restarts no watcher, resumes
+   * nothing: the way for the agent (or a page that only wants to look) to see what is open.
+   */
+  snapshot(): ProjectOpened {
+    const cur = this.current;
+    if (!cur) throw badRequest('还没有打开工程，先新建或打开一个');
+    return { dir: cur.dir, title: cur.doc.title, doc: cur.doc, revision: cur.revision, runs: cur.runs.list() };
+  }
+
+  save(params: Record<string, unknown>): SaveResult {
     const cur = this.current;
     if (!cur) throw badRequest('还没有打开工程，先新建或打开一个');
     const expected = params.expectedRevision;
     if (typeof expected !== 'number' || !Number.isInteger(expected) || expected < 0) throw badRequest('缺少「expectedRevision」');
     const incoming = parseDocument(params.doc);
     if (!incoming.ok) throw badRequest(`画布内容格式不对：${incoming.error}`);
+    // A save only ever lands in the project it was written for. A page or agent still holding
+    // project A after the host moved on to B must never see A's nodes written into B's file.
+    const claimed = params.dir;
+    if (typeof claimed === 'string' && claimed.trim() && pathKey(resolve(claimed.trim())) !== pathKey(cur.dir)) {
+      throw new RpcFailure(
+        'project_mismatch',
+        `画布服务现在打开的是「${cur.doc.title}」，这份画布属于另一个工程「${basename(claimed)}」，没有保存。请先打开原来的工程再保存。`,
+        cur.dir,
+      );
+    }
     // Always compare against what is on disk right now, not against memory: the watcher may
     // not have delivered an external edit yet.
     let raw: unknown = null;
@@ -193,6 +220,13 @@ export class ProjectStore {
         cur.dir,
       );
     }
+    if (incoming.doc.id !== cur.doc.id) {
+      throw new RpcFailure(
+        'project_mismatch',
+        `这份画布（${incoming.doc.title}）不是当前打开的工程「${cur.doc.title}」，没有保存。请先打开原来的工程再保存。`,
+        cur.dir,
+      );
+    }
     // A damaged file on disk is the one case we overwrite blindly: the renderer holds the last good copy.
     const graphChanged =
       !diskOk ||
@@ -209,7 +243,10 @@ export class ProjectStore {
     cur.doc = incoming.doc;
     cur.revision = revision;
     cur.fp = fingerprintOf(cur.file);
-    return { revision, savedAt };
+    // The watcher skips our own write (same fingerprint), so this is the only way a page learns
+    // that the agent (or another tab) saved: tell everyone the file is newer.
+    this.emit({ event: 'project.changed', data: { dir: cur.dir, docId: cur.doc.id, revision } });
+    return { revision, savedAt, dir: cur.dir, docId: cur.doc.id };
   }
 
   close(): void {
@@ -303,6 +340,6 @@ export class ProjectStore {
     cur.doc = parsed.doc;
     cur.revision = readRevision(raw);
     cur.fp = fp;
-    this.emit({ event: 'project.changed', data: { dir: cur.dir, revision: cur.revision } });
+    this.emit({ event: 'project.changed', data: { dir: cur.dir, docId: cur.doc.id, revision: cur.revision } });
   }
 }

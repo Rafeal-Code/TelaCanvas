@@ -18,7 +18,7 @@ beforeEach(() => {
   tmp = tempDir('tc-project');
   settings = new SettingsStore({
     dataDir: join(tmp, 'data'),
-    defaults: { projectsDir: join(tmp, 'projects'), studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3, theme: 'dark' },
+    defaults: { projectsDir: join(tmp, 'projects'), studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3, theme: 'dark', autoStartStudio: false, githubMirror: 'auto' },
   });
   mkdirSync(settings.current.projectsDir, { recursive: true });
   events = [];
@@ -152,12 +152,70 @@ describe('project.save', () => {
       expect((err as { code: string }).code).toBe('revision_conflict');
     }
     const foreign = { ...doc, id: 'p_someone_else', createdAt: '2000-01-01T00:00:00.000Z' };
-    store.save({ doc: foreign, expectedRevision: 1 });
+    // A document with another identity never lands in this file, even at the right revision.
+    expect(() => store.save({ doc: foreign, expectedRevision: 1 })).toThrow(/不是当前打开的工程/);
+    try {
+      store.save({ doc: foreign, expectedRevision: 1 });
+    } catch (err) {
+      expect((err as { code: string }).code).toBe('project_mismatch');
+    }
+    // Same identity, another createdAt: the file keeps the one it was created with.
+    store.save({ doc: { ...doc, createdAt: '2000-01-01T00:00:00.000Z' }, expectedRevision: 1 });
     const raw = JSON.parse(readFileSync(join(opened.dir, 'canvas.json'), 'utf8')) as { id: string; createdAt: string };
     expect(raw.id).toBe(doc.id);
     expect(raw.createdAt).toBe(doc.createdAt);
     expect(() => store.save({ doc: { foo: 1 }, expectedRevision: 1 })).toThrow(/画布内容格式不对/);
     expect(() => store.save({ doc, expectedRevision: '1' })).toThrow(/expectedRevision/);
+  });
+
+  it('never writes one project into another: a stale tab after the host switched is refused', () => {
+    const a = openSample('Project A');
+    const aDoc = a.doc;
+    const b = store.create({ title: 'Project B', parentDir: tmp });
+    const fileB = join(b.dir, 'canvas.json');
+    const beforeB = readFileSync(fileB, 'utf8');
+    // Same revision number in both files: only the identity check can tell them apart.
+    const stale = { ...aDoc, nodes: [createNode('video.gen', { x: 0, y: 0 })] };
+    expect(() => store.save({ doc: stale, expectedRevision: 1 })).toThrow(/不是当前打开的工程/);
+    expect(() => store.save({ doc: stale, expectedRevision: 1, dir: a.dir })).toThrow(/另一个工程/);
+    expect(() => store.save({ doc: { ...b.doc, nodes: [createNode('text', { x: 0, y: 0 })] }, expectedRevision: 1, dir: a.dir })).toThrow(/另一个工程/);
+    for (const params of [{ doc: stale, expectedRevision: 1 }, { doc: stale, expectedRevision: 1, dir: a.dir }]) {
+      try {
+        store.save(params);
+      } catch (err) {
+        expect((err as { code: string }).code).toBe('project_mismatch');
+        expect((err as { detail?: string }).detail).toBe(b.dir);
+      }
+    }
+    expect(readFileSync(fileB, 'utf8')).toBe(beforeB);
+    expect(store.open?.doc.id).toBe(b.doc.id);
+    expect(store.save({ doc: { ...b.doc, title: 'B renamed' }, expectedRevision: 1, dir: b.dir }).revision).toBe(1);
+    // Case and separators in `dir` do not matter: it is the same folder.
+    expect(store.save({ doc: store.open!.doc, expectedRevision: 1, dir: b.dir.toUpperCase() }).dir).toBe(b.dir);
+  });
+
+  it('announces every save with the project, the document and the new revision', () => {
+    const opened = openSample('Announce');
+    const saved = store.save({ doc: { ...opened.doc, nodes: [createNode('text', { x: 0, y: 0 })] }, expectedRevision: 1 });
+    expect(saved).toMatchObject({ revision: 2, dir: opened.dir, docId: opened.doc.id });
+    expect(typeof saved.savedAt).toBe('string');
+    expect(events).toEqual([{ event: 'project.changed', data: { dir: opened.dir, docId: opened.doc.id, revision: 2 } }]);
+  });
+
+  it('snapshot() hands out what is open from memory and has no side effects', async () => {
+    store.close();
+    expect(() => store.snapshot()).toThrow(/还没有打开工程/);
+    const opened = openSample('Snapshot');
+    const snapshot = store.snapshot();
+    expect(snapshot.dir).toBe(opened.dir);
+    expect(snapshot.revision).toBe(1);
+    expect(snapshot.title).toBe('Snapshot');
+    expect(snapshot.runs).toEqual([]);
+    // Someone edits the file; the watcher has not looked yet. The snapshot still shows what the
+    // host holds (no disk read), while openProject re-reads.
+    writeFileSync(join(opened.dir, 'canvas.json'), JSON.stringify({ ...opened.doc, title: 'On disk now', revision: 5 }));
+    expect(store.snapshot().title).toBe('Snapshot');
+    expect(store.openProject({ dir: opened.dir }).title).toBe('On disk now');
   });
 
   it('needs an open project', () => {
@@ -176,7 +234,7 @@ describe('external changes', () => {
     writeFileSync(file, JSON.stringify(external));
     await sleep(200);
     const changed = events.filter((e) => e.event === 'project.changed');
-    expect(changed).toEqual([{ event: 'project.changed', data: { dir: opened.dir, revision: 4 } }]);
+    expect(changed).toEqual([{ event: 'project.changed', data: { dir: opened.dir, docId: opened.doc.id, revision: 4 } }]);
     expect(store.open?.revision).toBe(4);
     expect(store.open?.doc.title).toBe('Edited elsewhere');
     // a stale tab must not clobber it; the fresh revision may save
@@ -185,16 +243,17 @@ describe('external changes', () => {
     expect(JSON.parse(readFileSync(file, 'utf8')).title).toBe('Edited elsewhere');
   });
 
-  it('does not react to its own saves and ignores invalid external edits', async () => {
+  it('a save through the host is announced once (not twice by the watcher) and invalid external edits are ignored', async () => {
     const opened = openSample('Quiet');
     const file = join(opened.dir, 'canvas.json');
     store.save({ doc: { ...opened.doc, title: 'Mine' }, expectedRevision: 1 });
     await sleep(120);
-    expect(events).toEqual([]);
+    // The watcher recognises the host's own write and stays quiet; only the save itself spoke.
+    expect(events).toEqual([{ event: 'project.changed', data: { dir: opened.dir, docId: opened.doc.id, revision: 1 } }]);
     await sleep(15);
     writeFileSync(file, '{ broken');
     await sleep(120);
-    expect(events).toEqual([]);
+    expect(events).toHaveLength(1);
     expect(store.open?.doc.title).toBe('Mine');
   });
 });

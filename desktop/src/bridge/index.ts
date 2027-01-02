@@ -18,6 +18,11 @@ export function getClient(): RpcClient {
   return client;
 }
 
+/** Test seam: hand the stores a client outside a page (no URL, no token). */
+export function setClientForTests(c: RpcClient | null): void {
+  client = c;
+}
+
 export function hasAccess(): boolean {
   return isMockMode() || readToken() !== null;
 }

@@ -6,9 +6,11 @@ import { useEffect, useMemo, useState } from 'react';
 import type { PreflightResult, RunRecord } from '../../core/contract';
 import { RPC } from '../../core/contract';
 import type { CanvasNode } from '../../core/graph';
-import { upstreamIds } from '../../core/graph';
+import { resolveInputs, upstreamIds } from '../../core/graph';
 import type { NodeDataOf, NodeType } from '../../core/graph';
 import type { Issue } from '../../core/recipes';
+import { resolveVideoMode } from '../../core/recipes';
+import type { InstalledAccel } from '../../core/studio-recipes';
 import { CHAR_TYPES, IMAGE_ASPECTS, IMAGE_MP_LABEL, UPSCALERS, VIDEO_ASPECTS, VIDEO_MP, VIDEO_MP_LABEL, clampCount, snappedSeconds } from '../../core/options';
 import { getClient } from '../bridge';
 import { cn } from '../lib/cn';
@@ -23,6 +25,8 @@ import { useMedia } from '../canvas/MediaView';
 import { GenerateButton } from '../canvas/nodes/GenNode';
 import { nodeIcon } from '../canvas/NodeParts';
 import { fitToNodes } from '../canvas/fit';
+import { SamplingSection } from './SamplingSection';
+import type { SamplingPatch } from './SamplingSection';
 
 const IS_SOURCE = new Set<NodeType>(['text', 'image', 'video']);
 
@@ -197,6 +201,8 @@ function describeType(type: NodeType): string {
       return '高清放大 · 补回细节';
     case 'frame':
       return '抽帧 · 从视频里取一帧（本机处理，不占显卡）';
+    case 'trim':
+      return '裁剪 · 截出开始秒到结束秒的一段，声音一起保留（本机处理，不占显卡）';
     case 'edit':
       return '拼接成片 · 按连线顺序接起来（本机处理）';
     case 'shots':
@@ -208,6 +214,12 @@ type Updater = <T extends NodeType>(patch: Partial<NodeDataOf<T>>) => void;
 
 function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
   const d = node.data;
+  const doc = useGraph((s) => s.doc);
+  // Which acceleration LoRAs are installed, as one string so the panel only re-renders when it changes.
+  const accelKey = useHost((s) => (s.engine?.accelLoras ?? []).join('|'));
+  const hasAccel = useHost((s) => !!s.engine?.accelLoras);
+  const dwdAdapter = useHost((s) => !!s.engine?.dwdAdapter);
+  const installed = useMemo<InstalledAccel | null>(() => (hasAccel ? { loras: accelKey ? accelKey.split('|') : [], dwdAdapter } : null), [hasAccel, accelKey, dwdAdapter]);
   switch (d.type) {
     case 'text':
     case 'image':
@@ -225,6 +237,7 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
             <TextArea rows={3} value={d.negative} placeholder="比如：模糊、多余的手指" onChange={(e) => update({ negative: e.target.value })} className="bg-ink-2" />
           </Field>
           <SeedField value={d.seed} onChange={(seed) => update({ seed })} />
+          <SamplingSection nodeType="image.gen" value={d} onPatch={(patch: SamplingPatch) => update(patch as never)} />
         </>
       );
     case 'video.gen': {
@@ -237,6 +250,7 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
             <TextArea rows={3} value={d.negative} placeholder="比如：画面抖动、文字" onChange={(e) => update({ negative: e.target.value })} className="bg-ink-2" />
           </Field>
           <SeedField value={d.seed} onChange={(seed) => update({ seed })} />
+          <SamplingSection nodeType="video.gen" value={d} videoMode={doc ? resolveVideoMode(d, resolveInputs(doc, node.id)).mode : d.mode} installed={installed} onPatch={(patch: SamplingPatch) => update(patch as never)} />
         </>
       );
     }
@@ -273,9 +287,11 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
             <Switch checked={d.turnaround} onChange={(turnaround) => update({ turnaround })} label="角色图是三视图" />
           </label>
           <label className="flex items-center justify-between text-[12px] text-fg-2">
-            保留原视频的背景
+            保留原视频的背景（接了「背景图」就以背景图为准）
             <Switch checked={d.keepBg} onChange={(keepBg) => update({ keepBg })} label="保留原背景" />
           </label>
+          <p className="text-[11px] leading-relaxed text-fg-3">节点上的「原片人物处理」：原片里的人不模糊的话，引擎会照抄原来那个人，而不是换成角色图里的人。</p>
+          <SamplingSection nodeType="swap" value={d} onPatch={(patch: SamplingPatch) => update(patch as never)} />
         </>
       );
     case 'inpaint':
@@ -292,6 +308,7 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
               <TextInput type="number" min={0} max={64} value={d.maskFeather} onChange={(e) => update({ maskFeather: Math.max(0, Number(e.target.value) || 0) })} />
             </Field>
           </Row>
+          <SamplingSection nodeType="inpaint" value={d} onPatch={(patch: SamplingPatch) => update(patch as never)} />
         </>
       );
     case 'decodeAV':
@@ -321,6 +338,7 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
             延长的部分不要声音
             <Switch checked={d.noAudio} onChange={(noAudio) => update({ noAudio })} label="延长部分静音" />
           </label>
+          <SamplingSection nodeType="extend" value={d} installed={installed} onPatch={(patch: SamplingPatch) => update(patch as never)} />
         </>
       );
     case 'upscale':
@@ -357,10 +375,18 @@ function ParamsFor({ node, update }: { node: CanvasNode; update: Updater }) {
               <Select className="w-full" value={d.mp} options={VIDEO_MP.map((v) => ({ value: v, label: VIDEO_MP_LABEL[v] }))} onChange={(mp) => update({ mp })} />
             </Field>
           </Row>
+          <SamplingSection nodeType="shots" value={d} installed={installed} onPatch={(patch: SamplingPatch) => update(patch as never)} />
         </>
       );
-    case 'frame':
     case 'dub':
+      return (
+        <>
+          <div className="text-[12px] leading-relaxed text-fg-3">原视频和配音提示词在节点卡片上写；采样参数在这里调。</div>
+          <SamplingSection nodeType="dub" value={d} onPatch={(patch: SamplingPatch) => update(patch as never)} />
+        </>
+      );
+    case 'trim':
+    case 'frame':
       return <div className="text-[12px] text-fg-3">这个节点的参数都在节点里。</div>;
   }
 }
@@ -452,7 +478,7 @@ function VersionTile({ node, index, active }: { node: CanvasNode; index: number;
         active ? 'border-amber ring-2 ring-amber/35' : 'border-line hover:border-line-strong',
       )}
     >
-      {url ? <img src={url} alt={`V${index + 1}`} className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center text-[11px] text-fg-3">V{index + 1}</div>}
+      {url ? <img src={url} alt={`V{index + 1}`} className="h-full w-full object-cover" /> : <div className="grid h-full w-full place-items-center text-[11px] text-fg-3">V{index + 1}</div>}
       <span className={cn('absolute left-1.5 top-1.5 rounded-md px-1.5 py-0.5 text-[10px] font-semibold leading-none', active ? 'bg-amber text-[var(--color-on-fg)]' : 'bg-black/70 text-white')}>V{index + 1}</span>
       <button
         type="button"

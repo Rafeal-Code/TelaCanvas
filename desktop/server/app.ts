@@ -2,7 +2,8 @@
 // RPC name to its result; failures are RpcFailure (code + plain message) and become the
 // `{ ok: false, error }` envelope in http.ts. HostApp also owns the event fan-out.
 
-import { mkdirSync, readFileSync, statSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePlan } from '../core/contract';
@@ -13,18 +14,21 @@ import { fileExists, isAbsPath, safeBasename } from './fsx';
 import { describeFfmpeg, MediaAllowlist, MediaService } from './media';
 import { systemReport, applyModels } from './models';
 import { systemStats } from './stats';
-import { Engine, type Spawner } from './engine';
+import { Engine, looksLikeStudioInstall, type Spawner } from './engine';
 import { resolveTools } from './ffmpeg';
 import { listLibrary } from './library';
-import { logError, logInfo } from './log';
+import { logError, logInfo, logWarn } from './log';
 import { Pickers, type PickerRunner } from './pickers';
 import { mediaPathsOf, ProjectStore } from './project-store';
 import { Runner } from './runner';
+import { SetupRunner } from './setup-runner';
 import { asRecord, badRequest, optBoolean, optString, reqString, RpcFailure } from './rpc';
 import { SettingsStore, settingsEvent } from './settings';
 import { studioFindings } from './studio-findings';
+import { freeGbOf, planInstallDir, type PathExists, type RunProcess } from './tela-setup';
 import { windowsShell, type Shell } from './shell';
 import type { FetchImpl } from './tela-client';
+import type { DownloadFetch } from './download';
 
 export const APP_VERSION_FALLBACK = '0.1.0';
 
@@ -41,6 +45,15 @@ export interface HostAppOptions {
   pollSeconds?: () => number;
   unreachableLimitMs?: number;
   watchDebounceMs?: number;
+  /** test seams: what the install detection sees (file system, environment, drives) and the GPU probe */
+  exists?: PathExists;
+  env?: Record<string, string | undefined>;
+  drives?: string[];
+  gpuRun?: RunProcess;
+  /** test seams: where the one-click install reads release metadata and downloads from (GitHub by default) */
+  setupFetch?: DownloadFetch;
+  githubApiBase?: string;
+  githubBase?: string;
 }
 
 /** Version from package.json (the bundle sits one folder below it, just like server/). */
@@ -88,6 +101,8 @@ export function describeTelaPlan(plan: Extract<RunPlan, { kind: 'tela' }>): stri
     lines.push(withRecipe(s(q.image_submode) === 'inpaint' ? '局部重绘' : '生图'), `${s(q.aspect)} 画幅 · ${s(q.megapixels)}`);
   } else if (plan.task === 'swap') {
     lines.push('替换人物', s(q.duration_mode) === 'full' ? '完整时长' : '预览 5 秒');
+    const blur = { whole: '原片整幅模糊', full_body: '原片人物模糊全身', head_only: '原片只模糊头部' }[s(q.blur_mode)] ?? '原片不模糊';
+    if (q.blur_mode !== undefined) lines.push(blur);
   } else {
     lines.push(`高清放大 · ${s(q.upscaler)} × ${n(q.scale) || 2}`);
   }
@@ -100,6 +115,7 @@ export class HostApp {
   readonly settings: SettingsStore;
   readonly allowlist = new MediaAllowlist();
   readonly engine: Engine;
+  readonly setup: SetupRunner;
   readonly projects: ProjectStore;
   readonly runner: Runner;
   readonly media: MediaService;
@@ -108,10 +124,13 @@ export class HostApp {
   private readonly events = new Set<(event: HostEvent) => void>();
   private sseListeners = 0;
   private closed = false;
+  private autoStarted = false;
+  private readonly existsImpl: PathExists;
 
   constructor(opts: HostAppOptions = {}) {
     this.appVersion = readAppVersion();
     this.shell = opts.shell ?? windowsShell;
+    this.existsImpl = opts.exists ?? existsSync;
     this.settings = new SettingsStore({ dataDir: opts.dataDir, defaults: opts.defaults });
     // The first project needs somewhere to live; an existing folder is never touched.
     try {
@@ -129,6 +148,23 @@ export class HostApp {
       spawnImpl: opts.spawnImpl,
       openUrl: opts.openUrl,
       sleep: opts.sleep,
+      exists: opts.exists,
+      env: opts.env,
+      drives: opts.drives,
+      gpuRun: opts.gpuRun,
+    });
+    this.setup = new SetupRunner({
+      dataDir: this.settings.dir,
+      settings: this.settings,
+      engine: this.engine,
+      emit,
+      spawnImpl: opts.spawnImpl ?? ((command, args, options) => spawn(command, args, options)),
+      exists: opts.exists,
+      gpuRun: opts.gpuRun,
+      downloadFetch: opts.setupFetch,
+      sleep: opts.sleep,
+      githubApiBase: opts.githubApiBase,
+      githubBase: opts.githubBase,
     });
     this.projects = new ProjectStore({
       settings: this.settings,
@@ -212,22 +248,32 @@ export class HostApp {
       // -- app / settings ---------------------------------------------------
       case RPC.appBootstrap:
         return this.bootstrap();
-      case RPC.settingsSet:
-        return { settings: this.settings.patch(p.patch) };
+      case RPC.settingsSet: {
+        const before = this.settings.current;
+        const settings = this.settings.patch(p.patch);
+        // The checkbox says "start now and with the canvas from now on": do the first half right away.
+        if (!before.autoStartStudio && settings.autoStartStudio) this.startEngineQuietly('settings');
+        return { settings };
+      }
 
       // -- projects -----------------------------------------------------------
       case RPC.projectList:
         return { items: this.projects.list() };
       case RPC.projectCreate:
         return this.afterOpen(this.projects.create(p));
-      case RPC.projectOpen:
-        return this.afterOpen(this.projects.openProject(p));
+      case RPC.projectOpen: {
+        const before = this.projects.open?.dir ?? null;
+        return this.afterOpen(this.projects.openProject(p), before);
+      }
+      case RPC.projectCurrent:
+        return this.projects.snapshot();
       case RPC.projectSave:
         return this.projects.save(p);
       case RPC.projectClose: {
         const blocker = this.runner.switchBlocker();
         if (blocker) throw new RpcFailure('conflict', blocker);
         this.projects.close();
+        this.allowlist.clear();
         return {};
       }
       case RPC.projectReveal:
@@ -284,6 +330,31 @@ export class HostApp {
         return this.engine.open();
       case RPC.engineReveal:
         return { dir: this.engine.reveal() };
+      case RPC.setupStatus:
+        return { status: await this.engine.setupStatus(optBoolean(p, 'fresh') ?? false) };
+      case RPC.setupPlan: {
+        const plan = planInstallDir(reqString(p, 'dir'), { exists: this.existsImpl });
+        return { plan, freeGb: freeGbOf(plan.dir) };
+      }
+      case RPC.setupRun:
+        return { run: this.setup.current() };
+      case RPC.setupStart: {
+        const request = asRecord(p.request, '安装请求');
+        const dir = reqString(request, 'dir', '安装目录');
+        if (!isAbsPath(dir)) throw badRequest('请选一个完整的文件夹路径');
+        const models = optString(request, 'models');
+        const source = optString(request, 'source');
+        if (models !== 'image' && models !== 'image-video') throw badRequest('「models」只能是 image 或 image-video');
+        if (source !== 'auto' && source !== 'modelscope' && source !== 'hf_mirror' && source !== 'huggingface') throw badRequest('「source」只能是 auto、modelscope、hf_mirror 或 huggingface');
+        const autoStart = optBoolean(request, 'autoStart') ?? true;
+        return { run: this.setup.start({ dir, models, source, autoStart }) };
+      }
+      case RPC.setupRetry:
+        return { run: this.setup.retry() };
+      case RPC.setupCancel:
+        return { run: this.setup.cancel() };
+      case RPC.setupDismiss:
+        return { run: this.setup.dismiss() };
 
       // -- runs ---------------------------------------------------------------------
       case RPC.nodePreflight:
@@ -315,8 +386,12 @@ export class HostApp {
     };
   }
 
-  /** Register the project's media for /media and continue unfinished runs. */
-  private afterOpen(opened: ProjectOpened): ProjectOpened {
+  /**
+   * Register the project's media for /media and continue unfinished runs. `previousDir` is the
+   * project that was open before (null when none): switching to another one is announced, so a
+   * page still showing the old project follows or asks instead of silently editing the wrong one.
+   */
+  private afterOpen(opened: ProjectOpened, previousDir: string | null = null): ProjectOpened {
     const open = this.projects.open;
     if (open) {
       this.allowlist.clear();
@@ -324,6 +399,9 @@ export class HostApp {
       this.allowlist.addMany(mediaPathsOf(open.doc));
       for (const run of open.runs.list()) for (const v of run.versions) this.allowlist.addMany([v.media.path, v.media.poster]);
       this.runner.resume();
+      if (previousDir === null || previousDir.toLowerCase() !== open.dir.toLowerCase()) {
+        this.emit({ event: 'project.opened', data: { dir: open.dir, docId: open.doc.id, title: open.doc.title, revision: open.revision } });
+      }
     }
     return opened;
   }
@@ -345,12 +423,18 @@ export class HostApp {
     }
     if (plan.kind === 'ffmpeg') {
       if (!(await describeFfmpeg(this.settings.current.ffmpegPath)).ok) blockers.push('这台电脑没有可用的 FFmpeg，无法处理视频');
-      const inputs = plan.op === 'extractFrame' ? [plan.input] : plan.inputs;
+      const inputs = plan.op === 'concat' ? plan.inputs : [plan.input];
       for (const input of inputs) if (!fileExists(input)) blockers.push(`素材文件找不到：${safeBasename(input)}`);
       if (plan.op === 'extractFrame') {
         summary.push(plan.position === 'first' ? '抽取首帧' : plan.position === 'last' ? '抽取尾帧' : `抽取第 ${plan.at} 秒的画面`, '输出一张 PNG 图片');
         const seek = plan.position === 'last' ? '-sseof -0.08' : `-ss ${plan.position === 'first' ? '0' : plan.at}`;
         command = `ffmpeg ${seek} -i "${plan.input}" -frames:v 1 -update 1 <输出>.png`;
+      } else if (plan.op === 'trim') {
+        const span = plan.end > 0 ? `第 ${plan.end} 秒` : '结尾';
+        const shaved = plan.cropTop + plan.cropBottom;
+        summary.push(`截取第 ${plan.start} 秒到${span}`, shaved > 0 ? `画面上下各裁掉 ${plan.cropTop} / ${plan.cropBottom} 像素（去水印、字幕），声音保留` : '画面和声音都保留', '输出一条 MP4 视频');
+        const crop = shaved > 0 ? ` -vf crop=iw:ih-${plan.cropTop}-${plan.cropBottom}:0:${plan.cropTop}` : '';
+        command = `ffmpeg -ss ${plan.start} -i "${plan.input}"${plan.end > 0 ? ` -t ${Math.round((plan.end - plan.start) * 100) / 100}` : ''}${crop} -c:v libx264 -crf 16 -c:a aac <输出>.mp4`;
       } else {
         summary.push(`拼接 ${plan.inputs.length} 段视频`, plan.normalizeAudio ? '统一音量（响度 -16 LUFS）' : '保留原音量', '输出一条 MP4 视频');
         if (plan.normalizeAudio) warnings.push('统一音量需要重新编码，会多花一点时间');
@@ -411,9 +495,43 @@ export class HostApp {
     this.engine.startPolling();
   }
 
+  /** Once per host start: an install that was running when the host went away shows as "continue?" in the setup dialog. */
+  loadSetupState(): void {
+    this.setup.load();
+  }
+
+  /**
+   * Once per host start: with "start Studio with the canvas" on, and an install to launch, bring
+   * Studio up in the background. A Studio that already answers is left alone (engine.start()
+   * returns its status); with the setting off nothing is launched.
+   */
+  autoStartStudioOnce(): void {
+    if (this.autoStarted) return;
+    this.autoStarted = true;
+    if (!this.settings.current.autoStartStudio) return;
+    this.startEngineQuietly('auto-start');
+  }
+
+  private startEngineQuietly(why: string): void {
+    const settings = this.settings.current;
+    if (!looksLikeStudioInstall(settings.studioDir, this.existsImpl)) {
+      logWarn('app', `${why}: no Tela install to launch (${settings.studioDir ?? 'none set'})`);
+      return;
+    }
+    logInfo('app', `${why}: launching Tela Studio`);
+    void this.engine
+      .start()
+      .then((status) => {
+        if (status.state !== 'connected') logWarn('app', `${why}: ${status.message}`);
+      })
+      .catch((err: unknown) => logWarn('app', `${why} failed: ${err instanceof Error ? err.message : String(err)}`));
+  }
+
   async shutdown(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
+    // An install still running loses its downloads with the host; its own pip/bootstrap children must not outlive it.
+    this.setup.cancel();
     await this.runner.shutdown();
     this.engine.shutdown();
     this.projects.close();

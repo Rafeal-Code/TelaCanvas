@@ -67,6 +67,12 @@ const ICONS: Record<NodeType, IconComponent> = {
       <path d="M6.5 6.2v3.6l3-1.8z" fill="currentColor" />
     </svg>
   ),
+  trim: (p) => (
+    <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
+      <path d="M1.5 3.5v9M14.5 3.5v9" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+      <rect x="4.5" y="5.5" width="7" height="5" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
+    </svg>
+  ),
   edit: (p) => (
     <svg width={p.size ?? 14} height={p.size ?? 14} viewBox="0 0 16 16" fill="none" className={p.className} aria-hidden>
       <rect x="1.5" y="4.5" width="5.5" height="7" rx="1.2" stroke="currentColor" strokeWidth="1.4" />
@@ -156,12 +162,13 @@ export interface SlotDef {
 }
 
 /** Reference slots with their input rings stacked on the node's left edge. `dropPort` is the slot a dragged wire would land on. */
-export function SlotRow({ nodeType, slots, inputs, missing, wired, dropPort, wiring, compatPorts }: { nodeType: NodeType; slots: SlotDef[]; inputs: ResolvedInputs; missing: Set<string>; wired?: Set<string>; dropPort?: string | null; wiring?: boolean; compatPorts?: Set<string> }) {
+export function SlotRow({ nodeType, slots, inputs, missing, wired, dropPort, wiring, compatPorts, parkedSlots = [] }: { nodeType: NodeType; slots: SlotDef[]; inputs: ResolvedInputs; missing: Set<string>; wired?: Set<string>; dropPort?: string | null; wiring?: boolean; compatPorts?: Set<string>; parkedSlots?: SlotDef[] }) {
   const [hover, setHover] = useState<string | null>(null);
   const n = slots.length;
-  if (!n) return null;
+  if (!n && !parkedSlots.length) return null;
   return (
     <div className="relative -mx-3 px-3">
+      {n > 0 && (
       <div className="flex flex-wrap gap-x-2 gap-y-1.5">
         {slots.map((slot) => {
           const items = inputs.media[slot.port] ?? [];
@@ -188,9 +195,10 @@ export function SlotRow({ nodeType, slots, inputs, missing, wired, dropPort, wir
                 {cells.length > 1 && slot.multi ? `${slot.label}${j + 1}` : slot.label}
               </span>
             </div>
-          ));
+          )          );
         })}
       </div>
+      )}
       {slots.map((slot, i) => {
         const filled = (inputs.media[slot.port] ?? []).length > 0;
         return (
@@ -207,6 +215,18 @@ export function SlotRow({ nodeType, slots, inputs, missing, wired, dropPort, wir
           />
         );
       })}
+      {/* Slots hidden by the current mode: keep anchors only for wires that already exist so old
+          wires still land neatly on the left edge (and reappear when switching back). Not interactive. */}
+      {parkedSlots.map((slot, i) => (
+        <InHandle
+          key={`parked-${slot.port}`}
+          id={`in:${slot.port}`}
+          label={`${slot.label}（当前模式不使用）`}
+          tone={portToneOf(nodeType, slot.port)}
+          className="!pointer-events-none !opacity-0"
+          style={{ top: `${((i + 0.5) / parkedSlots.length) * 100}%`, left: -7 }}
+        />
+      ))}
     </div>
   );
 }

@@ -1,6 +1,6 @@
 // Settings, new/open project, toasts.
 
-import { ExternalLink, FolderOpen, Plus } from 'lucide-react';
+import { Download, ExternalLink, FolderOpen, Plus } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import type { AppSettings, ProjectSummary } from '../../core/contract';
 import { RPC } from '../../core/contract';
@@ -8,10 +8,18 @@ import { getClient, isMockMode } from '../bridge';
 import { StudioPanel } from './StudioPanel';
 import { cn } from '../lib/cn';
 import { relTime } from '../lib/format';
-import { Button, Field, Modal, TextInput } from '../components/ui';
+import { Button, Field, Modal, Select, Switch, TextInput } from '../components/ui';
 import { useHost } from '../state/host';
 import { useShell } from '../state/shell';
 import { setThemeMode } from '../lib/theme';
+
+/** The GitHub routes the one-click install knows; anything else is typed in as a mirror prefix. */
+const knownMirrors = [
+  { value: 'auto', label: '自动：先直连 GitHub，慢了再换镜像' },
+  { value: 'off', label: '只用 GitHub 直连，不走镜像' },
+  { value: 'https://ghproxy.net/', label: '镜像 ghproxy.net' },
+  { value: 'https://gh-proxy.com/', label: '镜像 gh-proxy.com' },
+];
 
 export function SettingsDialog() {
   const open = useShell((s) => s.settingsOpen);
@@ -68,7 +76,12 @@ export function SettingsDialog() {
           </div>
         </section>
         <section>
-          <h3 className="mb-2 text-[13px] font-medium text-fg-2">Tela Studio</h3>
+          <h3 className="mb-2 flex items-center justify-between text-[13px] font-medium text-fg-2">
+            <span>Tela Studio</span>
+            <Button variant="ghost" icon={<Download size={14} />} onClick={() => useShell.getState().set({ settingsOpen: false, setupOpen: true })}>
+              检测 / 安装引擎…
+            </Button>
+          </h3>
           <div className="flex flex-col gap-3">
             <Field label="Studio 地址" hint="和 Studio 里显示的端口一致">
               <TextInput value={draft.studioBaseUrl} onChange={(e) => set('studioBaseUrl', e.target.value)} spellCheck={false} />
@@ -76,6 +89,27 @@ export function SettingsDialog() {
             <Field label="Studio 安装目录" hint="用来帮你启动引擎">
               <TextInput value={draft.studioDir ?? ''} onChange={(e) => set('studioDir', e.target.value.trim() || null)} spellCheck={false} placeholder="例如 E:\small model\Tela" />
             </Field>
+            <div className="flex items-center justify-between gap-3 text-[13px] text-fg-2">
+              <span>
+                打开画布时自动启动引擎
+                <span className="block text-[11px] text-fg-3">保存后立刻启动一次；以后每次打开画布也会自动拉起</span>
+              </span>
+              <Switch checked={draft.autoStartStudio} onChange={(v) => set('autoStartStudio', v)} label="打开画布时自动启动引擎" />
+            </div>
+            <Field label="一键安装的 GitHub 下载路线" hint="国内直连慢就换镜像；镜像站地址经常变，也可以自己填">
+              <Select
+                ariaLabel="GitHub 下载路线"
+                className="w-full rounded-lg bg-ink-2"
+                value={knownMirrors.some((m) => m.value === draft.githubMirror) ? draft.githubMirror : 'custom'}
+                options={[...knownMirrors, { value: 'custom', label: '自定义镜像前缀…' }]}
+                onChange={(v) => {
+                  if (v !== 'custom') set('githubMirror', v);
+                }}
+              />
+            </Field>
+            {!knownMirrors.some((m) => m.value === draft.githubMirror) && (
+              <TextInput value={draft.githubMirror} onChange={(e) => set('githubMirror', e.target.value.trim())} spellCheck={false} placeholder="https://ghproxy.net/" />
+            )}
           </div>
         </section>
         <section>

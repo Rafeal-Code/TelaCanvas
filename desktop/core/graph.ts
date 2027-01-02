@@ -20,6 +20,7 @@ export const NODE_TYPES = [
   'dub',
   'upscale',
   'frame',
+  'trim',
   'edit',
   'shots',
 ] as const;
@@ -53,10 +54,21 @@ type BaseData = {
   starred?: boolean;
 };
 
+/** Optional sampling overrides shared by Tela generation workflows (`steps` 0 = follow the workflow default). */
+export type SamplingSettings = {
+  steps?: number;
+  sampler?: string;
+  cfg?: number;
+  /** For workflows whose default `lora` is `'auto'`: `'none'` skips the acceleration LoRA and uses raw weights. */
+  loraMode?: 'auto' | 'none';
+  /** Id of one of Studio's named recipes (see studio-recipes.ts). While set it replaces the three values above; '' = automatic. */
+  recipe?: string;
+};
+
 export type TextData = BaseData & { type: 'text'; text: string };
 export type ImageData = BaseData & { type: 'image'; source: MediaRef | null };
 export type VideoData = BaseData & { type: 'video'; source: MediaRef | null };
-export type ImageGenData = BaseData & {
+export type ImageGenData = BaseData & SamplingSettings & {
   type: 'image.gen';
   prompt: string;
   negative: string;
@@ -65,7 +77,7 @@ export type ImageGenData = BaseData & {
   count: number;
   seed: number;
 };
-export type VideoGenData = BaseData & {
+export type VideoGenData = BaseData & SamplingSettings & {
   type: 'video.gen';
   prompt: string;
   negative: string;
@@ -78,7 +90,7 @@ export type VideoGenData = BaseData & {
   seed: number;
   audio: boolean;
 };
-export type SwapData = BaseData & {
+export type SwapData = BaseData & SamplingSettings & {
   type: 'swap';
   roleDesc: string;
   targetDesc: string;
@@ -86,22 +98,26 @@ export type SwapData = BaseData & {
   charType: 'anime' | 'cartoon_3d' | 'realistic';
   turnaround: boolean;
   keepBg: boolean;
+  /** How the performer in the guide video is blurred before the engine sees it; a sharp performer gets copied, not replaced. `whole` blurs the entire frame (done by the canvas, Studio only knows the other two). */
+  blur: 'none' | 'head_only' | 'full_body' | 'whole';
   durationMode: 'preview_5s' | 'full';
 };
-export type InpaintData = BaseData & {
+export type InpaintData = BaseData & SamplingSettings & {
   type: 'inpaint';
   prompt: string;
   denoise: number;
   maskGrow: number;
   maskFeather: number;
 };
-export type ExtendData = BaseData & { type: 'extend'; prompt: string; frames: number; soft: boolean; noAudio: boolean };
-export type DubData = BaseData & { type: 'dub'; prompt: string };
+export type ExtendData = BaseData & SamplingSettings & { type: 'extend'; prompt: string; frames: number; soft: boolean; noAudio: boolean };
+export type DubData = BaseData & SamplingSettings & { type: 'dub'; prompt: string };
 export type UpscaleData = BaseData & { type: 'upscale'; upscaler: string; scale: number };
 export type FrameData = BaseData & { type: 'frame'; position: 'first' | 'last' | 'time'; at: number };
+/** `end` 0 keeps everything from `start` to the last frame; `cropTop` / `cropBottom` shave strips of pixels off the picture. */
+export type TrimData = BaseData & { type: 'trim'; start: number; end: number; cropTop: number; cropBottom: number };
 export type EditData = BaseData & { type: 'edit'; normalizeAudio: boolean };
 export type ShotItem = { id: string; prompt: string; seconds: number; chain: boolean };
-export type ShotsData = BaseData & {
+export type ShotsData = BaseData & SamplingSettings & {
   type: 'shots';
   shots: ShotItem[];
   aspect: (typeof VIDEO_ASPECTS)[number];
@@ -124,6 +140,7 @@ export type NodeDataMap = {
   dub: DubData;
   upscale: UpscaleData;
   frame: FrameData;
+  trim: TrimData;
   edit: EditData;
   shots: ShotsData;
 };
@@ -160,6 +177,8 @@ export type CanvasDocument = {
 
 export function defaultData(type: NodeType): NodeData {
   const base = { title: '', versions: [], activeVersionId: null, runId: null };
+  const sampling = { steps: 0, sampler: 'auto', cfg: 1, recipe: '' };
+  const loraSampling = { ...sampling, loraMode: 'auto' as const };
   switch (type) {
     case 'text':
       return { ...base, type, text: '' };
@@ -168,28 +187,30 @@ export function defaultData(type: NodeType): NodeData {
     case 'video':
       return { ...base, type, source: null };
     case 'image.gen':
-      return { ...base, type, prompt: '', negative: '', aspect: '3:4', megapixels: '4mp', count: 1, seed: -1 };
+      return { ...base, ...sampling, type, prompt: '', negative: '', aspect: '3:4', megapixels: '4mp', count: 1, seed: -1 };
     case 'video.gen':
-      return { ...base, type, prompt: '', negative: '', mode: 'auto', aspect: '16:9', mp: '0.5', seconds: 5, count: 1, seed: -1, audio: true };
+      return { ...base, ...loraSampling, type, prompt: '', negative: '', mode: 'auto', aspect: '16:9', mp: '0.5', seconds: 5, count: 1, seed: -1, audio: true };
     case 'swap':
-      return { ...base, type, roleDesc: '', targetDesc: '', prompt: '', charType: 'anime', turnaround: false, keepBg: true, durationMode: 'preview_5s' };
+      return { ...base, ...loraSampling, type, roleDesc: '', targetDesc: '', prompt: '', charType: 'anime', turnaround: false, keepBg: true, blur: 'full_body', durationMode: 'preview_5s' };
     case 'inpaint':
-      return { ...base, type, prompt: '', denoise: 0.85, maskGrow: 8, maskFeather: 4 };
+      return { ...base, ...loraSampling, type, prompt: '', denoise: 0.85, maskGrow: 8, maskFeather: 4 };
     case 'latent': return { ...base, type, sigma: '', blocks: '', prompt: '', frames: 73, vertical: false, seed: -1 };
     case 'continueAV': return { ...base, type, sigma: '', blocks: '', prompt: '', frames: 73, noise: 0, seed: -1 };
     case 'decodeAV': return { ...base, type };
     case 'extend':
-      return { ...base, type, prompt: '', frames: 0, soft: false, noAudio: false };
+      return { ...base, ...loraSampling, type, prompt: '', frames: 0, soft: false, noAudio: false };
     case 'dub':
-      return { ...base, type, prompt: '' };
+      return { ...base, ...loraSampling, type, prompt: '' };
     case 'upscale':
       return { ...base, type, upscaler: 'seedvr2-3b', scale: 2 };
     case 'frame':
       return { ...base, type, position: 'last', at: 0 };
+    case 'trim':
+      return { ...base, type, start: 0, end: 0, cropTop: 0, cropBottom: 0 };
     case 'edit':
       return { ...base, type, normalizeAudio: true };
     case 'shots':
-      return { ...base, type, shots: [newShot()], aspect: '16:9', mp: '0.5', followFirst: true };
+      return { ...base, ...loraSampling, type, shots: [newShot()], aspect: '16:9', mp: '0.5', followFirst: true };
   }
 }
 
@@ -217,6 +238,7 @@ export const NODE_LABEL: Record<NodeType, string> = {
   dub: '视频配音',
   upscale: '高清放大',
   frame: '抽帧',
+  trim: '裁剪',
   edit: '拼接成片',
   shots: '多镜头',
 };
@@ -270,12 +292,24 @@ const baseShape = {
   starred: z.boolean().optional(),
 };
 
+const samplingShape = {
+  steps: z.number().int().min(0).max(150).default(0),
+  sampler: z.string().default('auto'),
+  cfg: z.number().min(0.5).max(20).default(1),
+  recipe: z.string().default(''),
+};
+const loraSamplingShape = {
+  ...samplingShape,
+  loraMode: z.enum(['auto', 'none']).default('auto'),
+};
+
 const nodeDataSchema = z.discriminatedUnion('type', [
   z.object({ ...baseShape, type: z.literal('text'), text: z.string().default('') }),
   z.object({ ...baseShape, type: z.literal('image'), source: mediaRefSchema.nullable().default(null) }),
   z.object({ ...baseShape, type: z.literal('video'), source: mediaRefSchema.nullable().default(null) }),
   z.object({
     ...baseShape,
+    ...samplingShape,
     type: z.literal('image.gen'),
     prompt: z.string().default(''),
     negative: z.string().default(''),
@@ -286,6 +320,7 @@ const nodeDataSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...baseShape,
+    ...loraSamplingShape,
     type: z.literal('video.gen'),
     prompt: z.string().default(''),
     negative: z.string().default(''),
@@ -299,6 +334,7 @@ const nodeDataSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...baseShape,
+    ...loraSamplingShape,
     type: z.literal('swap'),
     roleDesc: z.string().default(''),
     targetDesc: z.string().default(''),
@@ -306,10 +342,12 @@ const nodeDataSchema = z.discriminatedUnion('type', [
     charType: z.enum(['anime', 'cartoon_3d', 'realistic']).default('anime'),
     turnaround: z.boolean().default(false),
     keepBg: z.boolean().default(true),
+    blur: z.enum(['none', 'head_only', 'full_body', 'whole']).default('full_body'),
     durationMode: z.enum(['preview_5s', 'full']).default('preview_5s'),
   }),
   z.object({
     ...baseShape,
+    ...loraSamplingShape,
     type: z.literal('inpaint'),
     prompt: z.string().default(''),
     denoise: z.number().default(0.85),
@@ -318,6 +356,7 @@ const nodeDataSchema = z.discriminatedUnion('type', [
   }),
   z.object({
     ...baseShape,
+    ...loraSamplingShape,
     type: z.literal('extend'),
     prompt: z.string().default(''),
     frames: z.number().default(0),
@@ -327,7 +366,7 @@ const nodeDataSchema = z.discriminatedUnion('type', [
   z.object({ ...baseShape, type: z.literal('latent'), sigma: z.string().default(''), blocks: z.string().default(''), prompt: z.string().default(''), frames: z.number().default(73), vertical: z.boolean().default(false), seed: z.number().default(-1) }),
   z.object({ ...baseShape, type: z.literal('continueAV'), sigma: z.string().default(''), blocks: z.string().default(''), prompt: z.string().default(''), frames: z.number().default(73), noise: z.number().default(0), seed: z.number().default(-1) }),
   z.object({ ...baseShape, type: z.literal('decodeAV') }),
-  z.object({ ...baseShape, type: z.literal('dub'), prompt: z.string().default('') }),
+  z.object({ ...baseShape, ...loraSamplingShape, type: z.literal('dub'), prompt: z.string().default('') }),
   z.object({ ...baseShape, type: z.literal('upscale'), upscaler: z.string().default('seedvr2-3b'), scale: z.number().default(2) }),
   z.object({
     ...baseShape,
@@ -335,9 +374,18 @@ const nodeDataSchema = z.discriminatedUnion('type', [
     position: z.enum(['first', 'last', 'time']).default('last'),
     at: z.number().default(0),
   }),
+  z.object({
+    ...baseShape,
+    type: z.literal('trim'),
+    start: z.number().min(0).default(0),
+    end: z.number().min(0).default(0),
+    cropTop: z.number().min(0).default(0),
+    cropBottom: z.number().min(0).default(0),
+  }),
   z.object({ ...baseShape, type: z.literal('edit'), normalizeAudio: z.boolean().default(true) }),
   z.object({
     ...baseShape,
+    ...loraSamplingShape,
     type: z.literal('shots'),
     shots: z
       .array(z.object({ id: z.string(), prompt: z.string().default(''), seconds: z.number().default(5), chain: z.boolean().default(true) }))
@@ -623,6 +671,21 @@ export function connect(doc: Pick<CanvasDocument, 'nodes' | 'edges'>, source: st
 
 export type PortChoice = { ok: true; portId: string; replaced: boolean } | { ok: false; reason: string; alreadyLinked: boolean };
 
+/** Input ports a video node actually uses in the chosen mode. `auto` keeps every port available. */
+export function videoInPortsForMode(mode: VideoGenData['mode']): string[] {
+  switch (mode) {
+    case 'text': return ['prompt'];
+    case 'first': return ['prompt', 'first'];
+    case 'firstlast': return ['prompt', 'first', 'last'];
+    case 'refs': return ['prompt', 'ref'];
+    default: return ['prompt', 'first', 'last', 'ref'];
+  }
+}
+
+const VIDEO_MODE_NAME: Record<VideoGenData['mode'], string> = {
+  auto: '自动', text: '文生视频', first: '首帧', firstlast: '首尾帧', refs: '多参考',
+};
+
 /**
  * Which input of `target` a wire from `source` should take when it is simply dropped on the
  * node: the first input that fits and is free, exact type before the loose "media" ones, each in
@@ -636,9 +699,16 @@ export function choosePort(doc: Pick<CanvasDocument, 'nodes' | 'edges'>, source:
   if (source === target) return { ok: false, reason: '不能连到自己', alreadyLinked: false };
   if (wouldCycle(doc, source, target)) return { ok: false, reason: '这样连会绕成一个圈', alreadyLinked: false };
   const out = outPort(src.type).type;
-  const fits = inPorts(dst.type).filter((p) => typesCompatible(src.type, dst.type, p.id));
+  const allIn = inPorts(dst.type);
+  const activeIds = dst.type === 'video.gen' ? videoInPortsForMode(dst.data.type === 'video.gen' ? dst.data.mode : 'auto') : null;
+  const activeIn = activeIds ? allIn.filter((p) => activeIds.includes(p.id)) : allIn;
+  const fits = activeIn.filter((p) => typesCompatible(src.type, dst.type, p.id));
   if (!fits.length) {
-    const wantsList = inPorts(dst.type).map((p) => p.label).join('、');
+    const wantsList = activeIn.map((p) => p.label).join('、');
+    const hiddenByMode = dst.type === 'video.gen' && allIn.some((p) => typesCompatible(src.type, dst.type, p.id));
+    if (hiddenByMode && dst.data.type === 'video.gen') {
+      return { ok: false, reason: `当前是「${VIDEO_MODE_NAME[dst.data.mode]}」模式，用不到这类输入（可用输入：${wantsList || '无'}）`, alreadyLinked: false };
+    }
     return { ok: false, reason: wantsList ? `「${NODE_LABEL[src.type]}」接不到「${NODE_LABEL[dst.type]}」，它要的是${wantsList}` : `「${NODE_LABEL[dst.type]}」不接受输入`, alreadyLinked: false };
   }
   // One wire between two nodes is all there ever needs to be; more slots of the same source help nobody.

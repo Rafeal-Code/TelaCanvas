@@ -10,7 +10,10 @@
 //   fake.admin({ op: 'fault', name: 'dropNextGenerateResponse' })
 //   await fake.close()
 //
-// CLI: node e2e/fake-studio.mjs [--port=17861] [--step=600]
+// CLI: node e2e/fake-studio.mjs [--port=17861] [--step=600] [--pidfile=<file>]
+// The one-click install's steps talk to /api/fix-all-env, /api/download-bundle and /api/task:
+// each starts a single maintenance task (env_fix / download) that lasts one or two steps; the
+// fault failNextDownload makes the download end with Studio's own error text.
 import { execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
@@ -122,6 +125,10 @@ export async function startFakeStudio(opts = {}) {
     stepMs,
     preview: { ready: true, reasons: [] },
     overrides: new Map(), // taskId -> status
+    // The maintenance task Studio runs one at a time (env_fix / download); its type and error stay after it ends.
+    system: { running: false, type: '', title: '', progress: '', startedAt: 0, items: [], lastError: '', fail: false, modelsReady: false, videoReady: false },
+    fixAllCalls: 0,
+    bundleBodies: [],
     faults: {
       rejectNextGenerate: false,
       errorNextGenerate: false,
@@ -130,10 +137,47 @@ export async function startFakeStudio(opts = {}) {
       hideTaskHistory: new Set(),
       cutNextOutput: false,
       failNextOutput: false,
+      failNextDownload: false,
     },
   };
 
   const now = () => Date.now();
+  const systemMs = (type) => state.stepMs * (type === 'download' ? 2 : 1);
+  /** The maintenance task as Studio's /api/task tells it; a finished task keeps its type and error. */
+  const systemView = () => {
+    const s = state.system;
+    if (s.running && now() - s.startedAt >= systemMs(s.type)) {
+      s.running = false;
+      s.progress = '总耗时 1 秒';
+      s.items = s.items.map((i) => ({ ...i, state: s.fail ? 'failed' : 'done', percent: s.fail ? i.percent : 100 }));
+      if (s.type === 'download') {
+        if (s.fail) s.lastError = '模型 dit_image_int4 下载失败：连接被重置';
+        else {
+          s.modelsReady = true;
+          if (s.items.some((i) => i.id.startsWith('dit_fl2va'))) s.videoReady = true;
+        }
+      }
+    }
+    const age = now() - s.startedAt;
+    const fraction = s.running ? Math.min(0.95, age / systemMs(s.type)) : 1;
+    return {
+      running: s.running,
+      task_type: s.type,
+      title: s.title,
+      progress_text: s.running ? (s.type === 'download' ? `正在下载基础模型 ${Math.round(fraction * 100)}%` : '正在补齐运行环境…') : s.progress,
+      elapsed_sec: Math.round(age / 1000),
+      elapsed_text: '',
+      last_error: s.lastError,
+      last_result: null,
+      download_items: s.items.map((i) => (s.running ? { ...i, percent: Math.max(i.percent, Math.round(fraction * 100)) } : i)),
+      queue: queueSnapshot(),
+    };
+  };
+  const startSystem = (type, title, items, fail = false) => {
+    if (state.system.running) return false;
+    state.system = { running: true, type, title, progress: '', startedAt: now(), items, lastError: '', fail, modelsReady: state.system.modelsReady, videoReady: state.system.videoReady };
+    return true;
+  };
   const statusOf = (task) => {
     if (state.overrides.has(task.id)) return state.overrides.get(task.id);
     const age = now() - task.createdAtMs;
@@ -225,10 +269,10 @@ export async function startFakeStudio(opts = {}) {
       doctor: { tela_exists: true, tela_version: '0.5.26', gpu_name: 'NVIDIA GeForce RTX 4060 Laptop GPU', vram_total_gb: 8, vram_free_gb: 5.2 },
       driver: { driver_version: '591.74' },
     },
-    models: { catalog: [catalogItem], incompatible_dit: [] },
+    models: { catalog: [catalogItem], incompatible_dit: [], ready_for_image: state.system.modelsReady, ready_for_video: state.system.videoReady },
     queue: queueSnapshot(),
     mcp: { enabled: false, token: FAKE_LAN_TOKEN },
-    task: { running: !!queueSnapshot().active, task_type: '', title: '', progress_text: queueSnapshot().active?.progress_text ?? '', elapsed_sec: 0, elapsed_text: '', last_error: '', last_result: null, download_items: [] },
+    task: state.system.type ? systemView() : { running: !!queueSnapshot().active, task_type: '', title: '', progress_text: queueSnapshot().active?.progress_text ?? '', elapsed_sec: 0, elapsed_text: '', last_error: '', last_result: null, download_items: [] },
   });
 
   const readRaw = (req) =>
@@ -272,6 +316,7 @@ export async function startFakeStudio(opts = {}) {
         state.tasks.clear();
         state.uploads.clear();
         state.overrides.clear();
+        state.system = { running: false, type: '', title: '', progress: '', startedAt: 0, items: [], lastError: '', fail: false, modelsReady: false, videoReady: false };
         return { ok: true };
       default:
         return { ok: false, error: 'unknown op' };
@@ -285,6 +330,7 @@ export async function startFakeStudio(opts = {}) {
     failNextTask: state.faults.failNextTask,
     cutNextOutput: state.faults.cutNextOutput,
     failNextOutput: state.faults.failNextOutput,
+    failNextDownload: state.faults.failNextDownload,
     hidden: [...state.faults.hideTaskHistory],
   });
 
@@ -305,6 +351,9 @@ export async function startFakeStudio(opts = {}) {
     queue: queueSnapshot(),
     faults: publicFaults(),
     requests: state.requests.slice(-60),
+    fixAllCalls: state.fixAllCalls,
+    bundleBodies: state.bundleBodies.slice(),
+    system: { type: state.system.type, running: state.system.running, lastError: state.system.lastError, modelsReady: state.system.modelsReady, videoReady: state.system.videoReady },
   });
 
   const server = createServer(async (req, res) => {
@@ -346,8 +395,37 @@ export async function startFakeStudio(opts = {}) {
         return;
       }
       if (method === 'GET' && url === '/api/task') {
+        if (state.system.type) {
+          json(200, systemView());
+          return;
+        }
         const q = queueSnapshot();
         json(200, { running: !!q.active, task_type: q.active?.kind ?? '', title: q.active?.title ?? '', progress_text: q.active?.progress_text ?? '', elapsed_sec: 0, elapsed_text: '', last_error: '', last_result: null, download_items: [], queue: q });
+        return;
+      }
+      if (method === 'POST' && url === '/api/fix-all-env') {
+        state.fixAllCalls++;
+        if (!startSystem('env_fix', '一键修复环境', [])) {
+          json(409, { detail: '系统任务正在进行中' });
+          return;
+        }
+        json(200, { ok: true });
+        return;
+      }
+      if (method === 'POST' && url === '/api/download-bundle') {
+        const body = JSON.parse((await readRaw(req)).toString('utf8') || '{}');
+        state.bundleBodies.push(body);
+        const playstyles = Array.isArray(body.playstyles) ? body.playstyles : [];
+        const ids = ['qwen3vl_int4', 'video_vae_int8', 'audio_vae_fp32', 'image_vae_2d'];
+        if (playstyles.includes('image')) ids.push('dit_image_int4');
+        if (playstyles.includes('video')) ids.push('dit_fl2va_int8');
+        const fail = state.faults.failNextDownload === true;
+        if (fail) state.faults.failNextDownload = false;
+        if (!startSystem('download', '一键配齐模型', ids.map((id) => ({ id, name: id, state: 'downloading', percent: 5 })), fail)) {
+          json(409, { detail: '系统任务正在进行中' });
+          return;
+        }
+        json(200, { ok: true, models_dir: String(body.path ?? ''), precision: 'int4', queued_models: ids.length, model_ids: ids, download_source: String(body.download_source ?? 'auto') });
         return;
       }
       if (method === 'GET' && url === '/api/thumb') {
@@ -528,9 +606,12 @@ if (isCli) {
   const args = process.argv.slice(2);
   const portArg = args.find((a) => a.startsWith('--port=') || /^\d+$/.test(a));
   const stepArg = args.find((a) => a.startsWith('--step='));
+  const pidArg = args.find((a) => a.startsWith('--pidfile='));
   const port = portArg ? Number(portArg.replace('--port=', '')) : 17861;
   const stepMs = stepArg ? Number(stepArg.slice('--step='.length)) : 600;
   const fake = await startFakeStudio({ port, stepMs });
   console.log(`fake Tela Studio listening at ${fake.baseUrl} (stepMs=${stepMs})`);
+  // Launched by something else (the host's "start Studio"): it learns this process's PID from the file, to end exactly this one later.
+  if (pidArg) writeFileSync(pidArg.slice('--pidfile='.length), String(process.pid));
   writeFileSync(join(fake.mediaDir, 'README.txt'), 'fake studio media scratch folder; safe to delete\n');
 }

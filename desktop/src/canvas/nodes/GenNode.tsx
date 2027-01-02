@@ -7,7 +7,7 @@ import { useCallback, useMemo } from 'react';
 import type { CSSProperties } from 'react';
 import type { NodeType, ShotItem } from '../../../core/graph';
 import type { MediaRef } from '../../../core/media';
-import { activeVersion, inputSignature, isStale, resolveInputs } from '../../../core/graph';
+import { activeVersion, inputSignature, isStale, resolveInputs, videoInPortsForMode } from '../../../core/graph';
 import type { NodeDataOf } from '../../../core/graph';
 import { compileNode, resolveVideoMode, VIDEO_MODE_LABEL } from '../../../core/recipes';
 import { parseInHandle, portById, typesCompatible } from '../../../core/node-types';
@@ -50,7 +50,7 @@ const GEN_CONFIG: Record<GenType, GenConfig> = {
     emptyHint: '写好提示词生成；接上首帧、尾帧或参考图会自动切换方式',
     promptPlaceholder: '描述画面、动作和台词…',
   },
-  swap: { slots: [{ port: 'guide', label: '原视频' }, { port: 'role', label: '角色图' }, { port: 'ref', label: '补充', multi: true }], emptyHint: '接上「原视频」和「角色图」就能生成', promptPlaceholder: '想额外强调的内容（可不填）…' },
+  swap: { slots: [{ port: 'guide', label: '原视频' }, { port: 'role', label: '角色图' }, { port: 'bg', label: '背景图' }, { port: 'ref', label: '补充', multi: true }], emptyHint: '接上「原视频」和「角色图」就能生成；想连背景一起换，再接一张「背景图」', promptPlaceholder: '想额外强调的内容（可不填）…' },
   inpaint: { slots: [{ port: 'canvas', label: '原图' }, { port: 'mask', label: '蒙版' }], emptyHint: '接上原图和蒙版（白色 = 要重画的地方）', promptPlaceholder: '描述重画区域里应该是什么…' },
   latent: { slots: [{ port: 'first', label: '首帧' }], emptyHint: '文字或首帧起拍，同时保存预览和原始潜变量。', promptPlaceholder: '描述这一镜的动作和运镜…' },
   continueAV: { slots: [{ port: 'clip', label: '上镜' }], emptyHint: '从上一镜的潜变量尾部续拍，保留新一镜的潜变量。', promptPlaceholder: '描述这一镜的动作和运镜…' },
@@ -59,6 +59,7 @@ const GEN_CONFIG: Record<GenType, GenConfig> = {
   dub: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，再点右下角的按钮', promptPlaceholder: '环境音和台词（谁在说话、说什么）…' },
   upscale: { slots: [{ port: 'clip', label: '素材' }], emptyHint: '接上一段视频或一张图，再点右下角的按钮', promptPlaceholder: '' },
   frame: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，再点右下角的按钮', promptPlaceholder: '' },
+  trim: { slots: [{ port: 'clip', label: '原视频' }], emptyHint: '接上一段视频，填好开始秒和结束秒，再点右下角的按钮', promptPlaceholder: '' },
   edit: { slots: [{ port: 'clip', label: '视频', multi: true }], emptyHint: '把几段视频连进来（至少两段），再点右下角的按钮', promptPlaceholder: '' },
   shots: { slots: [{ port: 'first', label: '首帧' }], emptyHint: '在下面写好每个镜头，再点右下角的按钮', promptPlaceholder: '' },
 };
@@ -141,6 +142,14 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
   const link = useLinkTarget(id);
   const linkClass = useLinkClass(id);
   const needsPrompt = !!firstIssue && firstIssue.fix?.kind === 'prompt';
+  // Slots follow the chosen video workflow (e.g. multi-reference has no first/last slots).
+  const videoMode = type === 'video.gen' && d?.type === 'video.gen' ? d.mode : 'auto';
+  const activeSlotIds = useMemo(() => new Set(videoInPortsForMode(videoMode)), [videoMode]);
+  const activeSlots = useMemo(() => (type === 'video.gen' ? cfg.slots.filter((s) => activeSlotIds.has(s.port)) : cfg.slots), [cfg.slots, type, activeSlotIds]);
+  const hiddenWiredSlots = useMemo(
+    () => (type === 'video.gen' ? cfg.slots.filter((s) => !activeSlotIds.has(s.port) && wiredPorts.has(s.port)) : []),
+    [cfg.slots, type, activeSlotIds, wiredPorts],
+  );
   const modeResolved = type === 'video.gen' && d ? resolveVideoMode(d as NodeDataOf<'video.gen'>, inputs).mode : null;
   const wireDrag = useLinkDrag((s) => s.drag);
   const wiring = wireDrag !== null;
@@ -148,10 +157,10 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
     if (!wireDrag) return undefined;
     const set = new Set<string>();
     if (wireDrag.from === 'source' && wireDrag.nodeId !== id) {
-      for (const slot of cfg.slots) if (typesCompatible(wireDrag.nodeType, type, slot.port)) set.add(slot.port);
+      for (const slot of activeSlots) if (typesCompatible(wireDrag.nodeType, type, slot.port)) set.add(slot.port);
     }
     return set;
-  }, [wireDrag, cfg.slots, id, type]);
+  }, [wireDrag, activeSlots, id, type]);
   const promptCompat = !!wireDrag && wireDrag.from === 'source' && wireDrag.nodeId !== id && typesCompatible(wireDrag.nodeType, type, 'prompt');
   const idleNote = waitingFor
     ? `已连好，等「${[...new Set(waitingOn)].join('、')}」出结果就能生成`
@@ -213,7 +222,17 @@ export function GenNode({ id, data, selected }: FlowNodeProps) {
       )}
 
       <div className="flex flex-col gap-2">
-        <SlotRow nodeType={type} slots={cfg.slots} inputs={inputs} missing={missing} wired={wiredPorts} dropPort={link?.ok ? link.portId : null} wiring={wiring} compatPorts={compatPorts} />
+        <SlotRow nodeType={type} slots={activeSlots} inputs={inputs} missing={missing} wired={wiredPorts} dropPort={link?.ok ? link.portId : null} wiring={wiring} compatPorts={compatPorts} parkedSlots={hiddenWiredSlots} />
+        {type === 'video.gen' && videoMode === 'text' && (
+          <div data-testid="video-mode-slot-hint" className="rounded-lg bg-ink-2/70 px-2.5 py-1.5 text-[11px] text-fg-3">
+            文生视频只用提示词，不接首帧 / 尾帧 / 参考图
+          </div>
+        )}
+        {hiddenWiredSlots.length > 0 && (
+          <div data-testid="video-hidden-wires-note" className="rounded-lg bg-amber-soft px-2.5 py-1.5 text-[11px] leading-snug text-amber">
+            连着的「{hiddenWiredSlots.map((s) => s.label).join('、')}」在{VIDEO_MODE_LABEL[videoMode]}模式下不会用到；连线已保留，切回原模式自动恢复。
+          </div>
+        )}
         {HAS_PROMPT.has(type) && (
           <div className="relative">
             <InHandle id="in:prompt" label="提示词" tone="text" compat={promptCompat} style={PROMPT_HANDLE} className={cn(promptWired && 'connected')} />
@@ -392,6 +411,17 @@ function ToolbarFor<T extends GenType>({ type, data, update }: { type: T; data: 
         <>
           <Select ariaLabel="角色画风" value={d.charType} options={CHAR_TYPES.map((c) => ({ value: c.value, label: c.label }))} onChange={(charType) => update({ charType })} />
           <Select
+            ariaLabel="原片人物处理"
+            value={d.blur}
+            options={[
+              { value: 'full_body', label: '原片人物模糊全身' },
+              { value: 'whole', label: '原片整幅画面都模糊' },
+              { value: 'head_only', label: '原片只模糊头部' },
+              { value: 'none', label: '原片不模糊' },
+            ]}
+            onChange={(blur) => update({ blur })}
+          />
+          <Select
             ariaLabel="处理范围"
             value={d.durationMode}
             options={[
@@ -439,6 +469,28 @@ function ToolbarFor<T extends GenType>({ type, data, update }: { type: T; data: 
             />
           )}
         </div>
+      );
+    }
+    case 'trim': {
+      const d = data as NodeDataOf<'trim'>;
+      const field = 'nodrag h-7 w-16 rounded-lg bg-ink-2 px-2 text-[12px] text-fg focus:outline-none';
+      const pixels = (v: string) => Math.max(0, Math.round(Number(v) || 0));
+      return (
+        <>
+          <span className="flex items-center gap-1 text-[12px] text-fg-3">
+            <input type="number" min={0} step={0.1} value={d.start} aria-label="开始秒" onChange={(e) => update({ start: Math.max(0, Number(e.target.value) || 0) })} className={field} />
+            秒 →
+            <input type="number" min={0} step={0.1} value={d.end} aria-label="结束秒" title="填 0 表示一直到结尾" onChange={(e) => update({ end: Math.max(0, Number(e.target.value) || 0) })} className={field} />
+            秒
+          </span>
+          <span className="flex items-center gap-1 text-[12px] text-fg-3" title="裁掉画面顶部和底部的横条（比如水印、字幕），声音不受影响；0 表示不裁">
+            画面 上裁
+            <input type="number" min={0} step={2} value={d.cropTop} aria-label="画面上方裁掉的像素" onChange={(e) => update({ cropTop: pixels(e.target.value) })} className={field} />
+            下裁
+            <input type="number" min={0} step={2} value={d.cropBottom} aria-label="画面下方裁掉的像素" onChange={(e) => update({ cropBottom: pixels(e.target.value) })} className={field} />
+            像素
+          </span>
+        </>
       );
     }
     case 'decodeAV': return <span className="text-xs text-fg-3">按连线顺序 · 自动去重叠帧</span>;

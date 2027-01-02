@@ -90,6 +90,25 @@ export class TelaUnreachable extends Error {
   }
 }
 
+/** Studio is already running a maintenance task; the request has to wait for it. */
+export class StudioBusy extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'StudioBusy';
+  }
+}
+
+/** One line of a Studio maintenance task (env fix, model download), as /api/task tells it. */
+export interface SystemTask {
+  running: boolean;
+  taskType: string;
+  title: string;
+  progressText: string | null;
+  lastError: string;
+  /** Per-model download items while a download task runs. */
+  items: Array<{ id: string; state: string; label: string; percent: number | null }>;
+}
+
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const str = (v: unknown): string => (typeof v === 'string' ? v.trim() : '');
 const num = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -172,6 +191,64 @@ export class TelaClient {
     }, 60000);
     const result = obj(await this.readJson(response));
     if (!response.ok || result.ok !== true) throw new TelaUnreachable(scrubStudioText(result.detail, 240) || 'Studio 未确认操作，请重新检测');
+    return { ok: true };
+  }
+
+  // -------------------------------------------------------------------------
+  // The two maintenance tasks the one-click install relies on (each starts a background task in Studio)
+  // -------------------------------------------------------------------------
+
+  /** POST /api/fix-ffmpeg + /api/fix-cublas as one background task ("一键自动补齐 CUDA 12 运行库与 FFmpeg"). */
+  async fixAllEnv(): Promise<{ ok: true }> {
+    return this.startTask('/api/fix-all-env', {});
+  }
+
+  /** POST /api/download-bundle: the base models for the given playstyles at the recommended precision. */
+  async downloadBundle(p: { path: string; playstyles: string[]; downloadSource: string }) {
+    const response = await this.request('/api/download-bundle', {
+      method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ path: p.path, precision: 'auto', playstyles: p.playstyles, download_source: p.downloadSource }),
+    }, 60000);
+    const result = obj(await this.readJson(response));
+    if (!response.ok || result.ok !== true) throw new TelaUnreachable(scrubStudioText(result.detail, 240) || 'Studio 没有确认下载请求');
+    return {
+      modelsDir: str(result.models_dir),
+      precision: str(result.precision),
+      queued: Number(result.queued_models) || 0,
+      downloadSource: str(result.download_source),
+    };
+  }
+
+  /** Studio's maintenance task as it stands: type, title, progress line, last error and per-model download items. */
+  async systemTask(): Promise<SystemTask> {
+    let res: Response;
+    try {
+      res = await this.request('/api/task', { method: 'GET', headers: { accept: 'application/json' } });
+    } catch (err) {
+      throw new TelaUnreachable(`读取进度时连不上 Studio：${describeFetchError(err)}`);
+    }
+    if (res.status !== 200) throw new TelaUnreachable(`读取进度失败（HTTP ${res.status}）`);
+    const o = obj(await this.readJson(res));
+    const items = (Array.isArray(o.download_items) ? o.download_items : []).map((raw) => {
+      const it = obj(raw);
+      return { id: str(it.id) || str(it.model_id), state: str(it.state), label: str(it.name) || str(it.label), percent: num(it.percent) ?? num(it.progress) };
+    });
+    return {
+      running: o.running === true,
+      taskType: str(o.task_type),
+      title: str(o.title),
+      progressText: str(o.progress_text) || null,
+      lastError: scrubStudioText(o.last_error, 300),
+      items,
+    };
+  }
+
+  /** POST a maintenance route that answers `{ok: true}` and starts a background task; a 409 means Studio is busy with another task. */
+  private async startTask(path: string, body: Record<string, unknown>): Promise<{ ok: true }> {
+    const response = await this.request(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, 60000);
+    const result = obj(await this.readJson(response));
+    if (response.status === 409) throw new StudioBusy(scrubStudioText(result.detail, 240) || 'Studio 正在执行别的任务');
+    if (!response.ok || result.ok !== true) throw new TelaUnreachable(scrubStudioText(result.detail, 240) || 'Studio 未确认操作');
     return { ok: true };
   }
 

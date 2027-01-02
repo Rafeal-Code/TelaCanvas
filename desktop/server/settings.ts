@@ -9,10 +9,12 @@ import { DEFAULT_POLL_SECONDS } from '../core/contract';
 import type { AppSettings, HostEvent } from '../core/contract';
 import { normalizeBaseUrl, readJson, writeJsonAtomic } from './fsx';
 import { badRequest } from './rpc';
+import { findStudioInstall } from './tela-setup';
 
 export const SETTINGS_FILE = 'settings.json';
-const KNOWN_STUDIO_DIR = 'E:\\small model\\Tela';
-const KNOWN_PROJECTS_DIR = 'E:\\small model\\TelaCanvas-projects';
+/** How the one-click install reaches GitHub when nothing else is set: direct, then public mirrors. */
+export const GITHUB_MIRROR_AUTO = 'auto';
+export const GITHUB_MIRROR_OFF = 'off';
 const MIN_POLL_SECONDS = 1;
 const MAX_POLL_SECONDS = 60;
 const MAX_RECENT = 12;
@@ -22,6 +24,8 @@ export type SettingsPatch = Partial<AppSettings>;
 export interface DefaultSettingsOptions {
   homeDir?: string;
   pathExists?: (path: string) => boolean;
+  /** the environment the drive letters and install hints are read from */
+  env?: Record<string, string | undefined>;
 }
 
 /** `%APPDATA%\TelaCanvas` (or `~/.telacanvas` when APPDATA is unset). */
@@ -33,21 +37,27 @@ export function defaultDataDir(env: Record<string, string | undefined> = process
 export function defaultSettings(opts: DefaultSettingsOptions = {}): AppSettings {
   const home = opts.homeDir ?? homedir();
   const exists = opts.pathExists ?? existsSync;
+  const env = opts.env ?? process.env;
   const hasDriveE = exists('E:\\');
+  // A Tela that is already on this machine is used from the first start; the engine adopts one that
+  // appears later on its own.
+  const studioDir = findStudioInstall({ exists, env, home: opts.homeDir })?.dir ?? null;
   return {
-    projectsDir: hasDriveE ? KNOWN_PROJECTS_DIR : join(home, 'TelaCanvas-projects'),
+    projectsDir: hasDriveE ? join('E:\\', 'small model', 'TelaCanvas-projects') : join(home, 'TelaCanvas-projects'),
     studioBaseUrl: 'http://127.0.0.1:17860',
-    studioDir: exists(join(KNOWN_STUDIO_DIR, 'studio', 'app.py')) ? KNOWN_STUDIO_DIR : null,
+    studioDir,
     ffmpegPath: null,
     libraryRoots: [],
     recentProjects: [],
     lastProjectDir: null,
     pollSeconds: DEFAULT_POLL_SECONDS,
     theme: 'dark',
+    autoStartStudio: false,
+    githubMirror: GITHUB_MIRROR_AUTO,
   };
 }
 
-const KEYS: ReadonlyArray<keyof AppSettings> = ['projectsDir', 'studioBaseUrl', 'studioDir', 'ffmpegPath', 'libraryRoots', 'favorites', 'recentProjects', 'lastProjectDir', 'pollSeconds', 'theme'];
+const KEYS: ReadonlyArray<keyof AppSettings> = ['projectsDir', 'studioBaseUrl', 'studioDir', 'ffmpegPath', 'libraryRoots', 'favorites', 'recentProjects', 'lastProjectDir', 'pollSeconds', 'theme', 'autoStartStudio', 'githubMirror'];
 
 function isPlainObject(v: unknown): v is Record<string, unknown> {
   return !!v && typeof v === 'object' && !Array.isArray(v);
@@ -126,6 +136,20 @@ export function applyPatch(current: AppSettings, raw: unknown): AppSettings {
       case 'theme': {
         if (v !== 'dark' && v !== 'light' && v !== 'system') throw badRequest('「theme」只能是 dark、light 或 system');
         next.theme = v;
+        break;
+      }
+      case 'autoStartStudio': {
+        if (typeof v !== 'boolean') throw badRequest('「autoStartStudio」只能是开或关');
+        next.autoStartStudio = v;
+        break;
+      }
+      case 'githubMirror': {
+        if (typeof v !== 'string') throw badRequest('「githubMirror」应该是文字');
+        const value = v.trim();
+        if (value !== GITHUB_MIRROR_AUTO && value !== GITHUB_MIRROR_OFF && !/^https:\/\/[^\s/]+\/$/.test(value)) {
+          throw badRequest('「githubMirror」只能是 auto、off，或者一个以 https:// 开头、以 / 结尾的镜像前缀');
+        }
+        next.githubMirror = value;
         break;
       }
     }

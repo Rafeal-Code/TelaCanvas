@@ -120,6 +120,8 @@ export async function makeHost(opts: MakeHostOptions = {}): Promise<TestHost> {
       lastProjectDir: null,
       pollSeconds: 3,
       theme: 'dark',
+      autoStartStudio: false,
+      githubMirror: 'auto',
       ...opts.defaults,
     },
   });

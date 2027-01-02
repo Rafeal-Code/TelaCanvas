@@ -10,20 +10,23 @@ const existsAll = () => true;
 
 describe('settings defaults', () => {
   it('uses the E: projects folder when drive E exists, else the home folder', () => {
-    const onE = defaultSettings({ homeDir: 'C:\\Users\\legion', pathExists: existsAll });
+    const onE = defaultSettings({ homeDir: 'C:\\Users\\legion', pathExists: existsAll, env: { SystemDrive: 'C:' } });
     expect(onE.projectsDir).toBe('E:\\small model\\TelaCanvas-projects');
-    expect(onE.studioDir).toBe('E:\\small model\\Tela');
-    const noE = defaultSettings({ homeDir: 'C:\\Users\\legion', pathExists: existsNone });
+    // With every folder present the first common candidate wins: the system drive's Tela folder.
+    expect(onE.studioDir).toBe('C:\\Tela');
+    const noE = defaultSettings({ homeDir: 'C:\\Users\\legion', pathExists: existsNone, env: {} });
     expect(noE.projectsDir).toBe(join('C:\\Users\\legion', 'TelaCanvas-projects'));
     expect(noE.studioDir).toBeNull();
-    expect(noE).toEqual({ projectsDir: noE.projectsDir, studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3, theme: 'dark' } satisfies AppSettings);
+    expect(noE).toEqual({ projectsDir: noE.projectsDir, studioBaseUrl: 'http://127.0.0.1:17860', studioDir: null, ffmpegPath: null, libraryRoots: [], recentProjects: [], lastProjectDir: null, pollSeconds: 3, theme: 'dark', autoStartStudio: false, githubMirror: 'auto' } satisfies AppSettings);
   });
 
-  it('detects the Studio dir only when studio/app.py exists there', () => {
-    const onlyApp = (p: string) => p.toLowerCase().endsWith('app.py');
-    expect(defaultSettings({ homeDir: 'C:\\Users\\legion', pathExists: onlyApp }).studioDir).toBe('E:\\small model\\Tela');
+  it('finds a Studio install in the common folders, not only under one hard-coded path', () => {
+    const home = 'C:\\Users\\legion';
+    const appPy = join(home, 'AI', 'Tela', 'studio', 'app.py').toLowerCase();
+    const onlyApp = (p: string) => p.toLowerCase() === appPy;
+    expect(defaultSettings({ homeDir: home, pathExists: onlyApp, env: {} }).studioDir).toBe(join(home, 'AI', 'Tela'));
     const onlyDrive = (p: string) => p === 'E:\\';
-    expect(defaultSettings({ homeDir: 'C:\\Users\\legion', pathExists: onlyDrive }).studioDir).toBeNull();
+    expect(defaultSettings({ homeDir: home, pathExists: onlyDrive, env: { SystemDrive: 'E:' } }).studioDir).toBeNull();
   });
 
   it('data dir follows APPDATA', () => {
@@ -43,6 +46,8 @@ describe('SettingsStore', () => {
     lastProjectDir: null,
     pollSeconds: 3,
     theme: 'dark',
+    autoStartStudio: false,
+    githubMirror: 'auto',
   };
 
   it('starts from defaults when there is no file and writes nothing until patched', () => {
@@ -50,6 +55,22 @@ describe('SettingsStore', () => {
     const store = new SettingsStore({ dataDir: dir, defaults });
     expect(store.current).toEqual(defaults);
     expect(() => readFileSync(join(dir, 'settings.json'))).toThrow();
+    removeDir(dir);
+  });
+
+  it('auto-start is off and the GitHub route is auto unless stored otherwise; both are validated', () => {
+    const dir = tempDir('tc-settings');
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ autoStartStudio: true, githubMirror: 'https://ghproxy.net/' }));
+    const store = new SettingsStore({ dataDir: dir, defaults });
+    expect(store.current.autoStartStudio).toBe(true);
+    expect(store.current.githubMirror).toBe('https://ghproxy.net/');
+    expect(() => store.patch({ autoStartStudio: 'yes' } as unknown as Partial<AppSettings>)).toThrow(/autoStartStudio/);
+    expect(() => store.patch({ githubMirror: 'http://ghproxy.net/' } as unknown as Partial<AppSettings>)).toThrow(/githubMirror/);
+    expect(() => store.patch({ githubMirror: 'https://gh-proxy.com' } as unknown as Partial<AppSettings>)).toThrow(/githubMirror/);
+    expect(store.patch({ githubMirror: 'off' }).githubMirror).toBe('off');
+    // A stored value of the wrong shape keeps the default instead of breaking the start.
+    writeFileSync(join(dir, 'settings.json'), JSON.stringify({ autoStartStudio: 'yes', githubMirror: 42 }));
+    expect(new SettingsStore({ dataDir: dir, defaults }).current).toMatchObject({ autoStartStudio: false, githubMirror: 'auto' });
     removeDir(dir);
   });
 

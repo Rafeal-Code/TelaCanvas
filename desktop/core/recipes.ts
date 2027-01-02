@@ -1,13 +1,14 @@
 // Recipes turn a node plus whatever is wired into it into a RunPlan.
 // This is the "invisible workflow": the user only sees nodes and wires.
 
-import type { CanvasDocument, CanvasNode, ResolvedInputs } from './graph';
+import type { CanvasDocument, CanvasNode, NodeType, ResolvedInputs } from './graph';
 import { composePrompt, inputSignature, nodeTitle, resolveInputs } from './graph';
 import type { AVPlan, FfmpegPlan, Json, RunPlan, TelaPlan } from './contract';
 import type { MediaRef } from './media';
 import type { VideoGenData } from './graph';
-import { MAX_EDIT_CLIPS, clampCount, clampSeconds, normalizeSeed } from './options';
+import { MAX_EDIT_CLIPS, MAX_REFS_SWAP, clampCount, clampSeconds, normalizeSeed } from './options';
 import { asciiSlug, timeStamp } from './ids';
+import { recipeById } from './studio-recipes';
 
 export type IssueFix = { kind: 'prompt' } | { kind: 'port'; portId: string } | { kind: 'source' } | { kind: 'shots' };
 export interface Issue {
@@ -30,6 +31,32 @@ function outName(node: CanvasNode): string {
 function seedParams(seed: number, count: number): Record<string, Json> {
   const s = normalizeSeed(seed);
   return { seed: s, batch_count: clampCount(count), batch_seed_mode: s >= 0 && count > 1 ? 'increment' : 'random' };
+}
+
+type SamplingFields = { steps?: number; sampler?: string; cfg?: number; loraMode?: 'auto' | 'none'; recipe?: string };
+
+/**
+ * Optional sampling overrides. Untouched defaults emit nothing extra so existing nodes keep
+ * Studio's own recipe byte-for-byte. A named Studio recipe (node field `recipe`) takes the place of
+ * the hand-set values and is sent exactly as Studio's own preset workshop sends it, without
+ * `expert_override`: Studio's guard engine then checks it the same way it checks its own UI, and a
+ * recipe whose LoRA is not installed is stopped at preflight instead of running half-broken.
+ * Custom sampling sets `expert_override` so Studio's turbo / Pika LoRA guards downgrade their
+ * non-fatal step-count conflict from error to warning.
+ */
+function samplingParams(d: SamplingFields, defaultLora: 'auto' | 'none', nodeType: NodeType): Record<string, Json> {
+  const recipe = recipeById(d.recipe);
+  if (recipe && recipe.nodeTypes.includes(nodeType)) return { ...recipe.params };
+  const steps = typeof d.steps === 'number' && Number.isFinite(d.steps) ? Math.min(150, Math.max(0, Math.round(d.steps))) : 0;
+  const sampler = (d.sampler ?? 'auto').trim();
+  const cfg = typeof d.cfg === 'number' && Number.isFinite(d.cfg) ? d.cfg : 1;
+  const out: Record<string, Json> = {};
+  if (steps > 0) out.steps = steps;
+  if (sampler && sampler !== 'auto') out.sampler = sampler;
+  if (Math.abs(cfg - 1) > 1e-6) out.cfg = cfg;
+  if (defaultLora === 'auto' && d.loraMode === 'none') out.lora = 'none';
+  if (steps > 0 || (sampler && sampler !== 'auto') || Math.abs(cfg - 1) > 1e-6) out.expert_override = true;
+  return out;
 }
 
 function promptOf(inputs: ResolvedInputs, own: string): string {
@@ -110,6 +137,12 @@ export function resolveVideoMode(data: VideoGenData, inputs: ResolvedInputs): { 
   return { mode: 'text', submode: 'standard', issue: null };
 }
 
+function firstRefKind(mode: VideoMode, hasFirst: boolean, hasLast: boolean): string {
+  if (mode === 'firstlast') return '首尾帧';
+  if (!hasFirst && hasLast) return '尾帧';
+  return '首帧';
+}
+
 export const VIDEO_MODE_LABEL: Record<VideoMode | 'auto', string> = {
   auto: '自动',
   text: '文生视频',
@@ -158,6 +191,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           ...(refs.length ? { ref_images: refs } : {}),
           checkpoint: 'auto',
           lora: 'none',
+          ...samplingParams(d, 'none', 'image.gen'),
           image_vae: 'auto',
           out_name: outName(node),
           ...seedParams(d.seed, d.count),
@@ -180,10 +214,19 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
       if (resolved.submode === 'multiref' && (inputs.media.first || inputs.media.last)) {
         warnings.push({ level: 'warning', message: '多参考模式下，连着的首帧 / 尾帧不会用到' });
       }
+      if (resolved.submode === 'fl2va' && (inputs.media.ref?.length ?? 0) > 0) {
+        const what = firstRefKind(resolved.mode, !!inputs.media.first, !!inputs.media.last);
+        warnings.push({ level: 'warning', message: `当前是「${what}」生视频，连着的参考图不会用到（多参考模式才会用）` });
+      }
+      if (d.mode === 'first' && inputs.media.last) {
+        warnings.push({ level: 'warning', message: '当前是「首帧」模式，连着的尾帧不会用到；想首尾帧一起用请切到「首尾帧」' });
+      }
       if (issues.length) return { ok: false, issues };
       const seconds = clampSeconds(d.seconds);
       const firstRef = resolved.submode === 'fl2va' ? up.ref('first', first(inputs.media.first)?.media) : undefined;
-      const lastRef = resolved.submode === 'fl2va' ? up.ref('last', first(inputs.media.last)?.media) : undefined;
+      // Explicit "首帧" tab must never silently become first+last just because a wire sits on `last`.
+      const wantLast = resolved.submode === 'fl2va' && (resolved.mode === 'firstlast' || (d.mode === 'auto' && !!inputs.media.last));
+      const lastRef = wantLast ? up.ref('last', first(inputs.media.last)?.media) : undefined;
       const refs = resolved.submode === 'multiref' ? up.list1('ref', (inputs.media.ref ?? []).map((r) => r.media)) : [];
       return finish({
         kind: 'tela',
@@ -205,6 +248,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           ...(refs.length ? { ref_items: refs } : {}),
           checkpoint: 'auto',
           lora: 'auto',
+          ...samplingParams(d, 'auto', 'video.gen'),
           out_name: outName(node),
           ...seedParams(d.seed, d.count),
         },
@@ -215,10 +259,15 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
       const prompt = promptOf(inputs, d.prompt);
       const guide = first(inputs.media.guide)?.media;
       const role = first(inputs.media.role)?.media;
-      const issues = [...checkMedia('原视频', 'guide', guide, true), ...checkMedia('角色图', 'role', role, true)];
+      const bg = first(inputs.media.bg)?.media;
+      const issues = [...checkMedia('原视频', 'guide', guide, true), ...checkMedia('角色图', 'role', role, true), ...checkMedia('背景图', 'bg', bg, false)];
       for (const r of inputs.media.ref ?? []) if (r.media.missing) issues.push(missingFile(r.media.path));
       if (issues.length) return { ok: false, issues };
-      const extra = up.list1('ref', (inputs.media.ref ?? []).map((r) => r.media));
+      // The background picture leads the extra references and is the only one Studio is told a role for:
+      // "bg" makes the engine replace the video's setting with that picture instead of merely glancing at it.
+      const bgToken = bg ? up.ref('bg', bg) : undefined;
+      const refTokens = up.list1('ref', (inputs.media.ref ?? []).map((r) => r.media)).filter((t) => t !== bgToken).slice(0, MAX_REFS_SWAP - (bgToken ? 1 : 0));
+      const extras = [...(bgToken ? [bgToken] : []), ...refTokens];
       return finish({
         kind: 'tela',
         task: 'swap',
@@ -230,9 +279,10 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           swap_engine: 'ref2va',
           guide_video: up.must('guide', guide),
           role_image: up.must('role', role),
-          ...(extra.length ? { extra_ref_images: extra } : {}),
+          ...(extras.length ? { extra_ref_images: extras, extra_ref_roles: extras.map((_, i) => (bgToken && i === 0 ? 'bg' : '')) } : {}),
           is_turnaround: d.turnaround,
           keep_bg: d.keepBg,
+          blur_mode: d.blur,
           char_type: d.charType,
           ...(d.roleDesc.trim() ? { role_desc: d.roleDesc.trim() } : {}),
           ...(d.targetDesc.trim() ? { target_desc: d.targetDesc.trim() } : {}),
@@ -242,6 +292,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           size: 'auto',
           checkpoint: 'auto',
           lora: 'auto',
+          ...samplingParams(d, 'auto', 'swap'),
           out_name: outName(node),
           ...seedParams(-1, 1),
         },
@@ -273,6 +324,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           facefix: false,
           checkpoint: 'auto',
           lora: 'none',
+          ...samplingParams(d, 'auto', 'inpaint'),
           image_vae: 'auto',
           out_name: outName(node),
           ...seedParams(-1, 1),
@@ -321,6 +373,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           seconds: d.frames > 0 ? clampSeconds(d.frames / 24) : 5,
           checkpoint: 'auto',
           lora: 'auto',
+          ...samplingParams(d, 'auto', 'extend'),
           out_name: outName(node),
           ...seedParams(-1, 1),
         },
@@ -346,6 +399,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           audio_mode: 'generate',
           checkpoint: 'auto',
           lora: 'auto',
+          ...samplingParams(d, 'auto', 'dub'),
           out_name: outName(node),
           ...seedParams(-1, 1),
         },
@@ -390,6 +444,20 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
       });
     }
 
+    case 'trim': {
+      const clip = first(inputs.media.clip)?.media;
+      const issues = checkMedia('原视频', 'clip', clip, true);
+      if (issues.length) return { ok: false, issues };
+      const start = Math.max(0, d.start);
+      const end = Math.max(0, d.end);
+      // end 0 means "to the last frame"; the clip's length is only known once FFmpeg reads it.
+      if (end > 0 && end <= start) return { ok: false, issues: [{ level: 'error', message: '结束秒要比开始秒晚；一直到结尾就把结束秒填 0' }] };
+      // How tall the picture is only the executor knows; it refuses a crop that leaves nothing.
+      const cropTop = Math.max(0, Math.round(d.cropTop));
+      const cropBottom = Math.max(0, Math.round(d.cropBottom));
+      return finish({ kind: 'ffmpeg', op: 'trim', prompt: '', input: clip?.path ?? '', start, end, cropTop, cropBottom });
+    }
+
     case 'edit': {
       const clips = (inputs.media.clip ?? []).map((r) => r.media);
       const issues: Issue[] = clips.length ? [] : [missingMedia('视频', 'clip')];
@@ -422,6 +490,7 @@ export function compileNode(doc: CanvasDocument, nodeId: string): CompileResult 
           ...(firstFrame ? { first_frame: up.ref('first', firstFrame) } : {}),
           checkpoint: 'auto',
           lora: 'auto',
+          ...samplingParams(d, 'auto', 'shots'),
           audio_mode: 'generate',
           out_name: outName(node),
           ...seedParams(-1, 1),

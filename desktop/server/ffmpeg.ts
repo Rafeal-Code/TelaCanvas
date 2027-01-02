@@ -170,6 +170,47 @@ export function extractFrameArgs(input: string, position: FramePosition, at: num
   return [...common, '-ss', position === 'first' ? '0' : String(Math.max(0, at)), '-i', input, '-frames:v', '1', '-update', '1', out];
 }
 
+/**
+ * ffmpeg arguments for cutting `input` down to `start`..`end` seconds (end 0 = to the last frame),
+ * picture and sound alike. It is re-encoded so the cut lands on the exact frame. `cropTop` /
+ * `cropBottom` shave strips off the picture (a watermark, burned-in subtitles) and keep the sound.
+ */
+export function trimArgs(input: string, start: number, end: number, out: string, cropTop = 0, cropBottom = 0): string[] {
+  const common = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+  const from = Math.max(0, start);
+  // Whole milliseconds: 8.57 - 3.7 is otherwise "4.870000000000001" on the command line.
+  const span = end > 0 ? String(Math.round(Math.max(0, end - from) * 1000) / 1000) : '';
+  const top = Math.max(0, Math.round(cropTop));
+  const bottom = Math.max(0, Math.round(cropBottom));
+  // The height is rounded back to an even number of rows, which yuv420p needs.
+  const crop = top + bottom > 0 ? ['-vf', `crop=iw:ih-${top}-${bottom}:0:${top},scale=trunc(iw/2)*2:trunc(ih/2)*2`] : [];
+  return [
+    ...common,
+    '-ss', String(from),
+    '-i', input,
+    ...(span ? ['-t', span] : []),
+    ...crop,
+    '-map', '0:v:0',
+    '-map', '0:a:0?',
+    '-c:v', 'libx264',
+    '-crf', '16',
+    '-pix_fmt', 'yuv420p',
+    '-c:a', 'aac',
+    '-b:a', '192k',
+    '-movflags', '+faststart',
+    out,
+  ];
+}
+
+/**
+ * ffmpeg arguments for blurring every frame of a clip heavily, so that only motion and layout
+ * remain for the engine to follow; the sound is copied untouched.
+ */
+export function blurArgs(input: string, out: string): string[] {
+  const common = ['-nostdin', '-hide_banner', '-loglevel', 'error', '-y'];
+  return [...common, '-i', input, '-vf', 'boxblur=luma_radius=36:luma_power=2:chroma_radius=36:chroma_power=2', '-c:v', 'libx264', '-crf', '18', '-pix_fmt', 'yuv420p', '-c:a', 'copy', '-movflags', '+faststart', out];
+}
+
 export interface ConcatPlan {
   args: string[];
   mode: 'copy' | 'reencode';

@@ -1,10 +1,10 @@
 // Host facts the whole app needs: settings, engine status, which project is open, toasts.
 
 import { create } from 'zustand';
-import type { AppSettings, EngineStatus, ProjectSummary, RpcError } from '../../core/contract';
+import type { AppSettings, EngineStatus, ProjectSummary, RpcError, SetupPlan, SetupRequest, SetupRun, SetupStatus } from '../../core/contract';
 import { RPC } from '../../core/contract';
 import { getClient, isRpcFailure } from '../bridge';
-import { saveBeforeSwitch, registerHostDirReader, useGraph } from './graph';
+import { saveBeforeSwitch, registerHostDirReader, registerProjectAdopter, useGraph } from './graph';
 import { resetPosters } from './media';
 import { useRuns } from './runs';
 
@@ -28,6 +28,10 @@ export interface HostState {
   projectTitle: string;
   projects: ProjectSummary[];
   toasts: Toast[];
+  /** What the machine has (GPU, Studio, engine, models, disk) for the setup dialog; null until asked for. */
+  setupStatus: SetupStatus | null;
+  /** The one-click install as the host sees it now (also idle, failed or interrupted from last time); null before the first answer. */
+  setupRun: SetupRun | null;
 
   bootstrap(): Promise<void>;
   refreshProjects(): Promise<void>;
@@ -35,8 +39,16 @@ export interface HostState {
   startEngine(): Promise<void>;
   openStudio(): Promise<void>;
   revealStudio(): Promise<void>;
+  refreshSetup(fresh?: boolean): Promise<void>;
+  planSetup(dir: string): Promise<{ plan: SetupPlan; freeGb: number | null }>;
+  startSetup(request: SetupRequest): Promise<void>;
+  retrySetup(): Promise<void>;
+  cancelSetup(): Promise<void>;
+  dismissSetup(): Promise<void>;
   saveSettings(patch: Partial<AppSettings>): Promise<void>;
   openProject(dir: string): Promise<void>;
+  /** Show a project the host switched to from elsewhere (another tab, the agent) without asking it to open anything. */
+  adoptOpenedProject(dir: string): Promise<void>;
   createProject(title: string): Promise<void>;
   closeProject(): Promise<void>;
   setProjectTitle(title: string): void;
@@ -70,6 +82,8 @@ export const useHost = create<HostState>((set, get) => ({
   projectTitle: '',
   projects: [],
   toasts: [],
+  setupStatus: null,
+  setupRun: null,
 
   bootstrap: async () => {
     if (get().boot === 'loading') return;
@@ -84,6 +98,16 @@ export const useHost = create<HostState>((set, get) => ({
         pickers: b.pickers,
         engine: b.engine,
       });
+      // An install that was cut off last time is offered, not resumed: say so once.
+      getClient()
+        .call(RPC.setupRun, {})
+        .then((res) => {
+          set({ setupRun: res.run });
+          if (res.run.state === 'interrupted') get().toast('上次的引擎安装没装完：点右上角引擎按钮 →「检测 / 安装引擎」可以接着装', 'info');
+        })
+        .catch(() => {
+          /* the install state is optional at boot */
+        });
       await get().refreshProjects();
       const last = b.settings.lastProjectDir;
       if (last) {
@@ -178,6 +202,35 @@ export const useHost = create<HostState>((set, get) => ({
     }
   },
 
+  /** Look at the machine again (GPU, Studio installs, models, disk). Errors are shown by the caller. */
+  refreshSetup: async (fresh = true) => {
+    const res = await getClient().call(RPC.setupStatus, { fresh });
+    set({ setupStatus: res.status });
+  },
+
+  planSetup: async (dir) => (await getClient().call(RPC.setupPlan, { dir })),
+
+  /** The host runs the install and reports through `setup.progress`; errors (busy, bad folder) are thrown to the dialog. */
+  startSetup: async (request) => {
+    const res = await getClient().call(RPC.setupStart, { request });
+    set({ setupRun: res.run });
+  },
+
+  retrySetup: async () => {
+    const res = await getClient().call(RPC.setupRetry, {});
+    set({ setupRun: res.run });
+  },
+
+  cancelSetup: async () => {
+    const res = await getClient().call(RPC.setupCancel, {});
+    set({ setupRun: res.run });
+  },
+
+  dismissSetup: async () => {
+    const res = await getClient().call(RPC.setupDismiss, {});
+    set({ setupRun: res.run });
+  },
+
   saveSettings: async (patch) => {
     try {
       const res = await getClient().call(RPC.settingsSet, { patch });
@@ -197,6 +250,22 @@ export const useHost = create<HostState>((set, get) => ({
     set({ projectDir: res.dir, projectTitle: res.doc.title });
     showTitle(res.doc.title, true);
     void get().refreshEngine();
+  },
+
+  /**
+   * Show the project the host has open now, without asking the host to open anything: it was
+   * switched from somewhere else (another tab, the agent) and this page follows.
+   */
+  adoptOpenedProject: async (dir) => {
+    const res = await getClient().call(RPC.projectCurrent, {});
+    if (res.dir.toLowerCase() !== dir.toLowerCase()) return; // it moved on again; that switch announces itself
+    resetPosters();
+    useGraph.getState().load(res.doc, res.revision);
+    useRuns.getState().load(res.runs);
+    set({ projectDir: res.dir, projectTitle: res.doc.title });
+    showTitle(res.doc.title, true);
+    void get().refreshEngine();
+    void get().refreshProjects();
   },
 
   createProject: async (title) => {
@@ -240,6 +309,7 @@ export const useHost = create<HostState>((set, get) => ({
 }));
 
 registerHostDirReader(() => useHost.getState().projectDir);
+registerProjectAdopter((dir) => useHost.getState().adoptOpenedProject(dir));
 
 export function describeRpcError(e: unknown): { code: RpcError['code'] | string; message: string } {
   if (isRpcFailure(e)) return { code: e.code, message: e.message };

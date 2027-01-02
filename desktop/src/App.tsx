@@ -10,6 +10,7 @@ import { Inspector } from './panels/Inspector';
 import { LeftPanel } from './panels/LeftPanel';
 import { QueuePill, TopBar } from './panels/Chrome';
 import { ProjectDialog, SettingsDialog, Toasts } from './panels/Dialogs';
+import { SetupDialog } from './panels/SetupDialog';
 import { useGraph } from './state/graph';
 import { useHost } from './state/host';
 import { useRuns } from './state/runs';
@@ -76,6 +77,7 @@ function Shell() {
       <Toasts />
       <Lightbox />
       <SettingsDialog />
+      <SetupDialog />
       <ProjectDialog />
       {projectDir === null && <NoProjectCard />}
     </div>
@@ -115,12 +117,23 @@ function onHostEvent(event: HostEvent): void {
     case 'engine.status':
       useHost.setState({ engine: event.data.status });
       break;
+    case 'setup.progress': {
+      // The install talks through events; the engine light is re-read once it is over, because the install changes it.
+      useHost.setState({ setupRun: event.data.run });
+      if (event.data.run.state === 'done') void useHost.getState().refreshEngine(true);
+      break;
+    }
     case 'settings.changed':
       useHost.setState({ settings: event.data.settings });
       break;
     case 'project.changed':
-      // A pan is read over; an edit the user made still gets to choose (see state/graph.ts).
-      void useGraph.getState().onExternalChange();
+      // A pan is read over; an edit the user made still gets to choose (see state/graph.ts). The
+      // revision and document in the event let the page skip its own save coming back.
+      void useGraph.getState().onExternalChange(event.data);
+      break;
+    case 'project.opened':
+      // Another tab or the agent switched projects: this page follows, or asks when it has unsaved edits.
+      void useGraph.getState().onHostOpened(event.data);
       break;
   }
 }

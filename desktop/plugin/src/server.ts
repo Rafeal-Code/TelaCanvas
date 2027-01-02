@@ -138,7 +138,7 @@ export async function startServer(deps: ServerDependencies = {}): Promise<McpSer
   server.registerTool(
     'canvas_connect',
     {
-      description: '把一个节点连到另一个节点：from 是上游（图/视频/文字），to 是下游，slot 选口（first / last / ref / ref:N；不给就接第一个空着的参考槽）。单输入口（首帧/尾帧）已有线时替换。',
+      description: '把一个节点连到另一个节点：from 是上游（图/视频/文字），to 是下游。slot 选口：prompt（提示词，文本节点用这个）、first / last（首尾帧）、ref 或 ref:N（参考图槽）、clip（视频）、canvas / mask（局部重绘）等；不给就按上游类型自动挑第一个合适的空口。单输入口已有线时替换；参考槽被别的节点占着会拒绝并说出空槽。',
       inputSchema: t.connectSchema.shape,
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },

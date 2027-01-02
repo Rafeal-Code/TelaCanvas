@@ -40,6 +40,10 @@ const SHUTDOWN_WAIT_MS = 1_500;
 export class Runner implements RunHooks {
   private readonly deps: RunnerDeps;
   private readonly queue: string[] = [];
+  /** Run ids waiting in the queue or executing right now: nothing gets queued twice. */
+  private readonly live = new Set<string>();
+  /** Runs whose `retryArchive` asked for the download step; an `archive_failed` run executes only when listed here. */
+  private readonly archiveRetries = new Set<string>();
   private busy = false;
   private child: ChildProcess | null = null;
   stopping = false;
@@ -54,7 +58,7 @@ export class Runner implements RunHooks {
 
   hasActive(): boolean {
     const ctx = this.deps.context();
-    return !!ctx && ctx.runs.list().some((r) => r.state === 'queued' || r.state === 'running');
+    return !!ctx && ctx.runs.active().length > 0;
   }
 
   /** Reason the open project may not be switched, or null. */
@@ -71,7 +75,7 @@ export class Runner implements RunHooks {
     if (!parsed.ok) throw badRequest(`生成方案格式不对：${parsed.error}`);
     const ctx = this.needContext();
     const plan = parsed.plan;
-    const activeNode = ctx.runs.list().find((r) => r.nodeId === plan.nodeId && (r.state === 'queued' || r.state === 'running'));
+    const activeNode = ctx.runs.active().find((r) => r.nodeId === plan.nodeId);
     if (activeNode) throw conflict('这个节点已经在队列里了');
     const now = nowIso();
     const run: RunRecord = {
@@ -106,7 +110,8 @@ export class Runner implements RunHooks {
     const ctx = this.needContext();
     const run = this.needRun(ctx, runId);
     if (run.state !== 'archive_failed') throw conflict('这个任务不需要重试保存');
-    if (!this.queue.includes(run.id)) this.enqueue(run.id);
+    this.archiveRetries.add(run.id);
+    if (!this.live.has(run.id)) this.enqueue(run.id);
     return cloneRun(run);
   }
 
@@ -144,16 +149,21 @@ export class Runner implements RunHooks {
     if (run.state === 'queued' || run.state === 'running') throw conflict('这个任务还在进行中，不能丢弃');
     const at = this.queue.indexOf(run.id);
     if (at >= 0) this.queue.splice(at, 1);
+    this.archiveRetries.delete(run.id);
     ctx.runs.remove(run.id);
   }
 
-  /** Called after a project opens: classify unfinished runs and continue what can be continued. */
+  /**
+   * Called after a project opens: classify unfinished runs and continue what can be continued.
+   * Idempotent: a run this runner already has queued or is executing is left alone, so opening
+   * the project again (the agent reading it, a tab refresh) never queues a second copy of it.
+   */
   resume(): void {
     const ctx = this.deps.context();
     if (!ctx) return;
-    // list() is newest first; re-queue in the order the runs were created
-    for (const run of [...ctx.runs.list()].reverse()) {
-      if (run.state !== 'queued' && run.state !== 'running') continue;
+    // Oldest first, the order the runs were created (and well beyond the 200 the history panel lists)
+    for (const run of [...ctx.runs.active()].reverse()) {
+      if (this.live.has(run.id)) continue;
       if (!run.taskIds.length && !run.dispatchedAt) {
         // nothing was ever sent: back to the queue
         this.touch(ctx, run, { state: 'queued', stage: 'waiting', message: '排队中（恢复）', startedAt: null, error: null });
@@ -172,6 +182,7 @@ export class Runner implements RunHooks {
   async shutdown(): Promise<void> {
     this.stopping = true;
     this.queue.length = 0;
+    this.archiveRetries.clear();
     this.child?.kill();
     const deadline = Date.now() + SHUTDOWN_WAIT_MS;
     while (this.busy && Date.now() < deadline) await new Promise((r) => setTimeout(r, 25));
@@ -182,6 +193,8 @@ export class Runner implements RunHooks {
   // -------------------------------------------------------------------------
 
   private enqueue(runId: string): void {
+    if (this.live.has(runId)) return;
+    this.live.add(runId);
     this.queue.push(runId);
     void this.pump();
   }
@@ -194,12 +207,18 @@ export class Runner implements RunHooks {
         const id = this.queue.shift()!;
         const ctx = this.deps.context();
         const run = ctx ? ctx.runs.get(id) : null;
-        if (!ctx || !run) continue;
         try {
+          if (!ctx || !run) continue;
+          // A finished run is never executed again (its outputs would be archived twice); a
+          // save failure is only picked up when the user asked for it.
+          if (run.state === 'done' || run.state === 'failed' || run.state === 'unknown') continue;
+          if (run.state === 'archive_failed' && !this.archiveRetries.delete(id)) continue;
           await this.execute(ctx, run);
         } catch (err) {
-          logError('runner', `run ${run.id} crashed`, err);
-          if (!this.stopping) this.fail(ctx, run, 'internal', '处理这个任务时出了点问题', err instanceof Error ? err.message : String(err));
+          logError('runner', `run ${run?.id ?? id} crashed`, err);
+          if (!this.stopping && run) this.fail(ctx as RunContext, run, 'internal', '处理这个任务时出了点问题', err instanceof Error ? err.message : String(err));
+        } finally {
+          this.live.delete(id);
         }
       }
     } finally {

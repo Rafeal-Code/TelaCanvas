@@ -4,23 +4,24 @@
 import { z } from 'zod';
 import { compileNode } from '../../core/recipes';
 import { recipeById, recipesFor, STUDIO_RECIPES } from '../../core/studio-recipes';
+import { choosePort, connect as connectNodes, landingHandle } from '../../core/graph';
+import { inPorts, portById, typesCompatible } from '../../core/node-types';
+import { NODE_LABEL } from '../../core/graph';
 import type { CanvasDocument, CanvasNode, NodeData } from '../../core/graph';
 import type { RunPlan } from '../../core/contract';
 import type { ProjectSummary, RunRecord } from '../../core/contract';
 import { defaultDataDir } from './host';
-import { CanvasRefused, callRpc, currentProjectDir, editProject, freeRefHandle, liveHost, nodeByRef, preflight, readProject, waitRun } from './canvas';
+import { CanvasRefused, callRpc, editProject, liveHost, nodeByRef, preflight, readProject, waitRun } from './canvas';
 
 export interface ToolDeps {
   /** test seam: the data folder the host record lives in */
   dataDir?: string;
   /** test seam: the host lookup + every RPC */
   fetchImpl?: typeof fetch;
-  /** test seam: which project the host process was started on */
-  projectDirOf?: (pid: number) => Promise<string | null>;
 }
 
 const dataDirOf = (deps: ToolDeps) => deps.dataDir ?? defaultDataDir();
-const callOpts = (deps: ToolDeps) => ({ fetchImpl: deps.fetchImpl, projectDirOf: deps.projectDirOf });
+const callOpts = (deps: ToolDeps) => ({ fetchImpl: deps.fetchImpl });
 
 export interface ToolOut {
   [x: string]: unknown;
@@ -68,9 +69,11 @@ export function describeNode(doc: CanvasDocument, node: CanvasNode): Record<stri
 
 const nodeById = (doc: CanvasDocument, id: string) => doc.nodes.find((n) => n.id === id);
 
+/** The version the node shows right now (the one the user picked), falling back to the newest. */
 function lastResultOf(node: CanvasNode): Record<string, unknown> | null {
-  const d = node.data as NodeData & { versions?: Array<{ media?: Record<string, unknown>; createdAt?: string }> };
-  const v = d.versions?.[d.versions.length - 1];
+  const d = node.data as NodeData & { versions?: Array<{ id?: string; media?: Record<string, unknown>; createdAt?: string }>; activeVersionId?: string | null };
+  const versions = d.versions ?? [];
+  const v = versions.find((x) => x.id === d.activeVersionId) ?? versions[versions.length - 1];
   if (!v?.media) return null;
   const m = v.media;
   return { path: m.path ?? null, width: m.width ?? null, height: m.height ?? null, durationSec: m.durationSec ?? null, at: v.createdAt ?? null };
@@ -150,9 +153,34 @@ export const connectSchema = z.object({
   slot: z
     .string()
     .optional()
-    .describe('接哪个口：first（首帧）、last（尾帧）、ref（第一个空着的参考槽）或 ref:N（指定第 N 个参考槽）。不给就按上游类型自动挑一个空口。'),
+    .describe('接哪个口：prompt（提示词）、first（首帧）、last（尾帧）、ref 或 ref:N（参考图槽）、clip（视频）、canvas / mask（局部重绘）等，按下游节点的口来。不给就按上游类型自动挑第一个合适的空口。'),
 });
 
+/** `first` / `ref:2` -> port id and slot; null when it is not a port id shape. */
+function parseSlot(slot: string): { portId: string; slot: number | undefined } | null {
+  const m = /^([a-z]+)(?::(\d+))?$/.exec(slot.trim());
+  return m ? { portId: m[1], slot: m[2] ? Number(m[2]) : undefined } : null;
+}
+
+function portsLine(type: CanvasNode['type']): string {
+  const ports = inPorts(type);
+  return ports.length ? `「${NODE_LABEL[type]}」能接的口：${ports.map((p) => `${p.id}（${p.label}${p.multi ? '，可多根' : ''}）`).join('、')}` : `「${NODE_LABEL[type]}」不接受输入`;
+}
+
+/** Free `ref` slot numbers on a node, for the message when a named slot is taken. */
+function freeRefSlots(doc: CanvasDocument, nodeId: string, max: number): string[] {
+  const used = new Set(doc.edges.filter((e) => e.target === nodeId).map((e) => e.targetHandle));
+  const out: string[] = [];
+  for (let i = 0; i < max; i += 1) if (!used.has(`in:ref:${i}`)) out.push(`ref:${i}`);
+  return out;
+}
+
+/**
+ * Wire `from` into `to` exactly as the page would: an unnamed slot goes through the page's own
+ * `choosePort`, a named one is validated against the node's real ports, and the edge itself is
+ * made by the page's `connect`, so the same rules (type fit, one wire per single input, cycles)
+ * apply here.
+ */
 export const connect = (deps: ToolDeps = {}) => (input: z.infer<typeof connectSchema>) =>
   guard(async () => {
     const { result } = await editProject(
@@ -162,25 +190,62 @@ export const connect = (deps: ToolDeps = {}) => (input: z.infer<typeof connectSc
         const dst = nodeByRef(doc, input.to);
         if (!src) throw new CanvasRefused('not_found', `没有叫「${input.from}」的节点`);
         if (!dst) throw new CanvasRefused('not_found', `没有叫「${input.to}」的节点`);
-        const slot = input.slot ?? 'ref';
-        // For an unspecified slot, "already wired" means any wire between these two nodes; asking
-        // for a free slot first would find the next one and double the connection.
-        const between = doc.edges.filter((e) => e.source === src.id && e.target === dst.id);
-        if (slot === 'ref' && between.length) return { from: src.data.title, to: dst.data.title, handle: between[0].targetHandle ?? 'in:ref:0', already: true };
-        let handle: string | null;
-        if (slot === 'first' || slot === 'last') handle = `in:${slot}`;
-        else if (slot === 'ref' || /^ref:\d+$/.test(slot)) handle = slot === 'ref' ? freeRefHandle(doc, dst.id) : `in:${slot}`;
-        else throw new CanvasRefused('bad_request', `不认识这个口：${slot}`);
-        const exists = between.some((e) => e.targetHandle === handle);
-        if (exists) return { from: src.data.title, to: dst.data.title, handle, already: true };
+        let portId: string;
+        let targetHandle: string | null = null;
+        if (input.slot) {
+          const parsed = parseSlot(input.slot);
+          const port = parsed ? portById(dst.type, parsed.portId) : undefined;
+          if (!parsed || !port || port.dir !== 'in') {
+            throw new CanvasRefused('bad_request', `「${dst.data.title}」没有「${input.slot}」这个口。${portsLine(dst.type)}`);
+          }
+          if (!typesCompatible(src.type, dst.type, port.id)) {
+            // The one mistake worth naming: text into anything but the prompt ring.
+            if (src.type === 'text' && inPorts(dst.type).some((p) => p.id === 'prompt')) {
+              throw new CanvasRefused('bad_request', `文本节点请用 slot: "prompt"（「${port.label}」接的是${port.type === 'media' ? '图片或视频' : port.type === 'image' ? '图片' : port.type === 'video' ? '视频' : port.type}）。${portsLine(dst.type)}`);
+            }
+            throw new CanvasRefused('bad_request', `「${src.data.title}」的输出接不到「${port.label}」。${portsLine(dst.type)}`);
+          }
+          if (parsed.slot !== undefined && !port.multi) {
+            throw new CanvasRefused('bad_request', `「${port.label}」只接一根线，不用写序号：slot 用 "${port.id}" 就行`);
+          }
+          portId = port.id;
+          targetHandle = parsed.slot !== undefined ? `in:${port.id}:${parsed.slot}` : null;
+          // A named reference slot that another node already holds is never stolen silently.
+          if (parsed.slot !== undefined) {
+            const taken = doc.edges.find((e) => e.target === dst.id && e.targetHandle === targetHandle && e.source !== src.id);
+            if (taken) {
+              const max = port.max ?? 1;
+              const free = freeRefSlots(doc, dst.id, max);
+              throw new CanvasRefused('conflict', `「${dst.data.title}」的 ${port.id}:${parsed.slot} 已经接着「${nodeById(doc, taken.source)?.data.title ?? taken.source}」。${free.length ? `空着的槽：${free.join('、')}（或不给 slot 自动挑）` : `参考槽已满（${max} 个）`}`);
+            }
+          }
+        } else {
+          const choice = choosePort(doc, src.id, dst.id);
+          if (!choice.ok) {
+            if (choice.alreadyLinked) return { from: src.data.title, to: dst.data.title, handle: doc.edges.find((e) => e.source === src.id && e.target === dst.id)?.targetHandle ?? null, already: true };
+            throw new CanvasRefused('bad_request', `${choice.reason}。${portsLine(dst.type)}`);
+          }
+          portId = choice.portId;
+        }
+        const landed = landingHandle(doc, dst.id, dst.type, portId, targetHandle);
+        if (!landed) {
+          const port = portById(dst.type, portId)!;
+          const free = port.multi ? freeRefSlots(doc, dst.id, port.max ?? 1) : [];
+          throw new CanvasRefused('conflict', `「${dst.data.title}」的「${port.label}」已经接满了${port.multi && free.length ? `；空着的槽：${free.join('、')}` : ''}`);
+        }
+        // The very wire asked for is already there (a named slot this source already holds).
+        const existing = doc.edges.find((e) => e.source === src.id && e.target === dst.id && e.targetHandle === landed);
+        if (existing) return { from: src.data.title, to: dst.data.title, handle: existing.targetHandle ?? landed, already: true };
+        const result = connectNodes(doc, src.id, dst.id, portId, targetHandle);
+        if (!result.ok) throw new CanvasRefused('bad_request', `${result.reason}。${portsLine(dst.type)}`);
         // Single-input ports hold one wire: a new one replaces the old one, like dragging in the page.
-        if (handle === 'in:first' || handle === 'in:last') doc.edges = doc.edges.filter((e) => !(e.target === dst.id && e.targetHandle === handle));
-        doc.edges.push({ id: `e_${Math.random().toString(36).slice(2, 10)}`, source: src.id, sourceHandle: 'out', target: dst.id, targetHandle: handle });
-        return { from: src.data.title, to: dst.data.title, handle, already: false };
+        if (result.replaced) doc.edges = doc.edges.filter((e) => e.id !== result.replaced!.id);
+        doc.edges.push(result.edge);
+        return { from: src.data.title, to: dst.data.title, handle: result.edge.targetHandle ?? landed, already: false };
       },
       callOpts(deps),
     );
-    return ok({ ok: true, ...result }, result.already ? '这根线本来就在。' : `已连：「${result.from}」→「${result.to}」的 ${result.handle.replace('in:', '')} 口。`);
+    return ok({ ok: true, ...result }, result.already ? '这根线本来就在。' : `已连：「${result.from}」→「${result.to}」的 ${(result.handle ?? '').replace('in:', '')} 口。`);
   });
 
 export const disconnectSchema = z.object({
@@ -212,11 +277,15 @@ export const listProjects = (deps: ToolDeps = {}) => (_args: Record<string, neve
   guard(async () => {
     const record = await liveHost(dataDirOf(deps), callOpts(deps));
     const { items } = await callRpc(record, 'project.list', {}, callOpts(deps));
-    const current = await currentProjectDir(record.pid);
     const list = items as ProjectSummary[];
+    // Which one is open comes from the host itself (no project open yet -> none is current).
+    const current = await callRpc(record, 'project.current', {}, callOpts(deps)).then(
+      (open) => open.dir,
+      () => null,
+    );
     return ok(
       { ok: true, current, projects: list },
-      [`当前工程：${current ?? '（读不到）'}`, ...list.map((p) => `${p.dir === current ? '→ ' : '  '}${p.title}  ${p.dir}`)].join('\n'),
+      [`当前工程：${current ? `${list.find((p) => p.dir === current)?.title ?? ''}  ${current}` : '（画布服务还没打开任何工程）'}`, ...list.map((p) => `${p.dir === current ? '→ ' : '  '}${p.title}  ${p.dir}`)].join('\n'),
     );
   });
 
@@ -224,7 +293,7 @@ export const openProject = (deps: ToolDeps = {}) => (dir: string) =>
   guard(async () => {
     const record = await liveHost(dataDirOf(deps), callOpts(deps));
     const opened = await callRpc(record, 'project.open', { dir }, callOpts(deps));
-    return ok({ ok: true, dir: opened.dir, title: opened.title, nodes: opened.doc.nodes.length }, `已打开工程「${opened.title}」（${opened.doc.nodes.length} 个节点）。`);
+    return ok({ ok: true, dir: opened.dir, title: opened.title, nodes: opened.doc.nodes.length }, `已打开工程「${opened.title}」（${opened.doc.nodes.length} 个节点）。之后的 canvas_* 操作都在这个工程上；用户那边开着的画布页面会跟着切过去。`);
   });
 
 // -- run ---------------------------------------------------------------------------------

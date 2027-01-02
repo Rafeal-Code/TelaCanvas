@@ -2,7 +2,7 @@
 // and saves that never trample what somebody else wrote in the meantime.
 
 import { readFile } from 'node:fs/promises';
-import { join, win32 } from 'node:path';
+import { join } from 'node:path';
 import { runningHost, type HostRecord } from '../../server/instance';
 import type { PreflightResult, ProjectOpened, RpcError, RpcParams, RpcResult, RunPlan, RunRecord } from '../../core/contract';
 import type { CanvasDocument, CanvasEdge, CanvasNode } from '../../core/graph';
@@ -12,8 +12,6 @@ export interface CallOptions {
   fetchImpl?: typeof fetch;
   /** test seam: how long one call may take */
   timeoutMs?: number;
-  /** test seam: which project the host process was started on (default: read from its command line) */
-  projectDirOf?: (pid: number) => Promise<string | null>;
 }
 
 export class CanvasUnavailable extends Error {
@@ -69,48 +67,21 @@ export async function liveHost(dataDir: string, opts: CallOptions = {}): Promise
 }
 
 /**
- * The project directory out of a host's command line, or null when it has no --project.
- * The ZCode launcher quotes a whole argument when it has spaces and doubles the slashes
- * ("--project=E://small model\...\project"); a bare shell shows it unquoted. The quoted form
- * is tried first so a space inside the path ends the argument only at the closing quote.
+ * The open project as the host sees it right now, read straight out of its memory: no file
+ * reload, no watcher restart, no run resumed, no settings touched. The only failure is "no
+ * project open", which the host says in so many words.
  */
-export function parseProjectDir(commandLine: string): string | null {
-  const m = /"--project=([^"]+)"/.exec(commandLine) ?? /'--project=([^']+)'/.exec(commandLine) ?? /--project=(\S+)/.exec(commandLine);
-  if (!m) return null;
-  const dir = m[1].replace(/[\\/]+/g, '\\');
-  return process.platform === 'win32' ? win32.resolve(dir) : dir;
-}
-
-/**
- * The project the host was started on (or last opened), read from the running process's own
- * command line. Null when that cannot be read; the caller then refuses instead of guessing.
- */
-export async function currentProjectDir(pid: number): Promise<string | null> {
-  if (process.platform !== 'win32') return null;
-  const { execFile } = await import('node:child_process');
-  const { promisify } = await import('node:util');
-  let out: string;
-  try {
-    ({ stdout: out } = await promisify(execFile)('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `(Get-CimInstance Win32_Process -Filter 'ProcessId=${pid}').CommandLine`], { timeout: 8000, windowsHide: true }));
-  } catch {
-    return null;
-  }
-  return parseProjectDir(out.trim());
-}
-
-/** The open project as the host sees it right now. Re-opening the same dir is the host's own reload. */
 export async function readProject(dataDir: string, opts: CallOptions = {}): Promise<ProjectOpened> {
   const record = await liveHost(dataDir, opts);
-  const dir = await (opts.projectDirOf ?? currentProjectDir)(record.pid);
-  if (!dir) throw new CanvasUnavailable(`读不到画布服务打开的是哪个工程（进程 ${record.pid}）。在画布里先打开一个工程。`);
-  return callRpc(record, 'project.open', { dir }, opts);
+  return callRpc(record, 'project.current', {}, opts);
 }
 
 /**
  * Change the open project and save it. `edit` works on a deep copy and returns whatever the
- * caller wants reported. The save carries the revision that was read, so a change made in the
- * page between read and write is refused instead of overwritten; that case is retried once
- * after re-reading, because the host itself bumps the revision when it archives a finished run.
+ * caller wants reported. The save carries the project and the revision that was read, so a
+ * change made in the page between read and write is refused instead of overwritten (and a save
+ * for a project the host has since left is refused outright); that case is retried once after
+ * re-reading, because the host itself bumps the revision when it archives a finished run.
  */
 export async function editProject<T>(
   dataDir: string,
@@ -125,7 +96,7 @@ export async function editProject<T>(
     const result = edit(copy, opened.dir);
     const after = JSON.stringify(copy.nodes) + '\u0000' + JSON.stringify(copy.edges);
     if (after === before) return { result, revision: opened.revision, changed: false };
-    const saved = await callRpc(record, 'project.save', { doc: copy, expectedRevision: opened.revision }, opts);
+    const saved = await callRpc(record, 'project.save', { doc: copy, expectedRevision: opened.revision, dir: opened.dir }, opts);
     return { result, revision: saved.revision, changed: true };
   };
   try {
@@ -145,13 +116,6 @@ export function nodeByRef(doc: CanvasDocument, ref: string): CanvasNode | undefi
 
 export function edgesOf(doc: CanvasDocument, nodeId: string): CanvasEdge[] {
   return doc.edges.filter((e) => e.source === nodeId || e.target === nodeId);
-}
-
-/** First free `in:ref:N` handle on a node, so a new reference never lands on an occupied slot. */
-export function freeRefHandle(doc: CanvasDocument, nodeId: string): string {
-  const used = new Set(doc.edges.filter((e) => e.target === nodeId).map((e) => e.targetHandle));
-  for (let i = 0; i < 64; i += 1) if (!used.has(`in:ref:${i}`)) return `in:ref:${i}`;
-  throw new CanvasRefused('bad_request', '参考槽位已满');
 }
 
 export function preflight(record: HostRecord, plan: RunPlan, opts: CallOptions = {}): Promise<PreflightResult> {

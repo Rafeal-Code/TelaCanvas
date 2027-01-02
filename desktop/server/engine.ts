@@ -6,18 +6,36 @@
 import { spawn, type ChildProcess, type SpawnOptions } from 'node:child_process';
 import { closeSync, existsSync, mkdirSync, openSync, readSync, statSync } from 'node:fs';
 import { join } from 'node:path';
-import type { EngineOpenResult, EngineState, EngineStatus, HostEvent } from '../core/contract';
+import type { EngineOpenResult, EngineState, EngineStatus, HostEvent, SetupStatus } from '../core/contract';
 import { normalizeBaseUrl, nowIso, sleep } from './fsx';
 import { logInfo, logWarn } from './log';
 import { RpcFailure } from './rpc';
 import type { SettingsStore } from './settings';
 import { installedAccelOf } from '../core/studio-recipes';
 import { windowsShell } from './shell';
+import {
+  LAUNCHER_BATS,
+  MIN_FREE_GB,
+  WARN_FREE_GB,
+  findStudioInstall,
+  fixedDrives,
+  freeGbOf,
+  hardwareReport,
+  judgeHardware,
+  launchModeOf,
+  roomiestDrive,
+  type FoundInstall,
+  type PathExists,
+  type RunProcess,
+} from './tela-setup';
 import { scrubStudioText, TelaClient, TelaUnreachable, describeFetchError, type FetchImpl, type StatusProbe } from './tela-client';
 
 const CACHE_MS = 2_000;
 const ACTIVE_POLL_MS = 5_000;
 const IDLE_POLL_MS = 20_000;
+/** nvidia-smi and a few hundred stat calls are cheap, but not something to repeat on every poll. */
+const DETECT_MS = 15_000;
+const HARDWARE_MS = 30_000;
 /**
  * /api/status makes Studio run an engine self-check (a tela.exe process, CPU and a CUDA context)
  * every single time. While Studio is generating, only the cheap /api/task is read; the full status
@@ -47,6 +65,14 @@ export interface EngineOptions {
   sleep?: (ms: number) => Promise<void>;
   /** test seam: how long start() waits for Studio (default 120 s) */
   startTimeoutMs?: number;
+  /** test seam: the file system the install detection looks at */
+  exists?: PathExists;
+  /** test seam: environment the install detection reads (TELA_ROOT, TELA_EXE, PATH, drive letters) */
+  env?: Record<string, string | undefined>;
+  /** test seam: the drive letters worth a look (default: every drive that exists) */
+  drives?: string[];
+  /** test seam: stands in for nvidia-smi */
+  gpuRun?: RunProcess;
 }
 
 const obj = (v: unknown): Record<string, unknown> => (v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
@@ -60,8 +86,8 @@ export function isCompatibleStudioVersion(version: string | null): boolean {
 }
 
 /** Does `dir` look like a Tela Studio install we know how to launch? */
-export function looksLikeStudioInstall(dir: string | null): boolean {
-  return !!dir && existsSync(join(dir, 'studio', 'app.py'));
+export function looksLikeStudioInstall(dir: string | null, exists: PathExists = existsSync): boolean {
+  return !!dir && exists(join(dir, 'studio', 'app.py'));
 }
 
 /**
@@ -84,6 +110,9 @@ export function projectStatus(baseUrl: string, status: Record<string, unknown>, 
   const progressText = str(task.progress_text) || str(obj(queue.active).progress_text) || null;
   const pendingRaw = num(queue.pending_count);
   const ffmpegOk = env.ffmpeg_ok;
+  const readyFor = (flag: unknown): boolean | null => (typeof flag === 'boolean' ? flag : null);
+  const imageReady = readyFor(models.ready_for_image);
+  const videoReady = readyFor(models.ready_for_video);
   let message = `引擎就绪 · Studio ${version ?? '未知版本'}`;
   let detail: string | null = null;
   if (!compatible) {
@@ -113,6 +142,7 @@ export function projectStatus(baseUrl: string, status: Record<string, unknown>, 
     detail,
     accelLoras: installed.loras,
     dwdAdapter: installed.dwdAdapter,
+    ...(imageReady !== null || videoReady !== null ? { modelsReady: { image: imageReady === true, video: videoReady === true } } : {}),
     checkedAt: nowIso(),
   };
 }
@@ -141,7 +171,15 @@ export class Engine {
   private readonly openDir: ((dir: string) => void) | undefined;
   private readonly pause: (ms: number) => Promise<void>;
   private readonly startTimeoutMs: number;
+  private readonly existsImpl: PathExists;
+  private readonly env: Record<string, string | undefined>;
+  private readonly drives: string[] | undefined;
+  private readonly gpuRun: RunProcess | undefined;
   private cache: { at: number; status: EngineStatus } | null = null;
+  private findCache: { at: number; found: FoundInstall | null } | null = null;
+  /** The folder settings named before a detected install replaced it (moved or deleted). */
+  private staleStudioDir: string | null = null;
+  private hwCache: { at: number; hw: Awaited<ReturnType<typeof hardwareReport>> } | null = null;
   private starting: Promise<EngineStatus> | null = null;
   /** The start call in flight, whoever asked for it. */
   private startCall: Promise<EngineStatus> | null = null;
@@ -161,6 +199,10 @@ export class Engine {
     this.openDir = opts.openDir;
     this.pause = opts.sleep ?? sleep;
     this.startTimeoutMs = opts.startTimeoutMs ?? START_TIMEOUT_MS;
+    this.existsImpl = opts.exists ?? existsSync;
+    this.env = opts.env ?? process.env;
+    this.drives = opts.drives;
+    this.gpuRun = opts.gpuRun;
     // Only a change of address or install folder can make the known status wrong; the recent-project
     // bookkeeping that is written whenever a project opens must not throw it away.
     let watched = `${this.settings.current.studioBaseUrl}|${this.settings.current.studioDir ?? ''}`;
@@ -182,7 +224,7 @@ export class Engine {
   }
 
   get canLaunch(): boolean {
-    return looksLikeStudioInstall(this.settings.current.studioDir);
+    return looksLikeStudioInstall(this.settings.current.studioDir, this.existsImpl);
   }
 
   createClient(): TelaClient {
@@ -239,6 +281,97 @@ export class Engine {
     this.cache = null;
   }
 
+  // -------------------------------------------------------------------------
+  // Where is Tela: detection and the one-glance setup status
+  // -------------------------------------------------------------------------
+
+  /** The install to use, found on this machine (settings first). Answered from a short cache unless `fresh`. */
+  findStudio(fresh = false): FoundInstall | null {
+    if (!fresh && this.findCache && Date.now() - this.findCache.at < DETECT_MS) return this.findCache.found;
+    const found = findStudioInstall({ settings: this.settings.current, exists: this.existsImpl, env: this.env, drives: this.drives });
+    this.findCache = { at: Date.now(), found };
+    return found;
+  }
+
+  /**
+   * Settings name no usable install, but there is one on this machine (another drive, another
+   * folder, TELA_ROOT): point settings at it, so launching and revealing work from here on.
+   * True when settings changed. Never touches the install itself.
+   */
+  adoptDetectedInstall(): boolean {
+    if (looksLikeStudioInstall(this.settings.current.studioDir)) return false;
+    const found = this.findStudio();
+    if (!found) return false;
+    logInfo('engine', `Tela install found via ${found.source}: ${found.dir}`);
+    const previous = this.settings.current.studioDir;
+    this.settings.patch({ studioDir: found.dir });
+    // Remember what settings used to say, so the status can tell the user; the find itself stays valid.
+    if (previous) this.staleStudioDir = previous;
+    this.findCache = { at: Date.now(), found };
+    return true;
+  }
+
+  private async hardware(fresh: boolean) {
+    if (!fresh && this.hwCache && Date.now() - this.hwCache.at < HARDWARE_MS) return this.hwCache.hw;
+    const hw = await hardwareReport(this.gpuRun);
+    this.hwCache = { at: Date.now(), hw };
+    return hw;
+  }
+
+  /**
+   * Everything the setup panel needs in one answer: the hardware (GPU, driver, disk), whether a
+   * Studio install is on this machine and how it would be launched, the engine binary, and whether
+   * the base models are in place. Reads Studio's full status only when `fresh`, otherwise the
+   * cached one, so polling this never makes Studio run its self-check.
+   */
+  async setupStatus(fresh = false): Promise<SetupStatus> {
+    this.adoptDetectedInstall();
+    const [hw, status] = await Promise.all([this.hardware(fresh), this.getStatus(fresh)]);
+    const found = this.findStudio(fresh);
+    const judge = judgeHardware(hw);
+    const dir = found?.dir ?? null;
+    const facts = found?.facts ?? null;
+    const stale = this.staleStudioDir ?? (found?.settingsInvalid ? this.settings.current.studioDir : null);
+    const studio: SetupStatus['studio'] = {
+      state: !dir
+        ? 'not-installed'
+        : status.state === 'connected'
+          ? 'running'
+          : status.state === 'incompatible' || status.state === 'port-conflict'
+            ? status.state
+            : 'installed',
+      dir,
+      source: found?.source ?? null,
+      launch: launchModeOf(facts),
+      others: found?.others.map((o) => o.dir) ?? [],
+      settingsInvalid: !!stale,
+      version: status.state === 'connected' || status.state === 'incompatible' ? status.studioVersion : null,
+      compatible: status.state === 'connected' || status.state === 'incompatible' ? status.compatible : null,
+    };
+    const roomiest = roomiestDrive(fixedDrives(this.existsImpl, this.env));
+    const diskDir = dir ?? (roomiest ? join(roomiest.dir, 'Tela') : null);
+    const freeGb = freeGbOf(diskDir);
+    const blockers = [...judge.blockers];
+    const warnings = [...judge.warnings];
+    if (process.platform !== 'win32') blockers.push('一键安装目前只支持 Windows；Linux 请按 Tela 官方说明手动安装。');
+    if (facts && !launchModeOf(facts)) warnings.push(`「${dir}」里有 Studio，但没有能启动的东西（没有 studio\\.venv、启动脚本或 run_tela.py）。`);
+    if (stale) warnings.push(`设置里的安装目录「${stale}」不是一套 Tela（可能被移动或删除了），现在用的是「${dir}」。`);
+    if (freeGb !== null && freeGb < WARN_FREE_GB) warnings.push(`${diskDir ?? '目标盘'} 所在的盘只剩 ${freeGb} GB，官方建议预留 ${WARN_FREE_GB} GB 以上放模型。`);
+    // A machine that already has Tela is not blocked by a full disk; one that needs the install is.
+    if (!dir && freeGb !== null && freeGb < MIN_FREE_GB) blockers.push(`${diskDir} 所在的盘只剩 ${freeGb} GB，连引擎和界面两个安装包都放不下（至少 ${MIN_FREE_GB} GB）。`);
+    return {
+      hardware: hw,
+      studio,
+      engine: { present: !!facts?.enginePath, path: facts?.enginePath ?? null, version: status.engineVersion, state: status.state },
+      models: { image: status.modelsReady?.image ?? null, video: status.modelsReady?.video ?? null, dir: status.modelsDir },
+      disk: { dir: diskDir, freeGb, warnBelowGb: WARN_FREE_GB, minGb: MIN_FREE_GB },
+      canInstall: blockers.length === 0,
+      blockers,
+      warnings,
+      checkedAt: nowIso(),
+    };
+  }
+
   private startingStatus(): EngineStatus {
     return this.statusOf('starting', {
       message: '正在启动引擎…第一次启动要加载模型，最多等 2 分钟',
@@ -252,7 +385,7 @@ export class Engine {
     return this.statusOf(canLaunch ? 'not-running' : 'not-found', {
       baseUrl,
       message: canLaunch ? '引擎没在运行，点「启动引擎」' : '没有找到 Tela Studio 的安装目录，请到设置里选择',
-      detail: canLaunch ? '也可以直接去生成：画布会自动帮你启动引擎。' : '到「设置」里选 Tela 的安装文件夹（里面要有 studio 文件夹和 启动TelaStudio.bat）。',
+      detail: canLaunch ? '也可以直接去生成：画布会自动帮你启动引擎。' : '到「设置」里选 Tela 的安装文件夹（里面要有 studio 文件夹和启动脚本），或者在引擎弹层里点「自动安装」。',
     });
   }
 
@@ -271,7 +404,7 @@ export class Engine {
     if (this.launchError) lines.push(`启动命令没能执行：${this.launchError}`);
     const tail = this.readStartLog();
     if (tail) lines.push(`Studio 自己停在：${tail}`);
-    lines.push(`等了 ${Math.round(this.startTimeoutMs / 1000)} 秒 Studio 还没准备好。可以打开 Tela 文件夹，双击「启动TelaStudio.bat」看它报什么错；它启动好以后回到这里点「重新检测」。`);
+    lines.push(`等了 ${Math.round(this.startTimeoutMs / 1000)} 秒 Studio 还没准备好。可以打开 Tela 文件夹，双击「启动Tela创作中台.bat」（老版本叫「启动TelaStudio.bat」）看它报什么错；它启动好以后回到这里点「重新检测」。`);
     return this.statusOf(this.canLaunch ? 'not-running' : 'not-found', { baseUrl, message: '引擎没能启动起来', detail: lines.join('\n') });
   }
 
@@ -310,7 +443,9 @@ export class Engine {
   private async startOnce(): Promise<EngineStatus> {
     const current = await this.getStatus(true);
     if (this.answered(current)) return current;
-    if (!this.canLaunch) throw new RpcFailure('unavailable', '没有找到 Tela Studio 的安装目录，请到设置里选择');
+    // Settings may not know about an install that is on this machine; find it before giving up.
+    if (!this.canLaunch) this.adoptDetectedInstall();
+    if (!this.canLaunch) throw new RpcFailure('unavailable', '没有找到 Tela Studio 的安装目录，请到设置里选择，或者点「自动安装」');
     this.launchError = null;
     this.starting = this.launchAndWait();
     try {
@@ -364,7 +499,12 @@ export class Engine {
     return status;
   }
 
-  /** Spawn Studio detached: we never own that process, so we can never stop it either. */
+  /**
+   * Spawn Studio detached: we never own that process, so we can never stop it either. One launch
+   * command is picked, in order of preference: the prepared venv (never touches a system Python),
+   * an official launcher script (old name, then new), or run_tela.py under the official portable
+   * Python (or the py launcher).
+   */
   private launchStudio(): void {
     const dir = this.settings.current.studioDir;
     if (!dir) return;
@@ -372,12 +512,33 @@ export class Engine {
     // PYTHONUNBUFFERED: what Studio prints reaches the log as it happens, so a start that hangs
     // still leaves its last words there.
     const env = { ...process.env, TELA_NO_BROWSER: '1', TELA_PORT: port, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' };
+    const exists = this.existsImpl;
+    const python = join(dir, 'studio', '.venv', 'Scripts', 'python.exe');
+    // `verbatim`: the arguments are already a command line for cmd.exe, and must not be quoted again.
+    const chain: Array<{ command: string; args: string[]; verbatim?: true }> = [];
+    if (exists(python)) {
+      chain.push({ command: python, args: ['-m', 'studio.app'] });
+    } else {
+      // cmd.exe /c keeps the quotes around a path with spaces when they are the only two on the line and name an
+      // executable file; quoted the usual way (escaped, so four quotes) cmd looks for a program named `"E:\…\x.bat"`.
+      for (const bat of LAUNCHER_BATS) if (exists(join(dir, bat))) chain.push({ command: this.env.ComSpec || 'cmd.exe', args: ['/d', '/c', `"${join(dir, bat)}"`], verbatim: true });
+      const script = join(dir, 'run_tela.py');
+      if (!chain.length && exists(script)) {
+        const embedded = join(dir, 'python_embeded', 'python.exe');
+        chain.push(exists(embedded) ? { command: embedded, args: [script] } : { command: 'py.exe', args: ['-3', script] });
+      }
+    }
+    if (!chain.length) {
+      this.launchError = '这个文件夹里没有能启动的东西：既没有 studio\\.venv，也没有启动脚本和 run_tela.py';
+      logWarn('engine', `launch failed: ${this.launchError}`);
+      return;
+    }
     // Studio starts without a console window; what it would have printed goes to a log instead.
     const logFd = this.openStartLog();
     const opts: SpawnOptions = { cwd: dir, detached: true, stdio: logFd === null ? 'ignore' : ['ignore', logFd, logFd], windowsHide: true, env };
-    const python = join(dir, 'studio', '.venv', 'Scripts', 'python.exe');
     try {
-      const child = existsSync(python) ? this.spawnImpl(python, ['-m', 'studio.app'], opts) : this.spawnImpl('cmd.exe', ['/c', `"${join(dir, '启动TelaStudio.bat')}"`], opts);
+      const { command, args, verbatim } = chain[0];
+      const child = this.spawnImpl(command, args, verbatim ? { ...opts, windowsVerbatimArguments: true } : opts);
       child.on('error', (err) => {
         this.launchError = err.message;
         logWarn('engine', `launch failed: ${err.message}`);
@@ -441,6 +602,15 @@ export class Engine {
 
   startPolling(): void {
     if (this.pollTimer) return;
+    // One look at start-up: a Tela on this machine that settings do not know about gets adopted, so the
+    // engine pill says "not running" rather than "not found".
+    if (!this.stopped) {
+      try {
+        this.adoptDetectedInstall();
+      } catch (err) {
+        logWarn('engine', `install detection failed: ${err instanceof Error ? err.message : String(err)}`);
+      }
+    }
     const schedule = () => {
       this.pollTimer = setTimeout(async () => {
         this.pollTimer = null;

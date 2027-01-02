@@ -8,7 +8,7 @@ import type { EngineStatus } from '../../core/contract';
 import { isMockMode } from '../bridge';
 import { cn } from '../lib/cn';
 import { fmtSec, relTime, runSummary } from '../lib/format';
-import { IconButton, Spinner } from '../components/ui';
+import { IconButton, Spinner, Switch } from '../components/ui';
 import { useGraph } from '../state/graph';
 import { useHost } from '../state/host';
 import { selectActiveCount, selectRunList, useRuns } from '../state/runs';
@@ -37,6 +37,7 @@ export function TopBar() {
   const dirty = useGraph((s) => s.dirty);
   const saving = useGraph((s) => s.saving);
   const conflict = useGraph((s) => s.conflict);
+  const elsewhere = useGraph((s) => s.elsewhere);
   const lastError = useGraph((s) => s.lastError);
   const inspectorOpen = useShell((s) => s.inspectorOpen);
   const [editing, setEditing] = useState(false);
@@ -66,15 +67,15 @@ export function TopBar() {
 
   // Which conflict button was clicked once and is waiting to be clicked again. confirm() does nothing
   // inside the ZCode side panel, so the second thought lives in the button instead of a dialog.
-  const [confirming, setConfirming] = useState<'disk' | 'local' | null>(null);
+  const [confirming, setConfirming] = useState<'disk' | 'local' | 'leave' | null>(null);
   useEffect(() => {
     if (!confirming) return;
     const timer = setTimeout(() => setConfirming(null), 6000);
     return () => clearTimeout(timer);
   }, [confirming]);
   useEffect(() => {
-    if (!conflict) setConfirming(null);
-  }, [conflict]);
+    if (confirming === 'leave' ? !elsewhere : !conflict) setConfirming(null);
+  }, [conflict, elsewhere, confirming]);
 
   const resolveConflict = async (which: 'disk' | 'local') => {
     if (confirming !== which) {
@@ -144,8 +145,38 @@ export function TopBar() {
         )}
       </div>
 
-      <div data-alert={!!(conflict || lastError)} className="tc-save pointer-events-auto flex min-w-0 items-center gap-2 text-[12px] text-fg-3">
-        {!projectOpen ? null : conflict ? (
+      <div data-alert={!!(conflict || lastError || elsewhere)} className="tc-save pointer-events-auto flex min-w-0 items-center gap-2 text-[12px] text-fg-3">
+        {!projectOpen ? null : elsewhere ? (
+          <span data-testid="elsewhere" className="flex items-center gap-2 rounded-lg bg-amber-soft px-2.5 py-1 text-amber">
+            画布服务已切到「{elsewhere.title}」，这页没保存的改动存不回原工程
+            <button
+              type="button"
+              data-testid="elsewhere-leave"
+              className={cn('underline underline-offset-2 hover:text-fg', confirming === 'leave' && 'text-fg')}
+              onClick={() => {
+                if (confirming !== 'leave') {
+                  setConfirming('leave');
+                  return;
+                }
+                setConfirming(null);
+                void useGraph.getState().leaveForElsewhere();
+              }}
+            >
+              {confirming === 'leave' ? '再点一次：丢掉这页的改动，切过去' : '切过去'}
+            </button>
+            <button
+              type="button"
+              data-testid="elsewhere-stay"
+              className="underline underline-offset-2 hover:text-fg"
+              onClick={() => {
+                setConfirming(null);
+                useGraph.getState().dismissElsewhere();
+              }}
+            >
+              先留在这页
+            </button>
+          </span>
+        ) : conflict ? (
           <span className="flex items-center gap-2 rounded-lg bg-amber-soft px-2.5 py-1 text-amber">
             画布文件在别处被改过
             <button type="button" data-testid="conflict-read-disk" className={cn('underline underline-offset-2 hover:text-fg', confirming === 'disk' && 'text-fg')} onClick={() => void resolveConflict('disk')}>
@@ -219,6 +250,8 @@ export function ThemeButton() {
 
 function EnginePopover({ engine, starting, close }: { close: () => void; engine: EngineStatus | null; starting: boolean }) {
   const host = useHost();
+  const settings = useHost((s) => s.settings);
+  const setupRun = useHost((s) => s.setupRun);
   const setShell = useShell((s) => s.set);
   const [opening, setOpening] = useState(false);
   const state = engine?.state;
@@ -227,6 +260,18 @@ function EnginePopover({ engine, starting, close }: { close: () => void; engine:
   const incompatible = state === 'incompatible';
   const needsSettings = state === 'not-found' || state === 'port-conflict';
   const busy = starting || opening;
+  // The one-click install runs in the host; this is where to come back to it while it does, or after it stopped short.
+  const setupActive = !!setupRun?.request && setupRun.state !== 'done';
+  const setupRunning = setupRun?.state === 'running';
+  const setupWords = setupRunning
+    ? `正在安装引擎 ${setupRun.percent}% · ${setupRun.message}`
+    : setupRun?.state === 'failed'
+      ? `引擎安装停在「${setupRun.message}」没完成`
+      : setupRun?.state === 'interrupted'
+        ? '上次的引擎安装没装完'
+        : setupRun?.state === 'cancelled'
+          ? '引擎安装取消了，还没接着装'
+          : '';
   const title = connected
     ? 'Tela Studio 已连接'
     : incompatible
@@ -258,6 +303,18 @@ function EnginePopover({ engine, starting, close }: { close: () => void; engine:
       </div>
       <div className="mt-1 whitespace-pre-line text-[12px] leading-relaxed text-fg-3">{engine?.message}</div>
       {engine?.detail && <div className="mt-1.5 whitespace-pre-line text-[12px] leading-relaxed text-fg-2">{engine.detail}</div>}
+      {setupActive && (
+        <button
+          type="button"
+          data-testid="engine-setup-progress"
+          onClick={() => { close(); setShell({ setupOpen: true }); }}
+          className={cn('mt-3 flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left text-[12px]', setupRunning ? 'bg-ink-3 text-fg hover:bg-ink-4' : 'bg-amber-soft text-amber hover:opacity-90')}
+        >
+          {setupRunning && <Spinner className="h-3.5 w-3.5 shrink-0" />}
+          <span className="min-w-0 flex-1 truncate">{setupWords}</span>
+          <span className="shrink-0 text-fg-3">{setupRunning ? '查看进度' : '去看看'}</span>
+        </button>
+      )}
       {engine && (connected || incompatible) && (
         <dl className="mt-3 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[12px]">
           <dt className="text-fg-3">Studio</dt>
@@ -274,9 +331,16 @@ function EnginePopover({ engine, starting, close }: { close: () => void; engine:
         <button className={secondary} onClick={() => { close(); setShell({ settingsOpen: true, settingsTab: 'models' }); }}>模型下载</button>
         <button className={secondary} onClick={() => { close(); setShell({ settingsOpen: true, settingsTab: 'hardware' }); }}>环境检测</button>
         {needsSettings ? (
-          <button type="button" onClick={() => setShell({ settingsOpen: true, settingsTab: 'general' })} className={primary}>
-            去设置
-          </button>
+          <>
+            {state === 'not-found' && (
+              <button type="button" data-testid="engine-install" onClick={() => { close(); setShell({ setupOpen: true }); }} className={primary}>
+                自动安装引擎
+              </button>
+            )}
+            <button type="button" data-testid="engine-pick-install" onClick={() => { close(); setShell({ setupOpen: true }); }} className={state === 'not-found' ? secondary : primary}>
+              {state === 'not-found' ? '选择已有安装文件夹' : '去设置'}
+            </button>
+          </>
         ) : (
           <>
             {!connected && !incompatible && (
@@ -294,10 +358,24 @@ function EnginePopover({ engine, starting, close }: { close: () => void; engine:
         </button>
       </div>
       {engine?.canLaunch && (
-        <button type="button" onClick={() => void host.revealStudio()} className="mt-3 text-[12px] text-fg-3 hover:text-fg">
-          打开 Tela 安装文件夹
-        </button>
+        <div className="mt-3 flex items-center justify-between gap-3">
+          <span className="text-[12px] text-fg-2">
+            打开画布时自动启动引擎
+            <span className="block text-[11px] text-fg-3">{settings?.autoStartStudio ? '现在开着：勾上时已启动一次，以后每次打开画布也会自动拉起' : '勾上后现在就启动，以后每次打开画布也自动拉起'}</span>
+          </span>
+          <Switch checked={!!settings?.autoStartStudio} onChange={(on) => void host.saveSettings({ autoStartStudio: on })} label="打开画布时自动启动引擎" />
+        </div>
       )}
+      <div className="mt-3 flex items-center gap-3 text-[12px] text-fg-3">
+        {engine?.canLaunch && (
+          <button type="button" onClick={() => void host.revealStudio()} className="hover:text-fg">
+            打开 Tela 安装文件夹
+          </button>
+        )}
+        <button type="button" data-testid="engine-setup" onClick={() => { close(); setShell({ setupOpen: true }); }} className="hover:text-fg">
+          检测 / 安装引擎…
+        </button>
+      </div>
     </div>
   );
 }

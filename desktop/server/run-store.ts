@@ -108,6 +108,17 @@ export class RunStore {
       .map((run) => cloneRun(run));
   }
 
+  /**
+   * Every unfinished run (queued or running), newest first, never capped: the queue, the
+   * resume after an open and the project-switch guard must see them all, however long the history is.
+   */
+  active(): RunRecord[] {
+    return [...this.runs.values()]
+      .filter((run) => run.state === 'queued' || run.state === 'running')
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id))
+      .map((run) => cloneRun(run));
+  }
+
   get(id: string): RunRecord | null {
     const run = this.runs.get(id);
     return run ? cloneRun(run) : null;

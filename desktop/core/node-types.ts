@@ -88,12 +88,13 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
     type: 'swap',
     label: '替换人物',
     category: 'video',
-    description: '把原视频里的人换成角色图里的人，动作和镜头不变。',
+    description: '把原视频里的人换成角色图里的人，动作和镜头不变；再接一张背景图，连背景一起换。',
     accent: '#8b5cf6',
     ports: [
       { id: 'guide', label: '原视频', dir: 'in', type: 'video', required: true },
       { id: 'role', label: '角色图', dir: 'in', type: 'image', required: true },
       { id: 'ref', label: '补充参考', dir: 'in', type: 'image', multi: true, max: 6 },
+      { id: 'bg', label: '背景图', dir: 'in', type: 'image' },
       { id: 'prompt', label: '提示词', dir: 'in', type: 'text' },
       OUT('video'),
     ],
@@ -172,6 +173,17 @@ export const NODE_META: Record<NodeType, NodeMeta> = {
       OUT('image'),
     ],
   },
+  trim: {
+    type: 'trim',
+    label: '裁剪',
+    category: 'edit',
+    description: '从视频里截出开始秒到结束秒之间的一段，画面和声音都保留。',
+    accent: '#22d3ee',
+    ports: [
+      { id: 'clip', label: '原视频', dir: 'in', type: 'video', required: true },
+      OUT('video'),
+    ],
+  },
   edit: {
     type: 'edit',
     label: '拼接成片',
@@ -202,7 +214,7 @@ export const NODE_MENU: Array<{ group: string; types: NodeType[] }> = [
   { group: '图片', types: ['image.gen', 'inpaint'] },
   { group: '视频', types: ['video.gen', 'swap', 'shots'] },
   { group: '潜空间 · H3', types: ['latent', 'continueAV', 'decodeAV'] },
-  { group: '处理', types: ['extend', 'dub', 'upscale', 'frame', 'edit'] },
+  { group: '处理', types: ['extend', 'dub', 'upscale', 'trim', 'frame', 'edit'] },
 ];
 
 export const MENU_NODE_TYPES: NodeType[] = NODE_MENU.flatMap((g) => g.types);

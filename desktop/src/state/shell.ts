@@ -59,6 +59,8 @@ export interface ShellState {
   desktopInspector: boolean;
   settingsTab: 'general' | 'models' | 'hardware';
   settingsOpen: boolean;
+  /** The engine setup dialog: detection, auto-start, and the one-click install. */
+  setupOpen: boolean;
   projectDialog: 'new' | 'open' | null;
   queueOpen: boolean;
   preview: MediaRef | null;
@@ -76,6 +78,7 @@ export const useShell = create<ShellState>((set, get) => ({
   inspectorOpen: typeof window === 'undefined' || window.innerWidth >= 880,
   settingsTab: 'general',
   settingsOpen: false,
+  setupOpen: false,
   projectDialog: null,
   queueOpen: false,
   preview: null,

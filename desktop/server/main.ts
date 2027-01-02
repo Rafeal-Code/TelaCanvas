@@ -6,8 +6,9 @@
 // just opens it, and stops nothing.
 
 import { randomBytes } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import type { Server } from 'node:http';
-import { isAbsolute, resolve } from 'node:path';
+import { isAbsolute, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { RPC } from '../core/contract';
 import { HostApp } from './app';
@@ -165,11 +166,25 @@ export function newToken(): string {
   return randomBytes(16).toString('hex');
 }
 
+/**
+ * Isolated test runs (e2e/setup.mjs) keep every Studio-related file lookup inside one throwaway
+ * folder: as far as install detection, install planning and launching are concerned, nothing
+ * outside it exists, so a real install on the machine can be neither adopted nor started.
+ */
+function scopedExists(root: string): (p: string) => boolean {
+  const prefix = `${resolve(root).toLowerCase()}${sep}`;
+  return (p) => `${resolve(p).toLowerCase()}${sep}`.startsWith(prefix) && existsSync(p);
+}
+
 export async function startHost(args: CliArgs, opts: StartOptions = {}): Promise<RunningHost> {
   setVerbose(args.verbose);
   const token = newToken();
   const instance = opts.instance ?? newInstanceId();
-  const app = new HostApp({ dataDir: args.dataDir ?? undefined, openUrl: opts.openUrl, fetchImpl: opts.fetchImpl });
+  // Isolated test runs point the one-click install at a local stand-in for GitHub through these; unset means the real thing.
+  const githubApiBase = process.env.TELACANVAS_SETUP_GITHUB_API || undefined;
+  const githubBase = process.env.TELACANVAS_SETUP_GITHUB || undefined;
+  const existsRoot = process.env.TELACANVAS_EXISTS_ROOT || undefined;
+  const app = new HostApp({ dataDir: args.dataDir ?? undefined, openUrl: opts.openUrl, fetchImpl: opts.fetchImpl, githubApiBase, githubBase, exists: existsRoot ? scopedExists(existsRoot) : undefined });
   const host: HostHttpServer = createHttpServer({ app, token, staticDir: args.staticDir, instance });
   const port = await listenOn(host.server, args.port);
   const url = hostUrl({ port, token });
@@ -184,6 +199,9 @@ export async function startHost(args: CliArgs, opts: StartOptions = {}): Promise
 
   if (args.project) app.openAtStart(args.project);
   app.startEnginePolling();
+  app.loadSetupState();
+  // The one place "start Studio with the canvas" is honoured: here, not in any panel or plugin.
+  app.autoStartStudioOnce();
   if (args.open) (opts.openUrl ?? ((u: string) => windowsShell.openUrl(u)))(url);
 
   let closing: Promise<void> | null = null;

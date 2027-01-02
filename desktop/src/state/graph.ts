@@ -50,17 +50,36 @@ export function scheduleSave(delay = SAVE_DELAY_MS): void {
 }
 
 // Closing or reloading the page right after an edit: hand the host the canvas before the page goes.
+// One listener is enough (pagehide is the last moment on load, close and crash-alike); it names
+// the project, so a host that has moved on to another one refuses it instead of writing it there.
 if (typeof window !== 'undefined') {
   const flushOnHide = () => {
     const s = useGraph.getState();
-    if (s.doc && s.dirty && !s.conflict) getClient().beacon?.(RPC.projectSave, { doc: s.doc, expectedRevision: s.revision });
+    const dir = useHostDir();
+    if (s.doc && s.dirty && !s.conflict) getClient().beacon?.(RPC.projectSave, { doc: s.doc, expectedRevision: s.revision, ...(dir ? { dir } : {}) });
   };
   window.addEventListener('pagehide', flushOnHide);
-  window.addEventListener('beforeunload', flushOnHide);
 }
 
 function message(e: unknown): string {
   return e instanceof Error ? e.message : String(e);
+}
+
+/** Same title, nodes and wires: two readings of one canvas that differ at most in the camera. */
+function sameContent(a: CanvasDocument, b: CanvasDocument): boolean {
+  return a.title === b.title && JSON.stringify(a.nodes) === JSON.stringify(b.nodes) && JSON.stringify(a.edges) === JSON.stringify(b.edges);
+}
+
+/** What the host broadcast about the open project's file or about the project it switched to. */
+export interface ProjectChangedEvent {
+  dir: string;
+  docId: string;
+  revision: number;
+}
+
+export interface OpenedElsewhere {
+  dir: string;
+  title: string;
 }
 
 export interface GraphState {
@@ -72,6 +91,8 @@ export interface GraphState {
   savedAt: string | null;
   conflict: boolean;
   lastError: string | null;
+  /** The host switched to another project while this page still shows (and maybe edits) the old one. */
+  elsewhere: OpenedElsewhere | null;
   past: Snapshot[];
   future: Snapshot[];
   lastGroup: { key: string; at: number } | null;
@@ -113,7 +134,14 @@ export interface GraphState {
   applyRunVersions(runId: string, nodeId: string, versions: CanvasNode['data']['versions'], inputSig: string): void;
   reloadFromHost(): Promise<void>;
   /** The file changed on disk: read it again, keeping the view, unless that would drop an edit the user made. */
-  onExternalChange(): Promise<void>;
+  onExternalChange(event?: ProjectChangedEvent): Promise<void>;
+  /** Read the open project from the host and show it as it is now, keeping the undo history, the selection and the camera. */
+  applyExternalDoc(): Promise<boolean>;
+  /** The host opened another project (another tab or the agent): follow it, or ask when this page has unsaved edits. */
+  onHostOpened(opened: OpenedElsewhere & { docId: string; revision?: number }): Promise<void>;
+  /** Give up this page's unsaved edits and show the project the host switched to. */
+  leaveForElsewhere(): Promise<void>;
+  dismissElsewhere(): void;
   keepLocal(): Promise<void>;
   saveNow(): Promise<void>;
 }
@@ -130,6 +158,7 @@ export const useGraph = create<GraphState>((set, get) => ({
   savedAt: null,
   conflict: false,
   lastError: null,
+  elsewhere: null,
   past: [],
   future: [],
   lastGroup: null,
@@ -150,6 +179,7 @@ export const useGraph = create<GraphState>((set, get) => ({
       savedAt: null,
       conflict: false,
       lastError: null,
+      elsewhere: null,
       past: [],
       future: [],
       lastGroup: null,
@@ -163,7 +193,7 @@ export const useGraph = create<GraphState>((set, get) => ({
     if (saveTimer !== null) clearTimeout(saveTimer);
     saveTimer = null;
     savedDoc = null;
-    set({ doc: null, dirty: false, saving: false, conflict: false, lastError: null, past: [], future: [], selectedNodeId: null, selectedIds: [], selectedEdgeIds: [], revision: 0 });
+    set({ doc: null, dirty: false, saving: false, conflict: false, lastError: null, elsewhere: null, past: [], future: [], selectedNodeId: null, selectedIds: [], selectedEdgeIds: [], revision: 0 });
   },
 
   pushHistory: (group) => {
@@ -397,38 +427,103 @@ export const useGraph = create<GraphState>((set, get) => ({
   reloadFromHost: async () => {
     const dir = useHostDir();
     if (!dir) return;
-    const res = await getClient().call(RPC.projectOpen, { dir });
-    if (dir === useHostDir()) get().load(res.doc, res.revision);
+    const res = await getClient().call(RPC.projectCurrent, {});
+    if (res.dir.toLowerCase() !== dir.toLowerCase()) {
+      // The host is on another project now; following it is the page's decision (see onHostOpened).
+      await get().onHostOpened({ dir: res.dir, title: res.doc.title, docId: res.doc.id });
+      return;
+    }
+    get().load(res.doc, res.revision);
   },
 
-  onExternalChange: async () => {
+  onExternalChange: async (event) => {
     const dir = useHostDir();
-    if (!dir || !get().doc) return;
-    if (decideExternalChange(get()) === 'conflict') {
+    const state = get();
+    if (!dir || !state.doc) return;
+    // A save of our own coming back over the events stream, or the revision we already hold: nothing to read.
+    if (state.saving) return;
+    if (!state.dirty && event && event.revision === state.revision && event.docId === state.doc.id) return;
+    if (decideExternalChange(state) === 'conflict') {
       set({ conflict: true, lastError: CONFLICT_TEXT });
       return;
     }
-    const res = await getClient().call(RPC.projectOpen, { dir });
+    await get().applyExternalDoc();
+  },
+
+  applyExternalDoc: async () => {
+    const dir = useHostDir();
+    if (!dir || !get().doc) return false;
+    const res = await getClient().call(RPC.projectCurrent, {});
+    if (dir !== useHostDir()) return false;
+    if (res.dir.toLowerCase() !== dir.toLowerCase()) {
+      await get().onHostOpened({ dir: res.dir, title: res.doc.title, docId: res.doc.id });
+      return false;
+    }
     const now = get();
-    if (dir !== useHostDir() || now.doc?.id !== res.doc.id) return;
+    if (!now.doc) return false;
+    if (now.doc.id !== res.doc.id) {
+      // The file now holds another document under the same folder: only a plain reload is honest.
+      get().load(res.doc, res.revision);
+      return true;
+    }
     // An edit made while the file was being read is a real conflict, not something to read away.
     if (decideExternalChange(now) === 'conflict') {
       set({ conflict: true, lastError: CONFLICT_TEXT });
+      return false;
+    }
+    // Here `dirty` can only mean the camera moved (decideExternalChange said so above).
+    const viewUnsaved = now.dirty;
+    savedDoc = res.doc;
+    if (sameContent(now.doc, res.doc)) {
+      // Nothing that matters changed since we last held the file: just adopt its revision.
+      if (!now.dirty) set({ revision: res.revision, conflict: false, lastError: null, elsewhere: null });
+      return true;
+    }
+    // The undo history and the selection stay; the camera stays where the user put it.
+    const view = now.doc.viewport;
+    set({
+      doc: { ...res.doc, viewport: view },
+      revision: res.revision,
+      conflict: false,
+      lastError: null,
+      elsewhere: null,
+      ...retainedSelection(now, { nodes: res.doc.nodes, edges: res.doc.edges }),
+    });
+    if (viewUnsaved) get().setViewport(view); // the file is brought back to the camera, as before
+    return true;
+  },
+
+  onHostOpened: async (opened) => {
+    const dir = useHostDir();
+    if (dir && dir.toLowerCase() === opened.dir.toLowerCase()) return;
+    const state = get();
+    // A pan is nothing to lose; a real unsaved edit is, and the host has already moved on, so it
+    // cannot be written anywhere. Then the user decides instead of losing it silently.
+    if (dir && state.doc && state.doc.id !== opened.docId && state.dirty && !onlyViewUnsaved(state)) {
+      set({ elsewhere: { dir: opened.dir, title: opened.title }, conflict: false, lastError: null });
       return;
     }
-    // The camera stays where it is when the document is re-read, so the file is brought back to it.
-    const view = now.doc.viewport;
-    get().load(res.doc, res.revision);
-    get().setViewport(view);
+    await projectAdopter(opened.dir);
   },
+
+  leaveForElsewhere: async () => {
+    const target = get().elsewhere;
+    if (!target) return;
+    if (saveTimer !== null) clearTimeout(saveTimer);
+    saveTimer = null;
+    set({ dirty: false, saving: false, conflict: false, lastError: null, elsewhere: null });
+    await projectAdopter(target.dir);
+  },
+
+  dismissElsewhere: () => set({ elsewhere: null }),
 
   keepLocal: async () => {
     const dir = useHostDir();
     const current = get();
     if (!dir || !current.conflict || !current.doc || current.saving) return;
     // Rebase only after explicit confirmation. A further edit on disk still fails the revision check.
-    const disk = await getClient().call(RPC.projectOpen, { dir });
-    if (dir !== useHostDir() || current.doc.id !== disk.doc.id || current.doc.id !== get().doc?.id || !get().conflict) {
+    const disk = await getClient().call(RPC.projectCurrent, {});
+    if (dir !== useHostDir() || disk.dir.toLowerCase() !== dir.toLowerCase() || current.doc.id !== disk.doc.id || current.doc.id !== get().doc?.id || !get().conflict) {
       throw new Error('画布已切换，请重新检查文件');
     }
     set({ revision: disk.revision, conflict: false });
@@ -484,6 +579,13 @@ function useHostDir(): string | null {
   return hostDirReader();
 }
 
+// The host store owns everything that changes with the project (runs, posters, title bar); graph.ts
+// only asks it to show the project the host switched to.
+let projectAdopter: (dir: string) => Promise<void> = async () => {};
+export function registerProjectAdopter(fn: (dir: string) => Promise<void>): void {
+  projectAdopter = fn;
+}
+
 let pendingSave: Promise<void> | null = null;
 
 async function flushSave(): Promise<void> {
@@ -505,15 +607,23 @@ async function writeSnapshot(): Promise<void> {
   if (typeof location === 'undefined') return;
   const doc = state.doc;
   if (!doc || !state.dirty || state.saving || state.conflict) return;
+  const dir = useHostDir();
   useGraph.setState({ saving: true, lastError: null });
   try {
-    const res = await getClient().call(RPC.projectSave, { doc, expectedRevision: state.revision });
+    const res = await getClient().call(RPC.projectSave, { doc, expectedRevision: state.revision, ...(dir ? { dir } : {}) });
     if (useGraph.getState().doc?.id !== doc.id) return;
     const stillSame = useGraph.getState().doc === doc;
     savedDoc = doc;
-    useGraph.setState({ saving: false, revision: res.revision, savedAt: res.savedAt, conflict: false, dirty: stillSame ? false : useGraph.getState().dirty });
+    useGraph.setState({ saving: false, revision: res.revision, savedAt: res.savedAt, conflict: false, elsewhere: null, dirty: stillSame ? false : useGraph.getState().dirty });
   } catch (e) {
     if (useGraph.getState().doc?.id !== doc.id) return;
+    if (isRpcFailure(e) && e.code === 'project_mismatch') {
+      // The host is on another project: this page's edits cannot be written anywhere until it
+      // follows or the user goes back. Say which project the host shows instead of retrying forever.
+      useGraph.setState({ saving: false });
+      void noteHostElsewhere();
+      return;
+    }
     if (isRpcFailure(e) && e.code === 'revision_conflict') {
       useGraph.setState({ saving: false });
       // Only the view is unsaved: the newer file has nothing to lose to, so read it instead of asking.
@@ -527,4 +637,14 @@ async function writeSnapshot(): Promise<void> {
     useGraph.setState({ saving: false, lastError: `保存失败：${message(e)}` });
   }
   if (useGraph.getState().dirty) scheduleSave(2500);
+}
+
+/** After a refused save: find out which project the host shows now, so the page can offer to follow it. */
+async function noteHostElsewhere(): Promise<void> {
+  try {
+    const res = await getClient().call(RPC.projectCurrent, {});
+    await useGraph.getState().onHostOpened({ dir: res.dir, title: res.doc.title, docId: res.doc.id });
+  } catch {
+    /* the host has no project open at all: the next save attempt will say so */
+  }
 }

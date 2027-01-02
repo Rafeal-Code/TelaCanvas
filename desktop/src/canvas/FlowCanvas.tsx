@@ -56,6 +56,7 @@ const nodeTypes = {
   dub: GenNode,
   upscale: GenNode,
   frame: GenNode,
+  trim: GenNode,
   edit: GenNode,
   shots: GenNode,
 };

@@ -34,6 +34,7 @@ export interface TelaPlan {
 
 export type FfmpegPlan =
   | { kind: 'ffmpeg'; op: 'extractFrame'; input: string; position: 'first' | 'last' | 'time'; at: number }
+  | { kind: 'ffmpeg'; op: 'trim'; input: string; start: number; end: number; cropTop: number; cropBottom: number }
   | { kind: 'ffmpeg'; op: 'concat'; inputs: string[]; normalizeAudio: boolean };
 
 const avFields = z.object({
@@ -92,6 +93,18 @@ const planSchema = z.union([
       input: z.string().min(1),
       position: z.enum(['first', 'last', 'time']),
       at: z.number().min(0),
+    })
+    .strict(),
+  z
+    .object({
+      ...planBase,
+      kind: z.literal('ffmpeg'),
+      op: z.literal('trim'),
+      input: z.string().min(1),
+      start: z.number().min(0),
+      end: z.number().min(0),
+      cropTop: z.number().min(0).default(0),
+      cropBottom: z.number().min(0).default(0),
     })
     .strict(),
   z
@@ -185,6 +198,8 @@ export interface EngineStatus {
    */
   accelLoras?: string[];
   dwdAdapter?: boolean;
+  /** Whether Studio says the base models for images / videos are in place (read with the full status). */
+  modelsReady?: { image: boolean; video: boolean };
   checkedAt: string;
 }
 
@@ -210,9 +225,123 @@ export interface AppSettings {
   pollSeconds: number;
   /** Dark, light, or follow the operating system's light/dark setting. */
   theme: ThemeMode;
+  /** Start Studio once the canvas host is up, instead of waiting for the button or the first generation. */
+  autoStartStudio: boolean;
+  /**
+   * How the one-click install fetches GitHub release files: 'auto' tries github.com first and then public
+   * mirror prefixes, 'off' never uses a mirror, anything else is a mirror prefix such as https://ghproxy.net/.
+   */
+  githubMirror: string;
 }
 
 export const DEFAULT_POLL_SECONDS = 3;
+
+// ---------------------------------------------------------------------------
+// Engine setup: is Tela on this machine, and can it be installed here
+// ---------------------------------------------------------------------------
+
+export interface SetupHardware {
+  gpu: { name: string; vramTotalGb: number; vramFreeGb: number } | null;
+  /** NVIDIA driver version, '' when unknown. */
+  driver: string;
+  /** Compute capability as a number (86 = sm_86); null when it could not be read. */
+  arch: number | null;
+  /** Whether the official prebuilt tela package supports this GPU; null when the architecture is unknown. */
+  archSupported: boolean | null;
+  /** The tela package this driver can run; null when the driver is too old for either. */
+  cudaPackage: 'cu128' | 'cu134' | null;
+  ramGb: number;
+}
+
+/** How the canvas would launch a Studio install. */
+export type LaunchMode = 'venv' | 'bat' | 'py';
+
+export interface SetupStudio {
+  state: 'not-installed' | 'installed' | 'running' | 'incompatible' | 'port-conflict';
+  /** The install folder the canvas uses (from settings, or found on this machine); null when there is none. */
+  dir: string | null;
+  /** How that folder was found. */
+  source: 'settings' | 'candidate' | 'env' | null;
+  launch: LaunchMode | null;
+  /** Other valid installs seen on this machine. */
+  others: string[];
+  /** The folder named in settings is not a valid install (moved or deleted). */
+  settingsInvalid: boolean;
+  /** Running Studio's version, when it is running. */
+  version: string | null;
+  compatible: boolean | null;
+}
+
+export interface SetupStatus {
+  hardware: SetupHardware;
+  studio: SetupStudio;
+  engine: { present: boolean; path: string | null; version: string | null; state: EngineState };
+  models: { image: boolean | null; video: boolean | null; dir: string | null };
+  /** Room on the drive an install would go to: the install folder's drive, else the roomiest one. */
+  disk: { dir: string | null; freeGb: number | null; warnBelowGb: number; minGb: number };
+  /** Nothing about this machine blocks the one-click install. */
+  canInstall: boolean;
+  blockers: string[];
+  warnings: string[];
+  checkedAt: string;
+}
+
+/** What installing into the folder the user picked would mean. Never deletes anything. */
+export type SetupPlan =
+  | { kind: 'reuse'; dir: string; message: string }
+  | { kind: 'fresh'; dir: string; message: string }
+  | { kind: 'renamed'; dir: string; requested: string; message: string };
+
+/** Which base models the one-click install fetches: enough to generate images, or images and video. */
+export type SetupModelSet = 'image' | 'image-video';
+/** Model download route, the same choices Studio offers. */
+export type SetupDownloadSource = 'auto' | 'modelscope' | 'hf_mirror' | 'huggingface';
+
+export interface SetupRequest {
+  /** The folder the user picked; the install lands in it (or in its `Tela` sub-folder, see SetupPlan). */
+  dir: string;
+  models: SetupModelSet;
+  source: SetupDownloadSource;
+  /** Once installed, start Studio whenever the canvas opens. */
+  autoStart: boolean;
+}
+
+/** The install pipeline, in order. Every step can be re-run: each one first looks at what is already there. */
+export type SetupStep = 'precheck' | 'engine' | 'studio' | 'python' | 'launch' | 'envfix' | 'models' | 'verify';
+
+export type SetupRunState = 'running' | 'failed' | 'cancelled' | 'done' | 'interrupted';
+
+export interface SetupRun {
+  state: SetupRunState;
+  request: SetupRequest | null;
+  /** What is happening now; 'done' once everything is in place. */
+  step: SetupStep | 'done';
+  done: SetupStep[];
+  /** 0–100 over the whole pipeline. */
+  percent: number;
+  message: string;
+  error: string | null;
+  /** Log tail or further explanation when something went wrong. */
+  detail: string | null;
+  dir: string | null;
+  engineVersion: string | null;
+  studioVersion: string | null;
+  startedAt: string | null;
+  updatedAt: string | null;
+}
+
+/**
+ * Rough size of a model bundle, in GB, for the confirmation dialog before Studio exists to ask.
+ * Mirrors Studio's catalog (Qwen3-VL text encoder + three VAEs + the DiT for each playstyle);
+ * Studio decides the real list when it runs, so this is only a number to show.
+ */
+export function bundleEstimateGb(models: SetupModelSet, precision: string): number {
+  const prec = precision === 'nvfp4' || precision === 'int8' ? precision : 'int4';
+  const base = prec === 'int8' ? 31.1 : prec === 'nvfp4' ? 19.7 : 18.7;
+  const image = prec === 'int4' ? 11.8 : 12.8;
+  const video = prec === 'int8' ? 23 : 13.7;
+  return Math.round(base + image + (models === 'image-video' ? video : 0));
+}
 
 export interface ProjectSummary {
   dir: string;
@@ -249,6 +378,8 @@ export const RPC = {
   projectList: 'project.list',
   projectCreate: 'project.create',
   projectOpen: 'project.open',
+  /** The open project straight out of memory: no reload, no watcher, no run resume. */
+  projectCurrent: 'project.current',
   projectSave: 'project.save',
   projectClose: 'project.close',
   projectReveal: 'project.reveal',
@@ -268,6 +399,13 @@ export const RPC = {
   engineStart: 'engine.start',
   engineOpen: 'engine.open',
   engineReveal: 'engine.reveal',
+  setupStatus: 'setup.status',
+  setupPlan: 'setup.plan',
+  setupRun: 'setup.run',
+  setupStart: 'setup.start',
+  setupRetry: 'setup.retry',
+  setupCancel: 'setup.cancel',
+  setupDismiss: 'setup.dismiss',
   nodePreflight: 'node.preflight',
   runSubmit: 'run.submit',
   runList: 'run.list',
@@ -284,7 +422,9 @@ export interface RpcParams {
   [RPC.projectList]: Record<string, never>;
   [RPC.projectCreate]: { title: string; parentDir?: string };
   [RPC.projectOpen]: { dir: string };
-  [RPC.projectSave]: { doc: CanvasDocument; expectedRevision: number };
+  [RPC.projectCurrent]: Record<string, never>;
+  /** `dir` is the project the caller believes it is editing; a save for another project is refused. */
+  [RPC.projectSave]: { doc: CanvasDocument; expectedRevision: number; dir?: string };
   [RPC.projectClose]: Record<string, never>;
   [RPC.projectReveal]: Record<string, never>;
   [RPC.dialogPickFiles]: { kinds?: Array<'image' | 'video' | 'audio'>; multiple?: boolean };
@@ -303,6 +443,16 @@ export interface RpcParams {
   [RPC.engineStart]: Record<string, never>;
   [RPC.engineOpen]: Record<string, never>;
   [RPC.engineReveal]: Record<string, never>;
+  /** `fresh` re-reads the hardware and Studio's full status; otherwise a recent answer is reused. */
+  [RPC.setupStatus]: { fresh?: boolean };
+  /** What installing into `dir` would mean (reuse, fresh folder, or a renamed one). Nothing is written. */
+  [RPC.setupPlan]: { dir: string };
+  [RPC.setupRun]: Record<string, never>;
+  [RPC.setupStart]: { request: SetupRequest };
+  [RPC.setupRetry]: Record<string, never>;
+  [RPC.setupCancel]: Record<string, never>;
+  /** Forget a finished, cancelled or interrupted install; never touches the install folder. */
+  [RPC.setupDismiss]: Record<string, never>;
   [RPC.nodePreflight]: { plan: RunPlan };
   [RPC.runSubmit]: { plan: RunPlan };
   [RPC.runList]: Record<string, never>;
@@ -350,7 +500,8 @@ export interface RpcResult {
   [RPC.projectList]: { items: ProjectSummary[] };
   [RPC.projectCreate]: ProjectOpened;
   [RPC.projectOpen]: ProjectOpened;
-  [RPC.projectSave]: { revision: number; savedAt: string };
+  [RPC.projectCurrent]: ProjectOpened;
+  [RPC.projectSave]: { revision: number; savedAt: string; dir: string; docId: string };
   [RPC.projectClose]: Record<string, never>;
   [RPC.projectReveal]: Record<string, never>;
   [RPC.dialogPickFiles]: { paths: string[] };
@@ -370,6 +521,13 @@ export interface RpcResult {
   [RPC.engineOpen]: EngineOpenResult;
   /** The folder that was opened, or null when no install folder is set. */
   [RPC.engineReveal]: { dir: string | null };
+  [RPC.setupStatus]: { status: SetupStatus };
+  [RPC.setupPlan]: { plan: SetupPlan; freeGb: number | null };
+  [RPC.setupRun]: { run: SetupRun };
+  [RPC.setupStart]: { run: SetupRun };
+  [RPC.setupRetry]: { run: SetupRun };
+  [RPC.setupCancel]: { run: SetupRun };
+  [RPC.setupDismiss]: { run: SetupRun };
   [RPC.nodePreflight]: PreflightResult;
   [RPC.runSubmit]: { run: RunRecord };
   [RPC.runList]: { runs: RunRecord[] };
@@ -379,7 +537,7 @@ export interface RpcResult {
 }
 
 export interface RpcError {
-  code: 'bad_request' | 'not_found' | 'conflict' | 'unavailable' | 'internal' | 'revision_conflict' | 'io';
+  code: 'bad_request' | 'not_found' | 'conflict' | 'unavailable' | 'internal' | 'revision_conflict' | 'project_mismatch' | 'io';
   message: string;
   detail?: string;
 }
@@ -389,5 +547,10 @@ export type RpcEnvelope<T> = { ok: true; result: T } | { ok: false; error: RpcEr
 export type HostEvent =
   | { event: 'run.updated'; data: { run: RunRecord } }
   | { event: 'engine.status'; data: { status: EngineStatus } }
-  | { event: 'project.changed'; data: { dir: string; revision: number } }
-  | { event: 'settings.changed'; data: { settings: AppSettings } };
+  /** The open project's file changed (another program, the agent, or a save through the host itself). */
+  | { event: 'project.changed'; data: { dir: string; docId: string; revision: number } }
+  /** The host switched to another project (another tab or the agent); pages still on the old one follow or ask. */
+  | { event: 'project.opened'; data: { dir: string; docId: string; title: string; revision: number } }
+  | { event: 'settings.changed'; data: { settings: AppSettings } }
+  /** The one-click install moved on (step, percent, message), failed, was cancelled or finished. */
+  | { event: 'setup.progress'; data: { run: SetupRun } };
