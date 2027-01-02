@@ -514,10 +514,14 @@ export class Engine {
     const env = { ...process.env, TELA_NO_BROWSER: '1', TELA_PORT: port, PYTHONUTF8: '1', PYTHONUNBUFFERED: '1' };
     const exists = this.existsImpl;
     const python = join(dir, 'studio', '.venv', 'Scripts', 'python.exe');
+    const pythonw = join(dir, 'studio', '.venv', 'Scripts', 'pythonw.exe');
     // `verbatim`: the arguments are already a command line for cmd.exe, and must not be quoted again.
     const chain: Array<{ command: string; args: string[]; verbatim?: true }> = [];
     if (exists(python)) {
-      chain.push({ command: python, args: ['-m', 'studio.app'] });
+      // A venv's python.exe re-launches the base python.exe without our no-window flags, and that second
+      // process opens an empty console window on screen. pythonw.exe is a GUI executable and spawns
+      // pythonw.exe too, so neither process has a console; redirected stdout/stderr still reach the log.
+      chain.push({ command: exists(pythonw) ? pythonw : python, args: ['-m', 'studio.app'] });
     } else {
       // cmd.exe /c keeps the quotes around a path with spaces when they are the only two on the line and name an
       // executable file; quoted the usual way (escaped, so four quotes) cmd looks for a program named `"E:\…\x.bat"`.

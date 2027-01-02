@@ -14,7 +14,7 @@ interface Harness {
   engine: Engine;
   settings: SettingsStore;
   events: EngineStatus[];
-  spawns: Array<{ command: string; args: string[]; env: NodeJS.ProcessEnv; verbatim: boolean }>;
+  spawns: Array<{ command: string; args: string[]; env: NodeJS.ProcessEnv; verbatim: boolean; windowsHide: boolean; detached: boolean }>;
   urls: string[];
   dirs: string[];
   /** Flipped by a test: does a Studio answer on the port? */
@@ -79,7 +79,7 @@ function harness(opts: HarnessOptions = {}): Harness {
     return new Response(h.body, { status: 200, headers: { 'content-type': 'application/json' } });
   };
   const spawnImpl: Spawner = (command, args, spawnOpts) => {
-    h.spawns.push({ command, args, env: (spawnOpts.env ?? {}) as NodeJS.ProcessEnv, verbatim: !!spawnOpts.windowsVerbatimArguments });
+    h.spawns.push({ command, args, env: (spawnOpts.env ?? {}) as NodeJS.ProcessEnv, verbatim: !!spawnOpts.windowsVerbatimArguments, windowsHide: !!spawnOpts.windowsHide, detached: !!spawnOpts.detached });
     const stdio = spawnOpts.stdio as Array<number | 'ignore'>;
     if (h.console && typeof stdio[1] === 'number') writeSync(stdio[1], h.console);
     const child = {
@@ -115,6 +115,7 @@ function harness(opts: HarnessOptions = {}): Harness {
 const withVenv = (h: Harness) => {
   mkdirSync(join(h.studioDir, 'studio', '.venv', 'Scripts'), { recursive: true });
   writeFileSync(join(h.studioDir, 'studio', '.venv', 'Scripts', 'python.exe'), '');
+  writeFileSync(join(h.studioDir, 'studio', '.venv', 'Scripts', 'pythonw.exe'), '');
 };
 
 afterEach(() => {
@@ -206,8 +207,10 @@ describe('starting', () => {
     expect(status.engineVersion).toBe('0.5.26');
     expect(status.detail).toBeNull();
     expect(h.spawns).toHaveLength(1);
-    expect(h.spawns[0].command).toBe(join(h.studioDir, 'studio', '.venv', 'Scripts', 'python.exe'));
+    expect(h.spawns[0].command).toBe(join(h.studioDir, 'studio', '.venv', 'Scripts', 'pythonw.exe'));
     expect(h.spawns[0].args).toEqual(['-m', 'studio.app']);
+    expect(h.spawns[0].windowsHide).toBe(true);
+    expect(h.spawns[0].detached).toBe(true);
     expect(h.spawns[0].env.TELA_NO_BROWSER).toBe('1');
     expect(h.spawns[0].env.TELA_PORT).toBe('17860');
     expect(h.spawns[0].env.PYTHONUTF8).toBe('1');
@@ -216,6 +219,25 @@ describe('starting', () => {
     // what Studio printed went into a log instead of a console window
     expect(existsSync(join(h.dataDir, 'logs', 'studio-start.log'))).toBe(true);
     expect(h.engine.readStartLog()).toBe('Tela Studio 0.5.9 ⏎ listening on 127.0.0.1:17860');
+  });
+
+  it('prefers pythonw.exe over python.exe in the venv (python.exe re-spawns a base python that opens a console window)', async () => {
+    const h = harness({ afterLaunch: (x) => (x.up = true) });
+    withVenv(h);
+    expect((await h.engine.start()).state).toBe('connected');
+    expect(h.spawns[0].command).toBe(join(h.studioDir, 'studio', '.venv', 'Scripts', 'pythonw.exe'));
+    expect(h.spawns[0].args).toEqual(['-m', 'studio.app']);
+  });
+
+  it('falls back to the venv python.exe only when pythonw.exe is not there, still hidden and detached', async () => {
+    const h = harness({ afterLaunch: (x) => (x.up = true) });
+    withVenv(h);
+    rmSync(join(h.studioDir, 'studio', '.venv', 'Scripts', 'pythonw.exe'));
+    expect((await h.engine.start()).state).toBe('connected');
+    expect(h.spawns[0].command).toBe(join(h.studioDir, 'studio', '.venv', 'Scripts', 'python.exe'));
+    expect(h.spawns[0].args).toEqual(['-m', 'studio.app']);
+    expect(h.spawns[0].windowsHide).toBe(true);
+    expect(h.spawns[0].detached).toBe(true);
   });
 
   it('falls back to the install folder own launcher when there is no venv', async () => {
@@ -291,7 +313,7 @@ describe('starting', () => {
     writeFileSync(join(bare.studioDir, 'python_embeded', 'python.exe'), '');
     withVenv(bare);
     expect((await bare.engine.start()).state).toBe('connected');
-    expect(bare.spawns[0].command).toBe(join(bare.studioDir, 'studio', '.venv', 'Scripts', 'python.exe'));
+    expect(bare.spawns[0].command).toBe(join(bare.studioDir, 'studio', '.venv', 'Scripts', 'pythonw.exe'));
     // Without the venv it is run_tela.py under python_embeded.
     const py = harness({ afterLaunch: (x) => (x.up = true) });
     rmSync(join(py.studioDir, '启动TelaStudio.bat'));
@@ -326,7 +348,7 @@ describe('starting', () => {
     // settings now name the install that was found, so the launch and "open folder" use it from here on
     expect(h.settings.current.studioDir).toBe(elsewhere);
     expect(h.spawns).toHaveLength(1);
-    expect(h.spawns[0].command).toBe(join(elsewhere, 'studio', '.venv', 'Scripts', 'python.exe'));
+    expect(h.spawns[0].command).toBe(join(elsewhere, 'studio', '.venv', 'Scripts', 'pythonw.exe'));
     expect(h.engine.reveal()).toBe(elsewhere);
   });
 });

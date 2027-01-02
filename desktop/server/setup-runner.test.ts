@@ -237,6 +237,7 @@ function harness(opts: { gpu?: string; preinstalled?: boolean; request?: Partial
     mkdirSync(join(target, 'bin'), { recursive: true });
     writeFileSync(join(target, 'studio', 'app.py'), '# the user\'s own install\n');
     writeFileSync(join(target, 'studio', '.venv', 'Scripts', 'python.exe'), '');
+    writeFileSync(join(target, 'studio', '.venv', 'Scripts', 'pythonw.exe'), '');
     writeFileSync(join(target, 'bin', 'tela.exe'), 'user engine');
     writeFileSync(join(target, '启动TelaStudio.bat'), '@echo off\r\n');
     writeFileSync(join(target, 'notes.txt'), 'do not touch');
@@ -313,6 +314,7 @@ function harness(opts: { gpu?: string; preinstalled?: boolean; request?: Partial
       if (args.includes('venv')) {
         mkdirSync(join(last, 'Scripts'), { recursive: true });
         writeFileSync(join(last, 'Scripts', 'python.exe'), '');
+        writeFileSync(join(last, 'Scripts', 'pythonw.exe'), '');
         return child.end2('');
       }
       if (args.includes('pip')) return child.end2('Collecting fastapi\nInstalling collected packages: fastapi\n');
@@ -394,7 +396,7 @@ describe('the one-click install', () => {
     expect(commands.some((c) => /python\.exe -m venv/.test(c))).toBe(true);
     expect(commands.some((c) => /python\.exe -m pip/.test(c))).toBe(true);
     expect(h.spawns[h.spawns.length - 1]).toMatchObject({ args: ['-m', 'studio.app'] });
-    expect(h.spawns[h.spawns.length - 1]!.command).toBe(join(h.target, 'studio', '.venv', 'Scripts', 'python.exe'));
+    expect(h.spawns[h.spawns.length - 1]!.command).toBe(join(h.target, 'studio', '.venv', 'Scripts', 'pythonw.exe'));
     // Studio was asked to fix its runtime and to fetch the image bundle at the recommended precision.
     expect(h.studio.fixAllCalls).toBe(1);
     expect(h.studio.bundleBodies).toEqual([{ path: join(h.target, 'models'), precision: 'auto', playstyles: ['image'], download_source: 'auto' }]);
@@ -434,7 +436,7 @@ describe('the one-click install', () => {
     expect(existsSync(join(h.target, 'notes.txt'))).toBe(true);
     // Nothing was built or installed: Studio was simply launched from the venv that install already has.
     expect(h.spawns).toHaveLength(1);
-    expect(h.spawns[0]).toMatchObject({ command: join(h.target, 'studio', '.venv', 'Scripts', 'python.exe'), args: ['-m', 'studio.app'] });
+    expect(h.spawns[0]).toMatchObject({ command: join(h.target, 'studio', '.venv', 'Scripts', 'pythonw.exe'), args: ['-m', 'studio.app'] });
     expect(h.settings.current.studioDir).toBe(h.target);
   });
 
